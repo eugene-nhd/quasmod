@@ -1,5 +1,6 @@
 /* The SYN pages of our machines on the ColdFire: PERC (type 5, docs/perc.md),
- * RESONATOR (6) and CZ (7). (v0.45: the TYPE cell of PING's filter page went with PING.)
+ * RESONATOR (6) and CZ (7); and the names and the TRIG cell of the Monomachine effects'
+ * filter pages (v0.632, docs/mfx.md).
  *
  * The layout is Tonverk's Wavefinder page (User Manual OS 1.4.1, p. 94), on a screen of
  * the same size, drawn with our own widgets: encoders A..D are a strip above a picture,
@@ -166,6 +167,47 @@ static void wr_names(void)
     names_on = key;
 }
 
+/* v0.632, the Monomachine effects in the filter slot (src/dnfw/mfx/pages.py): while the active
+ * track's filter is one of them (types 6.., the byte at sound+0xDF), Multi-Mode's and the filter
+ * envelope's records carry that effect's names; the stock pointers go back when it is not. The
+ * same mechanism as wr_names, on records it does not touch (PING's, v0.4..v0.44). */
+static const char *mfx_stock_long[MFX_NAMED] __attribute__((section(".data")));
+static const char *mfx_stock_short[MFX_NAMED] __attribute__((section(".data")));
+static int mfx_on __attribute__((section(".data"))) = -2;   /* -2: not yet run */
+
+/* -> which of mfx_filters the active track's filter is (0..MFX_SETS-1), or -1 */
+static int mfx_active(void)
+{
+    u8 t = UI_TRACK;
+    unsigned char *kit = KIT_POINTER;
+    if (t > 15 || !kit)
+        return -1;
+    signed char f = (signed char)kit[52u + 1163u * t + 0xDFu];
+    for (int k = 0; k < MFX_SETS; k++)
+        if (f == mfx_filters[k])
+            return k;
+    return -1;
+}
+
+static void mfx_names(void)
+{
+    int on = mfx_active();
+    if (on == mfx_on)
+        return;
+    for (int k = 0; k < MFX_NAMED; k++) {
+        u32 id = mfx_named_ids[k];
+        if (mfx_on == -2) {                     /* the first call: keep the stock pointers */
+            mfx_stock_long[k] = NAME_LONG(id);
+            mfx_stock_short[k] = NAME_SHORT(id);
+        }
+        const char *l = on >= 0 ? mfx_named_long[on][k] : 0;
+        const char *sh = on >= 0 ? mfx_named_short[on][k] : 0;
+        NAME_LONG(id) = l ? l : mfx_stock_long[k];
+        NAME_SHORT(id) = sh ? sh : mfx_stock_short[k];
+    }
+    mfx_on = on;
+}
+
 /* v0.22: the UI loop's draw of its screen (0x4011d32a(screen, canvas), at 0x4002e4ca),
  * then, while it is up, the RECORDER over all of it (rec.c, smp_page.c) */
 #define SCREEN_DRAW ((void (*)(void *, void *))0x4011D32Au)
@@ -225,6 +267,7 @@ int wr_poll(void *screen)
     jmp_poll();                                 /* DIRECT JUMP's setting, read and written (csrc/jump) */
     rec_poll();
     wr_names();
+    mfx_names();
     /* the RECORDER's meter and state move: a redraw asked for as stock asks (the dirty
      * byte), 25 times a second. v0.15..v0.19 answered 1 here without setting the byte:
      * the loop then pushed its other buffer undrawn (0x4011d32a draws only when the byte
@@ -500,11 +543,35 @@ static void smp_picture(void *c, void *view, int kind)
 
 /* Every cell widget of a stock page is drawn by 0x4006448a(view, canvas, x, y, id, ...),
  * and as each one finishes (wr_cell_tail) this is told which: parameter slides draw their
- * marks there. (Until v0.44 it also drew PING's TYPE cell as a name; v0.45: PING removed.) */
+ * marks there. v0.632, the Monomachine effects (src/dnfw/mfx/pages.py): the cell of Multi-Mode's
+ * Filter Type (record 38) is an effect's TRIG, and shows OFF or ON (the lower and the upper
+ * half of its range, as the DSP reads it) with a dot a choice under it, in place of Multi-Mode's
+ * LP/BP/HP icons (as PING's TYPE cell did, v0.4..v0.44). The widget is x..x+23, y+8..y+23
+ * (canvas, y up); the label under it is untouched. Any other cell, and any track whose filter
+ * is no effect, is left as stock drew it. */
 void wr_cell(void *view, void *canvas, int x0, int y0, u32 id)
 {
     extern void sl_cell(void *view, void *canvas, int x, int y, u32 id);
     sl_cell(view, canvas, x0, y0, id);          /* parameter slides: SLD/SLEN on TRIG page 2 */
+    if (id != MFX_TYPE_ID || mfx_active() < 0)
+        return;
+    for (int x = x0; x < x0 + 24; x++)
+        for (int y = y0 + 8; y < y0 + 24; y++)
+            SET_PIXEL(canvas, x, y, 0);
+    u8 flag;
+    const int *r = RECORD(id);
+    int span = r[3] - r[2];
+    int at = span > 0 && (GET_VALUE(view, id, &flag) - r[2]) * 2 >= span;
+    TEXT(canvas, FONT, x0 + 12, y0 + 14, CENTRED, "%.4s", mfx_type_text[at]);
+    for (int j = 0; j < 2; j++) {                 /* a dot a choice, the current one bold */
+        int cx = x0 + 9 + 6 * j;
+        px(canvas, cx, y0 + 10);
+        if (j == at) {
+            px(canvas, cx, y0 + 11);
+            px(canvas, cx + 1, y0 + 10);
+            px(canvas, cx + 1, y0 + 11);
+        }
+    }
 }
 
 void wr_page_draw(void *view, void *canvas)

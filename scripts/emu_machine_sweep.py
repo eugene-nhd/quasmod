@@ -26,6 +26,8 @@ does the firmware's EXCEPTION reporter, and a page or menu that does not change 
 - **sweep** (`--list`, coldfire.LIST_NEW): MACHINE SEL on the active track, the cursor walked to
   the top, then each row in order picked with YES (the track's sound+0xDE must become that
   type), NO (the menu must close), FLTR and SYN drawn.
+- **filters** (`--filters`, dnfw.mfx.coldfire.LIST_NEW; v0.632): the same through the FLTR column:
+  stock's six filters and the Monomachine effects after them, each picked, its page's names read.
 """
 
 from __future__ import annotations
@@ -208,17 +210,100 @@ def sweep(a, stock, order) -> dict:
             "low": r.low, "low_steps": r.low_steps, "faults": r.faults}
 
 
+SOUND_FILTER = 0xDF
+RECORD_TABLE = 0x401F7F94                   # the parameter records, 60 bytes each; the short name's pointer at +0x30
+ENC_G = 6                                   # encoder G: the FLTR page's seventh cell (TYPE; an effect's TRIG)
+
+
+def filters(a, stock, order, named) -> dict:
+    """v0.632, the Monomachine effects in the filter slot (docs/mfx.md). From the FLTR page, MACHINE
+    SEL opens on its FLTR column: the cursor walked to the top, then each row of the list in order
+    picked with YES (the track's sound+0xDF must become that type), NO (the menu must close), and
+    the FLTR page drawn: on an effect every record of NAMED's carries that effect's name (what the
+    page, the LFO destinations and the header show), on a stock filter stock's own; then the first
+    row again, and stock's names are back. On each effect its TRIG cell (encoder G) reads one
+    thing turned up, another turned down, and the first again. NAMED: {type: {record id: short name}}."""
+    r = Run(a.snapshot, stock, a.png_dir)
+    r.step = "settle"
+    r.panel.settle(20_000_000)
+    track = r.m.read(ACTIVE, 1)[0]
+    ids = sorted({int(i) for names in named.values() for i in names})
+
+    def cstr(va):
+        raw = bytes(r.m.read(va, 24))
+        return raw[:raw.index(0)].decode("latin-1") if 0 in raw else "?"
+
+    def shorts():
+        return {i: cstr(r.m.long(RECORD_TABLE + 60 * i + 0x30)) for i in ids}
+
+    def filt():
+        kit = r.m.long(KIT)
+        return struct.unpack(">b", r.m.read(kit + 52 + 1163 * track + SOUND_FILTER, 1))[0]
+    r.step = "FLTR page"
+    r.tap(FLTR)
+    r.panel.settle(10_000_000)
+    stock_names, first = shorts(), filt()
+    picks, ok = [], True
+    r.step = "MACHINE SEL"
+    r.machine_sel()
+    for _ in range(len(order) + 4):
+        r.panel.tap(UP)
+    for i, t in enumerate(list(order) + [order[0]]):
+        r.step = f"filter pick {i} (type {t})"
+        if i:
+            r.machine_sel()
+            if i < len(order):
+                r.panel.tap(DOWN)
+            else:                               # the last pick: the first row again
+                for _ in range(len(order) + 4):
+                    r.panel.tap(UP)
+        menu = r.frame()
+        r.panel.tap(YES)
+        r.panel.settle(10_000_000)
+        got = filt()
+        shot = r.panel.screen(f"filter{i:02d}_{t}_menu")
+        r.panel.tap(NO)
+        r.panel.settle(10_000_000)
+        page = r.frame()
+        r.panel.screen(f"filter{i:02d}_{t}_page")
+        have, want = shorts(), {int(k): v for k, v in named.get(str(t), {}).items()} or stock_names
+        row = {"i": i, "want": t, "got": got, "menu_closed": page != menu,
+               "names": have == {**stock_names, **want}, "screen": shot}
+        if str(t) in named:                     # TRIG: OFF, turned up ON, turned down OFF again
+            r.panel.push_and_turn(ENC_G, 40, times=3)
+            up = r.frame()
+            r.panel.screen(f"filter{i:02d}_{t}_trig_on")
+            r.panel.push_and_turn(ENC_G, -40, times=4)
+            down = r.frame()
+            row["trig_cell"] = up != page and down != up and down == page
+        row["ok"] = got == t and row["menu_closed"] and row["names"] and row.get("trig_cell", True)
+        ok = ok and row["ok"]
+        picks.append(row)
+        print(f"  {'ok  ' if row['ok'] else 'FAIL'}  filter pick {i:2d}: type {t:2d} -> track {track + 1} has {got}"
+              f"{'' if row['menu_closed'] else '; the menu did not close'}"
+              f"{'' if row['names'] else '; names ' + str(have)}"
+              f"{'' if row.get('trig_cell', True) else '; the TRIG cell did not follow its knob'}", flush=True)
+    facts = {"the track started on a stock filter": 0 <= first <= 5,
+             "every row of the FLTR list picked, in its order, and the first again": ok and len(picks) == len(order) + 1,
+             "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}
+    return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks, "stock_names": stock_names,
+            "low": r.low, "low_steps": r.low_steps, "faults": r.faults}
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--snapshot", required=True, help="scripts/emu_machine_boot.py's saved machine (the build's own boot)")
     p.add_argument("--stock", required=True, help="stock section_3_MAIN_OS.bin (what counts as stock's code)")
     p.add_argument("--list", default="", help="MACHINE SEL's types in order (coldfire.LIST_NEW); empty: no sweep")
     p.add_argument("--mod-types", default="", help="our machine types: each track holding one is drawn")
+    p.add_argument("--filters", default="", help="the FLTR list's types in order (dnfw.mfx.coldfire.LIST_NEW); "
+                                                 "empty: no filter sweep")
+    p.add_argument("--filter-names", default=None, help="JSON: {effect type: {record id: short name}} (dnfw.mfx.pages)")
     p.add_argument("--png-dir", default="out/machine-sweep")
     p.add_argument("--json", default=None)
     a = p.parse_args()
     stock = pathlib.Path(a.stock).read_bytes()
-    result = {"tracks": None, "sweep": None}
+    result = {"tracks": None, "sweep": None, "filters": None}
     mod = {int(x) for x in a.mod_types.split(",") if x.strip()}
     if mod:
         result["tracks"] = tracks(a, stock, mod)
@@ -233,6 +318,13 @@ def main() -> int:
               + "".join(f"\n        read of {row['address']} at pc {row['pc']} during {row['step']} "
                         f"(callers {' '.join(row['callers'])})" for row in s["low"][:2])
               + "".join(f"\n        {n} read(s) below 0x40000000 during {k}" for k, n in s["low_steps"].items()))
+    if a.filters:
+        named = json.loads(pathlib.Path(a.filter_names).read_text()) if a.filter_names else {}
+        result["filters"] = filters(a, stock, [int(x) for x in a.filters.split(",")], named)
+        f = result["filters"]
+        print(f"  {'ok  ' if f['ok'] else 'FAIL'}  FLTR list sweep, {len(f['picks'])} pick(s)"
+              + "".join(f"\n        read of {row['address']} at pc {row['pc']} during {row['step']} "
+                        f"(callers {' '.join(row['callers'])})" for row in f["low"][:2]))
     good = all(v is None or v["ok"] for v in result.values())
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps(result, indent=1))

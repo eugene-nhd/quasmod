@@ -88,6 +88,9 @@ def _chunks() -> list[tuple[int, bytes, str]]:
     if "machines_chunk" in SPEC:
         out.append((SPEC["machines_chunk"]["load"], bytes.fromhex(SPEC["machines_chunk"]["code"]),
                     "the machine shims, names, attributes and MACHINE SEL list (PERC, RESONATOR, CZ)"))
+    if "mfx_chunk" in SPEC:
+        out.append((SPEC["mfx_chunk"]["load"], bytes.fromhex(SPEC["mfx_chunk"]["code"]),
+                    "the Monomachine effects' FLTR-list shims, list and names (docs/mfx.md)"))
     md = _md_ui()
     if md is not None:
         out.append(md)

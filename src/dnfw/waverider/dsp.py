@@ -157,6 +157,14 @@ MNM_RENDER_DM = 0x2E5400
 MNM_RENDER_BYTES = 0x1000                                    # to 0x2e6400 (core.RENDER_BYTES used)
 GRAN_TABLES_DDR = 0x81214000
 GRAN_BUF_DDR, GRAN_BUF_STRIDE = 0x81400000, 0x20000
+# v0.632, the Monomachine effects in the filter slot (dnfw.mfx, docs/mfx.md): their code is
+# ping.asm's track loop (PING's place); 16 x 256 bytes of state where SHFT's was, a few words of
+# scratch and MIX 0's block where PING's loop counter was (all zeros: ping.asm's padding loads
+# them), and a delay line a track where GRAN's ring buffers were (cleared by the code itself
+# when an effect starts on a track, so nothing is loaded there)
+MFX_STATE_DM, MFX_STATE_STRIDE = SHFT_STATE_DM, 256          # 0x2e3b00
+MFX_SCRATCH_DM = PING_T_DM                                   # 0x2e2500: the words, then 32 floats at +0x40
+MFX_BUF_DDR, MFX_BUF_STRIDE = GRAN_BUF_DDR, GRAN_BUF_STRIDE
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each

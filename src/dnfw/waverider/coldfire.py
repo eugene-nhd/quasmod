@@ -41,6 +41,8 @@ from __future__ import annotations
 import struct
 
 from . import pages
+from ..mfx import coldfire as mfx_cf
+from ..mfx import pages as mfx_pages
 from dataclasses import dataclass
 
 BASE = 0x40000400
@@ -492,7 +494,7 @@ SCREEN_SITE = 0x4002E4CA                # jsr 0x4011d32a(screen, canvas): the vi
 SCREEN_STOCK = bytes.fromhex("4eb94011d32a")
 # v0.45..v0.47, v0.49..v0.63: the trig LEDs showed recorder trigs while the BOUNCE / FLEX REC panel
 # was up (rec.c bn_led_walk, at the LED compose's walk of the views, 0x4002c854's jsr
-# 0x4011d3b2(screen)). v0.64: not patched (FLEX out); the gate checks the site holds LED_STOCK
+# 0x4011d3b2(screen)). v0.632: not patched (FLEX out); the gate checks the site holds LED_STOCK
 LED_SITE = 0x4002C880
 LED_STOCK = bytes.fromhex("4eb94011d3b2")
 REC_COMBO_SITE = 0x4005F008             # the VOICE case's FUNC branch: push, jsr 0x40046bfe (unison)
@@ -545,7 +547,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     from .. import slides as SL
     from .. import modversion                   # v0.39: the mod's version (VERSION), shown at the browser's top
     from . import tunings as TU                 # v0.61: the factory tunings
-    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header()
+    cimage, csyms, cbss = compile_c(pages.c_header() + mfx_pages.c_header() + SL.c_header(stock) + TU.c_header()
                                     + modversion.c_define(),
                                      base=pages.C_LOAD)
     if cbss:
@@ -680,7 +682,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(SCREEN_SITE, bytes.fromhex("4eb9") + _long(csyms["wr_screen"]),
          "the UI loop's draw of its screen: stock's, then the RECORDER over it while it is up",
          SCREEN_STOCK)
-    # (v0.64: LED_SITE is stock's again: FLEX REC's trig and page LEDs are gone, docs/flex-removal.md)
+    # (v0.632: LED_SITE is stock's again: FLEX REC's trig and page LEDs are gone, docs/flex-removal.md)
     _need(content, REC_COMBO_SITE - 4, bytes.fromhex("60000ff4"), "the VOICE case without FUNC ends just before")
     _need(content, REC_COMBO_EXIT, bytes.fromhex("2f022f0a4eb94011c674"), "the key handler's common exit")
     disp = REC_COMBO_EXIT - (REC_COMBO_SITE + 8)
@@ -819,7 +821,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(SL.APPLY_SITE, bytes.fromhex("4ef9") + _long(csyms["sl_apply"]) + bytes.fromhex("4e71"),
          "slides: the lock applier 0x400db092 through sl_apply (stock's, then the trig's slide)",
          bytes.fromhex(SL.APPLY_STOCK))
-    # (v0.64: MUTE_SITE, v0.52's FLEX MUTE SRC hook in the frame ISR, is stock's again: FLEX is out)
+    # (v0.632: MUTE_SITE, v0.52's FLEX MUTE SRC hook in the frame ISR, is stock's again: FLEX is out)
     _need(content, SL.SMOOTH_SITE - 10, bytes.fromhex("487980003af02d42ff64"), "the ISR pushes the smoother's source")
     edit(SL.SMOOTH_SITE, bytes.fromhex("4eb9") + _long(csyms["sl_smooth"]),
          "slides: the frame's smoother through sl_smooth (stock's, then every slide one frame on)",
@@ -871,10 +873,13 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  # v0.40: folders inside folders
                  "smp_lib_fpar", "smp_fb_titletext", "smp_fb_delete"):   # the sample link's state (v0.15)
         layout[name] = csyms[name]
-    # v0.45: PING removed (owner, 2026-11-08): its chunk (the FLTR list's 'Ping', the filter
-    # names, the LOAD bound, slot_to_id, the descriptor, the curve) is no longer composed, so
-    # all of those stay stock and a sound saved with filter 6 loads as Multi-Mode
+    # v0.45: PING removed (owner, 2026-11-08). Private v0.632 (docs/mfx.md): its chunk is back as the
+    # Monomachine effects' (dnfw.mfx.coldfire): filter types 6..10 in the FLTR list, their names, the
+    # LOAD bound, slot_to_id, the descriptor and the curve, Multi-Mode's pages
+    fbuilt = mfx_cf.compose(content, edit, assemble)
+    layout.update(fbuilt["layout"])
     return {"content": bytes(content), "edits": edits, "layout": layout,
             "chunk": {"load": pages.LOAD, "code": chunk},
             "c_chunk": {"load": pages.C_LOAD, "code": cimage},
-            "machines_chunk": {"load": MCHUNK, "code": bytes(mchunk)}}
+            "machines_chunk": {"load": MCHUNK, "code": bytes(mchunk)},
+            "mfx_chunk": fbuilt["chunk"]}

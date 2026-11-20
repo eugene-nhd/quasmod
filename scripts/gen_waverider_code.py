@@ -34,6 +34,7 @@ from dnfw.firmware.load import load                     # noqa: E402
 from dnfw.patch.assemble import assemble, available     # noqa: E402
 from dnfw.waverider import coldfire as CF               # noqa: E402
 from dnfw.waverider import cpage                        # noqa: E402
+from dnfw.mfx import coldfire as mfx_cf                 # noqa: E402
 
 STOCK = ROOT / "00_Resources/00_Firmware/Digitone_II_OS1.11_dist.zip"
 OUT_JSON = ROOT / "src/dnfw/mods/waverider_code.json"
@@ -71,12 +72,13 @@ def main() -> int:
         "names": [CF.LONG_NAME, CF.SHORT_NAME],
         "edits": edits,
         "guards": [{"va": va, "bytes": want, "what": why}
-                   for va, want, why in CF.GUARDS + CF.JUMP_GUARDS + CF.SLIDE_DRAW_GUARDS],
+                   for va, want, why in CF.GUARDS + CF.JUMP_GUARDS + CF.SLIDE_DRAW_GUARDS + mfx_cf.GUARDS],
         "layout": {k: v for k, v in sorted(built["layout"].items())},
         "chunk": {"load": built["chunk"]["load"], "code": built["chunk"]["code"].hex()},
         "c_chunk": {"load": built["c_chunk"]["load"], "code": built["c_chunk"]["code"].hex()},
         "machines_chunk": {"load": built["machines_chunk"]["load"],
                            "code": built["machines_chunk"]["code"].hex()},
+        "mfx_chunk": {"load": built["mfx_chunk"]["load"], "code": built["mfx_chunk"]["code"].hex()},
     }
     text = (json.dumps(code, indent=1) + "\n").encode()
     if "--check" in sys.argv[1:]:               # v0.33: the gate's: the committed code is the sources'
