@@ -116,6 +116,13 @@ LOAD_BOUND = 0x400DD286
 
 # Read, never written: what the edits rely on.
 GUARDS = (
+    (0x4006EABE, "4fefff9048d77cfc246f0074", "the FLTR page 1 draw (page id 12): lea, movem, its view (v0.633: mfx_f1 replays the first two, then on at 0x4006eac6)"),
+    (0x4006E7D4, "4fefffac48d77cfc246f0058", "the FLTR page 2 draw (page id 13): the same (mfx_f2, on at 0x4006e7dc)"),
+    (0x4011D386, "206800104e90", "the screen's draw loop calls a view's draw (vtable +16) and reads no d0 after"),
+    (0x4005B7E0, "246f001c", "MACHINE SEL's draw keeps its view (first argument) in a2 (v0.633: msel_pic passes it on)"),
+    (0x4005B162, "2f0a2f02206f000c202801a8", "MACHINE SEL's type under the cursor, in the column at view +424 (v0.633: msel_picture asks it)"),
+    (0x4005B8B2, "48794028c200", "after the SYN picture's draw: a pea, d0 not read"),
+    (0x4005B998, "48794028c200", "after the FLTR picture's draw: a pea, d0 not read"),
     (0x400DC02A, "2f027264206f0008", "slot_to_id: saves d2, d1 = 100, a0 = slot"),
     (0x400DC03A, "b288", "slot_to_id resumes with cmpl %a0,%d1"),
     (0x400DC040, "7402", "... and overwrites d2 before it reads it"),
@@ -841,6 +848,21 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
         n = len(stock_hex) // 2
         edit(va, bytes.fromhex("4eb9") + _long(csyms[label]) + bytes.fromhex("4e71") * ((n - 6) // 2),
              f"slides: copy/paste carries SLD/SLEN ({label})", bytes.fromhex(stock_hex))
+    # v0.633: the effects' FLTR pages drawn as the Monomachine's screen (owner, 2026-11-20;
+    # csrc/waverider/mfx_hooks.S, page.c mfx_fltr_draw, md_page.c mfx_page_draw)
+    for va, stock_hex, label, page in ((0x4006EABE, "4fefff9048d7", "mfx_f1", 1),
+                                       (0x4006E7D4, "4fefffac48d7", "mfx_f2", 2)):
+        edit(va, bytes.fromhex("4ef9") + _long(csyms[label]),
+             f"the FLTR page {page} draw: an effect's track gets the Monomachine's screen ({label})",
+             bytes.fromhex(stock_hex))
+    # v0.633: MACHINE SEL's picture is the cursor's machine's logo on a Monomachine machine (owner,
+    # 2026-11-20, previewed; md_page.c msel_picture, mfx_hooks.S msel_pic)
+    for va, column in ((0x4005B8AC, "SYN"), (0x4005B992, "FLTR")):
+        edit(va, bytes.fromhex("4eb9") + _long(csyms["msel_pic"]),
+             f"MACHINE SEL's {column} picture: a Monomachine machine's logo under the cursor (msel_pic)",
+             bytes.fromhex("4eb9401157fc"))
+    for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture"):
+        layout[name] = csyms[name]
     for name in ("sl_ui_table", "sl_page_up", "sl_page_seen", "sl_knob", "sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks", "sl_pasted", "sl_tclip", "sl_paste",
                  "sl_draw_sld", "sl_draw_slen"):

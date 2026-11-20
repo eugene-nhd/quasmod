@@ -189,6 +189,14 @@ static int mfx_active(void)
     return -1;
 }
 
+/* v0.633: and the value each shows as it turns. B and D are the envelope's DEC and REL, whose
+ * format is a time ending in INF at 127; on an effect they are plain values, ATK's and SUS's
+ * format (0x400e2ecc: the value, 0..127), as the effect's other controls are */
+#define FORMAT(id) (*(void **)(0x401F7F94u + 60u * (id) + 0x34u))
+#define FORMAT_PLAIN ((void *)0x400E2ECCu)
+static const unsigned char mfx_fmt_ids[2] = {46, 48};
+static void *mfx_stock_fmt[2] __attribute__((section(".data")));
+
 static void mfx_names(void)
 {
     int on = mfx_active();
@@ -205,7 +213,36 @@ static void mfx_names(void)
         NAME_LONG(id) = l ? l : mfx_stock_long[k];
         NAME_SHORT(id) = sh ? sh : mfx_stock_short[k];
     }
+    for (int k = 0; k < 2; k++) {
+        u32 id = mfx_fmt_ids[k];
+        if (mfx_on == -2)
+            mfx_stock_fmt[k] = FORMAT(id);
+        FORMAT(id) = on >= 0 ? FORMAT_PLAIN : mfx_stock_fmt[k];
+    }
     mfx_on = on;
+}
+
+/* v0.633 (owner, 2026-11-20: "take the UI from the already existing Monomachine instruments
+ * ... it does not need to show an ADSR"): the FLTR pages of a track whose filter is one of the
+ * effects drawn as the Monomachine's screen (md_page.c mfx_page_draw), from the stubs at the
+ * stock draws' entries (mfx_hooks.S): page 1 is page id 12, page 2 13 (the view's +136, as the
+ * stock draw reads it before the response curve). -> 1 drawn; 0, and the stock draw runs (any
+ * other track, any other page, or no Machinedrum graphics in RAM) */
+static void *method(void *obj, int offset);
+int mfx_fltr_draw(void *view, void *canvas, int page)
+{
+    if (mfx_active() < 0)
+        return 0;
+    if (((int (*)(void *))method(view, 136))(view) != (page ? 13 : 12))
+        return 0;
+    mfx_names();                                /* the effect's names, before they are drawn */
+    extern int mfx_page_draw(void *view, void *canvas, int fx, int page);
+    if (!mfx_page_draw(view, canvas, mfx_active(), page))
+        return 0;
+    int n = PAGE_COUNT(view);
+    if (n > 1)
+        PAGE_DOTS(view, canvas, n, page, 7);
+    return 1;
 }
 
 /* v0.22: the UI loop's draw of its screen (0x4011d32a(screen, canvas), at 0x4002e4ca),

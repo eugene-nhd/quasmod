@@ -22,7 +22,8 @@ What it checks (each a key of "facts"):
    32, 64, a detent a jump, from between stops to the next; E alone moves one (negative control).
 7. v0.631 glide: a ZOOM detent sets the view at once and the view DRAWN (slc_vis0, slc_visn) eases
    to it: unmoved until the next pass, nearer every 40 ticks, never past it, on it exactly within
-   4..12 steps; the same for POS; a second pass with the clock unmoved steps nothing (it is timed);
+   18..40 steps (v0.633: a sixth of the way a step, about 0.7 s; v0.631: half, 4..12); the same
+   for POS (8..30 steps); a second pass with the clock unmoved steps nothing (it is timed);
    after two seconds undrawn it is on the view at once; nothing read from the +Drive on the way.
 8. v0.631 held arrows: RIGHT held picks the next slice at once, then again after 0.4 s and every
    0.08 s, stopping at the last; a tap moves one slice and no more; FUNC ends a repeat.
@@ -223,7 +224,7 @@ def run(cx):
     read_deep = long("slc_fine_views") - reads0
     for _ in range(4):
         knob(6, -8)
-    for _ in range(40):                         # (v0.631: the glide back to zoom 0, to its rest)
+    for _ in range(80):                         # (v0.631: the glide back to zoom 0, to its rest)
         clock(40)
         ui_pass()
     facts["3 deep zoom: the view 128..255 frames, its own frames read, each column the sample's lowest and highest; zoom 0: no read"] = (
@@ -234,7 +235,7 @@ def run(cx):
     def vis():
         return long("slc_vis0"), long("slc_visn")
 
-    def settle(most=40):                        # a pass every 40 ticks until the view drawn is the view set
+    def settle(most=80):                        # a pass every 40 ticks until the view drawn is the view set
         seen = []
         for _ in range(most):
             clock(40)
@@ -258,7 +259,7 @@ def run(cx):
     zoom_in_eased = (at_once and held_still and n > widths[0] > set_n          # not there in one step
                      and all(a > b for a, b in zip(widths, widths[1:]))        # nearer every step
                      and all(w >= set_n for w in widths) and widths[-1] == set_n     # never past it; lands on it
-                     and 4 <= len(widths) <= 12                                # ~0.1 .. 0.3 s at 37 steps a second
+                     and 18 <= len(widths) <= 40                               # v0.633: ~0.5 .. 1.1 s at 37 steps a second
                      and zin[-1][0] == long("slc_view0"))
     knob(7, 2)                                  # POS two detents: the view set moves an eighth on
     p_set = long("slc_view0")
@@ -266,7 +267,7 @@ def run(cx):
     starts = [a for a, _ in pos]
     pos_eased = (p_set == 2 * (set_n // 16) and 0 < starts[0] < p_set
                  and all(a < b for a, b in zip(starts, starts[1:])) and starts[-1] == p_set
-                 and all(w == set_n for _, w in pos) and 3 <= len(starts) <= 12)
+                 and all(w == set_n for _, w in pos) and 8 <= len(starts) <= 30)
     knob(7, -2)
     back = settle()
     knob(6, 1)                                  # two seconds undrawn (another screen over it): no glide
@@ -277,7 +278,7 @@ def run(cx):
     knob(6, -2)
     set_n = n
     out = settle()
-    facts["7 glide: ZOOM and POS ease to the view set (nearer every 40 ticks, never past, landing on it in 4..12 steps); "
+    facts["7 glide: ZOOM and POS ease to the view set (nearer every 40 ticks, never past, landing on it in 18..40 steps); "
           "timed, not per pass; two seconds undrawn: no glide; no +Drive read on the way"] = (
         rest0 and zoom_in_eased and pos_eased and back[-1] == (0, n >> 1) and stalled
         and out[-1] == (0, n) and long("slc_glides") > glides0 and long("slc_fine_views") == reads7)

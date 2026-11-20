@@ -1085,7 +1085,7 @@ def main() -> int:
                           + ",release:15,wait:4," + clk(T0 + 3000, f"mem:{g['slc_cur']}:4")
                           + f",mem:{sheld_g['slc_repeats']}:4,mem:{sheld_g['smp_held_lo']}:4,"
                           + clk(T1) + f",png:r0,spin:5:1,mem:{sheld_g['slc_visn']}:4,"
-                          + ",".join(clk(T1 + 40 * k, f"mem:{sheld_g['slc_visn']}:4", f"png:g{k}") for k in range(1, 11))
+                          + ",".join(clk(T1 + 40 * k, f"mem:{sheld_g['slc_visn']}:4", f"png:g{k}") for k in range(1, 41))
                           + ",png:r1,spin:5:-1," + clk(T1 + 4000) + ",spin:5:1," + clk(T1 + 8000, "png:s1")
                           + f",mem:{sheld_g['slc_visn']}:4,mem:{sheld_g['slc_vis0']}:4")
                 sheld_js = work / "sliceheld.json"
@@ -1101,17 +1101,17 @@ def main() -> int:
                     return [int(v, 16) for k, v in m.items() if k == addr or k.startswith(addr + "@")]
                 cur, held = seq(g["slc_cur"]), seq(sheld_g["smp_held_lo"])
                 vn = seq(sheld_g["slc_visn"])
-                glide, rest = vn[:11], vn[11]
+                glide, rest = vn[:41], vn[41]          # v0.633: 40 steps (a sixth of the way each)
                 shot = {n: pathlib.Path(q).read_bytes() for n, q in r["screens"].items()}
-                mid = [shot[f"g{k}"] for k in range(1, 11)]
+                mid = [shot[f"g{k}"] for k in range(1, 41)]
                 return {"held RIGHT: one slice at once, again after 0.4 s, then every 0.08 s, to the last":
                         cur[:9] == [1, 1, 2, 2, 3, 3, 4, 4, 5],
                         "let go: no more": cur[9] == 5 and seq(sheld_g["slc_repeats"]) == [4]
                         and held[0] >> 15 & 1 == 1 and held[1] >> 15 & 1 == 0,
                         "ZOOM: the view drawn narrows every step, never past the view set, onto it":
                         glide[0] > glide[-1] == 72000 and all(x >= y for x, y in zip(glide, glide[1:]))
-                        and len(set(glide)) >= 5 and 144000 > glide[0] > 72000,
-                        "a different screen each step of the glide": len(set(mid)) >= 5 and shot["r0"] not in mid[1:],
+                        and len(set(glide)) >= 15 and 144000 > glide[0] > 72000,
+                        "a different screen each step of the glide": len(set(mid)) >= 15 and shot["r0"] not in mid[1:],
                         "at rest the screen is the one the same view gives with no glide":
                         shot["r1"] == shot["s1"] == mid[-1] and rest == 72000 and seq(sheld_g["slc_vis0"]) == [72000]}
 

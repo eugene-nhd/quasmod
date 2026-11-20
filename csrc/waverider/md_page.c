@@ -424,49 +424,12 @@ static void mnm_widget_draw(void *c, int w, int x0, int ky, int ch, int count)
     }
 }
 
-int mnm_page_draw(void *view, void *c, int mi)
+/* the left of the Monomachine's screen: the tempo (or the DSP's load, FUNC held), LEV, the kit
+ * box (the track and FAMILY), the MNM line, the machine line FAM_SHORT > MACH_SHORT (v0.633: a
+ * routine of its own, for the effects' FLTR pages too) */
+static void mnm_left(void *view, void *c, const char *family, const char *fam_short, const char *mach_short)
 {
-    if (!ok() || mi < 0 || mi >= MNM_N)
-        return 0;
     int t = UI_TRACK;
-    fill(c, 0, 0, 127, 53, 0);
-    grid(c);
-    for (int s = 0; s < 8; s++) {
-        int col = s & 3, row = s >> 2;
-        int x0 = 48 + 20 * col, ny = row ? NAME_B : NAME_A, ky = row ? KNOB_B : KNOB_A;
-        int w = mnm_widget[mi][s];
-        const char *name = mnm_labels[mi][s];
-        if (w == MW_EMPTY || (name[0] == '-' && !name[1]))
-            continue;
-        int k = mnm_k(view, s), n = mnm_choices[mi][s];
-        char vb[8];
-        extern int smp_values_held(void);
-        if (smp_values_held()) {                   /* v0.35: SYN held: the value (O14): a knob's */
-            if (w == MW_KNOB || !n) {           /* number, a choice's name */
-                fmt_int(vb, k, 0);
-                name = vb;
-            } else {
-                int cnt = mnm_choice_count(n), ch = mnm_choice_of(n, k);
-                name = mnm_value_text(mi, s, ch > cnt - 1 ? cnt - 1 : ch);
-            }
-        }
-        int len = slen(name, 4);
-        text(c, SMALL, x0 + (20 - text_w(SMALL, name, len)) / 2, ny, name, len, 1);
-        if (w == MW_KNOB || !n) {
-            blit(c, x0 + 4, ky, MDUI_KNOB_COLS, 13, MDUI + MDUI_KNOB, 1);
-            blit(c, x0 + 6, ky + 2, MDUI_PTR_COLS, 7, MDUI + MDUI_PTR + 2 * MDUI_PTR_COLS * k, 0);
-        } else {
-            int count = mnm_choice_count(n), ch = mnm_choice_of(n, k);
-            if (ch > count - 1) ch = count - 1;
-            mnm_widget_draw(c, w, x0, ky, ch, count);
-            const char *v = mnm_value_text(mi, s, ch);
-            int vl = slen(v, 4);
-            text(c, SMALL, x0 + (20 - text_w(SMALL, v, vl)) / 2, ky, v, vl, 1);
-        }
-        if (locked(view, perc_param_ids[s]))   /* p-locked, as stock lights it */
-            invert(c, x0 + 1, row ? 1 : DOT_M + 1, x0 + 19, row ? DOT_M - 1 : 53);
-    }
-
     /* the left: the tempo, LEV, the kit box, the line under it, the machine line */
     {
         u32 bpm120 = CTL_FRAME[TEMPO_WORD];
@@ -511,17 +474,196 @@ int mnm_page_draw(void *view, void *c, int mi)
         b[4] = (char)('0' + (t + 1) / 10);
         b[5] = (char)('0' + (t + 1) % 10);
         text(c, SMALL, 2 + (44 - text_w(SMALL, b, 6)) / 2, 25, b, 6, 0);
-        const char *f = mnm_family[mi];
+        const char *f = family;
         int len = slen(f, 8);
         text(c, SMALL, 2 + (44 - text_w(SMALL, f, len)) / 2, 19, f, len, 0);
     }
     text(c, SYM, 3, 11, ">MNM", 4, 1);
     fill(c, 0, 1, 46, 7, 1);                    /* a row clear above and below the letters */
     {
-        const char *f = mnm_fam_short[mi], *m = mnm_mach_short[mi];
+        const char *f = fam_short, *m = mach_short;
         int x = 1 + text(c, SMALL, 1, 2, f, slen(f, 4), 0);
         x += text(c, SYM, x, 2, ">", 1, 0);
         text(c, SMALL, x + 1, 2, m, slen(m, 4), 0);
     }
+}
+
+int mnm_page_draw(void *view, void *c, int mi)
+{
+    if (!ok() || mi < 0 || mi >= MNM_N)
+        return 0;
+    fill(c, 0, 0, 127, 53, 0);
+    grid(c);
+    for (int s = 0; s < 8; s++) {
+        int col = s & 3, row = s >> 2;
+        int x0 = 48 + 20 * col, ny = row ? NAME_B : NAME_A, ky = row ? KNOB_B : KNOB_A;
+        int w = mnm_widget[mi][s];
+        const char *name = mnm_labels[mi][s];
+        if (w == MW_EMPTY || (name[0] == '-' && !name[1]))
+            continue;
+        int k = mnm_k(view, s), n = mnm_choices[mi][s];
+        char vb[8];
+        extern int smp_values_held(void);
+        if (smp_values_held()) {                   /* v0.35: SYN held: the value (O14): a knob's */
+            if (w == MW_KNOB || !n) {           /* number, a choice's name */
+                fmt_int(vb, k, 0);
+                name = vb;
+            } else {
+                int cnt = mnm_choice_count(n), ch = mnm_choice_of(n, k);
+                name = mnm_value_text(mi, s, ch > cnt - 1 ? cnt - 1 : ch);
+            }
+        }
+        int len = slen(name, 4);
+        text(c, SMALL, x0 + (20 - text_w(SMALL, name, len)) / 2, ny, name, len, 1);
+        if (w == MW_KNOB || !n) {
+            blit(c, x0 + 4, ky, MDUI_KNOB_COLS, 13, MDUI + MDUI_KNOB, 1);
+            blit(c, x0 + 6, ky + 2, MDUI_PTR_COLS, 7, MDUI + MDUI_PTR + 2 * MDUI_PTR_COLS * k, 0);
+        } else {
+            int count = mnm_choice_count(n), ch = mnm_choice_of(n, k);
+            if (ch > count - 1) ch = count - 1;
+            mnm_widget_draw(c, w, x0, ky, ch, count);
+            const char *v = mnm_value_text(mi, s, ch);
+            int vl = slen(v, 4);
+            text(c, SMALL, x0 + (20 - text_w(SMALL, v, vl)) / 2, ky, v, vl, 1);
+        }
+        if (locked(view, perc_param_ids[s]))   /* p-locked, as stock lights it */
+            invert(c, x0 + 1, row ? 1 : DOT_M + 1, x0 + 19, row ? DOT_M - 1 : 53);
+    }
+
+    mnm_left(view, c, mnm_family[mi], mnm_fam_short[mi], mnm_mach_short[mi]);
     return 1;
+}
+
+/* v0.633 (owner, 2026-11-20: "take the UI from the already existing Monomachine instruments ...
+ * it does not need to show an ADSR"): an effect's FLTR page (page.c mfx_fltr_draw) as a
+ * Monomachine machine's page is drawn, its controls in the same eight cells: page 1 the effect's
+ * four (the envelope's records, named the effect's) over the wet filter's FREQ RESO TYPE and H
+ * (FB, KTRK); page 2 the base-width filter (BASE WDTH, BW.RT) and TRIG (RSET). A control the
+ * effect leaves unused (its name "-": REVERB's H, page 2's envelope delay and key tracking) and
+ * a place stock leaves empty are left out. A knob for a value, a switch with its name for a
+ * choice (RSET OFF/ON, BW.RT); the value for the name while the page key is held, a p-locked
+ * control lit, as on the Monomachine's pages. The left: the track and the effect, MNM, FX > it. */
+static const char *const mfx_box[] = {"CHORUS", "FLANGER", "PHASER", "RINGMOD", "REVERB"};
+static const char *const mfx_mach[] = {"CHOR", "FLNG", "PHAS", "RING", "REVB"};
+_Static_assert(sizeof mfx_box / sizeof *mfx_box == MFX_SETS, "mfx_box: one an effect");
+_Static_assert(sizeof mfx_mach / sizeof *mfx_mach == MFX_SETS, "mfx_mach: one an effect");
+static const unsigned char mfx_ids[2][8] = {{45, 46, 47, 48, 36, 37, 38, 49},     /* A..D, E..H */
+                                            {44, 0, 0, 51, 52, 53, 60, 50}};
+#define MFX_RSET 50                                                 /* 0..0x100: OFF, ON */
+#define MFX_BWRT 60                                                 /* 0..0x100: the routing */
+
+int mfx_page_draw(void *view, void *c, int fx, int page)
+{
+    if (!ok() || fx < 0 || fx >= MFX_SETS || page < 0 || page > 1)
+        return 0;
+    extern int smp_values_held(void);
+    fill(c, 0, 0, 127, 53, 0);
+    grid(c);
+    for (int s = 0; s < 8; s++) {
+        u32 id = mfx_ids[page][s];
+        const char *name = id ? NAME_SHORT_OF(id) : 0;
+        if (!name || !name[0] || (name[0] == '-' && !name[1]))
+            continue;                           /* unused by the effect: left out */
+        int col = s & 3, row = s >> 2;
+        int x0 = 48 + 20 * col, ny = row ? NAME_B : NAME_A, ky = row ? KNOB_B : KNOB_A;
+        int choice = id == MFX_RSET || id == MFX_BWRT;
+        u8 fl;
+        char vb[12], nb[8];
+        vb[0] = 0;
+        if (choice || smp_values_held()) {      /* the value as stock words it (the record's own) */
+            ((void (*)(int, char *))(*(void **)(0x401F7F94u + 60u * id + 0x34u)))(GET_VALUE(view, id, &fl), vb);
+            vb[5] = 0;
+            if (id == MFX_BWRT) {               /* stock words it "Pre Filter" / "Post Filter" (its
+                                                 * formatter, run in the emulator), and the Machinedrum's
+                                                 * small font has no lower case: "P" was all it drew */
+                const char *w = (GET_VALUE(view, id, &fl) - RECORD(id)[2]) >> 8 ? "POST" : "PRE";
+                int k = 0;
+                for (; w[k]; k++)
+                    vb[k] = w[k];
+                vb[k] = 0;
+            }
+        }
+        if (smp_values_held())
+            name = vb;
+        int len = slen(name, 5);
+        if (text_w(SMALL, name, len) > 19) {    /* BW.RT: its point dropped to fit the cell */
+            int n = 0;
+            for (int k = 0; k < len && n < 7; k++)
+                if (name[k] != '.')
+                    nb[n++] = name[k];
+            nb[n] = 0;
+            name = nb;
+            len = slen(name, 4);
+        }
+        text(c, SMALL, x0 + (20 - text_w(SMALL, name, len)) / 2, ny, name, len, 1);
+        if (choice) {
+            int on = (GET_VALUE(view, id, &fl) - RECORD(id)[2]) >> 8 ? 1 : 0;
+            mnm_widget_draw(c, MW_SWITCH, x0, ky, on, 2);
+            int vl = slen(vb, 4);
+            text(c, SMALL, x0 + (20 - text_w(SMALL, vb, vl)) / 2, ky, vb, vl, 1);
+        } else {
+            int k = knob(view, id);
+            blit(c, x0 + 4, ky, MDUI_KNOB_COLS, 13, MDUI + MDUI_KNOB, 1);
+            blit(c, x0 + 6, ky + 2, MDUI_PTR_COLS, 7, MDUI + MDUI_PTR + 2 * MDUI_PTR_COLS * k, 0);
+        }
+        if (locked(view, id))                   /* p-locked, as stock lights it */
+            invert(c, x0 + 1, row ? 1 : DOT_M + 1, x0 + 19, row ? DOT_M - 1 : 53);
+    }
+    mnm_left(view, c, mfx_box[fx], "FX", mfx_mach[fx]);
+    return 1;
+}
+
+/* v0.633: MACHINE SEL's picture, the one-bit logo of the machine under the cursor (owner,
+ * 2026-11-20: "put it like when you're selecting an instrument"; logos previewed and drawn as
+ * shown, msel_logos.h). MACHINE SEL's draw (0x4005b7d4, the view in a2, the canvas in d2) draws its
+ * column's picture with 0x401157fc(canvas, image, 0x19, 0x24, 1): the SYN column's at 0x4005b8ac,
+ * the FLTR column's at 0x4005b992. Both jsr's come to msel_pic (mfx_hooks.S), which copies the
+ * arguments into a frame of its own and puts the view in front:
+ * on a Monomachine machine its logo is drawn instead, on any other the stock picture, as before.
+ * The type under the cursor is MACHINE SEL's own answer, 0x4005b162(view) (what its YES commits,
+ * 0x4005bb80 / 0x4005bbc0), in the column at view +424 (0 SYN, 1 FLTR). Pixels are ORed into the
+ * canvas's words (cleared by the draw's start, 0x40114d94): at most 840 tests, no call per pixel */
+#include "msel_logos.h"
+#define MSEL_CURSOR_TYPE ((int (*)(void *))0x4005B162u)
+#define MSEL_STOCK_PICTURE ((void (*)(void *, void *, int, int, int))0x401157FCu)
+
+/* -> the logo, or 0. Constant indexes only: an 8-byte stride indexed at run time is a 68020
+ * addressing mode the V4e lacks (cbuild refuses it) */
+static const msel_logo_t *msel_logo_of(void *view)
+{
+    int col = *(const int *)((const char *)view + 424);
+    int t = MSEL_CURSOR_TYPE(view);
+    if (col == 0)
+        switch (t) {
+        case 6: return &msel_logos[MSEL_L_SID];                     /* SID 6581 */
+        case 7: case 14: case 15: return &msel_logos[MSEL_L_DIGIPRO];   /* DPRO WAVE, DDRW, DENS */
+        case 16: return &msel_logos[MSEL_L_VO];                     /* VO-6 */
+        case 18: case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];   /* FM+ STAT, PAR, DYN */
+        default: return 0;
+        }
+    if (col == 1 && t >= 6 && t <= 10)                              /* CHORUS .. REVERB */
+        return &msel_logos[MSEL_L_MNM];
+    return 0;
+}
+
+void msel_picture(void *view, void *canvas, void *image, int x, int y, int mode)
+{
+    const msel_logo_t *L = msel_logo_of(view);
+    if (!L) {
+        MSEL_STOCK_PICTURE(canvas, image, x, y, mode);
+        return;
+    }
+    const int *cv = (const int *)canvas;
+    u32 *bits = (u32 *)cv[4];
+    for (int c = 0; c < L->w; c++) {
+        int px = L->x + c;
+        u32 m = L->cols[c];
+        if (px < 0 || px >= cv[1] || !m)
+            continue;
+        for (int r = 0; r < L->h; r++) {
+            int py = cv[2] - 1 - (L->row + r);
+            if (m >> r & 1 && py >= 0 && py < cv[2])
+                bits[px * cv[3] + (py >> 5)] |= 0x80000000u >> (py & 31);
+        }
+    }
 }

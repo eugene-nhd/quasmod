@@ -131,13 +131,16 @@ u32 slc_view0 __attribute__((section(".data"))) = 0;        /* the view's first 
 static int dirty __attribute__((section(".data"))) = 0;
 /* v0.631 (owner: "It cannot be snappy. It needs to zoom in with ease"): the view drawn glides to
  * the view set. ZOOM, POS and a newly picked slice set zoom and view0 at once, as before (every
- * step, limit and edit works on those); what is drawn is vis0 / visn, which move half of the way
- * there every GLIDE_TICKS (37 a second, the playhead's redraw rate) and land on it exactly once
- * they are within a column of it: an ease-out of about a fifth of a second. At rest the picture
+ * step, limit and edit works on those); what is drawn is vis0 / visn, which move a GLIDE_PART of
+ * the way there every GLIDE_TICKS (37 a second, the playhead's redraw rate) and land on it exactly
+ * once they are within a column of it: an ease-out. v0.633 (owner: "the smooth value should be way
+ * higher and slower"): a sixth of the way a step, not half: a ZOOM detent eases over about 0.7 s
+ * (26 steps), not 0.2 s (7), a jump of many views over about a second. At rest the picture
  * is v0.62's, pixel for pixel. While it glides nothing is read from the +Drive: the columns
  * come from the last fine read where it covers them (the picture scales, then sharpens when
  * the view rests and its own frames are read) and from the overview elsewhere */
 #define GLIDE_TICKS 40u
+#define GLIDE_PART 6                    /* v0.633: 1/6 of the way a step (v0.631: 1/2) */
 u32 slc_vis0 __attribute__((section(".data"))) = 0;         /* the view drawn: its first frame */
 u32 slc_visn __attribute__((section(".data"))) = 0;         /* and its frames (0: not yet set) */
 #define vis0 slc_vis0
@@ -379,7 +382,7 @@ static u32 glide_to(u32 from, u32 to, u32 near)
 {
     int d = (int)(to - from);
     int m = d < 0 ? -d : d;
-    int st = d / 2;
+    int st = d / GLIDE_PART;
     if ((u32)m <= near || !st)
         return to;
     return from + (u32)st;
