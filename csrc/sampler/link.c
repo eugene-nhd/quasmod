@@ -378,29 +378,8 @@ static u32 blank_left __attribute__((section(".data"))) = 0;
 #define BLANK_PACKETS ((ENTRY_WORDS + RX_WORDS - 1u) / RX_WORDS)
 u32 smp_blank_sent __attribute__((section(".data"))) = 0;
 
-/* v0.41 (rectrig.c): a REC trig's command, and a QREC take's at its boundary, each sent as a
- * queued one is (CMD_REPEAT packets), ahead of the queue but never in the middle of a queued
- * command's repeats (the DSP would take that one again after: a STOP would end the take) */
-extern volatile u32 rt_w[6], rt_gen, q_w[6], q_fire;
-static u32 rt_seen __attribute__((section(".data"))) = 0;
-static u32 q_seen __attribute__((section(".data"))) = 0;
-static u32 rt_left __attribute__((section(".data"))) = 0;
-static u32 rt_cw[CMD_WORDS] __attribute__((section(".data")));
-u32 smp_rt_sent __attribute__((section(".data"))) = 0;     /* (for the checks) */
-
-static int rt_take(volatile u32 *w, volatile u32 *gen, u32 *seen)
-{
-    u32 g = *gen;
-    if (g == *seen)
-        return 0;
-    for (int j = 0; j < CMD_WORDS; j++)
-        rt_cw[j] = w[j];
-    if (*gen != g)
-        return 0;                               /* rewritten as it was read: the next period */
-    *seen = g;
-    rt_left = CMD_REPEAT;
-    return 1;
-}
+/* (v0.64: FLEX is out, and with it v0.41's REC trig and QREC commands, which were sent ahead
+ * of the queue: docs/flex-removal.md) */
 
 void smp_tdm(u32 h)
 {
@@ -411,15 +390,9 @@ void smp_tdm(u32 h)
         blank_left = BLANK_PACKETS;
         job_fast_next = job_n;                  /* (its check fails: the loader sends it again) */
     }
-    if (!rt_left && !cmd_left && !rt_take(rt_w, &rt_gen, &rt_seen))
-        rt_take(q_w, &q_fire, &q_seen);
-    int is_rt = rt_left != 0;
-    int is_cmd = is_rt || cmd_tail != cmd_head;
+    int is_cmd = cmd_tail != cmd_head;
     int is_blank = !is_cmd && blank_left;
-    if (is_rt)
-        for (int j = 0; j < CMD_WORDS; j++)
-            cw[j] = rt_cw[j];
-    else if (is_cmd)                            /* a command first: the command block's words */
+    if (is_cmd)                                 /* a command first: the command block's words */
         for (int j = 0; j < CMD_WORDS; j++)
             cw[j] = cmdq[cmd_tail % CMDQ][j];
     if (is_cmd || is_blank || (job_data && job_fast_next < job_n)) {
@@ -460,10 +433,7 @@ void smp_tdm(u32 h)
             smp_blank_sent++;
         } else if (!is_cmd)
             job_fast_next = k + n;
-        else if (is_rt) {
-            if (--rt_left == 0)
-                smp_rt_sent++;
-        } else if (++cmd_left >= CMD_REPEAT) {    /* sent a few times: one may be lost */
+        else if (++cmd_left >= CMD_REPEAT) {    /* sent a few times: one may be lost */
             cmd_left = 0;
             cmd_tail++;
         }
@@ -1299,12 +1269,6 @@ static u32 s_since __attribute__((section(".data"))) = 0;
 static u32 s_tries __attribute__((section(".data"))) = 0;
 static u32 s_frames __attribute__((section(".data"))) = 0;
 static u32 s_peak __attribute__((section(".data"))) = 0;      /* v0.25: for the normalising */
-/* v0.63 (the owner: saving a FLEX buffer normalised it, and the slot shares the frames the
- * buffer is still playing, so the playing take jumped to full scale): set by rec.c's bn_save
- * before smp_save_recording, the save keeps its frames as they lie -- saved, never normalised.
- * The RECORDER's own saves still normalise (v0.41). s_keep is the save's copy */
-u32 smp_save_keep __attribute__((section(".data"))) = 0;
-static u32 s_keep __attribute__((section(".data"))) = 0;
 static u32 s_place __attribute__((section(".data"))) = 0;
 
 /* v0.33: where the recorder's save is (the recorder's NORMALIZING waits on it): a value that
@@ -1364,17 +1328,10 @@ u32 smp_rec_place(int dest, u32 *room)
     /* v0.38: and every other project's recordings (pools.c): their ends are candidates too,
      * and nothing starts inside one or runs into one */
     int nres = smp_pl_res_count();
-    extern u32 rt_rplace[BUF_HALVES], rt_rbytes[BUF_HALVES], rt_nx_place[BUF_N], rt_nx_need[BUF_N];   /* v0.44: 16 halves, 8 next places */
-    for (int c = -1; c < POOL_SLOTS + nres + BUF_HALVES + BUF_N; c++) {    /* each candidate start: 0, or a recording's end */
+    /* (v0.64: FLEX's buffer takes and planned places are gone: docs/flex-removal.md) */
+    for (int c = -1; c < POOL_SLOTS + nres; c++) {    /* each candidate start: 0, or a recording's end */
         u32 s = 0;
-        if (c >= POOL_SLOTS + nres) {           /* v0.41: a buffer take's end, or a next place's */
-            int i = c - POOL_SLOTS - nres;
-            u32 a = i < BUF_HALVES ? rt_rplace[i] : rt_nx_place[i - BUF_HALVES];
-            u32 z = a + (i < BUF_HALVES ? rt_rbytes[i] : rt_nx_need[i - BUF_HALVES]);
-            if (z == a || (i < BUF_HALVES && BUF_SLOT0 + i == dest))
-                continue;
-            s = (z + 511u) & ~511u;
-        } else if (c >= POOL_SLOTS) {
+        if (c >= POOL_SLOTS) {
             u32 z = smp_pl_res_end(c - POOL_SLOTS);
             if (z <= REC_OFFSET || z >= REC_OFFSET + REC_BYTES)
                 continue;
@@ -1400,9 +1357,6 @@ u32 smp_rec_place(int dest, u32 *room)
                 next = a & ~511u;
         }
         if (smp_pl_clash(REC_OFFSET + s, REC_OFFSET + s + 1u))
-            inside = 1;
-        extern int rt_regions(int dest, u32 s, u32 *next);   /* v0.41: the buffers' takes, and their next places */
-        if (rt_regions(dest, s, &next))
             inside = 1;
         u32 nx = smp_pl_next(REC_OFFSET + s);
         if (nx != 0xFFFFFFFFu && nx - REC_OFFSET < next)
@@ -1448,8 +1402,6 @@ void smp_save_recording(int slot, u32 off, u32 frames)
         OVERVIEW[OVERVIEW_W * (u32)slot + j] = 0;
     smp_saved = 0;
     s_peak = 0;
-    s_keep = smp_save_keep;
-    smp_save_keep = 0;
     sstate = 1;
 }
 
@@ -1625,7 +1577,7 @@ static void save_poll(void)
             smp_hi = bytes;
             smp_pl_changed();                                /* v0.38: into the project's list */
             smp_head_due = 1;                                /* v0.38: and the count to the DSP */
-            if (!s_keep && s_peak > 0u && s_peak < NORM_PEAK) {     /* not all zero, under full scale: normalised (v0.41); a FLEX save never (v0.63) */
+            if (s_peak > 0u && s_peak < NORM_PEAK) {     /* not all zero, under full scale: normalised (v0.41) */
                 s_off = (REC_OFFSET + s_place) & ~511u;
                 sstate = 3;
                 return;
@@ -1661,11 +1613,6 @@ static void push_entry(int k)
         push_more[k >> 5] |= 1u << (k & 31);
 }
 static int area_slot_due __attribute__((section(".data"))) = -1; /* v0.23: a slot's slice table to the +Drive and the DSP */
-
-void smp_push_slot(int k)                       /* v0.44: a slot's entry to the DSP (a BOUNCE take saved) */
-{
-    push_entry(k);
-}
 
 /* slot K's frames: 0 if none */
 u32 smp_frames(int k)
@@ -2511,14 +2458,6 @@ void smp_boot(void)
     }
     extern void smp_pl_poll(void);
     smp_pl_poll();                                      /* v0.38: a LOAD, a NEW, a slot changed */
-    {                                                   /* v0.41: a buffer take writes the recordings' area */
-        extern volatile u32 rt_gen;
-        static u32 rt_span_seen __attribute__((section(".data"))) = 0;
-        if (rt_gen != rt_span_seen) {
-            rt_span_seen = rt_gen;
-            span_drop(REC_OFFSET, REC_END);
-        }
-    }
     load_poll();
     save_poll();
     edits_poll();
@@ -2947,7 +2886,6 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
 #define TARGET_CELL(b, s) ((volatile u16 *)(0x80003AF0u + 34u + 202u * (u32)(b) + 2u * (u32)(s)))
 #define VOICE_SOUND(b) (*(u8 *volatile *)(0x800052A8u + 4u * (u32)(b)))
 #define SAMP_SLOT 43                            /* SAMP's frame slot (sound + 20 + 2 x 43) */
-#define FLEX_BUF_SLOT 35                        /* v0.53: FLEX's BUF (record 244; rectrig.c SLOT_BUF) */
 /* the only cell written, block 0's lowest of them, lies past the frame (CTL_FRAME, 2,748
  * bytes: test_sources): the mirror is not the frame, and nothing here touches the frame */
 _Static_assert(0x800068E4u + 34u + 2u * SAMP_SLOT >= 0x80005E60u + 2748u, "SAMP's mirror cells lie past the frame");
@@ -3001,40 +2939,21 @@ void smp_mod_apply(void *mirror)
 {
     snap_slots();
     MOD_APPLY(mirror);
-    extern void rt_frame(void);
-    rt_frame();                                 /* v0.41: QPLAY switches and QREC starts on their step */
-    /* v0.49 FLEX: each FLEX voice hears its buffer (or OFF), with or without a pool directory.
-     * v0.44..v0.48 did this after the return below, so with no pool image (a unit nothing was
-     * sent to) a BOUNCE voice never got its buffer: SAMP 0, silence (emu_coupled_flex) */
+    /* v0.64: FLEX is out (docs/flex-removal.md). A FLEX track from an older project (type 17)
+     * plays nothing: its SAMP is written OFF every frame, with or without a pool directory. A
+     * sample machine whose SAMP names a FLEX buffer (v0.55..v0.63: a value past the pool's
+     * slots, the sound's or a lock's) is OFF too: no buffer is ever recorded now */
     for (u32 b = 0; b < 16; b++) {
         u8 *snd = VOICE_SOUND(b);
         if (!snd)
             continue;
-        if (snd[SOUND_TYPE] >= 8 && snd[SOUND_TYPE] <= 13) {
-            /* v0.55: a sample machine on a FLEX buffer (its SAMP the buffer's code, the sound's
-             * or a lock's) hears the buffer's playing half, or OFF while it is empty */
-            extern int rt_samp_buf(u32 samp);
-            extern u32 rt_buf_samp(u32 buf);
-            int fb = rt_samp_buf((u32)(*TARGET_CELL(b, SAMP_SLOT) >> 8));
-            if (fb >= 0) {
-                volatile u16 *cell = MIRROR_CELL(b, SAMP_SLOT);
-                u32 want = rt_buf_samp((u32)fb);
-                if ((u32)(*cell >> 8) != want)
-                    *cell = (u16)(want << 8);
-            }
-            continue;
-        }
-        if (snd[SOUND_TYPE] != BOUNCE_TYPE)
-            continue;
-        /* v0.53 (NiKo: a BUF lock on a playback trig was ignored): the voice plays the buffer its
-         * own BUF names (the voice's target, the step's lock applied), not the track's; FLEX REC
-         * still records into the track's BUF (rt_buf_of) */
-        extern u32 rt_buf_samp(u32 buf), rt_buf_value(u32 v);
-        u32 ot = SLOT_TRACK[b];                 /* the voice's track */
         volatile u16 *cell = MIRROR_CELL(b, SAMP_SLOT);
-        u32 want = ot < 16 ? rt_buf_samp(rt_buf_value((u32)(*TARGET_CELL(b, FLEX_BUF_SLOT) >> 8))) : 0;
-        if ((u32)(*cell >> 8) != want)
-            *cell = (u16)(want << 8);
+        if (snd[SOUND_TYPE] == BOUNCE_TYPE
+            || (snd[SOUND_TYPE] >= 8 && snd[SOUND_TYPE] <= 13
+                && (u32)(*TARGET_CELL(b, SAMP_SLOT) >> 8) > POOL_SLOTS)) {
+            if (*cell >> 8)
+                *cell = 0;
+        }
     }
     if (!dir_ok)
         return;
@@ -3051,7 +2970,7 @@ void smp_mod_apply(void *mirror)
             continue;                           /* not a sample machine */
         u32 set = *TARGET_CELL(b, SAMP_SLOT) >> 8;   /* the sound's or the lock's: 0 OFF, k: slot k - 1 */
         if (set > POOL_SLOTS)
-            continue;                           /* v0.55: a FLEX buffer (above) */
+            continue;                           /* a FLEX buffer's code from v0.55..v0.63: OFF (above) */
         volatile u16 *cell = MIRROR_CELL(b, SAMP_SLOT);
         int heard = *cell >> 8;
         int k = heard - (int)set;

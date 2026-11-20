@@ -98,15 +98,6 @@ static int value(void *view, u32 id, int *top)
 {
     u8 flag;
     int v = GET_VALUE(view, id, &flag) >> 8;
-    if (id == SMP_SAMP_ID) {                    /* v0.55: a FLEX buffer's code (129..143) */
-        extern int rt_samp_buf(u32 samp);
-        int u = (GET_VALUE(view, id, &flag) & 0xFFFF) >> 8;
-        if (rt_samp_buf((u32)u) >= 0) {
-            if (top)
-                *top = 127;
-            return u;
-        }
-    }
     const int *r = RECORD(id);
     int lo = r[2] >> 8, t = (r[3] >> 8) - lo;
     v -= lo;
@@ -196,17 +187,6 @@ static void glyph_in(void *c, int x, int y, char ch, int xa, int xb)   /* a glyp
         }
 }
 
-/* v0.51: a short word in the 3x5 glyphs, centred at CX, its bottom row at Y */
-static void glyphs_at(void *c, int cx, int y, const char *s)
-{
-    int n = 0;
-    while (s[n])
-        n++;
-    int x = cx - (4 * n - 1) / 2;
-    for (int k = 0; k < n; k++)
-        glyph(c, x + 4 * k, y, s[k], 1);
-}
-
 static void w_bipolar(void *c, int x, int y, int word, u32 id)
 {
     int cx = x + 12, x0 = cx - 10, x1 = cx + 10, y0 = y + 1, y1 = y + 15;
@@ -254,10 +234,7 @@ static void w_samp(void *c, int x, int y, int slot)
     vline(c, x1, y0 + 1, y1 - 1, 0);
     fill(c, x0, y0 + 1, x0 + 6, y1 - 1);
     /* the bank letter, cut out: the DT2's flat-topped A */
-    static const unsigned char bank_a[5] = {7, 5, 7, 5, 5};      /* rows top..bottom, bit 2 = left */
-    static const unsigned char bank_f[5] = {7, 4, 6, 4, 4};      /* v0.57: F, a FLEX buffer's */
-    extern int rt_samp_buf(u32 samp);
-    const unsigned char *bank = rt_samp_buf((u32)slot) >= 0 ? bank_f : bank_a;
+    static const unsigned char bank[5] = {7, 5, 7, 5, 5};        /* rows top..bottom, bit 2 = left */
     for (int r = 0; r < 5; r++)
         for (int b = 0; b < 3; b++)
             if (bank[r] & (4 >> b))
@@ -269,13 +246,6 @@ static void w_samp(void *c, int x, int y, int slot)
     }
     char d[4];
     int n = 0;
-    extern int rt_samp_buf(u32 samp);
-    int fb = rt_samp_buf((u32)slot);
-    if (fb >= 0) {                              /* v0.55: a FLEX buffer: B1..B8 */
-        glyph(c, cx - 1, y + 6, 'B', 1);
-        glyph(c, cx + 4, y + 6, (char)('1' + fb), 1);
-        return;
-    }
     if (slot >= 100) d[n++] = '0' + slot / 100;
     if (slot >= 10) d[n++] = '0' + slot / 10 % 10;
     d[n++] = '0' + slot % 10;
@@ -293,10 +263,7 @@ static void w_samp_small(void *c, int x, int y, int slot)
     hline(c, x0 + 1, x1 - 1, y1, 0);
     vline(c, x1, y0 + 1, y1 - 1, 0);
     fill(c, x0, y0 + 1, x0 + 5, y1 - 1);
-    static const unsigned char bank_a[5] = {7, 5, 7, 5, 5};
-    static const unsigned char bank_f[5] = {7, 4, 6, 4, 4};      /* v0.57: F, a FLEX buffer's */
-    extern int rt_samp_buf(u32 samp);
-    const unsigned char *bank = rt_samp_buf((u32)slot) >= 0 ? bank_f : bank_a;
+    static const unsigned char bank[5] = {7, 5, 7, 5, 5};
     for (int r = 0; r < 5; r++)
         for (int b = 0; b < 3; b++)
             if (bank[r] & (4 >> b))
@@ -308,13 +275,6 @@ static void w_samp_small(void *c, int x, int y, int slot)
     }
     char d[4];
     int n = 0;
-    extern int rt_samp_buf(u32 samp);
-    int fb = rt_samp_buf((u32)slot);
-    if (fb >= 0) {                              /* v0.55: a FLEX buffer */
-        glyph(c, cx - 1, y + 6, 'B', 1);
-        glyph(c, cx + 4, y + 6, (char)('1' + fb), 1);
-        return;
-    }
     if (slot >= 100) d[n++] = '0' + slot / 100;
     if (slot >= 10) d[n++] = '0' + slot / 10 % 10;
     d[n++] = '0' + slot % 10;
@@ -503,21 +463,11 @@ static int shows(int i)
 }
 
 /* one cell: its widget at (X, Y) and, LABELLED, its label under it */
-/* v0.55: a control's value text as its record writes it; SAMP on a FLEX buffer reads B1..B8 */
+/* a control's value text as its record writes it */
 static void val_text(void *view, u32 id, char *vb)
 {
     u8 flag;
-    int w = GET_VALUE(view, id, &flag);
-    ((void (*)(int, char *))RECORD_FMT(id))(w, vb);
-    if (id == SMP_SAMP_ID) {
-        extern int rt_samp_buf(u32 samp);
-        int fb = rt_samp_buf((u32)((w & 0xFFFF) >> 8));
-        if (fb >= 0) {
-            vb[0] = 'B';
-            vb[1] = (char)('1' + fb);
-            vb[2] = 0;
-        }
-    }
+    ((void (*)(int, char *))RECORD_FMT(id))(GET_VALUE(view, id, &flag), vb);
 }
 
 static void cell(void *c, void *view, int kind, u32 id, int x, int y, int labelled, int pill)
@@ -573,11 +523,7 @@ static void cell(void *c, void *view, int kind, u32 id, int x, int y, int labell
         }
     }
     extern int smp_values_held(void);
-    /* v0.54 (owner: BUF doesn't show its number when p-locked and highlighted): its dial says
-     * nothing about which buffer, so a locked BUF keeps its number (01..08) in the label's
-     * place for as long as it is shown locked, not only the second after a turn */
-    int buf_lock = labelled && id == SMP_BUF_ID && kind == SMP_BOUNCE_KIND && locked(view, id);
-    if (labelled && id && (shows(cell_i) || buf_lock)) {     /* v0.35: SYN held (v0.48: or just turned): the value, as the record's */
+    if (labelled && id && shows(cell_i)) {      /* v0.35: SYN held (v0.48: or just turned): the value, as the record's */
         char vb[32];                            /* formatter writes it for the header (O14) */
         vb[0] = 0;
         val_text(view, id, vb);
@@ -647,19 +593,6 @@ static void waveform(void *c, int slot, int x0, int cy)
             pc[i++] = (char)('0' + p % 10u);
             pc[i++] = '%';
             pc[i] = 0;
-        }
-        extern int rt_samp_buf(u32 samp);
-        extern u32 rt_buf_bytes(u32 b);
-        int fbw = rt_samp_buf((u32)slot);      /* v0.55: a FLEX buffer: what it holds */
-        if (fbw >= 0) {
-            static char fl[16] __attribute__((section(".data")));
-            const char *t = rt_buf_bytes((u32)fbw) ? "FLEX BUF " : "FLEX EMPTY ";
-            int i = 0;
-            while (t[i]) { fl[i] = t[i]; i++; }
-            fl[i++] = (char)('1' + fbw);
-            fl[i] = 0;
-            TEXT(c, FONT, bx, cy - 3, CENTRED, fl);
-            return;
         }
         TEXT(c, FONT, bx, cy - 3, CENTRED, slot < 1 ? "OFF"
              : loading ? (smp_walk_total ? pc : "LOADING") : "EMPTY");
@@ -800,41 +733,15 @@ static int list_slot __attribute__((section(".data"))) = -1;
 static u32 list_at __attribute__((section(".data"))) = 0;
 int smp_overlay_dirty __attribute__((section(".data"))) = 0;   /* page.c's wr_poll redraws */
 
-extern int rt_samp_buf(u32 samp);
-extern u32 rt_buf_code(u32 b), rt_buf_bytes(u32 b);
-/* v0.55: the list's rows: SAMP 0..127, then the eight FLEX buffers (128..135) */
-#define LIST_ROWS 136
-static int samp_row(int v)                      /* a SAMP value's row */
-{
-    int b = rt_samp_buf((u32)v);
-    return b >= 0 ? 128 + b : v;
-}
-static int row_samp(int r)                      /* a row's SAMP value */
-{
-    return r >= 128 ? (int)rt_buf_code((u32)(r - 128)) : r;
-}
-
 static void slot_name(int k, char *out, int max)   /* SAMP value K (0 OFF) */
 {
     const char *n = 0;
     int cnt = smp_count();
-    extern int rt_on;
-    int fb = rt_samp_buf((u32)k);
-    if (fb >= 0) {                              /* v0.55: a FLEX buffer */
-        static char bn[16] __attribute__((section(".data")));
-        const char *t = rt_buf_bytes((u32)fb) ? "FLEX BUF" : "FLEX EMPTY";
-        int j = 0;
-        for (; t[j] && j < 12; j++)
-            bn[j] = t[j];
-        bn[j++] = ' ';
-        bn[j++] = (char)('1' + fb);
-        bn[j] = 0;
-        n = bn;
-    } else if (k <= 0)
+    extern int smp_dir_ok;
+    if (k <= 0)
         n = "OFF";
-    else if (rt_on && k - 1 >= REC_FIRST && k - 1 < REC_FIRST + 4)
-        n = "---";      /* the recorder's own slots (v0.41 named two REC 1, REC 2; since v0.55 the FLEX
-                         * buffers are B1..B8 at the list's end: NiKo, 2026-11-15) */
+    else if (smp_dir_ok && k - 1 >= REC_FIRST && k - 1 < REC_FIRST + 4)
+        n = "---";      /* the recorder's own slots (v0.41 named two REC 1, REC 2; v0.57: no names) */
     else if (cnt >= 0 && k <= cnt && !smp_slot_empty(k - 1))
         n = smp_long_name(k - 1);
     if (k > 0 && !(n && n[0]) && !smp_slot_empty(k - 1))
@@ -1028,15 +935,6 @@ static void sample_list(void *c, void *view, int slot, int kind)
 
 /* v0.33: the list belongs to the track it opened on. Another track active (its page drawn
  * by stock, or not yet drawn) means it is gone: it must not go on taking keys unseen */
-/* v0.55: a sample machine's SRC page (not FLEX's) on the active track, drawn just now: its
- * knob D is SAMP (rec.c's smp_ui_pop takes a turn up past 127 onto the FLEX buffers) */
-int smp_samp_page(void)
-{
-    u32 now = *(volatile u32 *)0x4058E8D4u;
-    return now - lst_seen_at < 300u && list_trk == (int)UI_TRACK
-        && list_kind >= SMP_KIND0 && list_kind < SMP_KIND0 + SMP_N0;
-}
-
 int smp_list_elsewhere(void)
 {
     return smp_lst_open && list_trk >= 0 && UI_TRACK != list_trk;
@@ -1054,7 +952,7 @@ int smp_list_visible(void)
 _Static_assert(LIST_W < 19, "the list's name buffer");
 void smp_list_draw(void *c)
 {
-    int slot = list_slot < 0 ? 0 : samp_row(list_slot);   /* v0.55: as a row */
+    int slot = list_slot < 0 ? 0 : list_slot;
     int x0 = 26, x1 = 127;
     for (int y = 0; y <= 63; y++)
         for (int x = x0; x <= x1; x++)
@@ -1072,24 +970,18 @@ void smp_list_draw(void *c)
     /* five slots around the chosen one, it outlined */
     for (int r = 0; r < 5; r++) {
         int k = slot - 2 + r, y = 36 - 9 * r;
-        if (k < 0 || k >= LIST_ROWS)
+        if (k < 0 || k > 127)
             continue;
         char ln[64], nm[19], num[4];
-        slot_name(row_samp(k), ln, 63);
-        fit_name(ln, LIST_W, k == slot ? mq_off(LIST_KEY(row_samp(slot))) : -1, nm);   /* v0.39 */
-        if (k >= 128) {                         /* v0.55: a FLEX buffer: B1..B8 */
-            num[0] = ' ';
-            num[1] = 'B';
-            num[2] = (char)('1' + k - 128);
-            num[3] = 0;
-        } else
-            num3(num, k);
+        slot_name(k, ln, 63);
+        fit_name(ln, LIST_W, k == slot ? mq_off(LIST_KEY(slot)) : -1, nm);   /* v0.39 */
+        num3(num, k);
         TEXT(c, FONT, x0 + 3, y, 0, "%s", num);
         TEXT(c, FONT, x0 + 23, y, 0, "%s", nm);
         if (k == slot)
             box(c, x0 + 1, y - 2, x1 - 4, y + 7, 0);
     }
-    scrollbar(c, x1 - 1, 1, 43, slot, LIST_ROWS);
+    scrollbar(c, x1 - 1, 1, 43, slot, 128);
 }
 
 /* -- v0.25: the folder browser (ASSIGN SAMPLE), FUNC + YES in the list, as the DT2's +Drive
@@ -2366,234 +2258,8 @@ static void recording_draw(void *c, int heard)
     LABEL(c, 106, 2, "%s", "YES: STOP");
 }
 
-/* v0.41 (docs/rectrig.md): H's place with a step held: that step's REC trig (OFF, REC 1,
- * REC 2), drawn inverted when the step has one, as a p-lock; -> 1 drawn */
-/* v0.44 BOUNCE: the RECORDER of a BOUNCE track (rec.c bn_*; rectrig.c), one page: its title,
- * meter and SRC/CHAN (drawn by rec_screen_draw), then the RECORD box's place as the status
- * line (what the buffer and the track's recorder trigs are doing, always), THRES's place
- * the page's sixteen steps (a filled cell a recorder trig, an open one a one-shot, a struck
- * one a spent one-shot; the [TRIG] keys toggle them, PAGE turns the page), and the bottom
- * row E Q.REC, F Q.PLAY, G R.LEN, H the one-shots (YES YES arms them again) */
-/* v0.49 FLEX REC (docs/flex-design.md; the owner's mockup sheets, docs/flex-mockups/): two pages,
- * LEFT and RIGHT between them. REC TRIGS: the title with the track and the page of steps, the
- * buffer's state (EMPTY, READY and its length, REC with its steps so far and a progress bar),
- * what just happened or what to do, the page's 16 steps as two rows of eight numbered cells
- * (filled a recorder trig, hatched a one-shot, struck a spent one, the playing step underlined),
- * and the legend. REC SETUP: the grid of eight, A SRC, B CHAN, C BUF (inverted, as the track's
- * BUF), D R.LEN, E ARM, F Q.REC, each a choice in its box, its name under it (four detents a
- * choice; G GAIN, v0.52 H MUTE SRC, the meter in the left column). Every value at its cell's place and baseline */
-static void choice(void *c, int k, int y, const char *text, const char *name, int inverted)
-{
-    int x = CELL_X(k), cx = x + 12;
-    box(c, cx - 11, y + 3, cx + 11, y + 13, 0);
-    LABEL(c, cx, y + 6, "%.5s", text);
-    if (inverted)
-        invert(c, cx - 10, y + 4, cx + 10, y + 12);
-    LABEL(c, cx, y - 7, "%.5s", name);
-}
-
-static void step_cell(void *c, int x, int y, u32 v, int head)
-{
-    if (v == 1)
-        fill(c, x, y, x + 6, y + 6);                     /* a recorder trig: filled */
-    else if (v == 2) {                                   /* a one-shot: hatched */
-        box(c, x, y, x + 6, y + 6, 0);
-        for (int j = 1; j <= 5; j++) {
-            on(c, x + j, y + j);
-            if (j <= 3) on(c, x + j + 2, y + j);
-            if (j >= 3) on(c, x + j - 2, y + j);
-        }
-    } else if (v == 3) {                                 /* a spent one-shot: dotted, one stroke */
-        box(c, x, y, x + 6, y + 6, 1);
-        for (int j = 1; j <= 5; j++)
-            on(c, x + j, y + j);
-    } else
-        box(c, x, y, x + 6, y + 6, 1);                   /* none: a dotted cell */
-    if (head)
-        hline(c, x, x + 6, y - 2, 0);
-}
-
-static void bn_view_draw(void *c, int heard)
-{
-    extern int rt_on, rt_qrec, rt_arm, rec_rlen, bn_page, bn_sub, rec_src, rec_chan, rec_gain;
-    extern u32 rt_why, rt_why_at, rt_why_trk, rt_fired_at, rt_fired_trk, bn_said_at, bn_nothing_at;
-    extern int bn_said_n;
-    extern int rt_state(int b, int *tenths, int *steps);
-    extern u32 rt_buf_of(u32 t);
-    extern const char *rt_qname(int q);
-    extern unsigned char *sl_ui_table_now(void);
-    extern u32 rt_trig_get(const unsigned char *table, u32 t, u32 step);
-    extern u32 rt_count(const unsigned char *table, u32 t, u32 *trigs, u32 *oneshots, u32 *spent);
-    extern u32 bn_pages(void);
-    extern int rt_req_waiting(void);
-    static const char *const WHY[5] = {"", "NO BUFFERS", "MANUAL REC", "NO ROOM", "BUSY"};
-    u32 t = UI_TRACK;
-    u32 b = rt_buf_of(t);
-    char tl[24];
-    /* v0.51 (owner; Error Kit: "how do I delete a buffer?"): FUNC + NO on REC SETUP asks before
-     * the track's buffer is emptied (rec.c bn_clear_ask, rectrig.c rt_clear) */
-    extern int bn_clear_ask, bn_cleared;
-    extern u32 bn_cleared_at;
-    if (bn_sub && bn_clear_ask) {
-        LABEL_TEXT(c, LABEL_FONT, 2, 57, 0, 0, 0, "T%02d FLEX REC SETUP", (int)t + 1);
-        hline(c, 0, 127, 54, 0);
-        TEXT(c, FONT, 64, 38, CENTRED, "CLEAR BUF %02d?", (int)b + 1);
-        LABEL(c, 64, 26, "%s", "ITS TAKE IS GONE");
-        LABEL(c, 64, 12, "%s", "YES / NO");
-        return;
-    }
-    if (bn_sub) {                                /* REC SETUP */
-        LABEL_TEXT(c, LABEL_FONT, 2, 57, 0, 0, 0, "T%02d FLEX REC SETUP", (int)t + 1);
-        hline(c, 0, 127, 54, 0);
-        const char *src = smp_rec_src[rec_src > SMP_REC_SOURCES - 1 ? SMP_REC_SOURCES - 1 : rec_src < 0 ? 0 : rec_src];
-        static const char *const CH[3] = {"L+R", "L", "R"};
-        char bufs[4], rl[6];
-        bufs[0] = '0'; bufs[1] = (char)('1' + b); bufs[2] = 0;
-        if (rec_rlen <= 0) {
-            rl[0] = 'M'; rl[1] = 'A'; rl[2] = 'X'; rl[3] = 0;
-        } else {
-            int n = rec_rlen, k = 0;
-            if (n >= 100) rl[k++] = (char)('0' + n / 100);
-            if (n >= 10) rl[k++] = (char)('0' + n / 10 % 10);
-            rl[k++] = (char)('0' + n % 10);
-            rl[k] = 0;
-        }
-        choice(c, 0, TOP_Y, src, "SRC", 0);
-        choice(c, 1, TOP_Y, CH[rec_chan < 0 ? 0 : rec_chan > 2 ? 2 : rec_chan], "CHAN", 0);
-        choice(c, 2, TOP_Y, bufs, "BUF", 1);
-        choice(c, 3, TOP_Y, rl, "RLEN", 0);
-        choice(c, 0, BOT_Y, rt_arm ? "ON" : "OFF", "ARM", rt_arm);
-        choice(c, 1, BOT_Y, rt_qname(rt_qrec), "QREC", 0);
-        /* v0.50 (impbox: takes far quieter than their source): G GAIN, the take's level in dB (0:
-         * at the FLEX track's defaults a take plays as loud as its source), set before recording
-         * with H's meter: the source as the take will hold it, GAIN applied, full scale at its
-         * right end */
-        {
-            char gb[5];
-            int g = rec_gain < -24 ? -24 : rec_gain > 38 ? 38 : rec_gain, k = 0, m = g < 0 ? -g : g;
-            gb[k++] = g < 0 ? '-' : g > 0 ? '+' : ' ';
-            if (m >= 10) gb[k++] = (char)('0' + m / 10);
-            gb[k++] = (char)('0' + m % 10);
-            gb[k] = 0;
-            choice(c, 2, BOT_Y, g ? gb : "0", "GAIN", 0);
-            /* v0.52 (owner: MUTE SRC in the meter's place): the meter in the left column, its top level
-             * with the bottom row's boxes' (two rows clear of the arrow); CLIP over it in the 3x5
-             * glyphs when the take would clip, under the take's length */
-            int mx0 = 1, mx1 = 17, my0 = BOT_Y + 7, my1 = BOT_Y + 13, w = mx1 - mx0 - 2;
-            box(c, mx0, my0, mx1, my1, 0);
-            int lv = heard ? meter_x(rec_peak, w) : 0;
-            if (lv > 0)
-                fill(c, mx0 + 1, my0 + 1, mx0 + lv, my1 - 1);
-            if (heard && rec_peak >= 32700)     /* at full scale: the take clips */
-                glyphs_at(c, 9, BOT_Y + 15, "CLIP");
-        }
-        /* v0.52 (owner, option B): H MUTE SRC: ON takes the SRC track out of the mix (LEVEL and the
-         * sends, rectrig.c ms_frame) while it is ON; "--" when SRC is IN or MAIN (nothing to mute) */
-        {
-            extern int bn_mute;
-            int trk = rec_src >= 2 && rec_src - 2 != (int)t;
-            choice(c, 3, BOT_Y, trk ? (bn_mute ? "ON" : "OFF") : "--", "MUTE", trk && bn_mute);
-        }
-        /* v0.49 (owner): the buffer's state, no box: a dot and REC while it records, WAIT while a
-         * take waits for Q.REC, else READY and its length, or EMPTY. v0.50: in the title line's
-         * right end (G and H are GAIN and the meter). v0.51 (owner: "weirdly shifted to the right";
-         * the grid leaves the screen's left 21 pixels free, the DT2's way): in that left column,
-         * the word level with the top row's values, the take's length under it, LEFT's arrow at
-         * the bottom */
-        {
-            /* in the 3x5 glyphs (4 pixels a character: READY and EMPTY fit the 21-pixel column;
-             * the label font's capitals did not) */
-            int tenths, steps, st = rt_state((int)b, &tenths, &steps);
-            (void)steps;
-            const char *word = st == 1 ? "REC" : st ? "READY" : "EMPTY";
-            if (bn_cleared == 2 && FRAMES_NOW - bn_cleared_at < 3000u)   /* v0.51: CLEAR while it records */
-                word = "BUSY";
-            else if (rt_req_waiting())
-                word = "WAIT";
-            glyphs_at(c, 9, TOP_Y + 7, word);
-            if (st == 1 && word[0] == 'R')                       /* recording: a dot over the word */
-                fill(c, 8, TOP_Y + 14, 10, TOP_Y + 16);
-            if (st) {
-                char len[8];
-                int k = 0, s10 = tenths / 10;
-                if (s10 >= 10) len[k++] = (char)('0' + s10 / 10 % 10);
-                len[k++] = (char)('0' + s10 % 10);
-                len[k++] = '.';
-                len[k++] = (char)('0' + tenths % 10);
-                len[k++] = 'S';
-                len[k] = 0;
-                glyphs_at(c, 9, TOP_Y - 6, len);
-            }
-        }
-        LABEL_TEXT(c, LABEL_FONT, 2, 0, 0, 0, 0, "%s", "<");
-        return;
-    }
-    /* REC TRIGS */
-    u32 pages = bn_pages(), first = (u32)bn_page * 16u;
-    tl[0] = 0;
-    LABEL_TEXT(c, LABEL_FONT, 2, 57, 0, 0, 0, "T%02d FLEX REC TRIGS", (int)t + 1);
-    if (pages > 1)
-        LABEL_TEXT(c, LABEL_FONT, 125, 57, 2, 0, 0, "%d/%d", bn_page + 1, (int)pages);
-    hline(c, 0, 127, 54, 0);
-    unsigned char *table = sl_ui_table_now();
-    u32 nt = 0, no = 0, ns = 0, all = table ? rt_count(table, t, &nt, &no, &ns) : 0;
-    int tenths, steps, st = rt_state((int)b, &tenths, &steps);
-    /* line 1: the buffer */
-    int y1 = 46, y2 = 38;
-    if (!rt_on)
-        LABEL_TEXT(c, LABEL_FONT, 2, y1, 0, 0, 0, "%s", "NO +DRIVE POOL");
-    else if (st == 1) {
-        fill(c, 2, y1 + 1, 4, y1 + 3);           /* a solid dot: recording */
-        LABEL_TEXT(c, LABEL_FONT, 7, y1, 0, 0, 0, "BUF%02d REC %d.%dS", (int)b + 1, tenths / 10, tenths % 10);
-    } else if (st)
-        LABEL_TEXT(c, LABEL_FONT, 2, y1, 0, 0, 0, "BUF%02d READY %d.%dS", (int)b + 1, tenths / 10, tenths % 10);
-    else
-        LABEL_TEXT(c, LABEL_FONT, 2, y1, 0, 0, 0, "BUF%02d EMPTY", (int)b + 1);
-    /* line 2: what just happened, else what to do */
-    u32 now = FRAMES_NOW;
-    if (rt_req_waiting())
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "WAIT REC: QREC %s", rt_qname(rt_qrec));
-    else if (bn_nothing_at && now - bn_nothing_at < 3000u)
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "%s", "NOTHING TO SAVE");
-    else if (bn_said_at && now - bn_said_at < 3000u)
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "%d ONE-SHOTS ARMED", bn_said_n);
-    else if (rt_why_at && now - rt_why_at < 4500u && rt_why_trk == t && rt_why >= 1 && rt_why <= 4)
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "REC REFUSED: %s", WHY[rt_why]);
-    else if (rt_fired_at && now - rt_fired_at < 1500u && rt_fired_trk == t)
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "%s", "TRIG: RECORDING");
-    else if (!rt_arm)
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "%s", "ARM OFF: TRIGS KEPT");
-    else if (!all)
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "%s", "[TRIG] PLACES A ONE-SHOT");
-    else
-        LABEL_TEXT(c, LABEL_FONT, 2, y2, 0, 0, 0, "%d REC  %d ONE-SHOT", (int)nt, (int)(no + ns));
-    /* the page's 16 steps: two rows of eight, numbered */
-    for (int i = 0; i < 16; i++) {
-        int col = i & 7, row = i >> 3;
-        int x = 4 + 16 * col, y = row ? 8 : 22;
-        u32 step = first + (u32)i;
-        u32 v = table ? rt_trig_get(table, t, step) : 0xFFFFu;
-        LABEL(c, x + 3, y + 8, "%d", (int)step + 1);
-        step_cell(c, x, y, v == 0xFFFFu ? 0 : v, 0);
-    }
-    /* the legend */
-    fill(c, 4, 1, 7, 4);
-    LABEL_TEXT(c, LABEL_FONT, 10, 0, 0, 0, 0, "%s", "REC");
-    box(c, 34, 0, 40, 6, 0);
-    on(c, 35, 1); on(c, 36, 2); on(c, 37, 3); on(c, 38, 4); on(c, 39, 5);
-    LABEL_TEXT(c, LABEL_FONT, 44, 0, 0, 0, 0, "%s", "ONE");
-    LABEL_TEXT(c, LABEL_FONT, 125, 0, 2, 0, 0, "%s", ">");
-    (void)heard;
-    (void)tl;
-}
-
-static int rt_h_draw(void *c)
-{
-    (void)c;
-    return 0;                                   /* v0.44: no lock on H any more (BOUNCE's [TRIG] keys) */
-}
-
-/* (v0.41's REC TRIGS view, rt_view_draw, is gone in v0.44: BOUNCE tracks have bn_view_draw) */
+/* (v0.64: FLEX REC's two pages, bn_view_draw, and a held step's REC trig on H are gone with FLEX:
+ * docs/flex-removal.md) */
 void rec_screen_draw(void *c)
 {
     if (rec_phase) {
@@ -2610,18 +2276,12 @@ void rec_screen_draw(void *c)
     }
     int heard = rec_heard && FRAMES_NOW + 1u - rec_heard < 1500u;
     int state = heard ? rec_state : 0;
-    extern int rec_rt_take;
     clear(c, 0, 0, 127, 63);
-    if (state == 2 && !rec_rt_take) {           /* v0.25: recording: the DT2's screen */
+    if (state == 2) {                           /* v0.25: recording: the DT2's screen */
         recording_draw(c, heard);
         return;
     }
 
-    extern int bn_active(void);
-    if (bn_active()) {                          /* v0.49: FLEX REC, its two pages, its own layout */
-        bn_view_draw(c, heard);
-        return;
-    }
     /* the title and the meter */
     LABEL(c, 25, 57, "%s", "RECORDER");
     hline(c, 0, 50, 54, 0);
@@ -2660,19 +2320,7 @@ void rec_screen_draw(void *c)
     int bx0 = 29, bx1 = 97, by0 = 22, by1 = 48;
     box(c, bx0, by0, bx1, by1, 1);
     int cx = (bx0 + bx1) / 2;
-    extern int rt_q_waiting(void), rt_qrec;
-    extern const char *rt_qname(int q);
-    if (rt_q_waiting()) {                       /* v0.41: QREC: the take waits for its step */
-        LABEL(c, cx, by0 + 16, "%s", "WAITING");
-        LABEL(c, cx, by0 + 8, "Q.REC %s", rt_qname(rt_qrec));
-        LABEL(c, cx, by0 + 1, "%s", "NO:CANCEL");
-    } else if (state == 2 && rec_rt_take) {     /* v0.41: a REC trig's take, into a buffer */
-        fill(c, bx0 + 5, by0 + 15, bx0 + 11, by0 + 21);
-        int ds = (int)(rec_frames / 4800u);
-        LABEL(c, cx + 6, by0 + 16, "%s", "TRIG");
-        LABEL(c, cx, by0 + 8, "%d.%d S", ds / 10, ds % 10);
-        LABEL(c, cx, by0 + 1, "%s", "YES:RECORD");
-    } else if (state == 2) {
+    if (state == 2) {
         fill(c, bx0 + 5, by0 + 15, bx0 + 11, by0 + 21);   /* a solid dot: recording */
         int ds = (int)(rec_frames / 4800u);
         LABEL(c, cx + 6, by0 + 16, "%s", "REC");
@@ -2729,9 +2377,7 @@ void rec_screen_draw(void *c)
     LABEL(c, 47, 0, "%s", "R.LEN");
     LABEL(c, 80, 9, "%s", rec_rstrt ? "PLAY" : "THRES");
     LABEL(c, 80, 0, "%s", "R.STRT");
-    if (rt_h_draw(c))                           /* v0.41: a step held: its REC trig */
-        return;
-    int on = (state == 1 || state == 2) && !rec_rt_take;   /* ARM's switch: what the DSP is doing */
+    int on = state == 1 || state == 2;          /* ARM's switch: what the DSP is doing */
     int sx0 = 104, sx1 = 122, sy0 = 8, sy1 = 15;
     box(c, sx0, sy0, sx1, sy1, 0);
     if (on)

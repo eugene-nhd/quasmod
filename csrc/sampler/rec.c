@@ -32,8 +32,6 @@ typedef unsigned char u8;
 #define FRAMES (*(volatile u32 *)0x4058E8D4u)                         /* frames since boot, 1,500 a second */
 #define REC_THR_FLOOR 33u                       /* v0.30: THRES 0's level, -60 dB, under any real input */
 #define CTL_FRAME ((volatile u16 *)0x80005E60u)
-#define FLEX_TRIG_LEN_AT 1153u                  /* v0.54: the pattern's per-track trig LEN byte (+1701 a track) */
-#define FLEX_TRIG_LEN 127u                      /* v0.54: INF, the TRIG page LEN knob's top (stock 1/16 is 14) */
 #define TEMPO_WORD 108                                               /* the frame's BPM x 120 (byte 216) */
 #define KEY_ORIG ((int (*)(void *, void *))0x40016480u)              /* the parameter page's key handler */
 /* the UI queue's receive: the item in d0. Declared as returning an integer: GCC takes a
@@ -135,19 +133,10 @@ int rec_rlen __attribute__((section(".data"))) = 0;         /* 0 MAX, else steps
 int rec_rstrt __attribute__((section(".data"))) = 0;        /* 0 THRES, 1 PLAY */
 /* v0.59 MON (the RECORDER's C, owner 2026-11-17): hear SRC IN through the main out while armed or
  * recording (the DSP's pvmix adds it at unity); every recorder command carries it (bit 30 of the
- * channel word); FLEX REC never sets it. OFF at power-on. */
+ * channel word). OFF at power-on. */
 int rec_mon __attribute__((section(".data"))) = 0;
 #define MON_BIT (1u << 30)
 u32 rec_sent_chan __attribute__((section(".data"))) = 0;   /* the last command's channel word (the gate's) */
-/* v0.50 FLEX REC's G: a buffer take's GAIN in dB, -24..+38 (0: unity at the FLEX track's defaults).
- * Sent as the record command's channel word bits 24..29, GAIN + 25 (1..63); 0 there, the RECORDER's
- * own commands, keeps the DSP's v0.49 scaling exactly (dnfw.sampler.program settings()) */
-int rec_gain __attribute__((section(".data"))) = 0;
-u32 rec_gain_bits(void)
-{
-    int g = rec_gain < -24 ? -24 : rec_gain > 38 ? 38 : rec_gain;
-    return (u32)(g + 25) << 24;
-}
 u32 rec_room __attribute__((section(".data"))) = 0;         /* bytes free for the next recording */
 
 /* what the DSP last said */
@@ -284,27 +273,10 @@ static void send(int cmd)
         if (len > rec_room / 2u)
             len = (rec_room / 2u) & ~31u;
     }
-    extern int rt_quantised(void);
-    extern void rt_cut(void);
-    if ((cmd == CMD_NOW && !rt_quantised()) || cmd == CMD_ARM || cmd == CMD_ARM_PLAY)
-        rt_cut();                               /* v0.41: a manual take's turn: a buffer take ends here */
-    if (cmd == CMD_NOW && rt_quantised()) {     /* v0.41 QREC: at the next boundary (rectrig.c) */
-        extern u32 smp_command_words(u32 *w, u32 cmd, u32 src, u32 chan, u32 thres, u32 dest_frames);
-        extern void rt_q_set(const u32 *w);
-        u32 w[6];
-        extern int bn_active(void);
-        u32 m = rec_mon && !bn_active() ? MON_BIT : 0u;   /* v0.59 MON */
-        rec_sent_chan = chan | (place / 512u) << 8 | m;
-        sent_seq = smp_command_words(w, (u32)cmd, src, rec_sent_chan, thr, (u32)rec_dest << 24 | len);
-        rt_q_set(w);
-    } else {
-        /* v0.50: FLEX REC's monitoring carries GAIN, so H's meter is the take's level */
-        extern int bn_active(void);
-        u32 g = cmd == CMD_MONITOR && bn_active() ? rec_gain_bits() : 0u;
-        u32 m = rec_mon && !bn_active() ? MON_BIT : 0u;   /* v0.59 MON */
-        rec_sent_chan = chan | (place / 512u) << 8 | g | m;
-        sent_seq = smp_command((u32)cmd, src, rec_sent_chan, thr, (u32)rec_dest << 24 | len);
-    }
+    /* (v0.64: no buffer takes, no Q.REC, no take GAIN: FLEX is out, docs/flex-removal.md) */
+    u32 m = rec_mon ? MON_BIT : 0u;             /* v0.59 MON */
+    rec_sent_chan = chan | (place / 512u) << 8 | m;
+    sent_seq = smp_command((u32)cmd, src, rec_sent_chan, thr, (u32)rec_dest << 24 | len);
     sent_at = FRAMES;
     mon_thres = rec_thres;
     if (rec_link < 0)
@@ -326,165 +298,13 @@ void rec_halt(void)
         send(CMD_STOP);
 }
 
-int rec_rt_take __attribute__((section(".data"))) = 0;   /* v0.41: the DSP's take is a buffer's */
 int rec_view __attribute__((section(".data"))) = 0;      /* v0.41's REC TRIGS view; v0.44: always 0 (the
                                                          * RECORDER has one page; BOUNCE tracks their panel) */
-/* v0.44 BOUNCE (rectrig.c): on a BOUNCE track's RECORDER the sixteen [TRIG] keys are the
- * track's recorder trigs on the page shown (bn_page: PAGE steps it, the playing page when
- * the screen opens while the sequencer plays), FUNC + [TRIG] one-shots; YES YES (two within
- * 0.4 s) arms the spent one-shots again; a single YES is RECORD NOW, taken once the 0.4 s
- * have passed with no second YES */
-int bn_page __attribute__((section(".data"))) = 0;
-int bn_sub __attribute__((section(".data"))) = 0;          /* v0.49 FLEX REC: 0 REC TRIGS, 1 REC SETUP */
-/* v0.51 (owner; Error Kit: "how do I delete a buffer?"): FUNC + NO on REC SETUP asks CLEAR BUF n?
- * for the track's buffer (the one BUF names); YES empties it (rectrig.c rt_clear), NO or any
- * other key leaves it. bn_cleared: 1 emptied, 2 refused (it was recording), at bn_cleared_at */
-int bn_clear_ask __attribute__((section(".data"))) = 0;
-int bn_cleared __attribute__((section(".data"))) = 0;
-u32 bn_cleared_at __attribute__((section(".data"))) = 0;
-u32 bn_yes_at __attribute__((section(".data"))) = 0;    /* a YES waiting for a second (0: none) */
-u32 bn_said_at __attribute__((section(".data"))) = 0;   /* the line's last word, when (ARMED n) */
-int bn_said_n __attribute__((section(".data"))) = 0;
-extern int rt_is_bounce(u32 t);
-extern unsigned char *sl_ui_table_now(void);
-extern u32 rt_trig_toggle(unsigned char *table, u32 t, u32 step, int oneshot);
-extern u32 rt_rearm(unsigned char *table, u32 t);
-#define UI_TRACK_B (*(volatile unsigned char *)0x42431A6Cu)
-#define TRACK_CUR_B ((volatile unsigned char *)0x42C5A984u)
-#define SEQ_PLAYING_B (*(volatile u32 *)0x42C5A918u)
-#define SEQ_PATTERN_B (*(volatile u32 *)0x42C5A9A0u)
-
-void bn_save(void);                             /* FUNC + YES: the take into a pool slot (below) */
-
-int bn_active(void)                             /* the RECORDER of a BOUNCE track is up */
-{
-    return rec_overlay && rec_phase == 0 && rt_is_bounce(UI_TRACK_B);
-}
-
-static u32 bn_len(void)                         /* the pattern's length for the track, 1..128 */
-{
-    const unsigned char *p = (const unsigned char *)SEQ_PATTERN_B;
-    if (!p)
-        return 16;
-    int n = p[122201] == 0 ? *(const short *)(p + 122196) : *(const short *)(p + 1701u * UI_TRACK_B + 1164u);
-    return n >= 1 && n <= 128 ? (u32)n : 16u;
-}
-
-u32 bn_pages(void)
-{
-    return (bn_len() + 15u) / 16u;
-}
-
-/* v0.45 (owner: "Can't we just do a different color for rec trigs ... only visible when rec
- * window is open?"): while the BOUNCE REC panel is up, the 16 [TRIG] LEDs show the page's
- * recorder trigs (stock's LED path, docs/leds.md): the per-refresh compose (0x4002c854)
- * clears the LedManager's arrays, then walks the views (jsr 0x4011d3b2, LED_SITE), each
- * view claiming the LEDs it sets, the first write winning (0x4002c318 returns at once for an
- * LED already set this refresh). bn_led_walk is that jsr: it claims the 16 trig LEDs (logical
- * ids 26..41) first, then the walk runs as stock's, so no stock view can light them while
- * the panel is up. Closed, it does nothing and stock's LEDs are exactly stock's. Colours are
- * palette indices (2..17 red, 50..65 yellow, 98..113 white, 16 levels each, brightest last):
- * a recorder trig red, a one-shot armed yellow, spent dim yellow, the playing step white,
- * an empty step or one past the pattern unlit (stock's mode 1). */
-#define LED_WALK ((void (*)(void *))0x4011D3B2u)
-#define LED_MGR ((u32 (*)(void))0x4018AABCu)
-#define LED_SET ((void (*)(u32, u32, u32, u32))0x4002C318u)
-#define LED_DIRTY ((void (*)(void *))0x4011D314u)
-#define LED_TRIG0 26u
-#define LED_REC 17u
-#define LED_ONE 65u
-#define LED_SPENT 54u
-#define LED_HEAD 113u
-/* v0.53 (NiKo: FLEX REC's PAGE LED stayed on stock's page): the eight page LEDs, logical ids
- * 42..49, as stock lights them in grid recording (measured, docs/leds.md): the page edited bright
- * green (2, 33), the pattern's other pages dim red (2, 10), the pages past its length (2, 2) */
-#define LED_PAGE0 42u
-#define LED_PG_EDIT 33u
-#define LED_PG_ON 10u
-#define LED_PG_OFF 2u
-u32 bn_led_claims __attribute__((section(".data"))) = 0;      /* refreshes claimed (for the gate) */
-static u32 bn_led_sig __attribute__((section(".data"))) = 0xFFFFFFFFu;
-
-static u32 bn_led_val(u32 k, u32 *mode)         /* step k of the page shown -> palette index */
-{
-    u32 t = UI_TRACK_B, step = (u32)bn_page * 16u + k;
-    unsigned char *table = sl_ui_table_now();
-    extern u32 rt_trig_get(const unsigned char *table, u32 t, u32 step);
-    u32 v = table && step < bn_len() ? rt_trig_get(table, t, step) : 0xFFFFu;
-    int head = SEQ_PLAYING_B && t < 16 && TRACK_CUR_B[t] % bn_len() == step;
-    *mode = 2u;
-    if (v == 1)
-        return LED_REC;
-    if (v == 2)
-        return LED_ONE;
-    if (v == 3)
-        return LED_SPENT;
-    if (head)
-        return LED_HEAD;
-    *mode = 1u;
-    return 1u;
-}
-
-void bn_led_walk(void *screen)
-{
-    if (bn_active()) {
-        u32 lm = LED_MGR();
-        if (lm) {
-            for (u32 k = 0; k < 16; k++) {
-                u32 mode, val = bn_led_val(k, &mode);
-                LED_SET(lm, LED_TRIG0 + k, mode, val);
-            }
-            for (u32 p = 0, n = bn_pages(); p < 8; p++)
-                LED_SET(lm, LED_PAGE0 + p, 2u,
-                        p == (u32)bn_page ? LED_PG_EDIT : p < n ? LED_PG_ON : LED_PG_OFF);
-            bn_led_claims++;
-        }
-    }
-    LED_WALK(screen);
-}
-
-/* the UI loop (rt_poll): when what the LEDs should show changes -- the panel opened or
- * closed, a trig placed, the page turned, the playing step moved -- the screen's LEDs are
- * asked for again (stock's View::ledsDirty path), so they follow at once and go back to
- * stock's the moment the panel closes */
-void bn_led_poll(void)
-{
-    extern void *wr_screen_obj;
-    u32 sig = 0x5EEDu;
-    if (bn_active()) {
-        sig = 0x1000000u | (u32)bn_page << 16 | bn_pages() << 8;
-        for (u32 k = 0; k < 16; k++) {
-            u32 mode, val = bn_led_val(k, &mode);
-            sig = sig * 31u + val * 4u + mode;
-        }
-    }
-    if (sig != bn_led_sig && wr_screen_obj) {
-        bn_led_sig = sig;
-        LED_DIRTY(wr_screen_obj);
-    }
-}
-
-void bn_open(void)                              /* the screen opened: the page shown */
-{
-    u32 t = UI_TRACK_B;
-    bn_page = SEQ_PLAYING_B && t < 16 ? (TRACK_CUR_B[t] % bn_len()) / 16u : 0;
-    if ((u32)bn_page >= bn_pages())
-        bn_page = 0;
-    bn_yes_at = 0;
-    bn_clear_ask = 0;
-}
-
+/* (v0.64: FLEX REC, the panel a FLEX track's RECORDER was, is gone with FLEX: its pages, recorder
+ * trigs, trig and page LEDs, CLEAR BUF and FUNC + YES save. docs/flex-removal.md) */
 void rec_yes(void)
 {
-    extern int rt_q_waiting(void);
-    extern void rt_q_cancel(void);
-    if (rt_q_waiting()) {                       /* v0.41: a QREC take waiting: YES again cancels it */
-        rt_q_cancel();
-        sent_seq = 0;
-        return;
-    }
-    /* v0.41: a buffer's take is not this screen's to stop: YES records over it */
-    send(rec_state == 2 && !rec_rt_take ? CMD_STOP : CMD_NOW);
+    send(rec_state == 2 ? CMD_STOP : CMD_NOW);
 }
 
 /* v0.30: H's turn, as one action a turn (a user: "the knob acceleration is wonky on ARM":
@@ -506,44 +326,6 @@ static void rec_arm_turn(int delta)
     arm_at = now ? now : 1u;
 }
 
-/* v0.44 BOUNCE, FUNC + YES on its RECORDER: the buffer's playing take into the next empty
- * pool slot. The slot takes the take's frames where they lie (no copy: the buffer goes on
- * playing them, its next take goes elsewhere), and the take is saved to the +Drive and
- * named as a manual recording is (SAVING, TRIM, FILE NAME, ASSIGN). v0.63 (the owner): never
- * normalised -- the playing buffer shares those frames, and normalising them made it jump to
- * full scale; a FLEX take is recorded at its source's level, so it is kept as it is. Nothing to save, or a take still recording or waiting: the line says so */
-u32 bn_nothing_at __attribute__((section(".data"))) = 0;
-void bn_save(void)
-{
-    extern u32 rt_take_handover(u32 t, u32 *bytes, u32 *steps);
-    extern void smp_push_slot(int k);
-    u32 bytes, steps;
-    u32 place = rt_take_handover(UI_TRACK_B, &bytes, &steps);
-    if (!bytes || rec_state == 2 || rec_state == 1) {
-        bn_nothing_at = FRAMES | 1u;
-        return;
-    }
-    int slot = next_empty(0);
-    if (slot < 0 || !smp_slot_empty(slot)) {
-        bn_nothing_at = FRAMES | 1u;
-        return;
-    }
-    u32 frames = bytes / 2u;
-    extern u32 smp_save_keep;
-    smp_save_keep = 1;                               /* v0.63: kept as it lies, never normalised */
-    smp_save_recording(slot, place, frames);
-    smp_push_slot(slot);
-    rec_saved_slot = slot;
-    rec_phase = PH_WORK;
-    work_at = FRAMES | 1u;
-    trim_slot = slot;
-    trim_n = frames;
-    trim_s = 0;
-    trim_e = frames;
-    rec_dest = next_empty(0);
-    smp_overlay_dirty = 1;
-}
-
 /* FUNC + VOICE (coldfire.py's REC_COMBO_SITE, in the main key handler's VOICE case) */
 static void preview(int on);
 void rec_combo(void)
@@ -552,8 +334,6 @@ void rec_combo(void)
     rec_overlay = !rec_overlay;
     rec_phase = PH_REC;                         /* a recording mid-TRIM keeps what it is */
     if (rec_overlay) {
-        extern void bn_open(void);
-        bn_open();                              /* v0.44 BOUNCE: the page of steps shown */
         mon_known = 0;
         rec_dest = next_empty(0);               /* v0.33: the first empty slot, shown */
         u32 room;
@@ -596,35 +376,6 @@ static void rec_wave_add(u32 frames, int peak)
 static void rpt_poll(void);
 
 static void fb_pv_poll(void);
-/* v0.51 (impbox; owner: per track): FLEX REC's settings are the FLEX track's, kept in its sound
- * (rectrig.c fx_get / fx_set): with the panel up on a FLEX track the panel's values are loaded from
- * it (rec_poll, every pass: a pattern change shows the new pattern's), and a knob turned there
- * writes them back. The RECORDER's own (another machine) stay the instrument's, unsaved */
-extern int fx_get(u32 t, int k);
-extern void fx_set(u32 t, int k, int v);
-extern int fx_valid(u32 t);
-extern int rt_qrec, rt_arm;
-int bn_mute __attribute__((section(".data"))) = 0;     /* v0.52: H MUTE SRC (FX_MUTE) as the panel shows it */
-static void fx_load(void)
-{
-    u32 t = UI_TRACK_B;
-    rec_src = fx_get(t, FX_SRC);
-    rec_chan = fx_get(t, FX_CHAN);
-    rec_rlen = fx_get(t, FX_RLEN);
-    rec_gain = fx_get(t, FX_GAIN);
-    rt_qrec = fx_get(t, FX_QREC);
-    rt_arm = fx_get(t, FX_ARM);
-    bn_mute = fx_get(t, FX_MUTE);
-}
-static void fx_save(void)
-{
-    u32 t = UI_TRACK_B;
-    int v[FX_N] = {rec_src, rec_chan, rec_rlen, rec_gain, rt_qrec, rt_arm, bn_mute};
-    for (int k = 0; k < FX_N; k++)
-        if (!fx_valid(t) || fx_get(t, k) != v[k])
-            fx_set(t, k, v[k]);
-}
-
 void rec_poll(void)
 {
     extern void tn_poll(void);                  /* v0.61: the project's tuning (tune.c) */
@@ -646,26 +397,6 @@ void rec_poll(void)
     sn_poll();                                  /* v0.54: the stock NAME screen's answer */
     smp_marquee_poll();                         /* v0.39: the selected long name's marquee */
     fb_pv_poll();
-    extern void rt_poll(void);
-    extern int rt_manual, rt_q_waiting(void);
-    if (bn_active()) {                          /* v0.51: FLEX REC shows the track's own settings */
-        int was[FX_N] = {rec_src, rec_chan, rec_rlen, rec_gain, rt_qrec, rt_arm, bn_mute};
-        fx_load();
-        int now[FX_N] = {rec_src, rec_chan, rec_rlen, rec_gain, rt_qrec, rt_arm, bn_mute};
-        for (int k = 0; k < FX_N; k++)
-            if (was[k] != now[k]) {
-                smp_overlay_dirty = 1;
-                mon_known = 0;                  /* the meter's MONITOR for the new SRC, CHAN, GAIN */
-            }
-    }
-    rt_poll();                                  /* v0.41: the REC buffers (rectrig.c) */
-    if (bn_yes_at && FRAMES - bn_yes_at >= 600u) {   /* v0.44: a single YES on a BOUNCE track */
-        bn_yes_at = 0;
-        if (bn_active()) {                      /* v0.49 FLEX: into the track's buffer (Q.REC: at its boundary) */
-            extern void rt_flex_req(u32 t);
-            rt_flex_req(UI_TRACK_B);
-        }
-    }
     if (smp_status(st)) {
         rec_state = st[0] & 3;
         rec_frames = (u32)st[2] << 6;              /* 64 frames a unit (v0.16) */
@@ -673,17 +404,9 @@ void rec_poll(void)
         rec_heard = FRAMES + 1u;
         if (sent_seq && st[1] == (u16)sent_seq)
             rec_link = 1;
-        /* v0.41: the command the DSP last took was a REC trig's (bit 15 of the echo): its take
-         * is a buffer's, not saved nor shown as this screen's (and our last command, sent
-         * before it, was taken: the link is fine) */
-        rec_rt_take = (st[1] & 0x8000u) != 0;
-        if (rec_rt_take && sent_seq && rec_link == 0)
-            rec_link = 1;
-        rt_manual = (!rec_rt_take && (rec_state == 1 || rec_state == 2)) || rt_q_waiting();
         /* a recording has ended: it is kept on the +Drive, as the DT2 keeps its
-         * recordings, and is there again after a power cycle; DEST moves on (v0.41: a
-         * buffer's take is not one: a manual take before it ended, and is saved) */
-        if (rec_state == 2 && !rec_rt_take) {
+         * recordings, and is there again after a power cycle; DEST moves on */
+        if (rec_state == 2) {
             if (!was_recording)
                 rec_wave_reset();
             rec_wave_add(rec_frames, rec_peak);
@@ -778,52 +501,12 @@ static int rec_choice_step(int index, int delta)    /* -> the choices to move */
 }
 
 /* a knob on the recorder's screen: INDEX 1..8 (A..H), DELTA detents */
-static void buf_turn(int delta);               /* v0.50: FLEX REC's C, BUF (below) */
-
 
 /* v0.50: no jump tables here (data in .text: cbuild's ColdFire check reads a table's words as
  * instructions, and one read as a scaled-8 mode once FLEX REC's knobs filled indexes 1..7) */
 __attribute__((optimize("no-jump-tables"))) static void knob(int index, int delta)
 {
-    /* v0.41 (docs/rectrig.md): a step held, H is its REC trig's lock (slide.c), on either
-     * view; on the REC TRIGS view E and F are QREC and QPLAY (rectrig.c) */
-    extern int sl_rec_knob(int delta);
-    extern void rt_knob(int index, int delta);
-    if (index == 8 && sl_rec_knob(delta))
-        return;
-    if (bn_active()) {                          /* v0.49 FLEX REC (both pages): A SRC, B CHAN, D R.LEN, E ARM, F Q.REC; v0.52 H MUTE SRC */
-        fx_load();                              /* v0.51: the track's own, then kept in its sound */
-        if (index == 1)
-            rec_src = clamp(rec_src + rec_choice_step(1, delta), 0, SMP_REC_SOURCES - 1);
-        else if (index == 2) {
-            rec_chan = clamp(rec_chan + rec_choice_step(2, delta), 0, 2);
-            mon_known = 0;
-        } else if (index == 6)
-            rt_knob(5, delta);                  /* Q.REC: four detents a choice */
-        else if (index == 5)
-            rt_knob(7, delta);                  /* ARM: four detents a choice */
-        else if (index == 4) {
-            /* v0.54 (owner): FUNC + turn moves R.LEN a bar (16 steps) a detent, onto the bars:
-             * 0 (MAX), 16, 32 .. 128; from 20, up is 32 and down 16 */
-            extern int smp_func_held;
-            if (smp_func_held && delta)
-                rec_rlen = clamp(delta > 0 ? (rec_rlen / 16 + delta) * 16
-                                           : ((rec_rlen + 15) / 16 + delta) * 16, 0, 128);
-            else
-                rec_rlen = clamp(rec_rlen + delta, 0, 128);
-        } else if (index == 3)
-            buf_turn(delta);                    /* v0.50: C BUF, the SYN page's (record 244) */
-        else if (index == 7) {
-            rec_gain = clamp(rec_gain + delta, -24, 38);   /* v0.50: G GAIN, a dB a detent */
-            mon_known = 0;                      /* the meter's MONITOR again, with it */
-        } else if (index == 8) {
-            extern int rt_mute_knob(int delta);
-            bn_mute = rt_mute_knob(delta);      /* v0.52: H MUTE SRC, OFF / ON, four detents a choice */
-        }
-        fx_save();
-        return;
-    }
-    /* (v0.44: the REC TRIGS view is gone; REC trigs, Q.REC and Q.PLAY are the BOUNCE REC panel's) */
+    /* (v0.64: FLEX REC's knobs are gone with FLEX; H is ARM, a held step's REC trig lock too) */
     if (index == 1)
         rec_src = clamp(rec_src + rec_choice_step(1, delta), 0, SMP_REC_SOURCES - 1);
     else if (index == 2) {
@@ -867,36 +550,6 @@ static int closes(u32 code)
 #define KIT (*(volatile u32 *)0x800052A0u)
 #define SOUND_TYPE(t) (*(volatile signed char *)(KIT + 52u + 1163u * (u32)(t) + 0xDEu))
 
-/* v0.50 (impbox: "can't set the record buffer"): FLEX REC's C turns the track's BUF, the SYN page's
- * record 244, through the knob's own path (setValue: undo, the kit, the frame all see it), a
- * buffer per four detents as every choice knob (the owner, v0.26). BUF n is the value
- * ceil(n x span / 8) of the record's range, the first value rt_buf_value reads as n */
-static int bt_acc __attribute__((section(".data"))) = 0;
-static u32 bt_at __attribute__((section(".data"))) = 0;
-static void buf_turn(int delta)
-{
-    extern u32 rt_buf_of(u32 t);
-    u32 t = UI_TRACK_B, now = *(volatile u32 *)0x4058E8D4u;     /* rectrig.c's FRAMES */
-    if (now - bt_at > 3000u || (bt_acc > 0 && delta < 0) || (bt_acc < 0 && delta > 0))
-        bt_acc = 0;
-    bt_at = now;
-    bt_acc += delta;
-    int n = bt_acc / 4;
-    bt_acc -= n * 4;
-    if (!n || t > 15u || !KIT)
-        return;
-    int b = (int)rt_buf_of(t) + n;
-    b = b < 0 ? 0 : b > 7 ? 7 : b;
-    const int *rw = (const int *)(0x401F7F94u + 60u * SMP_BUF_ID);
-    int lo = rw[2] >> 8, top = rw[3] >> 8, span = top - lo + 1;
-    if (span < 8)
-        span = 8;
-    u32 v = (u32)(lo + (b * span + 7) / 8);
-    u32 owner = UI_OWNER();
-    u32 ps = owner ? PARAM_SET(owner, SMP_BUF_ID, t) : 0;
-    if (ps)
-        SET_VALUE(ps, SMP_BUF_ID, v << 8, t, 0, 0, 1);
-}
 #define ONESHOT 8                               /* dnfw.sampler.machines.TYPE_OF; the pool-playing sample
                                                  * machines are 8..13 (v0.44: SMP_N is 7 with BOUNCE, type 17,
                                                  * which plays its buffer, not a SAMP: not one of these; 14 is
@@ -926,9 +579,8 @@ int smp_assign(int track, int slot)
 /* v0.25: SAMP on TRACK set to VALUE (0 OFF, k slot k - 1) as the knob sets it, and read */
 int smp_set_samp(int track, int value)
 {
-    extern int rt_samp_buf(u32 samp);
-    if (track < 0 || track > 15 || value < 0 || (value > 127 && rt_samp_buf((u32)value) < 0) || !KIT)
-        return -1;                              /* v0.55: or a FLEX buffer's code */
+    if (track < 0 || track > 15 || value < 0 || value > 127 || !KIT)
+        return -1;
     int ty = SOUND_TYPE(track);
     if (!SAMP_MACHINE(ty))
         return -1;                              /* not a sample machine: nothing to set */
@@ -938,18 +590,7 @@ int smp_set_samp(int track, int value)
     u32 ps = PARAM_SET(owner, SMP_SAMP_ID, (u32)track);
     if (!ps)
         return -1;
-    /* v0.55: smp_quant writes VALUE as it is; a FLEX buffer's code (above the record's 127,
-     * where the stock setter would clamp it) goes in through smp_quant's own write, the stock
-     * call made with a value in range and other than the one held (so it is not skipped) */
-    extern int smp_samp_direct;
-    u32 sent = (u32)value;
-    if (value > 127) {
-        smp_samp_direct = value;
-        sent = smp_samp_of(track) == 127 ? 126u : 127u;
-    } else
-        smp_samp_direct = -1;
-    SET_VALUE(ps, SMP_SAMP_ID, sent << 8, (u32)track, 0, 0, 1);
-    smp_samp_direct = 0;
+    SET_VALUE(ps, SMP_SAMP_ID, (u32)value << 8, (u32)track, 0, 0, 1);
     return 0;
 }
 
@@ -980,26 +621,6 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
         u32 ps = owner && *len > 0x7800 ? PARAM_SET(owner, SMP_LEN_ID, track) : 0;
         if (ps)
             SET_VALUE(ps, SMP_LEN_ID, 0x7800u, track, 0, 0, 1);
-    }
-    /* v0.49: a fresh FLEX track starts on BUF 01 (docs/flex-design.md): BUF sits on PERC's slot 35,
-     * whose shared default is not 0 (it read BUF 06) */
-    if (track < 16 && KIT && SOUND_TYPE(track) == (int)type && was != (int)type && (int)type == SMP_BOUNCE_KIND + 4) {
-        /* the sound's BUF word where the knob writes it and rectrig.c's ctl() reads it (sound + 20 +
-         * 2 x slot 35; v0.49 wrote + 48, slot 49, and BUF stayed at its shared default) */
-        volatile unsigned short *buf = (volatile unsigned short *)(KIT + 52u + 1163u * track + 20u + 2u * 35u);
-        *buf = 0;
-        /* v0.51: and FLEX REC's settings at their defaults (rectrig.c fx_get: unmarked, whatever
-         * the words held) */
-        volatile unsigned short *src = (volatile unsigned short *)(KIT + 52u + 1163u * track + 20u + 2u * 38u);
-        *src = (unsigned short)(*src & 0xFF00u);
-        /* v0.54 (owner: "so the user hears the playback trig playing by default"): the track's
-         * trig LEN (TRIG page 1, the pattern's per-track byte stock's setter 0x4004eecc writes:
-         * pattern + 1153 + 1701 x track; stock's default 14 is 1/16) at INF (127, the knob's
-         * top), so a note plays the whole take. Only here, on a switch to FLEX: a loaded
-         * pattern, an existing FLEX track and a trig's own LEN lock are left as they are */
-        u32 pat = *(volatile u32 *)0x42C5A9A0u;
-        if (pat)
-            *(volatile unsigned char *)(pat + FLEX_TRIG_LEN_AT + 1701u * track) = FLEX_TRIG_LEN;
     }
     /* v0.33: a Monomachine machine starts as its own (dnfw.mnm DEFAULTS: SID on a square
      * wave), not at the shared records' defaults (the owner: SID silent at first, on MIX) */
@@ -1810,18 +1431,6 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         smp_knob_d = (signed char)it[8];
         smp_knob_at = *(volatile u32 *)0x4058E8D4u;
         smp_knob_code = (int)code;
-        /* v0.55: SAMP at 127 turned up on a sample machine's SRC page: on to the FLEX buffers
-         * (the stock knob stops at the record's 127, so this turn never reaches the setter) */
-        extern int smp_samp_page(void);
-        extern u32 rt_buf_code(u32 b);
-        int t = (int)UI_TRACK_NOW;
-        if (code == 4 && smp_knob_d > 0 && !rec_overlay && !smp_fb_open && smp_samp_page()
-            && SAMP_MACHINE(SOUND_TYPE(t)) && smp_samp_of(t) == 127) {
-            int r = 127 + smp_knob_d;
-            smp_set_samp(t, (int)rt_buf_code((u32)((r > 135 ? 135 : r) - 128)));
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
     }
     u32 flags = (u32)it[8] << 24 | (u32)it[9] << 16 | (u32)it[10] << 8 | it[11];
     /* v0.25: a key's item: bit 0 while it is down (a press), bit 4 on most keys' release,
@@ -1954,80 +1563,12 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         if (it[0] != IT_KEY)
             return (u32)it;
         int press = (flags & F_PRESS) && !(flags & F_RELEASE);
-        if (bn_clear_ask && press) {            /* v0.51: CLEAR BUF n? up: YES empties it, any other key leaves it */
-            bn_clear_ask = 0;
-            smp_overlay_dirty = 1;
-            if (code == K_YES || code == K_NO) {
-                if (code == K_YES && bn_active()) {
-                    extern int rt_clear(u32 b);
-                    extern u32 rt_buf_of(u32 t);
-                    bn_cleared = rt_clear(rt_buf_of(UI_TRACK_B)) ? 1 : 2;
-                    bn_cleared_at = FRAMES | 1u;
-                }
-                eaten |= 1u << code;
-                it[0] = IT_DROP;
-                return (u32)it;
-            }
-        }
-        if (bn_active() && bn_sub && press && code == K_NO && smp_func_held) {   /* v0.51: FUNC + NO: CLEAR BUF n? */
-            bn_clear_ask = 1;
-            bn_yes_at = 0;
-            smp_overlay_dirty = 1;
-            eaten |= 1u << code;
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
-        if (bn_active() && press && code >= K_TRIG1 && code <= K_TRIG1 + 15) {   /* v0.44: a recorder trig */
-            u32 step = (u32)bn_page * 16u + (u32)(code - K_TRIG1);
-            unsigned char *table = sl_ui_table_now();
-            if (table && step < bn_len())
-                rt_trig_toggle(table, UI_TRACK_B, step, !smp_func_held);   /* v0.49: a one-shot; FUNC + [TRIG] a trig every pass */
-            smp_overlay_dirty = 1;
-            eaten |= 1u << code;
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
-        if (bn_active() && press && (code == K_LEFT || code == K_RIGHT)) {   /* v0.49: REC TRIGS / REC SETUP */
-            extern int bn_sub;
-            bn_sub = code == K_RIGHT;
-            smp_overlay_dirty = 1;
-        }
-        if (bn_active() && press && code == 22) {         /* PAGE: the next page of steps */
-            bn_page = (bn_page + 1) % (int)bn_pages();
-            smp_overlay_dirty = 1;
-            eaten |= 1u << code;
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
         if (code == K_YES || code == K_NO || (code >= K_UP && code <= K_RIGHT)
             || (code >= K_ENC_A && code <= K_ENC_H)) {
-            extern int rt_q_waiting(void);
-            extern void rt_q_cancel(void);
-            if (press && code == K_YES && bn_active() && smp_func_held) {   /* v0.44: FUNC + YES saves the take */
-                extern void bn_save(void);
-                bn_save();
-            } else if (press && code == K_YES && bn_active()) {
-                u32 now = FRAMES;
-                if (bn_yes_at && now - bn_yes_at < 600u) {   /* YES YES: the one-shots armed again */
-                    unsigned char *table = sl_ui_table_now();
-                    bn_said_n = table ? (int)rt_rearm(table, UI_TRACK_B) : 0;
-                    bn_said_at = now | 1u;
-                    bn_yes_at = 0;
-                } else
-                    bn_yes_at = now | 1u;       /* a first YES: RECORD NOW once 0.4 s pass (rec_poll) */
-            } else if (press && code == K_YES)
+            if (press && code == K_YES)
                 rec_yes();
-            if (press && code == K_NO) {
-                extern int rt_req_waiting(void);
-                extern volatile u32 rt_req;
-                if (rt_req_waiting())           /* v0.49: a FLEX take waiting for Q.REC: NO cancels it */
-                    rt_req = 0;
-                else if (rt_q_waiting()) {      /* v0.41: a QREC take waiting: NO cancels it */
-                    rt_q_cancel();
-                    sent_seq = 0;
-                } else
-                    rec_overlay = 0;            /* the screen closes; a recording goes on */
-            }
+            if (press && code == K_NO)
+                rec_overlay = 0;                /* the screen closes; a recording goes on */
             if (press && code < 32)
                 eaten |= 1u << code;
             it[0] = IT_DROP;
@@ -2318,13 +1859,9 @@ static void lst_step(u32 code)
     if (smp_list_view && smp_list_up(smp_list_view)) {
         int t = (int)UI_TRACK_NOW;
         smp_list_hold();
-        /* v0.55: by rows: SAMP 0..127, then the FLEX buffers B1..B8 (rows 128..135) */
-        extern int rt_samp_buf(u32 samp);
-        extern u32 rt_buf_code(u32 b);
-        int s0 = smp_samp_of(t), b0 = rt_samp_buf((u32)s0);
-        int r = (b0 >= 0 ? 128 + b0 : s0) + (code == K_DOWN ? 1 : -1);
-        if (r >= 0 && r <= 135)
-            smp_set_samp(t, r >= 128 ? (int)rt_buf_code((u32)(r - 128)) : r);
+        int v = smp_samp_of(t) + (code == K_DOWN ? 1 : -1);
+        if (v >= 0 && v <= 127)
+            smp_set_samp(t, v);
         return;
     }
     lrpt_code = 0;                              /* neither up: the repeat ends */

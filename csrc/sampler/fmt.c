@@ -204,14 +204,8 @@ static int func_kind(u8 *s, int slot, u32 id)
 
 /* from the setter's write (hooks.S, smp_quant_hook): S = the sound, SLOT, VALUE the
  * value about to be written (coarse << 8 | fine), ID its record -> the value to write */
-int smp_samp_direct __attribute__((section(".data"))) = 0;   /* v0.55: smp_set_samp's own write */
 int smp_quant(u8 *s, int slot, int value, u32 id)
 {
-    if (smp_samp_direct && slot == SMP_SAMP_SLOT) {     /* v0.55: smp_set_samp's own write */
-        extern u32 smp_samp_turned;
-        smp_samp_turned = *(volatile u32 *)0x4058E8D4u;    /* (as below, for every SAMP write) */
-        return smp_samp_direct > 0 ? smp_samp_direct << 8 : value;
-    }
     int fk = func_kind(s, slot, id);
     int old0 = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
     if (fk == F_NONE)
@@ -228,39 +222,6 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
         value = (oc0 + fq_click) << 8;
     } else
         fq_click = 0;
-    if (id == SMP_BUF_ID && (signed char)s[SOUND_TYPE] == SMP_BOUNCE_KIND + 4) {
-        /* v0.54 (owner: BUF's detents are right, but the knob should not be seen moving
-         * through them until the next buffer): FLEX's BUF holds one value a buffer, the one
-         * rec.c buf_turn writes (lo + ceil(b x span / 8)), and moves a buffer every
-         * CHOICE_DETENTS detents; in between the value, and the knob drawn from it, stay */
-        extern unsigned int rt_buf_value(unsigned int v);
-        static int b_acc __attribute__((section(".data"))) = 0;
-        static u32 b_at __attribute__((section(".data"))) = 0;
-        int old = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
-        int oc = old >> 8, nc = (value >> 8) & 0xFF, d = nc - oc;
-        const int *rw = (const int *)(0x401F7F94u + 60u * SMP_BUF_ID);
-        int lo = rw[2] >> 8, span = (rw[3] >> 8) - lo + 1;
-        if (span < 8)
-            span = 8;
-        int b = (int)rt_buf_value((unsigned int)oc);
-        if (d == 0)
-            return old;                         /* a fine move: nothing to show */
-        if (d >= -8 && d <= 8) {
-            u32 now = *(volatile u32 *)0x4058E8D4u;
-            int dir = d > 0 ? 1 : -1;
-            if (now - b_at > 3000u || (b_acc > 0) != (dir > 0))     /* 2 s, or a turn back */
-                b_acc = 0;
-            b_at = now;
-            b_acc += dir;
-            if (b_acc > -CHOICE_DETENTS && b_acc < CHOICE_DETENTS)
-                return (lo + (b * span + 7) / 8) << 8;              /* not yet: on its own value */
-            b_acc = 0;
-            b += dir;
-        } else
-            b = (int)rt_buf_value((unsigned int)nc);                /* a jump: where it landed */
-        b = b < 0 ? 0 : b > 7 ? 7 : b;
-        return (lo + (b * span + 7) / 8) << 8;
-    }
     int mi = mnm_index((signed char)s[SOUND_TYPE] - 4);     /* v0.27: is_wr's kind */
     if (mi >= 0)
         return mnm_quant(mi, slot, *(volatile u16 *)(s + SOUND_VALUES + 2 * slot), value);
@@ -270,22 +231,6 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
     if (slot == SMP_SAMP_SLOT) {                /* v0.27: SAMP turned by hand (smp_page.c's list) */
         extern u32 smp_samp_turned;
         smp_samp_turned = *(volatile u32 *)0x4058E8D4u;
-    }
-    if (slot == SMP_SAMP_SLOT && type < SMP_N0 && smp_knob_d
-        && *(volatile u32 *)0x4058E8D4u - smp_knob_at <= KNOB_FRESH) {
-        /* v0.55: past SAMP 127 the list goes on to the eight FLEX buffers (rows 128..135, each
-         * the buffer's code: rt_buf_code), turned by the knob's own steps */
-        extern int rt_samp_buf(unsigned int samp);
-        extern unsigned int rt_buf_code(unsigned int b);
-        int old = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
-        int oc = old >> 8, nc = (value >> 8) & 0xFF;
-        int ob = rt_samp_buf((unsigned int)oc);
-        int row = ob >= 0 ? 128 + ob : oc;
-        if (ob >= 0 || nc > 127 || (smp_knob_d > 0 && row + smp_knob_d > 127)) {
-            int r = row + smp_knob_d;
-            r = r < 0 ? 0 : r > 135 ? 135 : r;
-            return (r >= 128 ? (int)rt_buf_code((unsigned int)(r - 128)) : r) << 8;
-        }
     }
     int old = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
     int oc = old >> 8, nc = (value >> 8) & 0xFF, d = nc - oc;
@@ -451,15 +396,6 @@ static void f_slen(int v, char *buf)            /* GRID's LEN: how many slices, 
     put_num(buf, (coarse(v, SMP_SLEN_ID) >> 1) + 1);
 }
 
-static void f_buf(int v, char *buf)             /* v0.49 FLEX's BUF: 01..08, an eighth of the knob each */
-{
-    extern unsigned int rt_buf_value(unsigned int v);
-    unsigned int b = rt_buf_value((unsigned int)(v >> 8) & 0xFFu) + 1u;
-    buf[0] = '0';
-    buf[1] = (char)('0' + b);
-    buf[2] = 0;
-}
-
 /* v0.47: the Monomachine's TUNE as a signed knob, -64..+63 (0 in tune, 32 a semitone),
  * not stock's percentage of the record it sits on */
 static void f_mtune(int v, char *buf)
@@ -475,9 +411,9 @@ static void f_mtune(int v, char *buf)
 /* the records whose text is ours on a sample machine's track; 239, SLCE's and LEN's
  * records only on GRID's (ONESHOT's STRT, LOOP and CFAD are the same records) */
 static const u16 fmt_ids[] = {SMP_PLAY_REC, SMP_MODE_REC, SMP_BARS_REC, SMP_SEG_REC, SMP_GRID_REC,
-                              SMP_SAMP_REC, SMP_SLICE_ID, SMP_SLEN_ID, SMP_BUF_ID, MNM_TUNE_REC};
+                              SMP_SAMP_REC, SMP_SLICE_ID, SMP_SLEN_ID, MNM_TUNE_REC};
 static void (*const fmt_fns[])(int, char *) = {f_play, f_mode, f_bars, f_seg, f_grid, f_samp,
-                                               f_slce, f_slen, f_buf, f_mtune};   /* (v0.22: the recorder's are a screen's now) */
+                                               f_slce, f_slen, f_mtune};   /* (v0.22: the recorder's are a screen's now) */
 #define NFMT (int)(sizeof fmt_ids / sizeof fmt_ids[0])
 static void *stock_fmt[NFMT] __attribute__((section(".data")));
 static int fmt_saved __attribute__((section(".data"))) = 0;
@@ -504,8 +440,7 @@ void smp_formats(int kind)
         int slices = fmt_ids[k] == SMP_SLICE_ID || fmt_ids[k] == SMP_SLEN_ID;  /* GRID's, SLICE's */
         if (smp && (!grid_only || kind == SMP_GRID_KIND)
             && (!slices || kind == SMP_GRID_KIND || kind == SMP_SLICE_KIND)
-            && (fmt_ids[k] != SMP_MODE_REC || kind == SMP_WERP_KIND)
-            && (fmt_ids[k] != SMP_BUF_ID || kind == SMP_BOUNCE_KIND))     /* v0.46: 244 is stock's elsewhere */
+            && (fmt_ids[k] != SMP_MODE_REC || kind == SMP_WERP_KIND))   /* (v0.64: FLEX's BUF text gone: 244 stock's) */
             f = (void *)fmt_fns[k];
         RECORD_FMT(fmt_ids[k]) = f;
     }

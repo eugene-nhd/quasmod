@@ -31,7 +31,7 @@ FLEX_TYPE = BOUNCE_TYPE
 # v0.47 (owner, 2026-11-09): hidden again, to be redesigned ("pull it out for now, without
 # breaking or affecting anything else"): only MACHINE SEL's row goes; a project holding a
 # BOUNCE track loads and plays as on v0.46 (the gate's `machines` power-on still boots one)
-BOUNCE_LISTED = True                      # v0.49: FLEX, listed (the name kept for the tables that read it)
+BOUNCE_LISTED = False                     # v0.64: FLEX is out of MACHINE SEL (docs/flex-removal.md); v0.49..v0.63 listed it
 TYPE_OF = {n: FIRST_TYPE + k for k, n in enumerate(NAMES[:6])} | {"FLEX": FLEX_TYPE, "BOUNCE": FLEX_TYPE}
 TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
 ENGINED = NAMES                           # the machines this build renders (v0.15: all five)
