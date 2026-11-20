@@ -1056,9 +1056,67 @@ def main() -> int:
                             "--build", bdir, "--snapshot", snap, "--steps", f"link16:{bsyms}:slicebusy",
                             "--png-dir", work / "slicebusy"]
 
+            # v0.631 (the owner: "I have to tap Right for each slice"; "It cannot be snappy. It needs to
+            # zoom in with ease"), through the real panel, key task, UI queue and UI loop (slicefine drives
+            # slc_pop and slc_poll directly): RIGHT held in the editor (six slices) picks the next slice at
+            # once, again after 0.4 s and every 0.08 s (the firmware's clock stepped by hand: it stands
+            # still in this emulator), and stops when the key is let go; then a ZOOM detent: the view
+            # drawn narrows a step every 40 ticks, a different screen each step, and the screen it rests
+            # on is, byte for byte, the screen the same view gives with no glide (two seconds undrawn)
+            held_cmd = None
+            if "slc_repeats" in lay:
+                hg = {k: hex(lay[k]) for k in ("slc_repeats", "slc_visn", "slc_vis0", "smp_held_lo")}
+                tb6 = b"".join(_st.pack(">3I", 24000 * k, 24000 * (k + 1), 24000 * k) for k in range(6)).hex()
+                NOWA, T0, T1 = "0x4058e8d4", 0x10000, 0x20000
+
+                def clk(t, *more):
+                    return ",".join([f"poke:{NOWA}:{t:08x}", "wait:4", *more])
+                hsteps = (f"wait:2,{pk},tap:2,wait:10,poke:{hires}:{pat},poke:{g['slc_nfr']}:00023280,"
+                          f"poke:{g['slc_ns']}:00000006,poke:{g['slc_cur']}:00000000,poke:{g['slc_sl']}:{tb6},"
+                          f"poke:{g['slc_state']}:00000004,wait:6,"
+                          + clk(T0) + f",press:15,wait:4,mem:{g['slc_cur']}:4,mem:{hg['smp_held_lo']}:4,"
+                          + ",".join(clk(T0 + d, f"mem:{g['slc_cur']}:4") for d in (560, 620, 700, 760, 850, 900, 1000, 1100))
+                          + ",release:15,wait:4," + clk(T0 + 3000, f"mem:{g['slc_cur']}:4")
+                          + f",mem:{hg['slc_repeats']}:4,mem:{hg['smp_held_lo']}:4,"
+                          + clk(T1) + f",png:r0,spin:5:1,mem:{hg['slc_visn']}:4,"
+                          + ",".join(clk(T1 + 40 * k, f"mem:{hg['slc_visn']}:4", f"png:g{k}") for k in range(1, 11))
+                          + ",png:r1,spin:5:-1," + clk(T1 + 4000) + ",spin:5:1," + clk(T1 + 8000, "png:s1")
+                          + f",mem:{hg['slc_visn']}:4,mem:{hg['slc_vis0']}:4")
+                hjs = work / "sliceheld.json"
+                held_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT,
+                            "--build", bdir, "--snapshot", snap, "--steps", hsteps,
+                            "--png-dir", work / "sliceheld", "--json", hjs]
+
+            def held_facts():
+                r = json.loads(hjs.read_text())
+                m = r["memory"]
+
+                def seq(addr):                  # every read of ADDR, in the steps' order
+                    return [int(v, 16) for k, v in m.items() if k == addr or k.startswith(addr + "@")]
+                cur, held = seq(g["slc_cur"]), seq(hg["smp_held_lo"])
+                vn = seq(hg["slc_visn"])
+                glide, rest = vn[:11], vn[11]
+                shot = {n: pathlib.Path(q).read_bytes() for n, q in r["screens"].items()}
+                mid = [shot[f"g{k}"] for k in range(1, 11)]
+                return {"held RIGHT: one slice at once, again after 0.4 s, then every 0.08 s, to the last":
+                        cur[:9] == [1, 1, 2, 2, 3, 3, 4, 4, 5],
+                        "let go: no more": cur[9] == 5 and seq(hg["slc_repeats"]) == [4]
+                        and held[0] >> 15 & 1 == 1 and held[1] >> 15 & 1 == 0,
+                        "ZOOM: the view drawn narrows every step, never past the view set, onto it":
+                        glide[0] > glide[-1] == 72000 and all(x >= y for x, y in zip(glide, glide[1:]))
+                        and len(set(glide)) >= 5 and 144000 > glide[0] > 72000,
+                        "a different screen each step of the glide": len(set(mid)) >= 5 and shot["r0"] not in mid[1:],
+                        "at rest the screen is the one the same view gives with no glide":
+                        shot["r1"] == shot["s1"] == mid[-1] and rest == 72000 and seq(hg["slc_vis0"]) == [72000]}
+
             def slc_body(tdir):
                 rc, out = run("slice menus", slc_cmd, logs, env=EMU_ENV, trace=tdir)
                 busy_ok, busy_why = True, ""
+                if held_cmd:
+                    hrc, hout = run("slice held", held_cmd, logs, env=EMU_ENV, trace=tdir)
+                    hf = held_facts() if hrc == 0 and hjs.exists() else {"ran": False}
+                    if not all(hf.values()):
+                        return False, "sliceheld: " + str(hf) + hout[-600:]
                 if busy_cmd:
                     brc, bout = run("slice busy", busy_cmd, logs, env=EMU_ENV, trace=tdir)
                     busy_ok = brc == 0 and re.findall(r"link16 slicebusy: .*\"ok\": (true|false)", bout) == ["true"]
@@ -1101,7 +1159,7 @@ def main() -> int:
                                  "a take saving and normalising, a project switch are in flight; LINKED START/END move the "
                                  "neighbour, bounded; UNLINKED as before" if busy_cmd else "")
                               if good else why)
-            later("slice", "SLICE menus and SLICES keys (ColdFire)", "SLICE menus and SLICES keys (ColdFire)", [slc_cmd, busy_cmd, sorted(EMU_ENV.items())], slc_body)
+            later("slice", "SLICE menus and SLICES keys (ColdFire)", "SLICE menus and SLICES keys (ColdFire)", [slc_cmd, busy_cmd, held_cmd, sorted(EMU_ENV.items())], slc_body)
 
         # 6g. v0.25, GRID's ALLOCATE SLICE (YES on a GRID track's page): trigs placed on steps
         # 1, 3, 5 in GRID RECORDING; CREATE LINEAR LOCKS locks slices 1, 2, 3 on them (the
