@@ -150,6 +150,8 @@ def code_ranges() -> dict[int, list[tuple[int, int]]]:
            lay["c_load"]: [(lay["c_load"], lay["c_text_end"])]}      # v0.13: a chunk of its own
     if "mchunk_code_end" in lay:  # the machines chunk: the shims, then strings and tables
         out[lay["slot_shim"]] = [(lay["slot_shim"], lay["name_long_5"])]
+    if "mfx_slot" in lay:         # v0.632, the effects' chunk: its shims, then its list, names and table
+        out[lay["mfx_slot"]] = [(lay["mfx_slot"], lay["mfx_code_end"])]
     return out
 # v0.40 (owner, 2026-11-05): the one build the missing Monomachine golden runs may be excepted
 # for -- its DSP image (section 7) and the MnM code and test as they were at v0.39 (dbbe804).
@@ -163,6 +165,7 @@ MNM_EXC_REST = 8
 TESTS = ["test/test_safety.py", "test/test_mods_list.py", "test/test_mods_platform.py",
          "test/test_waverider_mod.py", "test/test_waverider_dsp.py",
          "test/test_waverider_pages.py",                    # v0.45: test_ping_coldfire/_live dropped with PING
+         "test/test_mfx.py", "test/test_mfx_coldfire.py",   # v0.632: the Monomachine effects in the filter slot
          "test/test_shft_live.py", "test/test_mnm.py",
          "test/test_gran_live.py", "test/test_perc_live.py", "test/test_sampler.py",
          "test/test_sources.py", "test/test_md_ui.py", "test/test_patcher.py",
@@ -667,9 +670,12 @@ def main() -> int:
                                            if dsp_changed else [])
         # v0.27: SHFT (7) and GRAN (8) removed: 7 and 8 load as Multi-Mode now; v0.45: PING (6)
         # removed too, so the LOAD bound is stock again and every type above 5 loads as Multi-Mode
-        types += ["--filter-type", "2"] + (["--filter-type", "6", "--filter-type", "7",
-                                            "--filter-type", "8", "--filter-max", "5"]
-                                           if dsp_changed else [])
+        # v0.632: the Monomachine effects are filter types 6..10 (dnfw.mfx.coldfire), kept by LOAD;
+        # 11 and above load as Multi-Mode
+        from dnfw.mfx import coldfire as _mfc   # noqa: PLC0415
+        fmax = _mfc.NEW_FILTERS[-1] if "mfx_slot" in W.SPEC.get("layout", {}) else 5
+        types += ["--filter-type", "2"] + ([x for t in (6, 7, 8, 9, 10, 11) for x in ("--filter-type", str(t))]
+                                           + ["--filter-max", str(fmax)] if dsp_changed else [])
         if "fx_get" in W.SPEC.get("layout", {}):   # v0.51: FLEX REC's settings in the sound, through SAVE/LOAD
             types += ["--fx-roundtrip"]
         eng_cmd = [a.venv, "-u", "scripts/emu_boot_engine.py", "--build", bdir, "--frames", "8", *types]
@@ -2220,6 +2226,20 @@ def main() -> int:
                   "--mod-types", ",".join(map(str, mb_types)), "--list", ",".join(map(str, _cfm.LIST_NEW)),
                   "--png-dir", work / "machines", "--json", ms_js]
         MB_ENV = {**EMU_ENV, "DT2_SYX": str(pathlib.Path(a.stock).resolve())}
+        # v0.632, the Monomachine effects in the filter slot (docs/mfx.md): from the same power-on,
+        # every row of MACHINE SEL's FLTR list picked in order (stock's six, then CHORUS, FLANGER,
+        # PHASER, RING MOD, REVERB), the track's filter byte read, the FLTR page's ten records' names
+        # read (the effect's own on an effect, stock's on a stock filter and again at the end), and
+        # each effect's TRIG cell turned up and down (scripts/emu_machine_sweep.py --filters)
+        mf_cmd = None
+        if "mfx_slot" in lay:
+            from dnfw.mfx import coldfire as _mfl, pages as _mfp     # noqa: PLC0415
+            mf_names, mf_js = work / "mfx_names.json", work / "mfx.json"
+            mf_names.write_text(json.dumps({str(t): {str(rid): nm[1] for rid, nm in names.items()}
+                                            for t, names in _mfp.SETS.items() if t in _mfl.NEW_FILTERS}))
+            mf_cmd = [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
+                      "--filters", ",".join(map(str, _mfl.LIST_NEW)), "--filter-names", mf_names,
+                      "--png-dir", work / "mfx", "--json", mf_js]
 
         def mb_body(tdir):
             rc, out = run("machines: power-on", mb_cmd, logs, env=MB_ENV, trace=tdir)
@@ -2227,11 +2247,18 @@ def main() -> int:
                 return False, out[-800:]
             rc, out = run("machines: MACHINE SEL", ms_cmd, logs, env=MB_ENV, trace=tdir)
             good = rc == 0 and "machine sweep: PASS" in out
-            return good, (f"a power-on with types {mb_types} on the tracks, each track of ours drawn, and all "
-                          f"{len(_cfm.LIST_NEW)} rows of MACHINE SEL's own list picked: no read below 0x40000000 "
-                          "by our code, no EXCEPTION" if good else out[-800:])
+            said = (f"a power-on with types {mb_types} on the tracks, each track of ours drawn, and all "
+                    f"{len(_cfm.LIST_NEW)} rows of MACHINE SEL's own list picked: no read below 0x40000000 "
+                    "by our code, no EXCEPTION")
+            if good and mf_cmd:
+                rc, out = run("machines: the FLTR list", mf_cmd, logs, env=MB_ENV, trace=tdir)
+                good = rc == 0 and "machine sweep: PASS" in out and "FLTR list sweep" in out
+                said += (f"; all {len(_mfl.LIST_NEW)} rows of the FLTR list picked (stock's six, the five "
+                         "effects), each effect's page named as its own, its TRIG cell following its knob, "
+                         "stock's names back after")
+            return good, (said if good else out[-800:])
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
-              "every machine, MACHINE SEL's own list (ColdFire)", [mb_cmd, ms_cmd, sorted(MB_ENV.items())], mb_body)
+              "every machine, MACHINE SEL's own list (ColdFire)", [mb_cmd, ms_cmd, mf_cmd, sorted(MB_ENV.items())], mb_body)
 
         # 6q. v0.33: the sample pages driven at random (scripts/emu_fuzz_ui.py: SAMP turns,
         # the list, the browser and its menu, page and [TRIG] keys, MACHINE SEL, the machine
