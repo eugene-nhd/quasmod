@@ -106,8 +106,10 @@ The DSP must finish each block inside its frame or the audio breaks up. Two mech
    reads the DSP's clock; a track whose last cost would end past `MARK0 + P - (the stock's tail
    after this loop) - P/8` is left dry for that block, its state kept, and counted. The stock's
    tail after the loop is measured the way the guard measures its own (idle_load's AFTER, peak
-   held, eased over 3 s). So the effects can never push a block past its frame, however many
-   tracks carry them. The model has no clock (in the runner the clock stands still, so every
+   held, eased over 3 s, and held to 0..0.7 of a frame). Each track's cost is measured as it
+   runs, held to 40,000 cycles, and halved whenever the track is left out, so a reading that an
+   interrupt inflated is tried again within a few blocks. So the effects can never push a block
+   past its frame, however many tracks carry them. The model has no clock (in the runner the clock stands still, so every
    track fits and the program and its run agree); step `mfx` feeds the clock late to make tracks
    skip and checks that they are left dry, their state kept, counted, and every other track
    still the model's.
