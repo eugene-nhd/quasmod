@@ -1065,56 +1065,56 @@ def main() -> int:
             # on is, byte for byte, the screen the same view gives with no glide (two seconds undrawn)
             held_cmd = None
             if "slc_repeats" in lay:
-                hg = {k: hex(lay[k]) for k in ("slc_repeats", "slc_visn", "slc_vis0", "smp_held_lo")}
+                sheld_g = {k: hex(lay[k]) for k in ("slc_repeats", "slc_visn", "slc_vis0", "smp_held_lo")}
                 tb6 = b"".join(_st.pack(">3I", 24000 * k, 24000 * (k + 1), 24000 * k) for k in range(6)).hex()
                 NOWA, T0, T1 = "0x4058e8d4", 0x10000, 0x20000
 
                 def clk(t, *more):
                     return ",".join([f"poke:{NOWA}:{t:08x}", "wait:4", *more])
-                hsteps = (f"wait:2,{pk},tap:2,wait:10,poke:{hires}:{pat},poke:{g['slc_nfr']}:00023280,"
+                sheld_steps = (f"wait:2,{pk},tap:2,wait:10,poke:{hires}:{pat},poke:{g['slc_nfr']}:00023280,"
                           f"poke:{g['slc_ns']}:00000006,poke:{g['slc_cur']}:00000000,poke:{g['slc_sl']}:{tb6},"
                           f"poke:{g['slc_state']}:00000004,wait:6,"
-                          + clk(T0) + f",press:15,wait:4,mem:{g['slc_cur']}:4,mem:{hg['smp_held_lo']}:4,"
+                          + clk(T0) + f",press:15,wait:4,mem:{g['slc_cur']}:4,mem:{sheld_g['smp_held_lo']}:4,"
                           + ",".join(clk(T0 + d, f"mem:{g['slc_cur']}:4") for d in (560, 620, 700, 760, 850, 900, 1000, 1100))
                           + ",release:15,wait:4," + clk(T0 + 3000, f"mem:{g['slc_cur']}:4")
-                          + f",mem:{hg['slc_repeats']}:4,mem:{hg['smp_held_lo']}:4,"
-                          + clk(T1) + f",png:r0,spin:5:1,mem:{hg['slc_visn']}:4,"
-                          + ",".join(clk(T1 + 40 * k, f"mem:{hg['slc_visn']}:4", f"png:g{k}") for k in range(1, 11))
+                          + f",mem:{sheld_g['slc_repeats']}:4,mem:{sheld_g['smp_held_lo']}:4,"
+                          + clk(T1) + f",png:r0,spin:5:1,mem:{sheld_g['slc_visn']}:4,"
+                          + ",".join(clk(T1 + 40 * k, f"mem:{sheld_g['slc_visn']}:4", f"png:g{k}") for k in range(1, 11))
                           + ",png:r1,spin:5:-1," + clk(T1 + 4000) + ",spin:5:1," + clk(T1 + 8000, "png:s1")
-                          + f",mem:{hg['slc_visn']}:4,mem:{hg['slc_vis0']}:4")
-                hjs = work / "sliceheld.json"
+                          + f",mem:{sheld_g['slc_visn']}:4,mem:{sheld_g['slc_vis0']}:4")
+                sheld_js = work / "sliceheld.json"
                 held_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT,
-                            "--build", bdir, "--snapshot", snap, "--steps", hsteps,
-                            "--png-dir", work / "sliceheld", "--json", hjs]
+                            "--build", bdir, "--snapshot", snap, "--steps", sheld_steps,
+                            "--png-dir", work / "sliceheld", "--json", sheld_js]
 
             def held_facts():
-                r = json.loads(hjs.read_text())
+                r = json.loads(sheld_js.read_text())
                 m = r["memory"]
 
                 def seq(addr):                  # every read of ADDR, in the steps' order
                     return [int(v, 16) for k, v in m.items() if k == addr or k.startswith(addr + "@")]
-                cur, held = seq(g["slc_cur"]), seq(hg["smp_held_lo"])
-                vn = seq(hg["slc_visn"])
+                cur, held = seq(g["slc_cur"]), seq(sheld_g["smp_held_lo"])
+                vn = seq(sheld_g["slc_visn"])
                 glide, rest = vn[:11], vn[11]
                 shot = {n: pathlib.Path(q).read_bytes() for n, q in r["screens"].items()}
                 mid = [shot[f"g{k}"] for k in range(1, 11)]
                 return {"held RIGHT: one slice at once, again after 0.4 s, then every 0.08 s, to the last":
                         cur[:9] == [1, 1, 2, 2, 3, 3, 4, 4, 5],
-                        "let go: no more": cur[9] == 5 and seq(hg["slc_repeats"]) == [4]
+                        "let go: no more": cur[9] == 5 and seq(sheld_g["slc_repeats"]) == [4]
                         and held[0] >> 15 & 1 == 1 and held[1] >> 15 & 1 == 0,
                         "ZOOM: the view drawn narrows every step, never past the view set, onto it":
                         glide[0] > glide[-1] == 72000 and all(x >= y for x, y in zip(glide, glide[1:]))
                         and len(set(glide)) >= 5 and 144000 > glide[0] > 72000,
                         "a different screen each step of the glide": len(set(mid)) >= 5 and shot["r0"] not in mid[1:],
                         "at rest the screen is the one the same view gives with no glide":
-                        shot["r1"] == shot["s1"] == mid[-1] and rest == 72000 and seq(hg["slc_vis0"]) == [72000]}
+                        shot["r1"] == shot["s1"] == mid[-1] and rest == 72000 and seq(sheld_g["slc_vis0"]) == [72000]}
 
             def slc_body(tdir):
                 rc, out = run("slice menus", slc_cmd, logs, env=EMU_ENV, trace=tdir)
                 busy_ok, busy_why = True, ""
                 if held_cmd:
                     hrc, hout = run("slice held", held_cmd, logs, env=EMU_ENV, trace=tdir)
-                    hf = held_facts() if hrc == 0 and hjs.exists() else {"ran": False}
+                    hf = held_facts() if hrc == 0 and sheld_js.exists() else {"ran": False}
                     if not all(hf.values()):
                         return False, "sliceheld: " + str(hf) + hout[-600:]
                 if busy_cmd:
