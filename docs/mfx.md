@@ -31,7 +31,7 @@ ours), before its amp, overdrive and sends. Its page is the FLTR page, with the 
 | WAVE | the ring modulator's carrier, from a sine (0) to a square (127) |
 | PTCH, FINE | the carrier's pitch: a note number (69 is 440 Hz), and up to a semitone up |
 | KTRK | the carrier follows the track's note from C4: none at the centre, full to the right, inverted to the left |
-| DEC | the reverb's decay, its time to fall 60 dB: 0.2 s at 0, up to 24 s at 127 in the lows. DAMP shortens the top: at DEC 127 and DAMP 64 (stock's default) about 11 s at 1 kHz and 1.5 s at 4 kHz |
+| DEC | the reverb's decay, its time to fall 60 dB: about 0.3 s at 0, up to about 24 s at 127 in the lows. DAMP shortens the top: at DEC 127 and DAMP 64 (stock's default) about 8 s at 1 kHz and 1.5 s at 4 kHz (measured on the model, sine bursts) |
 | DAMP | how fast its top dies away |
 | GATE | 0: none. Else the reverb is heard that long (0.03 .. 3 s) after each of the track's notes, then cut |
 | MIX | dry .. wet. **At 0 the track is not touched at all** |
