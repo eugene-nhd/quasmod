@@ -45,6 +45,7 @@ FILTER_WORD = 180                       # the frame's filter types, a 16-bit wor
 # the track record's floats (the stock unpack's, each 0..1), by the FLTR page's cells
 R_A, R_B, R_C, R_D = 0x1F0, 0x1F4, 0x1F8, 0x1FC     # A..D: the filter envelope's ATK DEC SUS REL
 R_E, R_F, R_G, R_H = 0x1CC, 0x1D0, 0x1C8, 0x204     # E..H: FREQ, RESO, TYPE, the envelope's depth
+R_TRIG = 0x200                          # page 2, H: the filter envelope's RESET, an integer: 0 OFF, 1 ON
 R_DSPFILTER = 0x1DC                     # the record's DSP filter number: written 0
 
 DELAY_N = 2048                          # a track's delay line: 2048 float32 (42.7 ms) + a guard word
@@ -58,9 +59,13 @@ LFO_HZ0, LFO_HZ1 = 0.05, 9.95           # SPD: 0.05 Hz .. 10 Hz, cubic
 PHASE_BITS = 30                         # the sweep's phase: a 30-bit count a turn
 PHASE_MASK = (1 << PHASE_BITS) - 1
 LFO_K = BLOCK * (1 << PHASE_BITS) / RATE            # Hz -> the count a block
-LP_G0, LP_G1 = 0.004, 0.996             # LP: the wet signal's low pass, g = G0 + G1 e^2 (top: none)
 U_TOP = 32768.0 / 32512.0              # FREQ and RESO reach the DSP as value / 32768: 127 is 0.992; times this, 1
-HP_G0, HP_G1 = 0.0003, 0.35             # HP: its high pass, g = G0 + G1 f^2 (bottom: 2 Hz, DC only)
+# the wet signal's filter, E F G as Multi-Mode's FREQ RESO TYPE (the page's own curve draws it): a
+# state-variable filter (trapezoidal), its cutoff 20 Hz .. 20.5 kHz over FREQ (ten octaves), its
+# damping sqrt 2 .. 0.07 over RESO, its output low pass .. band pass (unity peak) .. high pass over TYPE
+F_LO_HZ, F_OCTAVES = 20.0, 10.0
+K_TOP, K_SPAN = 1.4142135, 1.3435
+TAN_N, TAN_TOP = M.TAN_N, M.TAN_TOP
 # the phaser: four all-passes; their corner in semitones from 1 kHz, swept
 PH_SPAN, PH_DEPTH, PH_LO, PH_HI = 72.0, 24.0, -60.0, 48.0
 PH_F0 = 1000.0
@@ -91,28 +96,38 @@ SIN_N = 256
 # a track's state, words from I2; zero is rest
 S = dict(kind=0, lfo=1, dl=2, w=3, lp=4, hp=5, fb=6, z0=7, z1=8, z2=9, z3=10, osc=11, mix=12,
          pend=13, cpos=14,              # starting: the effect being cleared for, and how far
-         gcnt=15, chk=16, gg=17, gstep=18, gfb=19, x=20)     # the reverb's gate and choke
-STATE_WORDS = 21
+         gcnt=15, chk=16, gg=17, gstep=18, gfb=19, x=20,     # the reverb's gate and choke
+         fa3=21, fA=22, fB=23, fC=24)   # the wet filter's block constants (lp, hp: its two states)
+STATE_WORDS = 25
 STATE_STRIDE = 256
 # the scratch words
 C_WORDS = ("t", "clr", "fresh", "retrig", "kind", "trig")
+# the overload valve's words (emit only: the DSP's clock, which the model does not have)
+V_WORDS = ("prev_after", "prev_mark", "end", "tail", "deadline", "t0", "skips", "ccost", "r8", "cskips")
 OUT_OFF = 0x40                          # MIX 0's scratch block: 32 words
+COST_OFF = 0xC0                         # each track's last render cost, cycles: 16 words
+SCRATCH_BYTES = COST_OFF + 64
+P_DEFAULT = 666_667                     # a frame in cycles until the guard has measured one (1 GHz, 1,500 a second)
 
 
 class Layout:
     """Addresses the program is built for (dnfw.waverider.dsp provides them)."""
 
-    def __init__(self, state: int, scratch: int, bufs: int, exp2: int, sin: int, last: int = LAST):
+    def __init__(self, state: int, scratch: int, bufs: int, exp2: int, sin: int, last: int = LAST, tan: int = 0):
         self.state, self.scratch, self.bufs, self.exp2, self.sin, self.last = state, scratch, bufs, exp2, sin, last
+        self.tan = tan
         self.C = {w: scratch + 4 * k for k, w in enumerate(C_WORDS)}
+        self.V = {w: scratch + 4 * (len(C_WORDS) + k) for k, w in enumerate(V_WORDS)}
+        assert 4 * (len(C_WORDS) + len(V_WORDS)) <= OUT_OFF
         self.out = scratch + OUT_OFF
+        self.cost = scratch + COST_OFF
 
 
 def layout(last: int = LAST) -> Layout:
     from ..perc import live as PL
     from ..waverider import dsp
     L = PL.layout()
-    return Layout(dsp.MFX_STATE_DM, dsp.MFX_SCRATCH_DM, dsp.MFX_BUF_DDR, L.T["exp2"], L.sin, last)
+    return Layout(dsp.MFX_STATE_DM, dsp.MFX_SCRATCH_DM, dsp.MFX_BUF_DDR, L.T["exp2"], L.sin, last, L.T["tan"])
 
 
 # -- pieces -------------------------------------------------------------------------------------
@@ -141,18 +156,95 @@ def cubic(p: Prog, f: int, t: int = 13) -> None:
 
 
 def tail(p: Prog) -> None:
-    """The wet sample F0 through the low pass and the high pass, mixed with the dry F3, out."""
-    p.fop(1, 0, "-", 7)
-    p.fop(1, 6, "*", 1)
-    p.fop(7, 7, "+", 1, "the low pass")
-    p.fop(1, 7, "-", 4, "less the high pass's low")
-    p.fop(2, 5, "*", 1)
-    p.fop(4, 4, "+", 2)
+    """The wet sample F0 through the wet filter (F4 its band state, F7 its low state, F5 a1, F6 a2;
+    a3 and the output's mix of low, band and input from the state), mixed with the dry F3, out.
+    Clobbers R0-R2, R12."""
+    p.fop(1, 0, "-", 7, "v3 = x - ic2")
+    p.ldi(2, S["fa3"], 2)
+    p.fop(2, 2, "*", 1, "a3 v3")
+    p.fop(1, 6, "*", 1, "a2 v3")
+    p.fop(12, 5, "*", 4, "a1 ic1")
+    p.fop(1, 12, "+", 1, "v1: the band")
+    p.fop(12, 6, "*", 4, "a2 ic1")
+    p.fop(12, 7, "+", 12)
+    p.fop(2, 12, "+", 2, "v2: the low")
+    p.fop(12, 1, "+", 1)
+    p.fop(4, 12, "-", 4, "ic1 = 2 v1 - ic1")
+    p.fop(12, 2, "+", 2)
+    p.fop(7, 12, "-", 7, "ic2 = 2 v2 - ic2")
+    p.ldi(12, S["fA"], 2)
+    p.fop(2, 12, "*", 2)
+    p.ldi(12, S["fB"], 2)
+    p.fop(1, 12, "*", 1)
+    p.fop(2, 2, "+", 1)
+    p.ldi(12, S["fC"], 2)
+    p.fop(1, 12, "*", 0)
+    p.fop(1, 2, "+", 1, "the filtered wet: A low + B band + C x")
     p.fop(1, 1, "-", 3)
     p.ldi(2, S["mix"], 2)
     p.fop(1, 2, "*", 1)
     p.fop(1, 3, "+", 1, "dry + mix (wet - dry)")
     p.stpost(3, 1)
+
+
+def wet_filter(p: Prog, L: Layout) -> None:
+    """Once a block: the wet filter's constants from E F G (FREQ RESO TYPE): F5 = a1, F6 = a2, the
+    rest to the state; F4, F7 = its states. Clobbers R0-R3, R12, R13, I1."""
+    rd(p, 13, R_E, "FREQ")
+    p.fconst(12, U_TOP)
+    p.fop(13, 13, "*", 12)
+    clamp01(p, 13)
+    p.fconst(12, F_OCTAVES)
+    p.fop(13, 13, "*", 12)
+    p.fconst(12, -M.EXP2_LO)
+    p.fop(13, 13, "+", 12)
+    M.interp(p, 6, 13, L.exp2, float(M.EXP2_N - 1) - 0.001, float(M.EXP2_STEPS))
+    p.fconst(12, F_LO_HZ / RATE)
+    p.fop(6, 6, "*", 12, "the cutoff, turns a sample")
+    M.interp(p, 5, 6, L.tan, float(TAN_N) - 0.001, TAN_N / TAN_TOP)       # g = tan(pi fc / fs)
+    rd(p, 13, R_F, "RESO")
+    p.fconst(12, U_TOP)
+    p.fop(13, 13, "*", 12)
+    clamp01(p, 13)
+    p.fconst(12, K_SPAN)
+    p.fop(13, 13, "*", 12)
+    p.fconst(12, K_TOP)
+    p.fop(13, 12, "-", 13, "k, the damping")
+    p.fop(6, 5, "+", 13)
+    p.fop(6, 5, "*", 6)
+    p.fconst(12, 1.0)
+    p.fop(6, 12, "+", 6, "1 + g (g + k)")
+    M._recip_inline(p, 0, 6, 1)
+    p.fop(6, 5, "*", 0, "a2 = g a1")
+    p.fop(1, 5, "*", 6, "a3 = g a2")
+    p.sti(S["fa3"], 2, 1)
+    p.fpass(5, 0, "a1")
+    # TYPE: low pass (0) .. band pass (the middle) .. high pass (the top)
+    rd(p, 0, R_G, "TYPE")
+    clamp01(p, 0)
+    p.fop(0, 0, "+", 0, "2 t")
+    p.fconst(12, 1.0)
+
+    def lower():
+        p.fop(1, 12, "-", 0, "low: 1 - 2t")
+        p.fpass(2, 0, "band: 2t")
+        p.iconst(3, 0, "high: 0")
+
+    def upper():
+        p.iconst(1, 0, "low: 0")
+        p.fconst(12, 2.0)
+        p.fop(2, 12, "-", 0, "band: 2 - 2t")
+        p.fconst(12, 1.0)
+        p.fop(3, 0, "-", 12, "high: 2t - 1")
+    p.if_(0, "LT", 12, lower, upper)
+    p.fop(1, 1, "-", 3)
+    p.sti(S["fA"], 2, 1, "A = low - high")
+    p.fop(2, 2, "-", 3)
+    p.fop(2, 13, "*", 2)
+    p.sti(S["fB"], 2, 2, "B = k (band - high): the band at unity")
+    p.sti(S["fC"], 2, 3, "C = high")
+    p.ldi(4, S["hp"], 2, "ic1")
+    p.ldi(7, S["lp"], 2, "ic2")
 
 
 def sweep(p: Prog, L: Layout) -> None:
@@ -583,8 +675,124 @@ CLEAR = {CHORUS: DELAY_N + 1, FLANGER: DELAY_N + 1, PHASER: 0, RINGMOD: 0, REVER
 
 
 # -- a track, a frame ----------------------------------------------------------------------------
+# -- the overload valve (emit only) ------------------------------------------------------------------
+# The frame guard (dnfw.perc.guard) gives our voices what the frame leaves after the stock's work
+# that follows them, measured on the unit -- and that work now includes this loop, so voices give
+# way to the effects first. The valve covers the rest: before each effect track (and each slice
+# of clearing) the loop asks the DSP's clock whether the track's last cost still fits before
+# MARK0 + P - (the stock's tail after this loop, measured as the guard measures its tail) - P/8;
+# a track that does not fit is left dry for that block (its state kept, as the guard leaves a
+# voice out) and counted. The model has no clock: in the runner, whose clock stands still, every
+# track fits, so the program and its run agree; step mfx feeds the clock to make tracks skip.
+
+def _period(p: Prog, d: int) -> None:
+    """Rd = the guard's measured frame, or P_DEFAULT before one is measured."""
+    from ..perc import guard as G
+    ok = p.label("vper")
+    p.ld(d, G.PERIOD)
+    p.e(f"R{d} = PASS R{d};")
+    p.jump("NE", ok)
+    p.iconst(d, P_DEFAULT)
+    p.place(ok)
+
+
+def valve_entry(p: Prog, L: Layout) -> None:
+    """Once a block, before the tracks: the stock's tail after the effects, and the deadline."""
+    if p.run:
+        return
+    from ..perc import guard as G
+    no = p.label("vno")
+    p.comment("the overload valve: the stock's tail after this loop (as the guard's tail), the deadline")
+    p.ld(8, G.AFTER)
+    p.ld(10, L.V["prev_after"])
+    p.st(L.V["prev_after"], 8)
+    p.e("R8 = R8 - R10;", "AFTER's move: the last busy stretch from MARK")
+    p.jump("EQ", no)
+    p.ld(10, L.V["end"])
+    p.ld(11, L.V["prev_mark"])
+    p.e("R10 = R10 - R11;", "our voices and this loop then, from MARK")
+    p.e("R8 = R8 - R10;", "the stock's tail after this loop")
+    p.jump("LE", no)
+    _period(p, 13)
+    p.lsh(10, 13, -1)                          # 0.7 P = P/2 + P/8 + P/16 (0.6875)
+    p.lsh(11, 13, -3)
+    p.iop(10, 10, "+", 11)
+    p.lsh(11, 13, -4)
+    p.iop(10, 10, "+", 11)
+    p.e("COMP(R8, R10);")
+    p.jump("GE", no)
+    p.ld(10, L.V["tail"])
+    p.iop(8, 8, "MAX", 10)
+    p.st(L.V["tail"], 8)
+    p.place(no)
+    p.ld(8, L.V["tail"])
+    p.lsh(10, 8, -12)
+    p.e("R8 = R8 - R10;", "eased by 1/4096 a block (about 3 s)")
+    p.st(L.V["tail"], 8)
+    p.ld(10, G.MARK)
+    p.st(L.V["prev_mark"], 10)
+    _period(p, 13)
+    p.ld(10, G.MARK0)
+    p.iop(10, 13, "+", 10)
+    p.e("R10 = R10 - R8;", "MARK0 + P - the tail")
+    p.lsh(11, 13, -3)
+    p.e("R10 = R10 - R11;", "less P/8: the deadline")
+    p.st(L.V["deadline"], 10)
+
+
+def valve_end(p: Prog, L: Layout) -> None:
+    if p.run:
+        return
+    p.e("R8 = EMUCLK;", "the valve: this loop is done")
+    p.st(L.V["end"], 8)
+
+
+def valve_check(p: Prog, L: Layout, skip: str) -> None:
+    """At a track's render, R9 = t: jump to SKIP (counted) unless its last cost fits before the
+    deadline. Clobbers R8, R10, R12, R13, I1."""
+    if p.run:
+        return
+    go = p.label("vgo")
+    p.e("R8 = EMUCLK;", "the valve: does this track still fit?")
+    p.st(L.V["t0"], 8)
+    p.lsh(12, 9, 2)
+    p.iconst(13, L.cost)
+    p.iop(12, 13, "+", 12)
+    p.seti(1, 12)
+    p.ldi(10, 0, 1, "its last cost")
+    p.iop(8, 8, "+", 10)
+    p.ld(10, L.V["deadline"])
+    p.e("R8 = R8 - R10;")
+    p.jump("LE", go)
+    p.ld(8, L.V["skips"])
+    p.iconst(12, 1)
+    p.iop(8, 8, "+", 12)
+    p.st(L.V["skips"], 8, "left dry, counted")
+    p.jump("", skip)
+    p.place(go)
+
+
+def valve_cost(p: Prog, L: Layout) -> None:
+    """After a track's render: its cost, for the next block's check. Clobbers R8-R10, R12, R13, I1."""
+    if p.run:
+        return
+    p.ld(9, L.C["t"])
+    p.iconst(12, 1)
+    p.iop(9, 9, "-", 12, "t")
+    p.e("R8 = EMUCLK;", "the valve: what this track cost")
+    p.ld(10, L.V["t0"])
+    p.e("R8 = R8 - R10;")
+    p.lsh(12, 9, 2)
+    p.iconst(13, L.cost)
+    p.iop(12, 13, "+", 12)
+    p.seti(1, 12)
+    p.sti(0, 1, 8)
+
+
 def render(p: Prog, L: Layout) -> None:
     """The track R9 (its state at I2, its record at I4, its filter type in `kind`), started."""
+    skip = p.label("vskip")
+    valve_check(p, L, skip)
     p.ld(11, PP.SAVE + 0x24, "the block size")
     p.iconst(12, BLOCK)
     p.iop(11, 11, "MIN", 12)
@@ -602,27 +810,9 @@ def render(p: Prog, L: Layout) -> None:
         p.sti(S["mix"], 2, 4)
         p.ifz(4, "EQ", lambda: (p.iconst(0, L.out), p.seti(3, 0, "MIX 0: nothing is written to the track")),
               kind="f")
-        rd(p, 6, R_E, "LP")
-        p.fconst(12, U_TOP)
-        p.fop(6, 6, "*", 12)
-        clamp01(p, 6)
-        p.fop(6, 6, "*", 6)
-        p.fconst(12, LP_G1)
-        p.fop(6, 6, "*", 12)
-        p.fconst(12, LP_G0)
-        p.fop(6, 6, "+", 12)
-        rd(p, 5, R_F, "HP")
-        p.fconst(12, U_TOP)
-        p.fop(5, 5, "*", 12)
-        clamp01(p, 5)
-        p.fop(5, 5, "*", 5)
-        p.fconst(12, HP_G1)
-        p.fop(5, 5, "*", 12)
-        p.fconst(12, HP_G0)
-        p.fop(5, 5, "+", 12)
-        p.ldi(7, S["lp"], 2)
-        p.ldi(4, S["hp"], 2)
-        # TRIG (cell G): at its upper half, this track's note restarts the sweep or the carrier
+        wet_filter(p, L)
+        # TRIG (page 2, H: the filter envelope's RESET): ON, this track's note restarts the sweep,
+        # the carrier, or (REVERB) chokes the old tail
         p.ld(0, PP.TRIG_WORD)
         p.lsh(0, 0, -16)
         p.iconst(1, 1)
@@ -631,9 +821,8 @@ def render(p: Prog, L: Layout) -> None:
             p.setR(1, 1 << (p.r[9] & 31))
         p.iop(0, 0, "AND", 1)
         p.st(L.C["trig"], 0)
-        rd(p, 1, R_G, "TRIG")
-        p.fconst(12, 0.5)
-        p.if_(1, "LT", 12, lambda: p.iconst(0, 0))
+        rd(p, 1, R_TRIG, "TRIG: an integer, 0 or 1")
+        p.ifz(1, "EQ", lambda: p.iconst(0, 0))
         p.st(L.C["retrig"], 0)
         kinds = [k for k in sorted(EFFECTS) if k <= L.last]
 
@@ -660,6 +849,9 @@ def render(p: Prog, L: Layout) -> None:
         p.iconst(12, 0x7F + TOP_BITS)
         p.if_(0, "GE", 12, lambda: (p.iconst(0, 0), p.sti(S["kind"], 2, 0)), kind="i")
     p.ifz(11, "GT", go)
+    valve_cost(p, L)
+    if not p.run:
+        p.place(skip)
 
 
 def track(p: Prog, L: Layout) -> None:
@@ -717,6 +909,24 @@ def track(p: Prog, L: Layout) -> None:
                     p.ld(0, L.C["clr"])
 
                     def clean():
+                        cskip, cgo = p.label("vcskip"), p.label("vcgo")
+                        if not p.run:                # the valve: a slice of clearing must fit too
+                            p.st(L.V["r8"], 8)
+                            p.e("R8 = EMUCLK;", "the valve: does a slice of clearing still fit?")
+                            p.st(L.V["t0"], 8)
+                            p.ld(10, L.V["ccost"])
+                            p.iop(8, 8, "+", 10)
+                            p.ld(10, L.V["deadline"])
+                            p.e("R8 = R8 - R10;")
+                            p.jump("LE", cgo)
+                            p.ld(8, L.V["cskips"])
+                            p.iconst(12, 1)
+                            p.iop(8, 8, "+", 12)
+                            p.st(L.V["cskips"], 8)
+                            p.ld(8, L.V["r8"])
+                            p.jump("", cskip)
+                            p.place(cgo)
+                            p.ld(8, L.V["r8"])
                         p.iconst(0, 1)
                         p.st(L.C["clr"], 0)
                         p.iop(2, 3, "-", 1)
@@ -734,6 +944,14 @@ def track(p: Prog, L: Layout) -> None:
                         p.iconst(0, 0)
                         p.loop_r(2, None, lambda: p.stpost(1, 0))
                         p.ipass(1, 13)
+                        if not p.run:                # what the slice cost
+                            p.st(L.V["r8"], 8)
+                            p.e("R8 = EMUCLK;", "the valve: what the slice cost")
+                            p.ld(10, L.V["t0"])
+                            p.e("R8 = R8 - R10;")
+                            p.st(L.V["ccost"], 8)
+                            p.ld(8, L.V["r8"])
+                            p.place(cskip)
                     p.ifz(0, "EQ", clean)
                 p.if_(1, "LT", 3, more, kind="i")
             p.ifz(3, "GT", lines)
@@ -756,6 +974,7 @@ def track(p: Prog, L: Layout) -> None:
 
 def frame(p: Prog, L: Layout) -> None:
     """The sixteen tracks, 15 down to 0."""
+    valve_entry(p, L)
     p.iconst(0, 0)
     p.st(L.C["clr"], 0)
 
@@ -765,6 +984,7 @@ def frame(p: Prog, L: Layout) -> None:
         p.iop(9, 9, "-", 12, "t")
         track(p, L)
     p.loop(L.C["t"], 16, body)
+    valve_end(p, L)
 
 
 def program(L: Layout) -> str:

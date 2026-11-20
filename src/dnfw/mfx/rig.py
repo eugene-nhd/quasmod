@@ -1,6 +1,6 @@
 """A bench for `dnfw.mfx.program`'s run: a memory holding what the track loop reads on the DSP
 (the frame's filter types, the track buffers, the records' filter floats, the note cells, the
-trigger word, the block size, the two tables), stepped a block at a time. For the tests and
+trigger word, the block size, the three tables), stepped a block at a time. For the tests and
 the notes; the SHARC runner runs the same program on the DSP's own memory instead."""
 
 from __future__ import annotations
@@ -19,12 +19,10 @@ BUF_AT = 0x00100000                     # the bench's own track buffers, 32 floa
 class Rig:
     def __init__(self, L: X.Layout | None = None):
         self.L = L or X.layout()
-        exp2, sin = M.table_exp2(), SL.table_sin()
         tab = {}
-        for k, v in enumerate(exp2):
-            tab[self.L.exp2 + 4 * k] = bits(v)
-        for k, v in enumerate(sin):
-            tab[self.L.sin + 4 * k] = bits(v)
+        for base, table in ((self.L.exp2, M.table_exp2()), (self.L.sin, SL.table_sin()), (self.L.tan, M.table_tan())):
+            for k, v in enumerate(table):
+                tab[base + 4 * k] = bits(v)
         self.mem = Mem(lambda a: tab.get(a, 0))
         self.steps = 0
         for t in range(16):
@@ -38,8 +36,8 @@ class Rig:
         self.mem.put(a & ~3, (w & ~(0xFFFF << sh)) | (kind & 0xFFFF) << sh)
 
     def set_rec(self, t: int, rec: dict[int, float]) -> None:
-        for off, v in rec.items():
-            self.mem.put(PP.RECORDS + PP.RECORD_STRIDE * t + off, bits(v))
+        for off, v in rec.items():               # TRIG (the envelope's RESET) is an integer, the rest floats
+            self.mem.put(PP.RECORDS + PP.RECORD_STRIDE * t + off, v if isinstance(v, int) else bits(v))
 
     def word(self, t: int, name: str) -> int:
         return self.mem.get(self.L.state + X.STATE_STRIDE * t + 4 * X.S[name])

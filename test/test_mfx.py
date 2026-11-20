@@ -26,10 +26,11 @@ KINDS = (X.CHORUS, X.FLANGER, X.PHASER, X.RINGMOD, X.REVERB)
 SWEPT = (X.CHORUS, X.FLANGER, X.PHASER, X.RINGMOD)      # TRIG restarts a sweep or a carrier
 
 
-def rec(a=0.0, b=64 / 127, c=0.0, d=64 / 127, e=127 / 128, f=0.0, g=0.0, h=0.5):
-    """A FLTR page as the stock unpack leaves it; the defaults are Multi-Mode's."""
+def rec(a=0.0, b=64 / 127, c=0.0, d=64 / 127, e=127 / 128, f=0.0, g=0.0, h=0.5, trig=0):
+    """A FLTR page as the stock unpack leaves it; the defaults are Multi-Mode's. G is TYPE (the wet
+    filter's low .. band .. high pass); TRIG (page 2's RESET) an integer, 0 or 1."""
     return {X.R_A: LV._f32(a), X.R_B: LV._f32(b), X.R_C: LV._f32(c), X.R_D: LV._f32(d),
-            X.R_E: LV._f32(e), X.R_F: LV._f32(f), X.R_G: LV._f32(g), X.R_H: LV._f32(h)}
+            X.R_E: LV._f32(e), X.R_F: LV._f32(f), X.R_G: LV._f32(g), X.R_H: LV._f32(h), X.R_TRIG: int(trig)}
 
 
 def sine(hz, b, amp=0.5, phase=0.0):
@@ -67,7 +68,9 @@ def random_rec(rng):
     def u():
         x = rng.random()
         return rng.choice((0.0, 1.0, 0.5, 127 / 128, x, x, x))
-    return {o: LV._f32(u()) for o in (X.R_A, X.R_B, X.R_C, X.R_D, X.R_E, X.R_F, X.R_G, X.R_H)}
+    r = {o: LV._f32(u()) for o in (X.R_A, X.R_B, X.R_C, X.R_D, X.R_E, X.R_F, X.R_G, X.R_H)}
+    r[X.R_TRIG] = rng.choice((0, 1))
+    return r
 
 
 def agree(seed, blocks, nasty=False):
@@ -134,7 +137,7 @@ def test_and_when_a_machine_sends_no_number(seed):
 def test_mix_0_leaves_the_track_alone_bit_for_bit(kind):
     r = R.Rig()
     r.set_kind(2, kind)
-    r.set_rec(2, rec(a=0.4, b=1.0, c=0.8, d=0.0, e=0.3, f=0.5, g=1.0, h=1.0))
+    r.set_rec(2, rec(a=0.4, b=1.0, c=0.8, d=0.0, e=0.3, f=0.5, g=1.0, h=1.0, trig=1))
     rng = random.Random(kind)
     for b in range(40):
         words = [rng.getrandbits(32) if b % 5 == 4 else bits(x) for x in sine(330.0, b)]
@@ -146,7 +149,7 @@ def test_mix_0_leaves_the_track_alone_bit_for_bit(kind):
 @pytest.mark.parametrize("kind", KINDS)
 def test_stock_defaults_are_a_usable_setting(kind):
     """Multi-Mode's FLTR page as it stands when the effect is chosen: half mix, no feedback, the
-    tone filters open, TRIG off. The track is changed, finite, and no louder than it was."""
+    wet filter open, TRIG off. The track is changed, finite, and no louder than it was."""
     r, out, _ = run_one(kind, rec(), 150)
     flat = [x for blk in out[20:] for x in blk]
     dry = [x for b in range(20, 150) for x in sine(220.0, b)]
@@ -160,12 +163,12 @@ def test_bounded_at_every_extreme(kind):
     rng = random.Random(7 * kind)
     peak = 0.0
     for trial in range(12):
-        s = rec(*[rng.choice((0.0, 1.0)) for _ in range(8)])
+        s = rec(*[rng.choice((0.0, 1.0)) for _ in range(8)], trig=rng.choice((0, 1)))
         s[X.R_D] = 1.0
         _, out, _ = run_one(kind, s, 80, src=lambda b: [LV._f32(rng.choice((-1.0, 1.0))) for _ in range(32)])
         assert all(math.isfinite(x) for blk in out for x in blk)
         peak = max(peak, max(abs(x) for blk in out for x in blk))
-    assert peak < 8.0, peak
+    assert peak < 64.0, peak            # RESO at its top rings the wet filter up to +23 dB; finite, bounded
 
 
 @pytest.mark.parametrize("kind", (X.CHORUS, X.REVERB))
@@ -312,10 +315,11 @@ def test_the_delays_range(kind, dele, dep):
 
 
 def test_a_delay_is_a_delay():
-    """A click into CHORUS at 10 ms, no sweep, wet only: it comes out 480 samples later."""
+    """A click into CHORUS at 10 ms, no sweep, wet only, the wet filter a high pass at 20 Hz: it
+    comes out 480 samples later."""
     r = R.Rig()
     r.set_kind(0, X.CHORUS)
-    r.set_rec(0, rec(a=0.2, b=0.0, d=1.0, e=1.0))
+    r.set_rec(0, rec(a=0.2, b=0.0, d=1.0, e=0.0, g=1.0))
     out = []
     for b in range(40):
         out += R.floats(r.step({0: [1.0 if (b, k) == (5, 3) else 0.0 for k in range(32)]})[0])
@@ -350,20 +354,19 @@ def test_wave_takes_the_carrier_from_a_sine_to_a_square():
 
 @pytest.mark.parametrize("kind", SWEPT)
 def test_trig_restarts_the_sweep_only_when_on(kind):
-    def phases(g):
+    def phases(trig):
         r = R.Rig()
         r.set_kind(0, kind)
-        r.set_rec(0, rec(b=1.0, c=0.5, d=1.0, g=g))
+        r.set_rec(0, rec(b=1.0, c=0.5, d=1.0, trig=trig))
         seen = []
         for b in range(30):
             r.step({0: sine(220.0, b)}, {0: 60.0}, 1 if b == 20 else 0)
             seen.append(flt(r.word(0, "osc")) if kind == X.RINGMOD else r.word(0, "lfo"))
         return seen
-    off, on = phases(0.0), phases(1.0)
+    off, on = phases(0), phases(1)
     assert off[:20] == on[:20]
     assert on[20] == off[0] and on[21] == off[1]         # as at the very start
     assert off[20] != off[0]
-    assert phases(63 / 127)[20] == off[20] and phases(64 / 127)[20] == on[20]     # 0..63 OFF, 64..127 ON
 
 
 def test_the_phasers_corner():
@@ -388,18 +391,50 @@ def test_what_a_block_costs():
     assert idle[-1] < 500
     cost = {}
     for kind in KINDS:
-        _, _, steps = run_one(kind, rec(a=0.5, b=1.0, c=1.0, d=1.0, f=0.5, g=1.0, h=1.0), 40)
+        _, _, steps = run_one(kind, rec(a=0.5, b=1.0, c=1.0, d=1.0, f=0.5, g=0.6, h=1.0, trig=1), 40)
         cost[kind] = max(steps[2:]) - idle[-1]
-    assert all(cost[k] < 2600 for k in SWEPT), cost
-    assert cost[X.REVERB] < 5400, cost
-    assert 16 * max(cost[k] for k in SWEPT) < 0.07 * 666_667     # sixteen swept effects: under 7 % of a frame
-    assert 16 * cost[X.REVERB] < 0.13 * 666_667                   # sixteen reverbs: under 13 %
+    assert all(cost[k] < 3200 for k in SWEPT), cost
+    assert cost[X.REVERB] < 6200, cost
+    assert 16 * max(cost[k] for k in SWEPT) < 0.08 * 666_667     # sixteen swept effects: under 8 % of a frame
+    assert 16 * cost[X.REVERB] < 0.15 * 666_667                   # sixteen reverbs: under 15 %
     # a block that clears a slice of delay line costs that slice and little more
     r = R.Rig()
     r.set_kind(0, X.REVERB)
     r.set_rec(0, rec())
     r.step({0: [0.0] * 32})
     assert r.steps - idle[-1] < 3 * X.SLICE + 200
+
+
+# -- the wet filter -----------------------------------------------------------------------------------
+def gain_db(settings, hz):
+    v = LV.Voice()
+    v.kind = X.RINGMOD
+    c = {"mix": 1.0, **LV.wet_filter(settings)}
+    n = 9600
+    y = [LV._tone(v, c, s, s) for s in (LV._f32(math.sin(2 * math.pi * hz * i / X.RATE)) for i in range(n))]
+    tail_ = y[n // 2:]
+    return 10 * math.log10(2 * sum(t * t for t in tail_) / len(tail_))
+
+
+def test_the_wet_filter_is_open_at_stocks_defaults():
+    assert all(abs(gain_db(rec(), hz)) < 0.15 for hz in (50, 500, 5000, 15000))
+
+
+@pytest.mark.parametrize("typ, at, want", [(0.0, 100, 0.0), (0.0, 640, -3.0), (0.0, 3000, -27.0),
+                                           (1.0, 100, -32.0), (1.0, 640, -3.0), (1.0, 3000, 0.0),
+                                           (0.5, 640, 0.0), (0.5, 100, -13.0)])
+def test_the_wet_filter_low_band_high(typ, at, want):
+    """FREQ 64: the cutoff at 658 Hz (20 Hz x 2^(10 x 64 x 256 / 32512)); TYPE 0 low pass, the middle
+    band pass (unity at its peak), the top high pass; RESO 0: no peak."""
+    assert abs(LV.filter_hz(64 * 256 / 32512) - 657.6) < 1.0
+    s = rec(e=64 * 256 / 32768, g=typ)
+    assert abs(gain_db(s, at) - want) < 1.0, gain_db(s, at)
+
+
+def test_reso_raises_a_peak_at_the_cutoff():
+    flat, peaked = rec(e=64 * 256 / 32768), rec(e=64 * 256 / 32768, f=127 * 256 / 32768)
+    fc = 20 * 2 ** (10 * 64 * 256 / 32512)
+    assert abs(gain_db(flat, fc) + 3.0) < 0.6 and gain_db(peaked, fc) > 18.0
 
 
 # -- the reverb ---------------------------------------------------------------------------------------
@@ -452,10 +487,10 @@ def test_trig_on_stops_the_old_tail_under_a_new_note():
     feeding back while what they hold runs out (56 ms): 0.1 s after it the tail is gone. Off, it rings on."""
     src = lambda b: [LV._f32(0.5 * math.sin(0.31 * (b * 32 + k))) if b < 30 else 0.0 for k in range(32)]   # noqa: E731
 
-    def tail(g):
-        x = live_one(X.REVERB, rec(a=0.9, b=0.2, d=1.0, e=1.0, g=g), 600, src, trigs=lambda b: b in (0, 300))
+    def tail(trig):
+        x = live_one(X.REVERB, rec(a=0.9, b=0.2, d=1.0, e=1.0, trig=trig), 600, src, trigs=lambda b: b in (0, 300))
         return max(abs(v) for v in x[32 * 450:32 * 500])
-    assert tail(0.0) > 0.01 and tail(1.0) < 0.02 * tail(0.0)
+    assert tail(0) > 0.01 and tail(1) < 0.02 * tail(0)
 
 
 def test_the_reverbs_wet_signal_never_passes_1():

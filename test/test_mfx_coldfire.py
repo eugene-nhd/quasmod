@@ -97,11 +97,11 @@ def test_guards_recorded():
 def test_every_effect_names_every_cell_it_uses_and_nothing_else_renames_them():
     assert sorted(PG.SETS) == list(C.NEW_FILTERS)
     for t, names in PG.SETS.items():
-        assert set(names) == set(PG.ids()), X.NAMES[t]   # all ten records, each effect
+        assert set(names) == set(PG.ids()), X.NAMES[t]   # the same eight records, each effect
         for rid, (long_, short) in names.items():
             assert 1 <= len(short) <= 5 and len(long_) <= 15, (t, rid)
-        page1 = [names[r][1] for r in (PG.ATK, PG.DEC, PG.SUS, PG.REL, PG.FREQ, PG.RESO, PG.TYPE, PG.DEPTH)]
-        assert page1[3] == "MIX" and page1[4:7] == ["LP", "HP", "TRIG"]
+        assert names[PG.REL][1] == "MIX" and names[PG.RSET][1] == "TRIG"
+        assert not {PG.FREQ, PG.RESO, PG.TYPE} & set(names)      # the wet filter keeps stock's names
     # our machines' names (wr_names) are on other records: the two never fight over a pointer
     ours = set(WP.LABELS) if hasattr(WP, "LABELS") else set()
     header = WP.c_header()

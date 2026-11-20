@@ -205,6 +205,21 @@ SMP_TYPES = _smp_types.TYPES                 # ONESHOT WERP STRETCH REPITCH GRID
 ENGINES = {5: "PERC", 8: "ONESHOT", 12: "GRID"}   # types with an engine of ours
 MNM_TYPES = _mnm_types.TYPES                 # v0.26: the Monomachine machines (PERC's voice, so PERC's slot)
 
+# v0.632, the Monomachine effects in the filter slot (dnfw.mfx, docs/mfx.md): the frame's filter
+# type indexes a stock map to the DSP's filter number unmasked (sw 0x1c2c43, after `I5 = 0x25d728`
+# at sw 0x1c2c37): 0..5 stock's six filters, 6 and 7 none (0), and from 8 on whatever follows --
+# the machine lookup's stock table, so 9 and 10 read 1 and 2 and the dispatch set up Multi-Mode
+# and the Equalizer on such a track before our loop could say otherwise (runner step mfx, the
+# chain's check; measured 2026-11-20). The map moves to a 16-entry copy in our region: stock's
+# value for every type but the effects', which read 0 (no filter); the word before it is stock's
+# (0x25d724, 2), so a frame value of -1 reads as before.
+FMAP_DM = 0x25D728
+FMAP_STOCK16 = (2, 1, 3, 2, 4, 5, 6, 0, 0, 0, 1, 2, 3, 4, 0, 0, 0)   # [-1], then types 0..15
+FMAP_SITE_SW = 0x1C2C37                      # I5 = 0x25d728
+FMAP_SITE_STOCK = bytes.fromhex("0f150025d728")   # parcels, MSW first
+FMAP16_DM = 0x2DEE84                         # 16 words; 0x2dee80 is the [-1] guard (stock's)
+FMAP_TYPES = 16
+
 IDLE_SITE_SW = 0xB88ABB                      # prvIdleTask's back edge: jump (pc,-0x10)
 IDLE_SITE_STOCK = bytes.fromhex("3e07ff00f0ff")
 IDLE_RETURN_SW = 0xB88AAB                    # the loop's top: call prvCheckTasksWaitingTermination
@@ -221,6 +236,14 @@ PVMIX_ROOM = 0x400                           # its place: the last 1 KB of the s
 
 class DspError(ValueError):
     pass
+
+
+def fmap16() -> bytes:
+    """the relocated filter map: [-1] and types 0..15 as stock reads them, but the Monomachine
+    effects' types (dnfw.mfx.program FIRST..LAST), which read 0: no stock filter on their tracks."""
+    from ..mfx import program as MX
+    table = [0 if MX.FIRST <= t <= MX.LAST else FMAP_STOCK16[1 + t] for t in range(FMAP_TYPES)]
+    return struct.pack(f"<{1 + FMAP_TYPES}I", FMAP_STOCK16[0], *table)
 
 
 def lookup16() -> bytes:
@@ -259,7 +282,7 @@ def objects() -> dict[str, bytes]:
     spec = _code()
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
-                         "entry_mark", "emark_jump", "lookup_ptr", "ping",
+                         "entry_mark", "emark_jump", "lookup_ptr", "fmap_ptr", "ping",
                          "pvmix", "pvmix_jump")}
 
 
@@ -294,6 +317,7 @@ def spans() -> list[tuple[str, int, bytes]]:
         ("block_count.asm (wr_count)", COUNT_DM, obj["block_count"]),
         ("entry_mark.asm (wr_emark)", EMARK_DM, obj["entry_mark"]),
         ("machine lookup, 16 types ([-1] guard, then the table; v0.13)", LOOKUP16_DM - 4, lookup16()),
+        ("filter map, 16 types ([-1] as stock's, then the table; v0.632)", FMAP16_DM - 4, fmap16()),
         ("sample machines' state: 16 voices x 128 bytes (zeros)", SMP_STATE_DM, bytes(16 * SMP_STATE_STRIDE)),
         ("sample machines' scratch (zeros)", SMP_SCRATCH_DM, bytes(0x100)),
         ("the recorder's staging block: 32 floats (zeros)", SMP_STAGE_DM, bytes(0x80)),
@@ -456,6 +480,10 @@ def placements() -> list[dict]:
                      f"{LOOKUP16_DM:#x} (16 types)",
              "load_address": f"{sw_to_load(LOOKUP_SITE_SW):#010x}", "bytes": 6,
              "stock": sharc_object.load_bytes(LOOKUP_SITE_STOCK).hex(), "new": obj["lookup_ptr"].hex()},
+            {"what": f"patch: the filter map's base at sw {FMAP_SITE_SW:#x}, I5 = 0x25d728 -> "
+                     f"{FMAP16_DM:#x} (16 types; the effects' read 0)",
+             "load_address": f"{sw_to_load(FMAP_SITE_SW):#010x}", "bytes": 6,
+             "stock": sharc_object.load_bytes(FMAP_SITE_STOCK).hex(), "new": obj["fmap_ptr"].hex()},
             {"what": f"patch: the idle loop's back edge at sw {IDLE_SITE_SW:#x} -> JUMP {IDLE_SW:#x}",
              "load_address": f"{l2_sw_to_load(IDLE_SITE_SW):#010x}", "bytes": len(obj["idle_jump"]),
              "stock": IDLE_SITE_STOCK.hex(), "new": obj["idle_jump"].hex()},
@@ -596,6 +624,13 @@ def section7(stock: bytes) -> bytes:
         raise DspError("sw 0x1c2958 is not the stock `I5 = 0x25d748`")
     if len(obj["lookup_ptr"]) != 6:
         raise DspError("the lookup pointer patch is not one 48-bit instruction")
+    fmap = struct.unpack("<17I", bootstream.read_span(stock, dm_to_load(FMAP_DM - 4), 68))
+    if fmap != FMAP_STOCK16:
+        raise DspError(f"the filter map and what follows it are {fmap}, not stock {FMAP_STOCK16}")
+    if bootstream.read_span(stock, sw_to_load(FMAP_SITE_SW), 6) != sharc_object.load_bytes(FMAP_SITE_STOCK):
+        raise DspError("sw 0x1c2c37 is not the stock `I5 = 0x25d728`")
+    if len(obj["fmap_ptr"]) != 6:
+        raise DspError("the filter map pointer patch is not one 48-bit instruction")
     added = spans()
     _check_free(stock, added)
     ddr = ddr_spans()
@@ -607,6 +642,7 @@ def section7(stock: bytes) -> bytes:
         stock, b"".join(_blocks(at, payload) for _, at, payload in added + ddr + l2)))
     bootstream.write_span(out, sw_to_load(ENTRY_SW), entry)
     bootstream.write_span(out, sw_to_load(LOOKUP_SITE_SW), obj["lookup_ptr"])
+    bootstream.write_span(out, sw_to_load(FMAP_SITE_SW), obj["fmap_ptr"])
     bootstream.write_span(out, l2_sw_to_load(IDLE_SITE_SW), obj["idle_jump"])
     bootstream.write_span(out, sw_to_load(CALL_SITE_SW), obj["emark_jump"])
     bootstream.write_span(out, sw_to_load(PVMIX_SITE_SW), obj["pvmix_jump"])

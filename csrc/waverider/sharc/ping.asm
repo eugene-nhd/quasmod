@@ -11,12 +11,59 @@
 
 .GLOBAL wr_ping.;
 wr_ping.:
+      // the overload valve: the stock's tail after this loop (as the guard's tail), the deadline
+      R8 = DM(0x2de12c);
+      R10 = DM(0x2e2518);
+      DM(0x2e2518) = R8;
+      R8 = R8 - R10;                    // AFTER's move: the last busy stretch from MARK
+      IF EQ JUMP 0x1702b9;                   // -> wr_fx_vno_1.
+      R10 = DM(0x2e2520);
+      R11 = DM(0x2e251c);
+      R10 = R10 - R11;                  // our voices and this loop then, from MARK
+      R8 = R8 - R10;                    // the stock's tail after this loop
+      IF LE JUMP 0x1702b9;                   // -> wr_fx_vno_1.
+      R13 = DM(0x2de010);
+      R13 = PASS R13;
+      IF NE JUMP 0x1702a2;                   // -> wr_fx_vper_2.
+      R13 = 0xa2c2b;
+.GLOBAL wr_fx_vper_2.;
+wr_fx_vper_2.:
+      R10 = LSHIFT R13 BY -1;
+      R11 = LSHIFT R13 BY -3;
+      R10 = R10 + R11;
+      R11 = LSHIFT R13 BY -4;
+      R10 = R10 + R11;
+      COMP(R8, R10);
+      IF GE JUMP 0x1702b9;                   // -> wr_fx_vno_1.
+      R10 = DM(0x2e2524);
+      R8 = MAX(R8, R10);
+      DM(0x2e2524) = R8;
+.GLOBAL wr_fx_vno_1.;
+wr_fx_vno_1.:
+      R8 = DM(0x2e2524);
+      R10 = LSHIFT R8 BY -12;
+      R8 = R8 - R10;                    // eased by 1/4096 a block (about 3 s)
+      DM(0x2e2524) = R8;
+      R10 = DM(0x2de124);
+      DM(0x2e251c) = R10;
+      R13 = DM(0x2de010);
+      R13 = PASS R13;
+      IF NE JUMP 0x1702d3;                   // -> wr_fx_vper_3.
+      R13 = 0xa2c2b;
+.GLOBAL wr_fx_vper_3.;
+wr_fx_vper_3.:
+      R10 = DM(0x2de13c);
+      R10 = R13 + R10;
+      R10 = R10 - R8;                   // MARK0 + P - the tail
+      R11 = LSHIFT R13 BY -3;
+      R10 = R10 - R11;                  // less P/8: the deadline
+      DM(0x2e2528) = R10;
       R0 = 0x0;
       DM(0x2e2504) = R0;
       R0 = 0x10;
       DM(0x2e2500) = R0;
-.GLOBAL wr_fx_loop_1.;
-wr_fx_loop_1.:
+.GLOBAL wr_fx_loop_4.;
+wr_fx_loop_4.:
       R9 = DM(0x2e2500);
       R12 = 0x1;
       R9 = R9 - R12;                    // t
@@ -34,19 +81,19 @@ wr_fx_loop_1.:
       I1 = R0;
       R8 = DM(0, I1);
       R1 = PASS R1;
-      IF EQ JUMP 0x1702b3;                   // -> wr_fx_else_2.
+      IF EQ JUMP 0x170313;                   // -> wr_fx_else_5.
       R8 = LSHIFT R8 BY -16;
-.GLOBAL wr_fx_else_2.;
-wr_fx_else_2.:
+.GLOBAL wr_fx_else_5.;
+wr_fx_else_5.:
       R12 = 0xffff;
       R8 = R8 AND R12;
       DM(0x2e2510) = R8;
       R12 = 0x6;
       COMP(R8, R12);
-      IF LT JUMP 0x170a06;                   // -> wr_fx_else_3.
+      IF LT JUMP 0x170bff;                   // -> wr_fx_else_6.
       R12 = 0xa;
       COMP(R8, R12);
-      IF GT JUMP 0x1709ff;                   // -> wr_fx_else_4.
+      IF GT JUMP 0x170bf8;                   // -> wr_fx_else_7.
       R12 = LSHIFT R9 BY 9;             // record: 0x2554b8 + 0x234 t
       R13 = LSHIFT R9 BY 5;
       R12 = R12 + R13;
@@ -62,46 +109,63 @@ wr_fx_else_2.:
       DM(0x2e2508) = R0;
       R0 = DM(0, I2);
       COMP(R0, R8);
-      IF EQ JUMP 0x170385;                   // -> wr_fx_else_5.
+      IF EQ JUMP 0x170421;                   // -> wr_fx_else_8.
       R3 = 0x0;
       R12 = 0x6;
       COMP(R8, R12);
-      IF NE JUMP 0x1702f4;                   // -> wr_fx_else_6.
+      IF NE JUMP 0x170354;                   // -> wr_fx_else_9.
       R3 = 0x801;
-.GLOBAL wr_fx_else_6.;
-wr_fx_else_6.:
+.GLOBAL wr_fx_else_9.;
+wr_fx_else_9.:
       R12 = 0x7;
       COMP(R8, R12);
-      IF NE JUMP 0x1702fc;                   // -> wr_fx_else_7.
+      IF NE JUMP 0x17035c;                   // -> wr_fx_else_10.
       R3 = 0x801;
-.GLOBAL wr_fx_else_7.;
-wr_fx_else_7.:
+.GLOBAL wr_fx_else_10.;
+wr_fx_else_10.:
       R12 = 0xa;
       COMP(R8, R12);
-      IF NE JUMP 0x170304;                   // -> wr_fx_else_8.
+      IF NE JUMP 0x170364;                   // -> wr_fx_else_11.
       R3 = 0x4400;
-.GLOBAL wr_fx_else_8.;
-wr_fx_else_8.:
+.GLOBAL wr_fx_else_11.;
+wr_fx_else_11.:
       R1 = 0x0;
       R3 = PASS R3;
-      IF LE JUMP 0x170350;                   // -> wr_fx_else_9.
+      IF LE JUMP 0x1703e4;                   // -> wr_fx_else_12.
       R0 = DM(13, I2);
       COMP(R0, R8);
-      IF EQ JUMP 0x170316;                   // -> wr_fx_else_10.
+      IF EQ JUMP 0x170376;                   // -> wr_fx_else_13.
       DM(13, I2) = R8;
       R0 = 0x0;
       DM(14, I2) = R0;
-.GLOBAL wr_fx_else_10.;
-wr_fx_else_10.:
+.GLOBAL wr_fx_else_13.;
+wr_fx_else_13.:
       R1 = DM(14, I2);
       R12 = 0x0;
       R1 = MAX(R1, R12);
       R1 = MIN(R1, R3);
       COMP(R1, R3);
-      IF GE JUMP 0x170350;                   // -> wr_fx_else_11.
+      IF GE JUMP 0x1703e4;                   // -> wr_fx_else_14.
       R0 = DM(0x2e2504);
       R0 = PASS R0;
-      IF NE JUMP 0x170350;                   // -> wr_fx_else_12.
+      IF NE JUMP 0x1703e4;                   // -> wr_fx_else_15.
+      DM(0x2e2538) = R8;
+      R8 = EMUCLK;                      // the valve: does a slice of clearing still fit?
+      DM(0x2e252c) = R8;
+      R10 = DM(0x2e2534);
+      R8 = R8 + R10;
+      R10 = DM(0x2e2528);
+      R8 = R8 - R10;
+      IF LE JUMP 0x1703ab;                   // -> wr_fx_vcgo_17.
+      R8 = DM(0x2e253c);
+      R12 = 0x1;
+      R8 = R8 + R12;
+      DM(0x2e253c) = R8;
+      R8 = DM(0x2e2538);
+      JUMP 0x1703e4;                         // -> wr_fx_vcskip_16.
+.GLOBAL wr_fx_vcgo_17.;
+wr_fx_vcgo_17.:
+      R8 = DM(0x2e2538);
       R0 = 0x1;
       DM(0x2e2504) = R0;
       R2 = R3 - R1;
@@ -117,21 +181,29 @@ wr_fx_else_10.:
       R13 = R13 + R2;
       DM(14, I2) = R13;
       R0 = 0x0;
-.GLOBAL wr_fx_loop_13.;
-wr_fx_loop_13.:
+.GLOBAL wr_fx_loop_18.;
+wr_fx_loop_18.:
       DM(I1, M6) = F0;
       R12 = 0x1;
       R2 = R2 - R12;
-      IF NE JUMP 0x170348;                   // -> wr_fx_loop_13.
+      IF NE JUMP 0x1703cd;                   // -> wr_fx_loop_18.
       R1 = PASS R13;
+      DM(0x2e2538) = R8;
+      R8 = EMUCLK;                      // the valve: what the slice cost
+      R10 = DM(0x2e252c);
+      R8 = R8 - R10;
+      DM(0x2e2534) = R8;
+      R8 = DM(0x2e2538);
+.GLOBAL wr_fx_vcskip_16.;
+wr_fx_vcskip_16.:
+.GLOBAL wr_fx_else_15.;
+wr_fx_else_15.:
+.GLOBAL wr_fx_else_14.;
+wr_fx_else_14.:
 .GLOBAL wr_fx_else_12.;
 wr_fx_else_12.:
-.GLOBAL wr_fx_else_11.;
-wr_fx_else_11.:
-.GLOBAL wr_fx_else_9.;
-wr_fx_else_9.:
       COMP(R1, R3);
-      IF LT JUMP 0x170385;                   // -> wr_fx_else_14.
+      IF LT JUMP 0x170421;                   // -> wr_fx_else_19.
       R0 = 0x0;
       DM(1, I2) = R0;
       DM(2, I2) = R0;
@@ -153,21 +225,43 @@ wr_fx_else_9.:
       DM(18, I2) = R0;
       DM(19, I2) = R0;
       DM(20, I2) = R0;
+      DM(21, I2) = R0;
+      DM(22, I2) = R0;
+      DM(23, I2) = R0;
+      DM(24, I2) = R0;
       DM(0, I2) = R8;
       R0 = 0x1;
       DM(0x2e2508) = R0;
-.GLOBAL wr_fx_else_14.;
-wr_fx_else_14.:
-.GLOBAL wr_fx_else_5.;
-wr_fx_else_5.:
+.GLOBAL wr_fx_else_19.;
+wr_fx_else_19.:
+.GLOBAL wr_fx_else_8.;
+wr_fx_else_8.:
       R0 = DM(0, I2);
       COMP(R0, R8);
-      IF NE JUMP 0x1709fc;                   // -> wr_fx_else_15.
+      IF NE JUMP 0x170bf5;                   // -> wr_fx_else_20.
+      R8 = EMUCLK;                      // the valve: does this track still fit?
+      DM(0x2e252c) = R8;
+      R12 = LSHIFT R9 BY 2;
+      R13 = 0x2e25c0;
+      R12 = R13 + R12;
+      I1 = R12;
+      R10 = DM(0, I1);                  // its last cost
+      R8 = R8 + R10;
+      R10 = DM(0x2e2528);
+      R8 = R8 - R10;
+      IF LE JUMP 0x17044c;                   // -> wr_fx_vgo_22.
+      R8 = DM(0x2e2530);
+      R12 = 0x1;
+      R8 = R8 + R12;
+      DM(0x2e2530) = R8;                // left dry, counted
+      JUMP 0x170bf5;                         // -> wr_fx_vskip_21.
+.GLOBAL wr_fx_vgo_22.;
+wr_fx_vgo_22.:
       R11 = DM(0x2dde24);               // the block size
       R12 = 0x20;
       R11 = MIN(R11, R12);
       R11 = PASS R11;
-      IF LE JUMP 0x1709fc;                   // -> wr_fx_else_16.
+      IF LE JUMP 0x170bdd;                   // -> wr_fx_else_23.
       R12 = LSHIFT R9 BY 2;
       R13 = 0x254a60;
       R12 = R13 + R12;
@@ -182,72 +276,156 @@ wr_fx_else_5.:
       F4 = MIN(F4, F12);
       DM(12, I2) = R4;
       F4 = PASS F4;
-      IF NE JUMP 0x1703be;                   // -> wr_fx_else_17.
+      IF NE JUMP 0x17047f;                   // -> wr_fx_else_24.
       R0 = 0x2e2540;
       I3 = R0;                          // MIX 0: nothing is written to the track
-.GLOBAL wr_fx_else_17.;
-wr_fx_else_17.:
-      R6 = DM(115, I4);                 // LP
+.GLOBAL wr_fx_else_24.;
+wr_fx_else_24.:
+      R13 = DM(115, I4);                // FREQ
       R12 = 0x3f810204;                 // 1.0078740119934082
+      F13 = F13 * F12;
+      R12 = 0x0;
+      F13 = MAX(F13, F12);
+      R12 = 0x3f800000;                 // 1.0
+      F13 = MIN(F13, F12);
+      R12 = 0x41200000;                 // 10.0
+      F13 = F13 * F12;
+      R12 = 0x41800000;                 // 16.0
+      F13 = F13 + F12;
+      F13 = F13 * F12;
+      R12 = 0x0;
+      F13 = MAX(F13, F12);
+      R12 = 0x43ffffdf;                 // 511.9989929199219
+      F13 = MIN(F13, F12);
+      R0 = TRUNC F13;
+      R12 = 0x0;
+      F1 = FLOAT R0 BY R12;
+      F1 = F13 - F1;
+      R0 = LSHIFT R0 BY 2;
+      R12 = -0x7edea000;
+      R0 = R12 + R0;
+      I1 = R0;
+      R2 = DM(0, I1);
+      R3 = DM(1, I1);
+      F3 = F3 - F2;
+      F3 = F1 * F3;
+      F6 = F2 + F3;
+      R12 = 0x39da740e;                 // 0.00041666667675599456
+      F6 = F6 * F12;                    // the cutoff, turns a sample
+      R12 = 0x448e38e4;                 // 1137.77783203125
       F6 = F6 * F12;
       R12 = 0x0;
       F6 = MAX(F6, F12);
-      R12 = 0x3f800000;                 // 1.0
+      R12 = 0x43ffffdf;                 // 511.9989929199219
       F6 = MIN(F6, F12);
-      F6 = F6 * F6;
-      R12 = 0x3f7ef9db;                 // 0.9959999918937683
-      F6 = F6 * F12;
-      R12 = 0x3b83126f;                 // 0.004000000189989805
-      F6 = F6 + F12;
-      R5 = DM(116, I4);                 // HP
-      R12 = 0x3f810204;                 // 1.0078740119934082
-      F5 = F5 * F12;
+      R0 = TRUNC F6;
       R12 = 0x0;
-      F5 = MAX(F5, F12);
+      F1 = FLOAT R0 BY R12;
+      F1 = F6 - F1;
+      R0 = LSHIFT R0 BY 2;
+      R12 = -0x7ede97fc;
+      R0 = R12 + R0;
+      I1 = R0;
+      R2 = DM(0, I1);
+      R3 = DM(1, I1);
+      F3 = F3 - F2;
+      F3 = F1 * F3;
+      F5 = F2 + F3;
+      R13 = DM(116, I4);                // RESO
+      R12 = 0x3f810204;                 // 1.0078740119934082
+      F13 = F13 * F12;
+      R12 = 0x0;
+      F13 = MAX(F13, F12);
       R12 = 0x3f800000;                 // 1.0
-      F5 = MIN(F5, F12);
-      F5 = F5 * F5;
-      R12 = 0x3eb33333;                 // 0.3499999940395355
-      F5 = F5 * F12;
-      R12 = 0x399d4952;                 // 0.0003000000142492354
-      F5 = F5 + F12;
-      R7 = DM(4, I2);
-      R4 = DM(5, I2);
+      F13 = MIN(F13, F12);
+      R12 = 0x3fabf7cf;                 // 1.343500018119812
+      F13 = F13 * F12;
+      R12 = 0x3fb504f3;                 // 1.4142135381698608
+      F13 = F12 - F13;                  // k, the damping
+      F6 = F5 + F13;
+      F6 = F5 * F6;
+      R12 = 0x3f800000;                 // 1.0
+      F6 = F12 + F6;                    // 1 + g (g + k)
+      R12 = 0x7ef311c7;
+      R0 = R12 - R6;
+      F1 = F6 * F0;
+      R12 = 0x40000000;                 // 2.0
+      F1 = F12 - F1;
+      F0 = F0 * F1;
+      F1 = F6 * F0;
+      F1 = F12 - F1;
+      F0 = F0 * F1;
+      F1 = F6 * F0;
+      F1 = F12 - F1;
+      F0 = F0 * F1;
+      F6 = F5 * F0;                     // a2 = g a1
+      F1 = F5 * F6;                     // a3 = g a2
+      DM(21, I2) = R1;
+      F5 = PASS F0;                     // a1
+      R0 = DM(114, I4);                 // TYPE
+      R12 = 0x0;
+      F0 = MAX(F0, F12);
+      R12 = 0x3f800000;                 // 1.0
+      F0 = MIN(F0, F12);
+      F0 = F0 + F0;                     // 2 t
+      R12 = 0x3f800000;                 // 1.0
+      COMP(F0, F12);
+      IF GE JUMP 0x170546;                   // -> wr_fx_else_25.
+      F1 = F12 - F0;                    // low: 1 - 2t
+      F2 = PASS F0;                     // band: 2t
+      R3 = 0x0;                         // high: 0
+      JUMP 0x170552;                         // -> wr_fx_fi_26.
+.GLOBAL wr_fx_else_25.;
+wr_fx_else_25.:
+      R1 = 0x0;                         // low: 0
+      R12 = 0x40000000;                 // 2.0
+      F2 = F12 - F0;                    // band: 2 - 2t
+      R12 = 0x3f800000;                 // 1.0
+      F3 = F0 - F12;                    // high: 2t - 1
+.GLOBAL wr_fx_fi_26.;
+wr_fx_fi_26.:
+      F1 = F1 - F3;
+      DM(22, I2) = R1;                  // A = low - high
+      F2 = F2 - F3;
+      F2 = F13 * F2;
+      DM(23, I2) = R2;                  // B = k (band - high): the band at unity
+      DM(24, I2) = R3;                  // C = high
+      R4 = DM(5, I2);                   // ic1
+      R7 = DM(4, I2);                   // ic2
       R0 = DM(0x25c4ac);
       R0 = LSHIFT R0 BY -16;
       R1 = 0x1;
       R1 = LSHIFT R1 BY R9;
       R0 = R0 AND R1;
       DM(0x2e2514) = R0;
-      R1 = DM(114, I4);                 // TRIG
-      R12 = 0x3f000000;                 // 0.5
-      COMP(F1, F12);
-      IF GE JUMP 0x17040e;                   // -> wr_fx_else_18.
+      R1 = DM(128, I4);                 // TRIG: an integer, 0 or 1
+      R1 = PASS R1;
+      IF NE JUMP 0x170577;                   // -> wr_fx_else_27.
       R0 = 0x0;
-.GLOBAL wr_fx_else_18.;
-wr_fx_else_18.:
+.GLOBAL wr_fx_else_27.;
+wr_fx_else_27.:
       DM(0x2e250c) = R0;
       R0 = DM(0x2e2510);
       R12 = 0x7;
       COMP(R0, R12);
-      IF GT JUMP 0x170562;                   // -> wr_fx_else_19.
+      IF GT JUMP 0x1706e9;                   // -> wr_fx_else_28.
       R0 = DM(0x2e2510);
       R12 = 0x6;
       COMP(R0, R12);
-      IF NE JUMP 0x170431;                   // -> wr_fx_else_20.
+      IF NE JUMP 0x17059a;                   // -> wr_fx_else_29.
       R8 = 0x44960000;                  // 1200.0
       R9 = 0x43700000;                  // 240.0
       R10 = 0x0;                        // 0.0
       R15 = 0x436f0000;                 // 239.0
-      JUMP 0x17043c;                         // -> wr_fx_fi_21.
-.GLOBAL wr_fx_else_20.;
-wr_fx_else_20.:
+      JUMP 0x1705a5;                         // -> wr_fx_fi_30.
+.GLOBAL wr_fx_else_29.;
+wr_fx_else_29.:
       R8 = 0x43eb0000;                  // 470.0
       R9 = 0x41200000;                  // 10.0
       R10 = 0x3f666666;                 // 0.8999999761581421
       R15 = 0x0;                        // 0.0
-.GLOBAL wr_fx_fi_21.;
-wr_fx_fi_21.:
+.GLOBAL wr_fx_fi_30.;
+wr_fx_fi_30.:
       R0 = DM(124, I4);                 // DEL
       R12 = 0x0;
       F0 = MAX(F0, F12);
@@ -282,10 +460,10 @@ wr_fx_fi_21.:
       R8 = DM(1, I2);
       R1 = DM(0x2e250c);
       R1 = PASS R1;
-      IF EQ JUMP 0x170486;                   // -> wr_fx_else_22.
+      IF EQ JUMP 0x1705ef;                   // -> wr_fx_else_31.
       R8 = 0x0;
-.GLOBAL wr_fx_else_22.;
-wr_fx_else_22.:
+.GLOBAL wr_fx_else_31.;
+wr_fx_else_31.:
       R8 = R8 + R0;
       R12 = 0x3fffffff;
       R8 = R8 AND R12;
@@ -306,10 +484,10 @@ wr_fx_else_22.:
       F9 = MIN(F9, F12);
       R1 = DM(0x2e2508);
       R1 = PASS R1;
-      IF EQ JUMP 0x1704b3;                   // -> wr_fx_else_23.
+      IF EQ JUMP 0x17061c;                   // -> wr_fx_else_32.
       F9 = PASS F0;
-.GLOBAL wr_fx_else_23.;
-wr_fx_else_23.:
+.GLOBAL wr_fx_else_32.;
+wr_fx_else_32.:
       F8 = F0 - F9;
       R12 = 0x3d000000;                 // 0.03125
       F8 = F8 * F12;
@@ -335,19 +513,19 @@ wr_fx_else_23.:
       R14 = LSHIFT R14 BY 17;
       R12 = -0x7ec00000;
       R14 = R12 + R14;                  // the delay line
-.GLOBAL wr_fx_loop_24.;
-wr_fx_loop_24.:
+.GLOBAL wr_fx_loop_33.;
+wr_fx_loop_33.:
       R3 = DM(I0, M6);                  // the machine's sample
       F9 = F9 + F8;
       R12 = 0x0;
       F0 = FLOAT R10 BY R12;
       F0 = F0 - F9;                     // where to read
       F0 = PASS F0;
-      IF GE JUMP 0x1704fb;                   // -> wr_fx_else_25.
+      IF GE JUMP 0x170664;                   // -> wr_fx_else_34.
       R12 = 0x45000000;                 // 2048.0
       F0 = F0 + F12;
-.GLOBAL wr_fx_else_25.;
-wr_fx_else_25.:
+.GLOBAL wr_fx_else_34.;
+wr_fx_else_34.:
       R1 = TRUNC F0;
       R12 = 0x7ff;
       R1 = R1 AND R12;
@@ -379,20 +557,35 @@ wr_fx_else_25.:
       I1 = R2;
       DM(0, I1) = R1;
       R10 = PASS R10;
-      IF NE JUMP 0x17053d;                   // -> wr_fx_else_26.
+      IF NE JUMP 0x1706a6;                   // -> wr_fx_else_35.
       DM(2048, I1) = R1;                // the guard word: word 0 again
-.GLOBAL wr_fx_else_26.;
-wr_fx_else_26.:
+.GLOBAL wr_fx_else_35.;
+wr_fx_else_35.:
       R12 = 0x1;
       R10 = R10 + R12;
       R12 = 0x7ff;
       R10 = R10 AND R12;
-      F1 = F0 - F7;
-      F1 = F6 * F1;
-      F7 = F7 + F1;                     // the low pass
-      F1 = F7 - F4;                     // less the high pass's low
-      F2 = F5 * F1;
-      F4 = F4 + F2;
+      F1 = F0 - F7;                     // v3 = x - ic2
+      R2 = DM(21, I2);
+      F2 = F2 * F1;                     // a3 v3
+      F1 = F6 * F1;                     // a2 v3
+      F12 = F5 * F4;                    // a1 ic1
+      F1 = F12 + F1;                    // v1: the band
+      F12 = F6 * F4;                    // a2 ic1
+      F12 = F7 + F12;
+      F2 = F12 + F2;                    // v2: the low
+      F12 = F1 + F1;
+      F4 = F12 - F4;                    // ic1 = 2 v1 - ic1
+      F12 = F2 + F2;
+      F7 = F12 - F7;                    // ic2 = 2 v2 - ic2
+      R12 = DM(22, I2);
+      F2 = F12 * F2;
+      R12 = DM(23, I2);
+      F1 = F12 * F1;
+      F2 = F2 + F1;
+      R12 = DM(24, I2);
+      F1 = F12 * F0;
+      F1 = F2 + F1;                     // the filtered wet: A low + B band + C x
       F1 = F1 - F3;
       R2 = DM(12, I2);
       F1 = F2 * F1;
@@ -400,16 +593,16 @@ wr_fx_else_26.:
       DM(I3, M6) = F1;
       R12 = 0x1;
       R11 = R11 - R12;
-      IF NE JUMP 0x1704eb;                   // -> wr_fx_loop_24.
+      IF NE JUMP 0x170654;                   // -> wr_fx_loop_33.
       DM(2, I2) = R9;
       DM(3, I2) = R10;
-      JUMP 0x1709e2;                         // -> wr_fx_fi_27.
-.GLOBAL wr_fx_else_19.;
-wr_fx_else_19.:
+      JUMP 0x170bc3;                         // -> wr_fx_fi_36.
+.GLOBAL wr_fx_else_28.;
+wr_fx_else_28.:
       R0 = DM(0x2e2510);
       R12 = 0x8;
       COMP(R0, R12);
-      IF GT JUMP 0x1706c7;                   // -> wr_fx_else_28.
+      IF GT JUMP 0x17086c;                   // -> wr_fx_else_37.
       R0 = DM(124, I4);                 // CNTR
       R12 = 0x0;
       F0 = MAX(F0, F12);
@@ -445,10 +638,10 @@ wr_fx_else_19.:
       R8 = DM(1, I2);
       R1 = DM(0x2e250c);
       R1 = PASS R1;
-      IF EQ JUMP 0x1705bb;                   // -> wr_fx_else_29.
+      IF EQ JUMP 0x170742;                   // -> wr_fx_else_38.
       R8 = 0x0;
-.GLOBAL wr_fx_else_29.;
-wr_fx_else_29.:
+.GLOBAL wr_fx_else_38.;
+wr_fx_else_38.:
       R8 = R8 + R0;
       R12 = 0x3fffffff;
       R8 = R8 AND R12;
@@ -513,10 +706,10 @@ wr_fx_else_29.:
       F9 = MIN(F9, F12);
       R1 = DM(0x2e2508);
       R1 = PASS R1;
-      IF EQ JUMP 0x170643;                   // -> wr_fx_else_30.
+      IF EQ JUMP 0x1707ca;                   // -> wr_fx_else_39.
       F9 = PASS F0;
-.GLOBAL wr_fx_else_30.;
-wr_fx_else_30.:
+.GLOBAL wr_fx_else_39.;
+wr_fx_else_39.:
       F8 = F0 - F9;
       R12 = 0x3d000000;                 // 0.03125
       F8 = F8 * F12;
@@ -530,8 +723,8 @@ wr_fx_else_30.:
       R12 = 0x3f666666;                 // 0.8999999761581421
       F15 = MIN(F15, F12);
       R10 = DM(6, I2);
-.GLOBAL wr_fx_loop_31.;
-wr_fx_loop_31.:
+.GLOBAL wr_fx_loop_40.;
+wr_fx_loop_40.:
       R3 = DM(I0, M6);                  // the machine's sample
       F9 = F9 + F8;
       F1 = PASS F10;
@@ -571,12 +764,27 @@ wr_fx_loop_31.:
       F2 = F1 - F2;
       DM(10, I2) = R2;
       F10 = PASS F0;
-      F1 = F0 - F7;
-      F1 = F6 * F1;
-      F7 = F7 + F1;                     // the low pass
-      F1 = F7 - F4;                     // less the high pass's low
-      F2 = F5 * F1;
-      F4 = F4 + F2;
+      F1 = F0 - F7;                     // v3 = x - ic2
+      R2 = DM(21, I2);
+      F2 = F2 * F1;                     // a3 v3
+      F1 = F6 * F1;                     // a2 v3
+      F12 = F5 * F4;                    // a1 ic1
+      F1 = F12 + F1;                    // v1: the band
+      F12 = F6 * F4;                    // a2 ic1
+      F12 = F7 + F12;
+      F2 = F12 + F2;                    // v2: the low
+      F12 = F1 + F1;
+      F4 = F12 - F4;                    // ic1 = 2 v1 - ic1
+      F12 = F2 + F2;
+      F7 = F12 - F7;                    // ic2 = 2 v2 - ic2
+      R12 = DM(22, I2);
+      F2 = F12 * F2;
+      R12 = DM(23, I2);
+      F1 = F12 * F1;
+      F2 = F2 + F1;
+      R12 = DM(24, I2);
+      F1 = F12 * F0;
+      F1 = F2 + F1;                     // the filtered wet: A low + B band + C x
       F1 = F1 - F3;
       R2 = DM(12, I2);
       F1 = F2 * F1;
@@ -584,16 +792,16 @@ wr_fx_loop_31.:
       DM(I3, M6) = F1;
       R12 = 0x1;
       R11 = R11 - R12;
-      IF NE JUMP 0x170660;                   // -> wr_fx_loop_31.
+      IF NE JUMP 0x1707e7;                   // -> wr_fx_loop_40.
       DM(2, I2) = R9;
       DM(6, I2) = R10;
-      JUMP 0x1709e2;                         // -> wr_fx_fi_32.
-.GLOBAL wr_fx_else_28.;
-wr_fx_else_28.:
+      JUMP 0x170bc3;                         // -> wr_fx_fi_41.
+.GLOBAL wr_fx_else_37.;
+wr_fx_else_37.:
       R0 = DM(0x2e2510);
       R12 = 0x9;
       COMP(R0, R12);
-      IF GT JUMP 0x1707eb;                   // -> wr_fx_else_33.
+      IF GT JUMP 0x1709ae;                   // -> wr_fx_else_42.
       R14 = DM(124, I4);                // WAVE
       R12 = 0x0;
       F14 = MAX(F14, F12);
@@ -637,15 +845,15 @@ wr_fx_else_28.:
       R13 = 0xff;
       R0 = R0 AND R13;
       COMP(R0, R13);
-      IF NE JUMP 0x170734;                   // -> wr_fx_else_34.
+      IF NE JUMP 0x1708d9;                   // -> wr_fx_else_43.
       R8 = 0x0;
-.GLOBAL wr_fx_else_34.;
-wr_fx_else_34.:
+.GLOBAL wr_fx_else_43.;
+wr_fx_else_43.:
       R8 = PASS R8;
-      IF GE JUMP 0x17073a;                   // -> wr_fx_else_35.
+      IF GE JUMP 0x1708df;                   // -> wr_fx_else_44.
       R8 = 0x0;
-.GLOBAL wr_fx_else_35.;
-wr_fx_else_35.:
+.GLOBAL wr_fx_else_44.;
+wr_fx_else_44.:
       R12 = 0x42700000;                 // 60.0
       F8 = F8 - F12;
       F8 = F15 * F8;
@@ -681,16 +889,16 @@ wr_fx_else_35.:
       R9 = DM(11, I2);
       R1 = DM(0x2e250c);
       R1 = PASS R1;
-      IF EQ JUMP 0x170787;                   // -> wr_fx_else_36.
+      IF EQ JUMP 0x17092c;                   // -> wr_fx_else_45.
       R9 = 0x0;
-.GLOBAL wr_fx_else_36.;
-wr_fx_else_36.:
+.GLOBAL wr_fx_else_45.;
+wr_fx_else_45.:
       R12 = 0x0;
       F9 = MAX(F9, F12);
       R12 = 0x3f800000;                 // 1.0
       F9 = MIN(F9, F12);
-.GLOBAL wr_fx_loop_37.;
-wr_fx_loop_37.:
+.GLOBAL wr_fx_loop_46.;
+wr_fx_loop_46.:
       F13 = PASS F9;
       R12 = 0x43800000;                 // 256.0
       F13 = F13 * F12;
@@ -718,18 +926,33 @@ wr_fx_loop_37.:
       F0 = MIN(F0, F12);                // the carrier
       F9 = F9 + F8;
       COMP(F9, F12);
-      IF LT JUMP 0x1707cb;                   // -> wr_fx_else_38.
+      IF LT JUMP 0x170970;                   // -> wr_fx_else_47.
       F9 = F9 - F12;
-.GLOBAL wr_fx_else_38.;
-wr_fx_else_38.:
+.GLOBAL wr_fx_else_47.;
+wr_fx_else_47.:
       R3 = DM(I0, M6);                  // the machine's sample
       F0 = F3 * F0;
-      F1 = F0 - F7;
-      F1 = F6 * F1;
-      F7 = F7 + F1;                     // the low pass
-      F1 = F7 - F4;                     // less the high pass's low
-      F2 = F5 * F1;
-      F4 = F4 + F2;
+      F1 = F0 - F7;                     // v3 = x - ic2
+      R2 = DM(21, I2);
+      F2 = F2 * F1;                     // a3 v3
+      F1 = F6 * F1;                     // a2 v3
+      F12 = F5 * F4;                    // a1 ic1
+      F1 = F12 + F1;                    // v1: the band
+      F12 = F6 * F4;                    // a2 ic1
+      F12 = F7 + F12;
+      F2 = F12 + F2;                    // v2: the low
+      F12 = F1 + F1;
+      F4 = F12 - F4;                    // ic1 = 2 v1 - ic1
+      F12 = F2 + F2;
+      F7 = F12 - F7;                    // ic2 = 2 v2 - ic2
+      R12 = DM(22, I2);
+      F2 = F12 * F2;
+      R12 = DM(23, I2);
+      F1 = F12 * F1;
+      F2 = F2 + F1;
+      R12 = DM(24, I2);
+      F1 = F12 * F0;
+      F1 = F2 + F1;                     // the filtered wet: A low + B band + C x
       F1 = F1 - F3;
       R2 = DM(12, I2);
       F1 = F2 * F1;
@@ -737,11 +960,11 @@ wr_fx_else_38.:
       DM(I3, M6) = F1;
       R12 = 0x1;
       R11 = R11 - R12;
-      IF NE JUMP 0x170790;                   // -> wr_fx_loop_37.
+      IF NE JUMP 0x170935;                   // -> wr_fx_loop_46.
       DM(11, I2) = R9;
-      JUMP 0x1709e2;                         // -> wr_fx_fi_39.
-.GLOBAL wr_fx_else_33.;
-wr_fx_else_33.:
+      JUMP 0x170bc3;                         // -> wr_fx_fi_48.
+.GLOBAL wr_fx_else_42.;
+wr_fx_else_42.:
       R0 = DM(124, I4);                 // DEC
       R12 = 0x0;
       F0 = MAX(F0, F12);
@@ -761,23 +984,23 @@ wr_fx_else_33.:
       R8 = DM(16, I2);
       R1 = DM(0x2e250c);
       R1 = PASS R1;
-      IF EQ JUMP 0x17081b;                   // -> wr_fx_else_40.
+      IF EQ JUMP 0x1709de;                   // -> wr_fx_else_49.
       R8 = 0x54;
-.GLOBAL wr_fx_else_40.;
-wr_fx_else_40.:
+.GLOBAL wr_fx_else_49.;
+wr_fx_else_49.:
       R12 = 0x54;
       R8 = MIN(R8, R12);
       R8 = PASS R8;
-      IF LE JUMP 0x17082b;                   // -> wr_fx_else_41.
+      IF LE JUMP 0x1709ee;                   // -> wr_fx_else_50.
       R12 = 0x1;
       R8 = R8 - R12;
       R15 = 0x0;
-      JUMP 0x17082d;                         // -> wr_fx_fi_42.
-.GLOBAL wr_fx_else_41.;
-wr_fx_else_41.:
+      JUMP 0x1709f0;                         // -> wr_fx_fi_51.
+.GLOBAL wr_fx_else_50.;
+wr_fx_else_50.:
       R8 = 0x0;
-.GLOBAL wr_fx_fi_42.;
-wr_fx_fi_42.:
+.GLOBAL wr_fx_fi_51.;
+wr_fx_fi_51.:
       DM(16, I2) = R8;
       DM(19, I2) = R15;
       R0 = DM(126, I4);                 // GATE
@@ -794,34 +1017,34 @@ wr_fx_fi_42.:
       R8 = DM(15, I2);
       R2 = DM(0x2e2514);
       R2 = PASS R2;
-      IF EQ JUMP 0x170853;                   // -> wr_fx_else_43.
+      IF EQ JUMP 0x170a16;                   // -> wr_fx_else_52.
       R8 = PASS R1;
-.GLOBAL wr_fx_else_43.;
-wr_fx_else_43.:
+.GLOBAL wr_fx_else_52.;
+wr_fx_else_52.:
       R8 = MIN(R8, R1);
       F0 = PASS F0;
-      IF LE JUMP 0x170868;                   // -> wr_fx_else_44.
+      IF LE JUMP 0x170a2b;                   // -> wr_fx_else_53.
       R8 = PASS R8;
-      IF LE JUMP 0x170864;                   // -> wr_fx_else_45.
+      IF LE JUMP 0x170a27;                   // -> wr_fx_else_54.
       R12 = 0x1;
       R8 = R8 - R12;
-      JUMP 0x170868;                         // -> wr_fx_fi_46.
-.GLOBAL wr_fx_else_45.;
-wr_fx_else_45.:
+      JUMP 0x170a2b;                         // -> wr_fx_fi_55.
+.GLOBAL wr_fx_else_54.;
+wr_fx_else_54.:
       R8 = 0x0;
       R9 = 0x0;
-.GLOBAL wr_fx_fi_46.;
-wr_fx_fi_46.:
-.GLOBAL wr_fx_else_44.;
-wr_fx_else_44.:
+.GLOBAL wr_fx_fi_55.;
+wr_fx_fi_55.:
+.GLOBAL wr_fx_else_53.;
+wr_fx_else_53.:
       DM(15, I2) = R8;
       R8 = DM(17, I2);
       R1 = DM(0x2e2508);
       R1 = PASS R1;
-      IF EQ JUMP 0x170875;                   // -> wr_fx_else_47.
+      IF EQ JUMP 0x170a38;                   // -> wr_fx_else_56.
       F8 = PASS F9;
-.GLOBAL wr_fx_else_47.;
-wr_fx_else_47.:
+.GLOBAL wr_fx_else_56.;
+wr_fx_else_56.:
       F9 = F9 - F8;
       R12 = 0x3d000000;                 // 0.03125
       F9 = F9 * F12;
@@ -849,8 +1072,8 @@ wr_fx_else_47.:
       R14 = LSHIFT R14 BY 17;
       R12 = -0x7ec00000;
       R14 = R12 + R14;                  // the track's room
-.GLOBAL wr_fx_loop_48.;
-wr_fx_loop_48.:
+.GLOBAL wr_fx_loop_57.;
+wr_fx_loop_57.:
       R3 = DM(I0, M6);                  // the machine's sample
       R12 = 0x3d;
       R2 = R10 - R12;
@@ -992,12 +1215,27 @@ wr_fx_loop_48.:
       R12 = 0x3e17b426;                 // 0.14814814925193787
       F9 = F9 * F12;
       F0 = F0 - F9;
-      F1 = F0 - F7;
-      F1 = F6 * F1;
-      F7 = F7 + F1;                     // the low pass
-      F1 = F7 - F4;                     // less the high pass's low
-      F2 = F5 * F1;
-      F4 = F4 + F2;
+      F1 = F0 - F7;                     // v3 = x - ic2
+      R2 = DM(21, I2);
+      F2 = F2 * F1;                     // a3 v3
+      F1 = F6 * F1;                     // a2 v3
+      F12 = F5 * F4;                    // a1 ic1
+      F1 = F12 + F1;                    // v1: the band
+      F12 = F6 * F4;                    // a2 ic1
+      F12 = F7 + F12;
+      F2 = F12 + F2;                    // v2: the low
+      F12 = F1 + F1;
+      F4 = F12 - F4;                    // ic1 = 2 v1 - ic1
+      F12 = F2 + F2;
+      F7 = F12 - F7;                    // ic2 = 2 v2 - ic2
+      R12 = DM(22, I2);
+      F2 = F12 * F2;
+      R12 = DM(23, I2);
+      F1 = F12 * F1;
+      F2 = F2 + F1;
+      R12 = DM(24, I2);
+      F1 = F12 * F0;
+      F1 = F2 + F1;                     // the filtered wet: A low + B band + C x
       F1 = F1 - F3;
       R2 = DM(12, I2);
       F1 = F2 * F1;
@@ -1005,14 +1243,14 @@ wr_fx_loop_48.:
       DM(I3, M6) = F1;
       R12 = 0x1;
       R11 = R11 - R12;
-      IF NE JUMP 0x1708b0;                   // -> wr_fx_loop_48.
+      IF NE JUMP 0x170a73;                   // -> wr_fx_loop_57.
       DM(3, I2) = R10;
-.GLOBAL wr_fx_fi_39.;
-wr_fx_fi_39.:
-.GLOBAL wr_fx_fi_32.;
-wr_fx_fi_32.:
-.GLOBAL wr_fx_fi_27.;
-wr_fx_fi_27.:
+.GLOBAL wr_fx_fi_48.;
+wr_fx_fi_48.:
+.GLOBAL wr_fx_fi_41.;
+wr_fx_fi_41.:
+.GLOBAL wr_fx_fi_36.;
+wr_fx_fi_36.:
       DM(4, I2) = R7;
       DM(5, I2) = R4;
       R0 = LSHIFT R7 BY -23;
@@ -1023,34 +1261,49 @@ wr_fx_fi_27.:
       R0 = MAX(R0, R1);
       R12 = 0x85;
       COMP(R0, R12);
-      IF LT JUMP 0x1709fc;                   // -> wr_fx_else_49.
+      IF LT JUMP 0x170bdd;                   // -> wr_fx_else_58.
       R0 = 0x0;
       DM(0, I2) = R0;
-.GLOBAL wr_fx_else_49.;
-wr_fx_else_49.:
-.GLOBAL wr_fx_else_16.;
-wr_fx_else_16.:
-.GLOBAL wr_fx_else_15.;
-wr_fx_else_15.:
-      JUMP 0x170a03;                         // -> wr_fx_fi_50.
-.GLOBAL wr_fx_else_4.;
-wr_fx_else_4.:
+.GLOBAL wr_fx_else_58.;
+wr_fx_else_58.:
+.GLOBAL wr_fx_else_23.;
+wr_fx_else_23.:
+      R9 = DM(0x2e2500);
+      R12 = 0x1;
+      R9 = R9 - R12;                    // t
+      R8 = EMUCLK;                      // the valve: what this track cost
+      R10 = DM(0x2e252c);
+      R8 = R8 - R10;
+      R12 = LSHIFT R9 BY 2;
+      R13 = 0x2e25c0;
+      R12 = R13 + R12;
+      I1 = R12;
+      DM(0, I1) = R8;
+.GLOBAL wr_fx_vskip_21.;
+wr_fx_vskip_21.:
+.GLOBAL wr_fx_else_20.;
+wr_fx_else_20.:
+      JUMP 0x170bfc;                         // -> wr_fx_fi_59.
+.GLOBAL wr_fx_else_7.;
+wr_fx_else_7.:
       R0 = 0x0;
       DM(0, I2) = R0;
-.GLOBAL wr_fx_fi_50.;
-wr_fx_fi_50.:
-      JUMP 0x170a0a;                         // -> wr_fx_fi_51.
-.GLOBAL wr_fx_else_3.;
-wr_fx_else_3.:
+.GLOBAL wr_fx_fi_59.;
+wr_fx_fi_59.:
+      JUMP 0x170c03;                         // -> wr_fx_fi_60.
+.GLOBAL wr_fx_else_6.;
+wr_fx_else_6.:
       R0 = 0x0;
       DM(0, I2) = R0;
-.GLOBAL wr_fx_fi_51.;
-wr_fx_fi_51.:
+.GLOBAL wr_fx_fi_60.;
+wr_fx_fi_60.:
       R0 = DM(0x2e2500);
       R12 = 0x1;
       R0 = R0 - R12;
       DM(0x2e2500) = R0;
-      IF NE JUMP 0x17028a;                   // -> wr_fx_loop_1.
+      IF NE JUMP 0x1702ea;                   // -> wr_fx_loop_4.
+      R8 = EMUCLK;                      // the valve: this loop is done
+      DM(0x2e2520) = R8;
       R0 = DM(0x2dde00);
       R1 = DM(0x2dde04);
       R2 = DM(0x2dde08);

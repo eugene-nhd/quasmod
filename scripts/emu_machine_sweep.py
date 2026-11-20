@@ -212,7 +212,8 @@ def sweep(a, stock, order) -> dict:
 
 SOUND_FILTER = 0xDF
 RECORD_TABLE = 0x401F7F94                   # the parameter records, 60 bytes each; the short name's pointer at +0x30
-ENC_G = 6                                   # encoder G: the FLTR page's seventh cell (TYPE; an effect's TRIG)
+ENC_G = 6                                   # encoder G: the FLTR page's TYPE (an effect's wet filter's too)
+ENC_H = 7                                   # encoder H: page 2's RSET (an effect's TRIG)
 
 
 def filters(a, stock, order, named) -> dict:
@@ -221,8 +222,9 @@ def filters(a, stock, order, named) -> dict:
     picked with YES (the track's sound+0xDF must become that type), NO (the menu must close), and
     the FLTR page drawn: on an effect every record of NAMED's carries that effect's name (what the
     page, the LFO destinations and the header show), on a stock filter stock's own; then the first
-    row again, and stock's names are back. On each effect its TRIG cell (encoder G) reads one
-    thing turned up, another turned down, and the first again. NAMED: {type: {record id: short name}}."""
+    row again, and stock's names are back. On each effect its TYPE cell (encoder G: the wet filter's
+    low .. high pass, drawn by the page's own curve) follows its knob, and page 2 (FLTR again) shows,
+    its TRIG cell (encoder H, the stock RSET) following its knob. NAMED: {type: {record id: short name}}."""
     r = Run(a.snapshot, stock, a.png_dir)
     r.step = "settle"
     r.panel.settle(20_000_000)
@@ -269,20 +271,31 @@ def filters(a, stock, order, named) -> dict:
         have, want = shorts(), {int(k): v for k, v in named.get(str(t), {}).items()} or stock_names
         row = {"i": i, "want": t, "got": got, "menu_closed": page != menu,
                "names": have == {**stock_names, **want}, "screen": shot}
-        if str(t) in named:                     # TRIG: OFF, turned up ON, turned down OFF again
+        if str(t) in named:                     # TYPE turned up and back; page 2's TRIG on and off
             r.panel.push_and_turn(ENC_G, 40, times=3)
             up = r.frame()
-            r.panel.screen(f"filter{i:02d}_{t}_trig_on")
+            r.panel.screen(f"filter{i:02d}_{t}_type_up")
             r.panel.push_and_turn(ENC_G, -40, times=4)
             down = r.frame()
-            row["trig_cell"] = up != page and down != up and down == page
+            r.tap(FLTR)
+            r.panel.settle(10_000_000)
+            p2 = r.frame()
+            r.panel.screen(f"filter{i:02d}_{t}_page2")
+            r.panel.push_and_turn(ENC_H, 40, times=2)
+            on = r.frame()
+            r.panel.screen(f"filter{i:02d}_{t}_trig_on")
+            r.panel.push_and_turn(ENC_H, -40, times=2)
+            off = r.frame()
+            r.tap(FLTR)
+            r.panel.settle(10_000_000)
+            row["trig_cell"] = up != page and down != up and p2 != down and on != p2 and off != on
         row["ok"] = got == t and row["menu_closed"] and row["names"] and row.get("trig_cell", True)
         ok = ok and row["ok"]
         picks.append(row)
         print(f"  {'ok  ' if row['ok'] else 'FAIL'}  filter pick {i:2d}: type {t:2d} -> track {track + 1} has {got}"
               f"{'' if row['menu_closed'] else '; the menu did not close'}"
               f"{'' if row['names'] else '; names ' + str(have)}"
-              f"{'' if row.get('trig_cell', True) else '; the TRIG cell did not follow its knob'}", flush=True)
+              f"{'' if row.get('trig_cell', True) else '; TYPE or page 2s TRIG did not follow its knob'}", flush=True)
     facts = {"the track started on a stock filter": 0 <= first <= 5,
              "every row of the FLTR list picked, in its order, and the first again": ok and len(picks) == len(order) + 1,
              "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}

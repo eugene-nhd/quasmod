@@ -3,20 +3,24 @@
 An effect's FLTR page is Multi-Mode's page (`dnfw.mfx.coldfire`): the same records, which the
 DSP side reads as that effect's controls (`dnfw.mfx.program`). While the active track's filter
 is one of them, `mfx_names` (csrc/waverider/page.c, from the UI loop's poll, as `wr_names` does
-for our machines) points the records at that effect's names, so the page, the LFO and
-modulation destination lists and the header's parameter line all say what the knob does; the
-stock pointers go back as soon as it is none of them. This is PING's mechanism (v0.4..v0.44,
-dnfw.ping.pages), with the Monomachine's own parameter names.
+for our machines) points the records whose meaning changes at that effect's names, so the page,
+the LFO and modulation destination lists and the header's parameter line all say what the knob
+does; the stock pointers go back as soon as it is none of them. This is PING's mechanism
+(v0.4..v0.44, dnfw.ping.pages), with the Monomachine's own parameter names.
 
-                 A    B    C    D   /  E   F   G    H
-    CHORUS       DEL  DEP  SPD  MIX /  LP  HP  TRIG FB
-    FLANGER      DEL  DEP  SPD  MIX /  LP  HP  TRIG FB
-    PHASER       CNTR DEP  SPD  MIX /  LP  HP  TRIG FB
-    RING MOD     WAVE PTCH FINE MIX /  LP  HP  TRIG KTRK
-    REVERB       DEC  DAMP GATE MIX /  LP  HP  TRIG -
+                 A    B    C    D   /  E    F    G    H
+    CHORUS       DEL  DEP  SPD  MIX /  FREQ RESO TYPE FB
+    FLANGER      DEL  DEP  SPD  MIX /  FREQ RESO TYPE FB
+    PHASER       CNTR DEP  SPD  MIX /  FREQ RESO TYPE FB
+    RING MOD     WAVE PTCH FINE MIX /  FREQ RESO TYPE KTRK
+    REVERB       DEC  DAMP GATE MIX /  FREQ RESO TYPE -
+    page 2       -    .    .    -   /  BASE WDTH BW.RT TRIG
 
-On page 2 the envelope's delay and key tracking do nothing on an effect and read `-`; BASE and
-WDTH (the page's second, fixed band filter) still apply after it.
+E F G keep their stock names: they are a filter on the effect's wet signal, Multi-Mode's FREQ, RESO
+and TYPE, and the page's own response curve draws it. TRIG (page 2, H) is the filter envelope's
+RESET, a stock ON/OFF: ON, each of the track's notes restarts the effect's sweep or carrier (the
+reverb: chokes its old tail). BASE and WDTH (the page's second, fixed band filter) still apply
+after the effect.
 """
 
 from __future__ import annotations
@@ -24,25 +28,19 @@ from __future__ import annotations
 from . import program as X
 
 # record ids (the stock parameter table): Multi-Mode's and the filter envelope's
-FREQ, RESO, TYPE, EDEL, ATK, DEC, SUS, REL, DEPTH, KEYT = 36, 37, 38, 44, 45, 46, 47, 48, 49, 51
-_TONE = {FREQ: ("Lowpass", "LP"), RESO: ("Highpass", "HP"), TYPE: ("Trig Restart", "TRIG"),
-         EDEL: ("Unused", "-"), KEYT: ("Unused", "-")}
+FREQ, RESO, TYPE, EDEL, ATK, DEC, SUS, REL, DEPTH, RSET, KEYT = 36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51
+_PAGE2 = {EDEL: ("Unused", "-"), KEYT: ("Unused", "-"), RSET: ("Trig Restart", "TRIG")}
 _SWEPT = {DEC: ("Sweep Depth", "DEP"), SUS: ("Sweep Speed", "SPD"), REL: ("Dry/Wet Mix", "MIX"),
           DEPTH: ("Feedback", "FB")}
 SETS = {                  # filter type -> {record id: (long name, short name)}, short <= 5
-    X.CHORUS: {ATK: ("Delay Time", "DEL"), **_SWEPT, **_TONE},
-    X.FLANGER: {ATK: ("Delay Time", "DEL"), **_SWEPT, **_TONE},
-    X.PHASER: {ATK: ("Sweep Center", "CNTR"), **_SWEPT, **_TONE},
+    X.CHORUS: {ATK: ("Delay Time", "DEL"), **_SWEPT, **_PAGE2},
+    X.FLANGER: {ATK: ("Delay Time", "DEL"), **_SWEPT, **_PAGE2},
+    X.PHASER: {ATK: ("Sweep Center", "CNTR"), **_SWEPT, **_PAGE2},
     X.RINGMOD: {ATK: ("Carrier Wave", "WAVE"), DEC: ("Carrier Pitch", "PTCH"), SUS: ("Carrier Fine", "FINE"),
-                REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Key Track", "KTRK"), **_TONE},
+                REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Key Track", "KTRK"), **_PAGE2},
     X.REVERB: {ATK: ("Decay Time", "DEC"), DEC: ("Damping", "DAMP"), SUS: ("Gate Time", "GATE"),
-               REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Unused", "-"), **_TONE},
+               REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Unused", "-"), **_PAGE2},
 }
-
-# the TRIG cell (Multi-Mode's Filter Type, record 38) as text, halves of its range, as the DSP
-# reads it (dnfw.mfx.program: its upper half is ON)
-TYPE_ID = TYPE
-TYPE_TEXT = {t: ("OFF", "ON") for t in SETS}
 
 
 def ids() -> list[int]:
@@ -63,6 +61,4 @@ def c_header(last: int = X.LAST) -> str:
             f"static const char *const mfx_named_long[MFX_SETS][MFX_NAMED] = "
             f"{{{', '.join(row(t, 0) for t in filters)}}};\n"
             f"static const char *const mfx_named_short[MFX_SETS][MFX_NAMED] = "
-            f"{{{', '.join(row(t, 1) for t in filters)}}};\n"
-            f"#define MFX_TYPE_ID {TYPE_ID}\n"
-            f"static const char mfx_type_text[2][4] = {{{q}OFF{q}, {q}ON{q}}};\n")
+            f"{{{', '.join(row(t, 1) for t in filters)}}};\n")

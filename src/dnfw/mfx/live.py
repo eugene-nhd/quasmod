@@ -18,8 +18,8 @@ so WID (stereo width) has no place; the Monomachine's ring modulator multiplies 
 (EXT), this one multiplies the track by its own carrier.
 
 **Controls**, from the stock filter fields the unpack writes into the track record (Multi-Mode's
-page, relabelled), each a float 0..1; the page's cells A..D are the filter envelope's ATK DEC
-SUS REL, E F G its FREQ RESO TYPE, H the envelope's depth:
+page, relabelled where the meaning changes), each a float 0..1 but TRIG; the page's cells A..D are
+the filter envelope's ATK DEC SUS REL, E F G Multi-Mode's FREQ RESO TYPE, H the envelope's depth:
 
 | cell | record | CHORUS / FLANGER | PHASER | RING MOD | REVERB |
 |---|---|---|---|---|---|
@@ -27,14 +27,19 @@ SUS REL, E F G its FREQ RESO TYPE, H the envelope's depth:
 | B | `+0x1f4` | DEP: the sweep's depth | DEP: up to +-2 octaves | PTCH: the carrier, note 0..127 | DAMP: the lines' low pass |
 | C | `+0x1f8` | SPD: 0.05..10 Hz, cubic | SPD | FINE: 0..1 semitone up | GATE: 0 none; 0.03 .. 3 s from a note |
 | D | `+0x1fc` | MIX: dry .. wet | MIX | MIX | MIX |
-| E | `+0x1cc` | LP: a low pass on the wet signal (top: none) | LP | LP | LP |
-| F | `+0x1d0` | HP: a high pass on it (bottom: none) | HP | HP | HP |
-| G | `+0x1c8` | TRIG: OFF / ON (its upper half): a note restarts the sweep | TRIG | TRIG: the carrier | TRIG: a note clears the old tail |
+| E F G | `+0x1cc +0x1d0 +0x1c8` | FREQ RESO TYPE: a filter on the wet signal (below) | the same | the same | the same |
 | H | `+0x204` | FB: -0.9..0.9 of the wet signal fed back (centre: none) | FB | KTRK: the carrier follows the note | - |
+| page 2, H | `+0x200` | TRIG (the envelope's RESET, an integer): ON, a note restarts the sweep | TRIG | TRIG: the carrier | TRIG: a note chokes the old tail |
 
-Stock's defaults for those records (0, 64, 0, 64 / 127, 0, 0, centre) are a usable setting of
-each: the shortest delay or decay, half depth or damping, the slowest sweep, no gate, half mix,
-no tone filter, TRIG off, no feedback.
+**The wet filter** (E F G) is Multi-Mode's in kind, so the page's own response curve draws it: a
+trapezoidal state-variable filter, its cutoff 20 Hz .. 20.5 kHz over FREQ (ten octaves, exponential),
+its damping sqrt 2 .. 0.07 over RESO (no peak .. +23 dB), and TYPE from low pass through band pass
+(unity at its peak) to high pass. At FREQ 127, RESO 0, TYPE 0 (stock's defaults) it passes the wet
+signal within 0.1 dB to 15 kHz.
+
+Stock's defaults for those records (0, 64, 0, 64 / 127, 0, 0, centre; RESET OFF) are a usable setting
+of each: the shortest delay or decay, half depth or damping, the slowest sweep, no gate, half mix,
+the wet filter open, no feedback, TRIG off.
 
 **At MIX 0 the track is untouched**: nothing is written to it.
 
@@ -62,6 +67,7 @@ CHORUS, FLANGER, PHASER, RINGMOD, REVERB = X.CHORUS, X.FLANGER, X.PHASER, X.RING
 NAMES = X.NAMES
 RATE, BLOCK, DELAY_N = X.RATE, X.BLOCK, X.DELAY_N
 R_A, R_B, R_C, R_D, R_E, R_F, R_G, R_H = X.R_A, X.R_B, X.R_C, X.R_D, X.R_E, X.R_F, X.R_G, X.R_H
+R_TRIG = X.R_TRIG
 
 
 def _f32(x: float) -> float:
@@ -105,7 +111,7 @@ def _cubic(x: float) -> float:
     return _f32(x - _f32(_f32(_f32(x * x) * x) * _f32(4.0 / 27.0)))
 
 
-TABLES = {"exp2": M.table_exp2(), "sin": SL.table_sin()}
+TABLES = {"exp2": M.table_exp2(), "sin": SL.table_sin(), "tan": M.table_tan()}
 
 
 class Voice:
@@ -160,10 +166,44 @@ def _ramp(v: Voice, target: float, fresh: bool, slew: float | None, lo: float, h
     return step
 
 
+def wet_filter(rec: dict) -> dict:
+    """The wet filter's constants from E F G (FREQ RESO TYPE): a1 a2 a3, and the output's mix of
+    its low and band outputs and its input (A B C)."""
+    f = _clamp(_f32(rec[R_E] * _f32(X.U_TOP)), 0.0, 1.0)
+    x = _f32(_f32(f * _f32(X.F_OCTAVES)) + _f32(-M.EXP2_LO))
+    ratio = _interp(TABLES["exp2"], x, float(M.EXP2_STEPS), float(M.EXP2_N - 1) - 0.001)
+    u = _f32(ratio * _f32(X.F_LO_HZ / RATE))
+    g = _interp(TABLES["tan"], u, X.TAN_N / X.TAN_TOP, float(X.TAN_N) - 0.001)
+    r = _clamp(_f32(rec[R_F] * _f32(X.U_TOP)), 0.0, 1.0)
+    k = _f32(_f32(X.K_TOP) - _f32(r * _f32(X.K_SPAN)))
+    den = _f32(1.0 + _f32(g * _f32(g + k)))
+    a1 = _recip(den)
+    a2 = _f32(g * a1)
+    a3 = _f32(g * a2)
+    t2 = _clamp(rec[R_G], 0.0, 1.0)
+    t2 = _f32(t2 + t2)
+    if t2 < 1.0:
+        lo, band, hi = _f32(1.0 - t2), t2, 0.0
+    else:
+        lo, band, hi = 0.0, _f32(2.0 - t2), _f32(t2 - 1.0)
+    return {"a1": a1, "a2": a2, "a3": a3, "A": _f32(lo - hi), "B": _f32(k * _f32(band - hi)), "C": hi, "k": k,
+            "g": g}
+
+
+def filter_hz(freq: float) -> float:
+    """FREQ (0..1 as the panel's 0..127 / 127) -> the wet filter's cutoff in Hz."""
+    return X.F_LO_HZ * 2.0 ** (X.F_OCTAVES * freq)
+
+
 def _tone(v: Voice, c: dict, s: float, wet: float) -> float:
-    v.lp = _f32(v.lp + _f32(c["g_lp"] * _f32(wet - v.lp)))
-    w = _f32(v.lp - v.hp)
-    v.hp = _f32(v.hp + _f32(c["g_hp"] * w))
+    """The wet filter (trapezoidal state-variable: hp holds its band state, lp its low), then the mix."""
+    v3 = _f32(wet - v.lp)
+    a3v3 = _f32(c["a3"] * v3)
+    v1 = _f32(_f32(c["a1"] * v.hp) + _f32(c["a2"] * v3))
+    v2 = _f32(_f32(v.lp + _f32(c["a2"] * v.hp)) + a3v3)
+    v.hp = _f32(_f32(v1 + v1) - v.hp)
+    v.lp = _f32(_f32(v2 + v2) - v.lp)
+    w = _f32(_f32(_f32(c["A"] * v2) + _f32(c["B"] * v1)) + _f32(c["C"] * wet))
     return _f32(s + _f32(c["mix"] * _f32(w - s)))
 
 
@@ -321,12 +361,8 @@ def block(v: Voice, kind: int, buf: list[float], rec: dict[int, float], note: fl
     """One block of a track on effect KIND (its state V already that effect's): BUF, the
     machine's output -> what the track holds afterwards."""
     mix = _clamp(rec[R_D], 0.0, 1.0)
-    e = _clamp(_f32(rec[R_E] * _f32(X.U_TOP)), 0.0, 1.0)
-    f = _clamp(_f32(rec[R_F] * _f32(X.U_TOP)), 0.0, 1.0)
-    c = {"mix": mix,
-         "g_lp": _f32(_f32(_f32(e * e) * _f32(X.LP_G1)) + _f32(X.LP_G0)),
-         "g_hp": _f32(_f32(_f32(f * f) * _f32(X.HP_G1)) + _f32(X.HP_G0))}
-    retrig = bool(trig) and not rec[R_G] < 0.5
+    c = {"mix": mix, **wet_filter(rec)}
+    retrig = bool(trig) and rec.get(R_TRIG, 0) != 0
     if kind in X.DELAYS:
         out = _delay(v, kind, c, buf, rec, retrig, fresh)
     elif kind == PHASER:

@@ -36,6 +36,7 @@ ENTRY_LINE = f"JUMP {dsp.COUNT_SW:#x};"           # the block counter, which goe
 IDLE_LINE = f"JUMP {dsp.IDLE_SW:#x};"
 EMARK_LINE = f"JUMP {dsp.EMARK_SW:#x};"
 LOOKUP_LINE = f"I5 = {dsp.LOOKUP16_DM:#x};"
+FMAP_LINE = f"I5 = {dsp.FMAP16_DM:#x};"            # v0.632: the filter map's base (the effects read 0)
 PVMIX_LINE = f"JUMP {dsp.PVMIX_SW:#x};"           # v0.25: the driver's call of 0x1c9d3f, via the preview        # the machine lookup's base (v0.13)
 
 
@@ -87,6 +88,7 @@ def main(argv=None) -> int:
             pjump = one_jump(PVMIX_LINE, dsp.PVMIX_SITE_SW, work)
             ejump = one_jump(EMARK_LINE, dsp.CALL_SITE_SW, work)
             lptr = one_jump(LOOKUP_LINE, dsp.LOOKUP_SITE_SW, work)
+            fptr = one_jump(FMAP_LINE, dsp.FMAP_SITE_SW, work)
             jump = one_jump(ENTRY_LINE, dsp.ENTRY_SW, work)
             ijump = one_jump(IDLE_LINE, dsp.IDLE_SITE_SW, work)
         else:
@@ -100,6 +102,9 @@ def main(argv=None) -> int:
             pjump = old["pvmix_jump"]
             ejump = old["emark_jump"]
             lptr = old["lookup_ptr"]
+            if "fmap_ptr" not in old:
+                raise SystemExit("no filter map pointer committed yet: run with --assemble")
+            fptr = old["fmap_ptr"]
             if "entry_jump" not in old or "idle_jump" not in old:
                 raise SystemExit("no entry or idle JUMP committed yet: run with --assemble")
             jump, ijump = old["entry_jump"], old["idle_jump"]
@@ -113,6 +118,7 @@ def main(argv=None) -> int:
             "entry_mark": {k: v for k, v in emark.items() if k != "instruction_offsets"},
             "emark_jump": ejump,
             "lookup_ptr": lptr,
+            "fmap_ptr": fptr,
             "ping": {k: v for k, v in ping.items() if k != "instruction_offsets"},
             "pvmix": {k: v for k, v in pvmix.items() if k != "instruction_offsets"},
             "pvmix_jump": pjump}

@@ -100,7 +100,7 @@ def test_loaded_image_holds_our_bytes(built):
         assert bootstream.read_span(built, at, len(payload)) == payload, what
 
 
-def test_the_five_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
+def test_the_six_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     entry = bootstream.read_span(built, dsp.sw_to_load(dsp.ENTRY_SW), 8)
     assert entry == bytes.fromhex("3e06160000f60100")          # jump 0x16f600 (the block counter) ; nop
     # v0.13: the stock 8-entry lookup stays stock; its base pointer (sw 0x1c2958) moves to
@@ -117,6 +117,15 @@ def test_the_five_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     assert all(v in (0, k) for k, v in enumerate(lookup[1:])
                if k not in dsp.SMP_TYPES and k not in dsp.MNM_TYPES) and max(lookup) <= 7
     assert bootstream.read_span(built, dsp.sw_to_load(dsp.LOOKUP_SITE_SW), 6) == dsp.objects()["lookup_ptr"]
+    # v0.632: the stock filter map stays stock; its base pointer (sw 0x1c2c37) moves to a 16-entry
+    # copy, stock's value for every type but the Monomachine effects' (6..10), which read 0 (no filter)
+    assert struct.unpack("<17I", bootstream.read_span(built, dsp.dm_to_load(dsp.FMAP_DM - 4), 68)) == dsp.FMAP_STOCK16
+    fmap = struct.unpack("<17I", bootstream.read_span(built, dsp.dm_to_load(dsp.FMAP16_DM - 4), 68))
+    assert fmap[:7] == dsp.FMAP_STOCK16[:7] == (2, 1, 3, 2, 4, 5, 6)              # [-1], stock's six
+    assert fmap[7:12] == (0, 0, 0, 0, 0)                                          # the effects: no filter
+    assert fmap[12:] == dsp.FMAP_STOCK16[12:]                                      # the rest as stock reads them
+    assert bootstream.read_span(stock7, dsp.sw_to_load(dsp.FMAP_SITE_SW), 6) == sharc_object.load_bytes(dsp.FMAP_SITE_STOCK)
+    assert bootstream.read_span(built, dsp.sw_to_load(dsp.FMAP_SITE_SW), 6) == dsp.objects()["fmap_ptr"]
     # the idle loop's back edge, jump (pc,-0x10) at sw 0xb88abb in L2, becomes JUMP 0x16f500
     site = dsp.l2_sw_to_load(dsp.IDLE_SITE_SW)
     assert bootstream.read_span(stock7, site, 6) == bytes.fromhex("3e07ff00f0ff")
@@ -137,6 +146,7 @@ def test_the_five_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     diff = [k for k in range(final.offset) if head[k] != stock7[k]]
     entry_off = bootstream.spans(stock7, dsp.sw_to_load(dsp.ENTRY_SW), 8)[0][0]
     look_off = bootstream.spans(stock7, dsp.sw_to_load(dsp.LOOKUP_SITE_SW), 6)[0][0]
+    fmap_off = bootstream.spans(stock7, dsp.sw_to_load(dsp.FMAP_SITE_SW), 6)[0][0]
     idle_off = bootstream.spans(stock7, dsp.l2_sw_to_load(dsp.IDLE_SITE_SW), 6)[0][0]
     call_off = bootstream.spans(stock7, dsp.sw_to_load(dsp.CALL_SITE_SW), 6)[0][0]
     # v0.25: the driver's call of 0x1c9d3f becomes JUMP wr_pvmix (its two delay slots stay)
@@ -146,7 +156,7 @@ def test_the_five_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     pv_off = bootstream.spans(stock7, pv, 6)[0][0]
     allowed = (set(range(entry_off, entry_off + 8)) | set(range(look_off, look_off + 6))
                | set(range(idle_off, idle_off + 6)) | set(range(call_off, call_off + 6))
-               | set(range(pv_off, pv_off + 6)))
+               | set(range(pv_off, pv_off + 6)) | set(range(fmap_off, fmap_off + 6)))
     assert diff and set(diff) <= allowed
 
 
