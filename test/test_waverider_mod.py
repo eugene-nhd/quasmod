@@ -64,8 +64,9 @@ def test_applies_to_both_sections(applied, dn2_111):
     want = 5 if md_rom.available() else 3
     # v0.37: and the start-up animation: the stamp's code and its frames (ANIZ); v0.39: and
     # the mod's version label over its last frame (ANZL)
+    # v0.632: and the Monomachine effects' FLTR-list chunk (dnfw.mfx.coldfire, PING's old place)
     kinds = [kind for kind, _ in chunks]
-    assert sorted(kinds) == sorted([platform.area.CODE] * (want + 1) + [b"ANIZ", b"ANZL"])
+    assert sorted(kinds) == sorted([platform.area.CODE] * (want + 2) + [b"ANIZ", b"ANZL"])
     assert len(applied.payloads[7]) > len(dn2_111.container.find(7).unpack())
 
 
@@ -404,21 +405,25 @@ def test_v039_the_version_label_is_ours_over_his_last_frame_only():
     assert 0 < n <= 256 and len(A.label_chunk()) == 4 + 8 * n
 
 
-def test_v045_ping_is_gone_and_its_sites_are_stock(applied, dn2_111):
-    # v0.45 (owner, 2026-11-08): PING removed. None of its ColdFire sites is edited any more
-    # -- the FLTR type list's storage, end, capacity and start, the filter name accessors'
-    # bounds and bases, the stored-sound LOAD bound, param_set_slot_to_id, the FLTR page
-    # descriptor and its response curve -- so a sound saved with filter 6 loads as stock
-    # loads it, as Multi-Mode (the gate's engine step round-trips 6, 7 and 8 to 0)
+def test_v0632_pings_old_sites_carry_the_effects_and_nothing_else(applied, dn2_111):
+    # v0.45 (owner, 2026-11-08) removed PING and left its ColdFire sites stock. v0.632 (owner,
+    # 2026-11-19: the Monomachine effects in the FLTR slot) edits the same sites again, from
+    # dnfw.mfx.coldfire (its own tests: test_mfx_coldfire.py): every edit on them is that module's,
+    # each with its stock bytes, and stock's own six-entry list is left as it is (the FLTR list
+    # reads a copy in the effects' chunk)
+    from dnfw.mfx import coldfire as MC
     sites = (0x4004DB0C, 0x4004DB2C, 0x4004DB32, 0x4004DB36,      # the FLTR list
              0x400DC3A4, 0x400DC3B6, 0x400DC3CA, 0x400DC3DE,      # the name accessors
              0x400DD2BC,                                          # the LOAD bound
              0x400DC096, 0x400C24B0, 0x4006ECA0)                  # slot_to_id, descriptor, curve
-    for e in waverider.SPEC["edits"]:
-        assert not any(e["va"] <= va < e["va"] + len(e["new"]) // 2 for va in sites), hex(e["va"])
     main, _ = platform.split(applied.payloads[3])
     stock = dn2_111.container.find(3).unpack()
-    for va in sites:
-        assert at(main, va, 8) == at(stock, va, 8), hex(va)
+    on = [e for e in waverider.SPEC["edits"]
+          if any(e["va"] <= va < e["va"] + len(e["new"]) // 2 for va in sites)]
+    assert sorted(e["va"] for e in on) == sorted(sites)
+    for e in on:
+        assert at(stock, e["va"], len(e["stock"]) // 2) == bytes.fromhex(e["stock"]), hex(e["va"])
+        assert at(main, e["va"], len(e["new"]) // 2) == bytes.fromhex(e["new"]), hex(e["va"])
+    assert MC.LOAD <= long_at(main, 0x4004DB2E) < MC.END and MC.LOAD <= long_at(main, 0x4004DB38) < MC.END
     assert at(main, 0x401DDD40, 24) == struct.pack(">6I", 0, 1, 4, 3, 5, 2)   # stock's six filters
     assert "ping_chunk" not in waverider.SPEC and not any(k.startswith("ping_") for k in waverider.SPEC["layout"])

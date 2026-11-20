@@ -26,7 +26,14 @@ import struct
 
 
 def f32(x: float) -> float:
-    return struct.unpack("<f", struct.pack("<f", x))[0]
+    """X rounded to single precision, as the core rounds a result. A finite X past the range
+    rounds to signed infinity (round-to-nearest; the SHARC+ PGR's AV: "post-rounded result
+    overflows ... returns +-infinity", as the emulator's floats._float32_bits does), where
+    struct refuses. v0.632: test_mfx's garbage states reach it (a reverb line holding 1e30)."""
+    try:
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+    except OverflowError:
+        return math.copysign(math.inf, x)
 
 
 def bits(x: float) -> int:
