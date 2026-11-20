@@ -54,12 +54,13 @@ def phrase(seconds: float = 4.0):
     return [LV._f32(0.6 * v) for v in out], trig_blocks
 
 
-def rec(a=0, b=64, c=0, d=64, e=127, f=0, g=0, h=64):
-    """The page's cells as the panel shows them -> the record's floats, as the unpack scales them."""
+def rec(a=0, b=64, c=0, d=64, e=127, f=0, g=0, h=64, trig=False):
+    """The page's cells as the panel shows them -> the record's floats, as the unpack scales them
+    (G is the wet filter's TYPE; TRIG, page 2's RESET, an integer)."""
     t, u = 32512.0, 32768.0
     return {X.R_A: LV._f32((a << 8) / t), X.R_B: LV._f32((b << 8) / t), X.R_C: LV._f32((c << 8) / t),
             X.R_D: LV._f32((d << 8) / t), X.R_E: LV._f32((e << 8) / u), X.R_F: LV._f32((f << 8) / u),
-            X.R_G: LV._f32((g << 8) / t), X.R_H: LV._f32((h << 8) / u)}
+            X.R_G: LV._f32((g << 8) / t), X.R_H: LV._f32((h << 8) / u), X.R_TRIG: 1 if trig else 0}
 
 
 DEMOS = [
@@ -68,13 +69,17 @@ DEMOS = [
     ("03_flanger_jet", X.FLANGER, rec(a=40, b=127, c=45, d=64, h=118), "FLANGER: DEL 40 DEP 127 SPD 45 MIX 64 FB +54"),
     ("04_flanger_hollow", X.FLANGER, rec(a=20, b=90, c=60, d=64, h=14), "FLANGER, feedback inverted: FB -50"),
     ("05_phaser_slow", X.PHASER, rec(a=64, b=100, c=40, d=64, h=100), "PHASER: CNTR 64 DEP 100 SPD 40 MIX 64 FB +36"),
-    ("06_phaser_trig_on", X.PHASER, rec(a=64, b=127, c=75, d=64, g=127, h=110), "PHASER, TRIG ON: every note restarts the sweep"),
+    ("06_phaser_trig_on", X.PHASER, rec(a=64, b=127, c=75, d=64, h=110, trig=True), "PHASER, TRIG ON: every note restarts the sweep"),
     ("07_ringmod_bell", X.RINGMOD, rec(a=0, b=76, c=0, d=90), "RING MOD: WAVE 0 PTCH 76 MIX 90"),
     ("08_ringmod_square_ktrk", X.RINGMOD, rec(a=127, b=57, c=0, d=110, h=127), "RING MOD: WAVE 127 (square), KTRK full"),
     ("09_reverb_default", X.REVERB, rec(), "REVERB as it is when chosen: DEC 0 DAMP 64 MIX 64"),
     ("10_reverb_hall", X.REVERB, rec(a=80, b=50, c=0, d=70), "REVERB: DEC 80 DAMP 50 MIX 70"),
     ("11_reverb_gated", X.REVERB, rec(a=100, b=20, c=30, d=100), "REVERB, gated: DEC 100 GATE 30 MIX 100"),
-    ("12_reverb_trig_on", X.REVERB, rec(a=100, b=40, c=0, d=80, g=127), "REVERB, TRIG ON: each note clears the old tail"),
+    ("12_reverb_trig_on", X.REVERB, rec(a=100, b=40, c=0, d=80, trig=True), "REVERB, TRIG ON: each note chokes the old tail"),
+    ("13_chorus_wet_bandpass", X.CHORUS, rec(a=30, b=100, c=70, d=100, e=80, f=60, g=64),
+     "CHORUS, wet only through its filter: FREQ 80 RESO 60 TYPE 64 (band pass)"),
+    ("14_flanger_wet_highpass", X.FLANGER, rec(a=40, b=127, c=45, d=80, e=60, g=127, h=118),
+     "FLANGER through a high pass: FREQ 60 TYPE 127"),
 ]
 
 

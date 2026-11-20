@@ -108,6 +108,9 @@ OUT_OFF = 0x40                          # MIX 0's scratch block: 32 words
 COST_OFF = 0xC0                         # each track's last render cost, cycles: 16 words
 SCRATCH_BYTES = COST_OFF + 64
 P_DEFAULT = 666_667                     # a frame in cycles until the guard has measured one (1 GHz, 1,500 a second)
+COST_MAX = 40_000                       # a track's measured cost is held to this (an interrupt inside a render
+                                        # would read as more); a track left out has its cost halved, so a
+                                        # reading that was too high is tried again within a few blocks
 
 
 class Layout:
@@ -768,6 +771,9 @@ def valve_check(p: Prog, L: Layout, skip: str) -> None:
     p.iconst(12, 1)
     p.iop(8, 8, "+", 12)
     p.st(L.V["skips"], 8, "left dry, counted")
+    p.ldi(10, 0, 1)
+    p.lsh(10, 10, -1)
+    p.sti(0, 1, 10, "its cost halved: tried again soon")
     p.jump("", skip)
     p.place(go)
 
@@ -782,6 +788,10 @@ def valve_cost(p: Prog, L: Layout) -> None:
     p.e("R8 = EMUCLK;", "the valve: what this track cost")
     p.ld(10, L.V["t0"])
     p.e("R8 = R8 - R10;")
+    p.iconst(10, COST_MAX)
+    p.iop(8, 8, "MIN", 10)
+    p.iconst(10, 0)
+    p.iop(8, 8, "MAX", 10)
     p.lsh(12, 9, 2)
     p.iconst(13, L.cost)
     p.iop(12, 13, "+", 12)
@@ -923,6 +933,9 @@ def track(p: Prog, L: Layout) -> None:
                             p.iconst(12, 1)
                             p.iop(8, 8, "+", 12)
                             p.st(L.V["cskips"], 8)
+                            p.ld(8, L.V["ccost"])
+                            p.lsh(8, 8, -1)
+                            p.st(L.V["ccost"], 8, "its cost halved: tried again soon")
                             p.ld(8, L.V["r8"])
                             p.jump("", cskip)
                             p.place(cgo)
@@ -949,6 +962,10 @@ def track(p: Prog, L: Layout) -> None:
                             p.e("R8 = EMUCLK;", "the valve: what the slice cost")
                             p.ld(10, L.V["t0"])
                             p.e("R8 = R8 - R10;")
+                            p.iconst(10, COST_MAX)
+                            p.iop(8, 8, "MIN", 10)
+                            p.iconst(10, 0)
+                            p.iop(8, 8, "MAX", 10)
                             p.st(L.V["ccost"], 8)
                             p.ld(8, L.V["r8"])
                             p.place(cskip)
