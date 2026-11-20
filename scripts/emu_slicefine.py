@@ -20,6 +20,12 @@ What it checks (each a key of "facts"):
 5. NO closes the editor, the table on the +Drive the editor's last;
 6. CREATE SLICE GRID (Wolljamin, Discord 2026-11-19): FUNC + E jumps SLICES through 2, 4, 8, 16,
    32, 64, a detent a jump, from between stops to the next; E alone moves one (negative control).
+7. v0.631 glide: a ZOOM detent sets the view at once and the view DRAWN (slc_vis0, slc_visn) eases
+   to it: unmoved until the next pass, nearer every 40 ticks, never past it, on it exactly within
+   4..12 steps; the same for POS; a second pass with the clock unmoved steps nothing (it is timed);
+   after two seconds undrawn it is on the view at once; nothing read from the +Drive on the way.
+8. v0.631 held arrows: RIGHT held picks the next slice at once, then again after 0.4 s and every
+   0.08 s, stopping at the last; a tap moves one slice and no more; FUNC ends a repeat.
 """
 
 from __future__ import annotations
@@ -195,7 +201,8 @@ def run(cx):
     reads0 = long("slc_fine_views")
     for _ in range(4):
         knob(6, 8)
-    for _ in range(300):                        # (a read waits for the link to be idle)
+    for _ in range(300):                        # (a read waits for the link to be idle; v0.631: and
+        clock(40)                               # for the view's glide to rest, which takes time)
         ui_pass()
         if long("slc_fv_n") and long("slc_fine_views") > reads0:
             break
@@ -216,11 +223,107 @@ def run(cx):
     read_deep = long("slc_fine_views") - reads0
     for _ in range(4):
         knob(6, -8)
-    ui_pass()
-    ui_pass()
+    for _ in range(40):                         # (v0.631: the glide back to zoom 0, to its rest)
+        clock(40)
+        ui_pass()
     facts["3 deep zoom: the view 128..255 frames, its own frames read, each column the sample's lowest and highest; zoom 0: no read"] = (
         fv == want_n and 128 <= fv < 256 and read_deep == 1 and lo == wlo and hi == whi
         and long("slc_fine_views") - reads0 == 1)
+
+    # 7. v0.631: the view glides (the owner: "It cannot be snappy. It needs to zoom in with ease")
+    def vis():
+        return long("slc_vis0"), long("slc_visn")
+
+    def settle(most=40):                        # a pass every 40 ticks until the view drawn is the view set
+        seen = []
+        for _ in range(most):
+            clock(40)
+            ui_pass()
+            seen.append(vis())
+            if seen[-1][1] == set_n and seen[-1][0] == long("slc_view0"):
+                break
+        return seen
+    set_n = n
+    rest0 = vis() == (long("slc_view0"), n)     # at rest on zoom 0: the whole sample drawn
+    reads7, glides0 = long("slc_fine_views"), long("slc_glides")
+    knob(6, 1)                                  # ZOOM a detent: the view SET halves at once ...
+    set_n = n >> 1
+    at_once = vis() == (0, n)                   # ... the view drawn has not moved yet
+    ui_pass()                                   # its first step comes with the next pass
+    first = vis()
+    ui_pass()                                   # the clock unmoved: no second step (it is timed)
+    held_still = vis() == first
+    zin = [first] + settle()
+    widths = [w for _, w in zin]
+    zoom_in_eased = (at_once and held_still and n > widths[0] > set_n          # not there in one step
+                     and all(a > b for a, b in zip(widths, widths[1:]))        # nearer every step
+                     and all(w >= set_n for w in widths) and widths[-1] == set_n     # never past it; lands on it
+                     and 4 <= len(widths) <= 12                                # ~0.1 .. 0.3 s at 37 steps a second
+                     and zin[-1][0] == long("slc_view0"))
+    knob(7, 2)                                  # POS two detents: the view set moves an eighth on
+    p_set = long("slc_view0")
+    pos = settle()
+    starts = [a for a, _ in pos]
+    pos_eased = (p_set == 2 * (set_n // 16) and 0 < starts[0] < p_set
+                 and all(a < b for a, b in zip(starts, starts[1:])) and starts[-1] == p_set
+                 and all(w == set_n for _, w in pos) and 3 <= len(starts) <= 12)
+    knob(7, -2)
+    back = settle()
+    knob(6, 1)                                  # two seconds undrawn (another screen over it): no glide
+    set_n = n >> 2
+    clock(3100)
+    ui_pass()
+    stalled = vis() == (long("slc_view0"), set_n)
+    knob(6, -2)
+    set_n = n
+    out = settle()
+    facts["7 glide: ZOOM and POS ease to the view set (nearer every 40 ticks, never past, landing on it in 4..12 steps); "
+          "timed, not per pass; two seconds undrawn: no glide; no +Drive read on the way"] = (
+        rest0 and zoom_in_eased and pos_eased and back[-1] == (0, n >> 1) and stalled
+        and out[-1] == (0, n) and long("slc_glides") > glides0 and long("slc_fine_views") == reads7)
+
+    # 8. v0.631: LEFT / RIGHT held step on through the slices (the owner: "I have to tap Right for each slice")
+    def hold(code, on):
+        w = long("smp_held_lo")
+        m.write(syms["smp_held_lo"], struct.pack(">I", (w | 1 << code) if on else (w & ~(1 << code))))
+    cur0, rep0 = long("slc_cur"), long("slc_repeats")
+    while long("slc_cur") > 0:                  # from the first slice
+        key(13)
+    ui_pass()
+    hold(15, 1)
+    pop(0, 15, 0x01)                            # RIGHT down, and kept down
+    walk = [long("slc_cur")]                    # the press: one slice on, at once
+    for dt in (560, 60, 90, 50, 130, 130):      # 0.4 s (600 ticks), then one every 0.08 s (120); held at the
+                                                # last slice. (A pass moves the clock a tick or so itself.)
+        clock(dt)
+        ui_pass()
+        walk.append(long("slc_cur"))
+    reps = long("slc_repeats") - rep0
+    hold(15, 0)                                 # let go: no more
+    key(13)
+    after_tap = long("slc_cur")                 # a tap (down and up): one slice, and no repeat
+    clock(700)
+    ui_pass()
+    tap_only = long("slc_cur") == after_tap
+    hold(13, 1)
+    pop(0, 13, 0x01)                            # LEFT held, then FUNC with it: the repeat ends (FUNC + LEFT removes
+    put("smp_func_held", 1)                     # a slice: never by itself)
+    clock(700)
+    ui_pass()
+    put("smp_func_held", 0)
+    clock(700)
+    ui_pass()
+    func_stops = long("slc_cur") == after_tap - 1 and long("slc_ns") == 4
+    hold(13, 0)
+    while long("slc_cur") < cur0:
+        key(15)
+    while long("slc_cur") > cur0:
+        key(13)
+    ui_pass()
+    facts["8 held arrows: RIGHT held steps on after 0.4 s, 12.5 a second, to the last slice; a tap one slice; "
+          "let go or FUNC: it stops"] = (
+        walk == [1, 1, 2, 2, 3, 3, 3] and reps == 2 and after_tap == 2 and tap_only and func_stops
+        and long("slc_cur") == cur0 and long("slc_repeats") - rep0 == 2)
 
     # 4. follow: a played note picks its slice
     vt_stock = m.read(VOICE_TRACK, 64)           # put back after: stock's frame builder derives the
@@ -280,4 +383,4 @@ def run(cx):
     return {"facts": facts, "ok": all(facts.values()),
             "detail": {"grid_jumps": gj, "after_turn": after_turn, "snapped": snapped, "plain": plain, "fv": fv, "want_n": want_n,
                        "v0": v0, "last": last, "on_disk": on_disk, "got5": got, "follow": [c1, c2, c3, c4], "reads_deep": read_deep, "loaded": loaded,
-                       "st_menu": st_menu, "st_after": st_after, "ns": long("slc_ns"), "fails": long("slc_fails"), "dbg": dbg}}
+                       "st_menu": st_menu, "st_after": st_after, "zoom_in": zin, "pos": pos, "walk": walk, "ns": long("slc_ns"), "fails": long("slc_fails"), "dbg": dbg}}

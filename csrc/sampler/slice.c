@@ -129,6 +129,29 @@ static int vzoom __attribute__((section(".data"))) = 0;     /* 0..3: the height 
 u32 slc_view0 __attribute__((section(".data"))) = 0;        /* the view's first frame (v0.62: the gate reads it) */
 #define view0 slc_view0
 static int dirty __attribute__((section(".data"))) = 0;
+/* v0.631 (owner: "It cannot be snappy. It needs to zoom in with ease"): the view drawn glides to
+ * the view set. ZOOM, POS and a newly picked slice set zoom and view0 at once, as before (every
+ * step, limit and edit works on those); what is drawn is vis0 / visn, which move half of the way
+ * there every GLIDE_TICKS (37 a second, the playhead's redraw rate) and land on it exactly once
+ * they are within a column of it: an ease-out of about a fifth of a second. At rest the picture
+ * is v0.62's, pixel for pixel. While it glides nothing is read from the +Drive: the columns
+ * come from the last fine read where it covers them (the picture scales, then sharpens when
+ * the view rests and its own frames are read) and from the overview elsewhere */
+#define GLIDE_TICKS 40u
+u32 slc_vis0 __attribute__((section(".data"))) = 0;         /* the view drawn: its first frame */
+u32 slc_visn __attribute__((section(".data"))) = 0;         /* and its frames (0: not yet set) */
+#define vis0 slc_vis0
+#define visn slc_visn
+static u32 vis_at __attribute__((section(".data"))) = 0;    /* FRAMES of the glide's last step */
+u32 slc_glides __attribute__((section(".data"))) = 0;       /* steps made (the gate counts) */
+/* v0.631 (owner: "I have to tap Right for each slice"): LEFT / RIGHT held step on through the
+ * slices by themselves, as the lists' arrows do (rec.c RPT_WAIT, RPT_STEP): 0.4 s, then 12.5 a
+ * second, until the key is let go (rec.c's smp_held_lo: the release itself never comes here) */
+#define ERPT_WAIT 600u
+#define ERPT_STEP 120u
+static u32 erpt_code __attribute__((section(".data"))) = 0;
+static u32 erpt_next __attribute__((section(".data"))) = 0;
+u32 slc_repeats __attribute__((section(".data"))) = 0;      /* steps a held arrow made (the gate counts) */
 static int pv_on __attribute__((section(".data"))) = 0;      /* FUNC + YES's preview playing */
 static u32 pv_at __attribute__((section(".data"))) = 0;      /* v0.30: FRAMES when it started */
 static int pv_loop __attribute__((section(".data"))) = 0;    /* v0.30: D: 0 once, 1 looping */
@@ -340,6 +363,53 @@ static int zmax(void)                           /* v0.62: the deepest zoom: a vi
     return z;
 }
 
+static int gliding(void)                        /* the view drawn is not yet the view set */
+{
+    return vis0 != view0 || visn != view_n();
+}
+
+static void view_snap(void)                     /* the view drawn is the view set, at once */
+{
+    vis0 = view0;
+    visn = view_n();
+    vis_at = FRAMES - GLIDE_TICKS;              /* (a glide's first step comes at once) */
+}
+
+static u32 glide_to(u32 from, u32 to, u32 near)
+{
+    int d = (int)(to - from);
+    int m = d < 0 ? -d : d;
+    int st = d / 2;
+    if ((u32)m <= near || !st)
+        return to;
+    return from + (u32)st;
+}
+
+static void glide_poll(void)                    /* (the UI loop's edit_poll) */
+{
+    u32 now = FRAMES, tn = view_n();
+    if (!visn || !gliding() || (int)(now - vis_at) > 3000) {
+        view_snap();                            /* at rest; or the first view; or two seconds
+                                                 * undrawn (another screen over it): no glide */
+        return;
+    }
+    u32 n = (now - vis_at) / GLIDE_TICKS;
+    if (!n)
+        return;
+    vis_at = now;
+    if (n > 4u)
+        n = 4u;                                 /* a slow pass catches up, a step a tick missed */
+    u32 near = tn / 126u;                       /* a column of the view set */
+    while (n--) {
+        visn = glide_to(visn, tn, near);
+        vis0 = glide_to(vis0, view0, near);
+    }
+    if (vis0 + visn > slc_nfr)                  /* never past the sample's end */
+        vis0 = slc_nfr > visn ? slc_nfr - visn : 0u;
+    slc_glides++;
+    smp_overlay_dirty = 1;
+}
+
 /* v0.62: the view's own frames, read when they are few enough, each column's lowest and highest */
 static int fine_ready(void)                     /* the cache is this view's */
 {
@@ -408,12 +478,12 @@ static int snap_zero(u32 *pt, u32 lo, u32 hi)
     return 1;
 }
 
-static int fx(u32 f)                            /* a frame's column in the view, or -1 */
+static int fx(u32 f)                            /* a frame's column in the view drawn, or -1 */
 {
-    u32 v = view_n();
-    if (f < view0 || f > view0 + v)
+    u32 v = visn;
+    if (f < vis0 || f > vis0 + v)
         return -1;
-    return 1 + (int)((u32)((f - view0) >> 4) * 125u / ((v >> 4) + 1u));
+    return 1 + (int)((u32)((f - vis0) >> 4) * 125u / ((v >> 4) + 1u));
 }
 
 static void edit_draw(void *c)
@@ -447,17 +517,32 @@ static void edit_draw(void *c)
      * another slot's: TRIM's, or a read that failed) */
     const u8 *hr = smp_analysis(0) == 2 && smp_analysis_slot() == slot ? smp_hires() : 0;
     int yc = 31, h = 20;
-    u32 v = view_n();
-    if (fine_ready()) {                         /* v0.62: the frames themselves, signed */
-        for (int x = 1; x <= 126; x++) {
-            int lo = (fv_lo[x - 1] * h << vzoom) / 32768, hi = (fv_hi[x - 1] * h << vzoom) / 32768;
+    if (!visn)
+        view_snap();                            /* (drawn before the first poll) */
+    u32 v = visn;
+    int glide = gliding();
+    /* v0.631: while the view glides, a column inside the last fine read is drawn from it (its
+     * nearest column there), as long as the view is no more than twice as wide as that read */
+    int scaled = glide && slot >= 0 && fv_slot == (u32)slot && fv_n && v <= 2u * fv_n;
+    for (int x = 1; x <= 126; x++) {
+        int k = -1;                             /* the fine read's column for this one, or none */
+        u32 f0;
+        if (!glide) {
+            if (fine_ready())                   /* v0.62: the frames themselves, signed */
+                k = x - 1;
+            f0 = vis0 + (u32)(x - 1) * (v / 126u);
+        } else {
+            f0 = vis0 + (u32)(x - 1) * (v / 126u) + (u32)(x - 1) * (v % 126u) / 126u;
+            if (scaled && f0 >= fv_f0 && f0 - fv_f0 < fv_n)
+                k = (int)((f0 - fv_f0) * 126u / fv_n);
+        }
+        if (k >= 0) {
+            int lo = (fv_lo[k] * h << vzoom) / 32768, hi = (fv_hi[k] * h << vzoom) / 32768;
             lo = lo < -h ? -h : lo > h ? h : lo;
             hi = hi < -h ? -h : hi > h ? h : hi;
             vline(c, x, yc + lo, yc + hi, 0);
+            continue;
         }
-    } else
-    for (int x = 1; x <= 126; x++) {
-        u32 f0 = view0 + (u32)(x - 1) * (v / 126u);
         u32 col = slc_nfr ? (f0 >> 6) * 1024u / ((slc_nfr >> 6) + 1u) : 0;
         int a = (hr && col < 1024u ? hr[col] : 0) * h << vzoom;
         a /= 255;
@@ -582,6 +667,8 @@ static void edit_open(void)
         pl_note[v] = CTL_FRAME[1u + v];
     fv_slot = 0xFFFFFFFFu;
     live_at = 0;
+    erpt_code = 0;
+    view_snap();                                /* v0.631: the editor opens on its view, no glide */
     slc_state = S_EDIT;
 }
 
@@ -589,6 +676,7 @@ static void edit_close(void)
 {
     if (dirty && smp_slices_set(slot, slc_sl, slc_ns) != 0)
         note("COULD NOT SAVE");
+    erpt_code = 0;
     slc_state = S_OFF;
 }
 
@@ -675,10 +763,28 @@ static void start_analysis(int then)
 static void slice_preview(int on);
 
 /* v0.62: the editor's live work, every UI pass */
+static void pick_step(u32 code);
+
 static void edit_poll(void)
 {
-    if (fine_view() && !fine_was)
-        smp_overlay_dirty = 1;                  /* drawn as soon as it is read */
+    extern u32 smp_held_lo;                     /* rec.c: the keys down now (codes 0..31) */
+    extern int smp_func_held;
+    if (erpt_code) {                            /* v0.631: a held LEFT / RIGHT steps on */
+        if (!(smp_held_lo >> erpt_code & 1u) || smp_func_held)
+            erpt_code = 0;
+        else if ((int)(FRAMES - erpt_next) >= 0) {
+            int was = slc_cur;
+            erpt_next = FRAMES + ERPT_STEP;
+            pick_step(erpt_code);
+            if (slc_cur != was) {               /* (held at the first or last slice: nothing) */
+                slc_repeats++;
+                smp_overlay_dirty = 1;
+            }
+        }
+    }
+    glide_poll();                               /* v0.631: the view drawn, a step nearer the view set */
+    if (!gliding() && fine_view() && !fine_was)
+        smp_overlay_dirty = 1;                  /* drawn as soon as it is read (at rest: never mid-glide) */
     fine_was = fine_ready();
     /* the edit to the DSP (and the +Drive) once the knobs rest */
     if (dirty && live_at && (int)(FRAMES - live_at) > 300 && slot >= 0
@@ -886,6 +992,17 @@ static void slice_preview(int on)
  * others as they were); FUNC + LEFT removes it (the audio stays); FUNC + YES previews it
  * while held; YES or NO closes the editor. v0.25's FUNC + YES added a slice at the view's
  * middle, which could land out of sight, and FUNC + NO removed one. */
+static void pick_step(u32 code)                 /* LEFT / RIGHT: the slice before, the one after */
+{
+    if (code == K_LEFT && slc_cur > 0) {
+        slc_cur--;
+        follow_view();
+    } else if (code == K_RIGHT && slc_cur + 1 < slc_ns) {
+        slc_cur++;
+        follow_view();
+    }
+}
+
 static void edit_key(u32 code, int chord)
 {
     int fn = chord || func;
@@ -926,12 +1043,10 @@ static void edit_key(u32 code, int chord)
                 slc_cur = slc_ns > 0 ? slc_ns - 1 : 0;
             dirty = 1;
         }
-    } else if (code == K_LEFT && slc_cur > 0) {
-        slc_cur--;
-        follow_view();
-    } else if (code == K_RIGHT && slc_cur + 1 < slc_ns) {
-        slc_cur++;
-        follow_view();
+    } else if (code == K_LEFT || code == K_RIGHT) {
+        pick_step(code);
+        erpt_code = code;                       /* v0.631: held, it goes on (edit_poll) */
+        erpt_next = FRAMES + ERPT_WAIT;
     } else if (code == K_YES && fn) {
         slice_preview(1);
     } else if (code == K_YES || code == K_NO) {
