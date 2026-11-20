@@ -23,7 +23,7 @@ the filter envelope's ATK DEC SUS REL, E F G Multi-Mode's FREQ RESO TYPE, H the 
 
 | cell | record | CHORUS / FLANGER | PHASER | RING MOD | REVERB |
 |---|---|---|---|---|---|
-| A | `+0x1f0` | DEL: 5..30 ms / 0.2..10 ms | CNTR: the sweep's centre, 125 Hz..8 kHz | WAVE: the carrier, sine .. square | DEC: 0.2 .. 24 s |
+| A | `+0x1f0` | DEL: 5..30 ms / 0.2..10 ms | CNTR: the sweep's centre, 125 Hz..8 kHz | WAVE: the carrier, sine .. square | DEC: 0.2 .. 24 s in the lows (DAMP shortens the top) |
 | B | `+0x1f4` | DEP: the sweep's depth | DEP: up to +-2 octaves | PTCH: the carrier, note 0..127 | DAMP: the lines' low pass |
 | C | `+0x1f8` | SPD: 0.05..10 Hz, cubic | SPD | FINE: 0..1 semitone up | GATE: 0 none; 0.03 .. 3 s from a note |
 | D | `+0x1fc` | MIX: dry .. wet | MIX | MIX | MIX |
