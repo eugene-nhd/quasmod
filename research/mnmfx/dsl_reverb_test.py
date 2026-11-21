@@ -6,7 +6,7 @@ import reverb_ref, cmp_fx
 
 def run(x, p, rate, blocks):
     SCR, TAB, STATE, BUFS, TB = 0x100000, 0x110000, 0x102000, 0x200000, 0x300000
-    L = RV.Layout(SCR, TAB, BUFS, rate); mem = Mem()
+    L = RV.Layout(SCR, TAB, 0, rate); mem = Mem(); mem.put(L.C["room"], BUFS)
     for i, v in enumerate(RV.tables(reverb_ref.word, rate)): mem.put(TAB + 4 * i, bits(v))
     for k in range(8): mem.put(L.C["P%d" % k], bits(float(p[k])))
     for i in range(RV.NL): mem.put(STATE + 4 * RV.S[f"l{i}w"], L.l_wp[i])
