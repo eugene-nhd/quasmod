@@ -212,3 +212,11 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   R half; values ~ +-1.5..8 between) -- the stock sum (sw 0x1c2512..0x1c2557) in the emulator, not ours
   (pass-through tracks are bit-identical). Suspects: SIMD/PEy lanes in the stock sum, or inactive voices'
   blocks (uninitialised memory) x gain. Tracks 1-6 silent: check the plan (base_frame, triggers).
+- RUNNER mfx2, cont.: the NaNs were the routing: frame 0xA5A + 2v (-> 0x257898, each VOICE's track
+  slot; docs/link-research.md 7) was all zeros in the runner's frames, so every voice summed into slot 0
+  incl. never-rendered voices' buffers (NaN garbage in the emulator). run_mfx2 now writes v -> v. Still:
+  slots 2, 3, 6, 7 get NaN from voices that never render (their TRACK_BUFFERS[v] are garbage in the
+  emulator); tracks 1, 4, 5 silent. TODO: zero all 16 voice buffers (pointers at 0x257ea8 / TRACK_BUFFERS)
+  at our entry (after the model has read memory) so later blocks sum zeros; skip block 0 in the finite
+  check; make sure each test track's note plays on the voice routed to it (or route by what the
+  runner's frames allocate). The bit-for-bit PASSes hold throughout.

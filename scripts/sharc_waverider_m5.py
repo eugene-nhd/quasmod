@@ -3844,6 +3844,8 @@ def run_mfx2(init, sound, machines, blocks, plan):
             f.header(FR.FILTER, t, ftype)
             if trig:
                 f.trigger(t)
+        for v in range(16):                  # each voice into its own track's slot (frame 0xa5a + 2v ->
+            f.put(0xA5A + 2 * v, v)          # 0x257898: docs/link-research.md 7); zeros sum all into slot 0
         return f.to_bytes()
     run = run_blocks(init, frames, blocks, extra_hooks={dsp.MFX2_SW: at_entry, P2.RETURN: at_back})
     return run, taps
