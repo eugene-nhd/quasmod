@@ -74,6 +74,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--assemble", action="store_true")
     ap.add_argument("--mfx2", action="store_true", help="assemble mfx2.asm only (v0.636)")
+    ap.add_argument("--ping", action="store_true", help="assemble ping.asm only (v0.636)")
     a = ap.parse_args(argv)
     old = json.loads(dsp.CODE.read_text(encoding="utf-8")) if dsp.CODE.exists() else {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -101,7 +102,7 @@ def main(argv=None) -> int:
             idle = committed("idle_load")
             count = committed("block_count")
             emark = committed("entry_mark")
-            ping = committed("ping")
+            ping = assemble("ping", dsp.PING_SW, work) if a.ping else committed("ping")
             pvmix = committed("pvmix")
             pjump = old["pvmix_jump"]
             ejump = old["emark_jump"]

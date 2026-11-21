@@ -847,7 +847,7 @@ def render(p: Prog, L: Layout) -> None:
         rd(p, 1, R_TRIG, "TRIG: an integer, 0 or 1")
         p.ifz(1, "EQ", lambda: p.iconst(0, 0))
         p.st(L.C["retrig"], 0)
-        kinds = [k for k in sorted(EFFECTS) if k <= L.last]
+        kinds = [RINGMOD]                      # v0.636: the others run post-sum (dnfw.mfx2)
 
         def arm(i):
             if i == len(kinds) - 1 or EFFECTS[kinds[i]] is EFFECTS[kinds[-1]]:
@@ -1001,8 +1001,26 @@ def track(p: Prog, L: Layout) -> None:
         p.if_(0, "NE", 8, start, kind="i")
         p.ldi(0, S["kind"], 2)
         p.if_(0, "EQ", 8, lambda: render(p, L), kind="i")
+    def handed_on():
+        """v0.636: CHORUS, FLANGER, PHASER and REVERB run post-sum now (dnfw.mfx2): here only the stock
+        filter is kept off their tracks; this loop keeps RING MOD"""
+        p.lsh(12, 9, 9)
+        p.lsh(13, 9, 5)
+        p.iop(12, 12, "+", 13)
+        p.lsh(13, 9, 4)
+        p.iop(12, 12, "+", 13)
+        p.lsh(13, 9, 2)
+        p.iop(12, 12, "+", 13)
+        p.iconst(11, PP.RECORDS)
+        p.iop(12, 11, "+", 12)
+        p.seti(4, 12)
+        p.iconst(0, 0)
+        p.sti(R_DSPFILTER // 4, 4, 0, "no stock filter on this track")
+        idle()
+
     p.iconst(12, FIRST)
-    p.if_(8, "GE", 12, lambda: (p.iconst(12, L.last), p.if_(8, "LE", 12, ours, idle, kind="i")), idle,
+    p.if_(8, "GE", 12, lambda: (p.iconst(12, L.last), p.if_(8, "LE", 12, lambda: (
+        p.iconst(12, RINGMOD), p.if_(8, "EQ", 12, ours, handed_on, kind="i")), idle, kind="i")), idle,
           kind="i")
 
 

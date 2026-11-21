@@ -201,3 +201,7 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   scripts/gen_mfx2_asm.py writes+resolves mfx2.asm; gen_waverider_sharc.py --mfx2 assembles it alone.
   NOT YET: the old mfx loop still processes types 6..10 pre-amp (must keep only RING MOD); the runner
   step (model vs assembled, bit for bit); the gate.
+- The v0.632 loop (ping.asm) now keeps only RING MOD; for types 6, 7, 8, 10 it only writes the record's
+  DSP filter number 0 (handed_on) and leaves the state idle. ping.asm 5,244 -> 2,722 B. Section 7:
+  1,035,304 B (13,271 B free). The gate's `mfx` step and test_mfx.py still expect the old effects: to
+  rewrite for mfx2 (a new runner step: TRACK_BUF compared with dnfw.mfx2.program.run_frame).
