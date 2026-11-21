@@ -224,3 +224,8 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   the sum's own pointer table VOICE_BLOCK 0x257EA8 (docs/link-research.md 7: I4 = 0x257ea8) and check
   m2.poke really lands. Slots 3, 6, 7 grow by ~8 a block (24 -> 56 -> 88 over 4 blocks): find whether
   TRACK_BUF is zeroed each block for every slot (0x1c244d) or only accumulated.
+- RUNNER mfx2, cont. 3: voice blocks are DDR 0x804ACF90 + 0x80 v (both pointer tables agree); routing
+  0x257898 reads 0,1,2..15 (identity: works). Zeroing the voice blocks changes nothing, so slots 2, 3,
+  6, 7's NaN/growing words come from elsewhere: read 0x1c244d's zeroing (0x1c24b5) -- does it clear
+  every slot, or only some? -- and what else writes 0x259f68.. (sends? the A buffer 0x258f68?).
+  Meanwhile the assembled code == model holds bit for bit, NaNs included.

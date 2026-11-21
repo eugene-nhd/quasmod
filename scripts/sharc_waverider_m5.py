@@ -3823,11 +3823,16 @@ def run_mfx2(init, sound, machines, blocks, plan):
         # the emulator's never-rendered voice blocks hold garbage (NaN) that the stock sum adds into their
         # slots every block: zero all sixteen now (after the model has read memory), so the next blocks
         # sum only what voices render (a unit's never-rendered blocks are the stock's zeros)
+        ptrs = []
         for v in range(16):
-            ptr = m2.word(st, V.TRACK_BUFFERS + 4 * v) or 0
-            if ptr:
-                for k in range(BLOCK):
-                    m2.poke(st, ptr + 4 * k, 0)
+            for table in (V.TRACK_BUFFERS, 0x257EA8):
+                ptr = m2.word(st, table + 4 * v) or 0
+                if ptr and ptr not in ptrs:
+                    ptrs.append(ptr)
+                    for k in range(BLOCK):
+                        m2.poke(st, ptr + 4 * k, 0)
+        taps[-1]["ptrs"] = [hex(x) for x in ptrs]
+        taps[-1]["vtrack"] = [m2.word(st, 0x257898 + 4 * (v // 2)) for v in range(0, 16, 2)]
 
     def at_back(r):
         tap = taps[-1]
@@ -3902,7 +3907,7 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
         return round(max([a for a in v if math.isfinite(a)] or [0.0]), 4), sum(1 for a in v if not math.isfinite(a))
     peaks = {t: [pk(x["before"][t]) + pk(x["after"][t]) for x in taps[::4]] for t in range(8)}
     ftypes = {t: sorted({x["ftype"][t] for x in taps}) for t in range(8)}
-    raw = [[hex(w) for w in taps[8]["before"][t]] for t in (0, 1)]
+    raw = [taps[0].get("ptrs"), taps[8].get("ptrs"), taps[8].get("vtrack")]
     return {"checks": checks, "numbers": {"raw8": raw, "peaks_b_nf_a_nf": peaks, "ftypes": ftypes,
                                           "out_mismatches": out_bad, "state_mismatches": st_bad,
                                           "changed": {t: round(v, 4) for t, v in changed.items() if v},
