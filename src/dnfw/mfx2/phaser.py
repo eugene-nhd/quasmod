@@ -6,8 +6,8 @@ a = clamp(lfo x DEP (1 - |c|) + c, +-1), c = 2 (CNTR - 1/2) (CNTR, DEP smoothed 
 LFOs at +-WID's angle; the first stage hears dry + fb x the last stage's last output, fb = (FB - 64)/64
 ramped over the block; wet 0.707 (dry + chain); out = (1 - MIX) dry + MIX wet.
 
-At another rate the coefficient goes through WARP, a polynomial that keeps each all-pass's
-90-degree frequency in Hz: a' = (t' - 1)/(t' + 1), t' = tan(atan((1 + a)/(1 - a)) 44.1/rate).
+At 48 kHz the coefficient goes through WARP_48K, a polynomial holding each all-pass's phase curve to
+the chip's in Hz (the notches within 4 %); at other rates the 90-degree rule.
 """
 from __future__ import annotations
 
@@ -24,11 +24,22 @@ C_NAMES = ["w", "A", "dA", "B", "dB", "cx", "dn", "ddn", "fbn", "dfb", "M", "dry
            "P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"]
 
 
+# a -> a' at 48 kHz (research/mnmfx/warpfit2.py): each all-pass's phase curve held to the chip's in Hz
+# (least squares over -20..-170 degrees, f < 20 kHz), a degree-9 fit (weight 1 below a = 0.78, 0.05
+# above: those all-passes turn past -20 degrees only above 20 kHz). The phaser's notches (each stage at
+# -30, -90, -150 degrees) then land within 4 % of the chip's in Hz (the 90-degree rule alone: up to 19 %)
+WARP_48K = [-0.05742691847549197, 0.971433248338165, 0.05170353933100544, 0.02281432976309613,
+            -0.1528760973768452, -0.12686922028785716, 0.4387581662420154, 0.36958274268025115,
+            -0.378566884980982, -0.3361342774089095]
+
+
 def warp_poly(rate: float, deg: int = 9) -> list[float]:
     """the power-series coefficients (lowest first) of a -> a' at RATE; [0, 1] at the MnM's"""
     r = rate / MNM_RATE
     if r == 1.0:
         return [0.0, 1.0]
+    if rate == 48000.0:
+        return list(WARP_48K)
     a = np.linspace(-0.9999, 0.9999, 20001)
     t2 = np.tan(np.arctan((1 + a) / (1 - a)) / r)
     c = np.polynomial.chebyshev.chebfit(a, (t2 - 1) / (t2 + 1), deg)

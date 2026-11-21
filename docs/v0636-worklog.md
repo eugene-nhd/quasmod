@@ -133,3 +133,15 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   Init: each line's write pointer = Layout.l_wp[i] (read pointers 0). Tables: reverb.tables(word, rate).
 - All four effects ported. NEXT: (1) cost: optimise the DSL (hoist loads, registers, fewer clamps);
   (2) the rate check; (3) the post-sum hook + track loop + clearing + valve; (4) ColdFire pages; (5) gate.
+- RATE CHECK (research/mnmfx/ratecheck2.py, ratecheck3.py): CHORUS/FLANGER tap times in ms at 44.1k
+  (chip model) vs 48k (port) agree within 0.04 ms; PHASER notches within ~3 % in Hz after replacing the
+  90-degree warp (up to 19 % off at high CNTR) with WARP_48K, a least-squares phase-curve fit
+  (research/mnmfx/warpfit2.py). REVERB at 48k: rms within ~15 % of the chip's on the 4 sets (lines x r);
+  an RT60 check is still to do.
+- STATE OF THE PORT (all in src/dnfw/mfx2): chorus.py, flanger.py, phaser.py, reverb.py, each
+  `block(p, L)` = one MnM block (16 stereo samples) at I0 (L; R +32 words), state at I2; run twice a
+  DN2 block. Costs an MnM block: CHORUS 5,137, FLANGER 4,833, PHASER 5,058, REVERB 11,288 steps.
+- NEXT (in order): the post-sum hook + track loop (mfx2/program.py: entry at sw 0x1C2557, save regs,
+  for t in 15..0: filter type 6..10 -> params from the track record (dnfw.mfx.program R_A.. offsets;
+  convert to 0..127), state/lines per track (clear on start), two MnM blocks on TRACK_BUF + 256 t,
+  restore, the stock `I2 = 0x25b768;`, JUMP back); then cost optimisation; then ColdFire pages.
