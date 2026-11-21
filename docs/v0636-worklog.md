@@ -194,3 +194,10 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   [ptr, w, off, len] at 16 + 4i, lines [r, w, a] at 40 + 3i. Next size steps: REVERB's line reads and
   writes in loops (consts in a scratch array), one shared sine. Budget: mfx2 ~15 KB + tables 4.6 KB
   vs 26 KB free (+ the old mfx's ~5 KB if RING MOD goes too, + ~11.5 KB if DDR tables move to the link).
+- BUILT INTO THE DSP SECTION: mfx2.asm assembles (selas, VISA): 2,709 instructions = 11,418 bytes; L2 at
+  0x200AA000 (sw 0xBD5000; 0x200EA000+ is the 64 KB clearance _check_l2 keeps below the non-cacheable
+  window), span 0x3000; the JUMP at sw 0x1C2557 (stock bytes checked: `I2 = 0x25b768;`); tables 3,840 B
+  at 0x81210000; state 0x2E2900 (L1), scratch 0x2E2600. Section 7: 1,037,824 B (10,751 B free).
+  scripts/gen_mfx2_asm.py writes+resolves mfx2.asm; gen_waverider_sharc.py --mfx2 assembles it alone.
+  NOT YET: the old mfx loop still processes types 6..10 pre-amp (must keep only RING MOD); the runner
+  step (model vs assembled, bit for bit); the gate.

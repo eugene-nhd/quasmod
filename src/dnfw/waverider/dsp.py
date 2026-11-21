@@ -164,6 +164,20 @@ GRAN_BUF_DDR, GRAN_BUF_STRIDE = 0x81400000, 0x20000
 MFX_STATE_DM, MFX_STATE_STRIDE = SHFT_STATE_DM, 256          # 0x2e3b00
 MFX_SCRATCH_DM = PING_T_DM                                   # 0x2e2500: the words, then 32 floats at +0x40
 MFX_BUF_DDR, MFX_BUF_STRIDE = GRAN_BUF_DDR, GRAN_BUF_STRIDE
+# v0.636, the Monomachine effects ported from its DSP, post-sum (dnfw.mfx2, docs/v0636-mnm-fx-port.md):
+# code in L2 at 0x200aa000 (in the room the units have proven, below PERC's code), entered by a
+# JUMP at sw 0x1C2557; its scratch and 16 x 256 bytes of state in L1 in GRAN's old code room
+# (0x2e2540..0x2e3a00, not assembled since GRAN went); its tables in DDR where PING's were; its lines
+# where the v0.632 effects' were (the old loop keeps only RING MOD, which has none)
+MFX2_L2_LOAD = 0x200AA000                                    # after MAIN_TAP_L2 (0x200a9000 + 0x200)
+MFX2_SW = 0xB80000 + (MFX2_L2_LOAD - 0x20000000) // 2        # 0xbd5000
+MFX2_SCRATCH_DM = 0x2E2600
+MFX2_STATE_DM = 0x2E2900
+MFX2_TABLES_DDR = PING_TABLES_DDR                            # 0x81210000 (4.6 KB)
+MFX2_BUF_DDR = MFX_BUF_DDR
+MFX2_SITE_SW = 0x1C2557                      # after the voices' sum into TRACK_BUF: `I2 = 0x25b768;`
+MFX2_SITE_STOCK_LINE = "I2 = 0x25b768;"
+MFX2_L2_SPAN = 0x3000                        # 12 KB (mfx2.asm is ~11.2 KB)
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each
@@ -282,7 +296,7 @@ def objects() -> dict[str, bytes]:
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "lookup_ptr", "fmap_ptr", "ping",
-                         "pvmix", "pvmix_jump")}
+                         "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock")}
 
 
 def pvmix_object() -> bytes:
@@ -376,7 +390,18 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
         ("sample pool: its empty directory's magic and count (v0.17: no test sounds; the +Drive's load in)",
          SMP_POOL_DDR, _smp_pool()[:8]),
         ("sample pool: the rest of its directory and names (zeros)", SMP_POOL_DDR + 8,
-         bytes(len(_smp_pool()) - 8))]
+         bytes(len(_smp_pool()) - 8)),
+        ("the Monomachine effects' tables: LP's, REVERB's DAMP, DEC and LP (v0.636)", MFX2_TABLES_DDR,
+         _mfx2_tables())]
+
+
+def _mfx2_tables() -> bytes:
+    """CHORUS's LP coefficients (128), then REVERB's tables (dnfw.mfx2.reverb.tables), at 48 kHz,
+    from the owner's Monomachine OS"""
+    from ..mfx2 import chorus as _ch, reverb as _rv
+    from ..mnm import rom as _rom
+    vals = _ch.lpk_table(48000.0, _rom.words(0x144AC7, 128)) + _rv.tables(lambda a: _rom.words(a, 1)[0], 48000.0)
+    return struct.pack(f"<{len(vals)}f", *vals)
 
 
 def _perc_sine() -> bytes:
@@ -404,7 +429,8 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
     obj = objects()
     out = []
     for what, name, at, span in (("perc.asm (wr_perc), in L2", "perc", PERC_L2_LOAD, PERC_L2_SPAN),
-                                 ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN)):
+                                 ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
+                                 ("mfx2.asm (wr_m2_entry), in L2 (v0.636)", "mfx2", MFX2_L2_LOAD, MFX2_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
             room = PVMIX_L2_LOAD - at
@@ -629,6 +655,10 @@ def section7(stock: bytes) -> bytes:
         raise DspError("sw 0x1c2c37 is not the stock `I5 = 0x25d728`")
     if len(obj["fmap_ptr"]) != 6:
         raise DspError("the filter map pointer patch is not one 48-bit instruction")
+    if bootstream.read_span(stock, sw_to_load(MFX2_SITE_SW), 6) != obj["mfx2_site_stock"]:
+        raise DspError("sw 0x1c2557 is not the stock `I2 = 0x25b768;` (v0.636: the effects' JUMP site)")
+    if len(obj["mfx2_jump"]) != 6:
+        raise DspError("the effects' JUMP is not one 48-bit instruction")
     added = spans()
     _check_free(stock, added)
     ddr = ddr_spans()
@@ -644,6 +674,7 @@ def section7(stock: bytes) -> bytes:
     bootstream.write_span(out, l2_sw_to_load(IDLE_SITE_SW), obj["idle_jump"])
     bootstream.write_span(out, sw_to_load(CALL_SITE_SW), obj["emark_jump"])
     bootstream.write_span(out, sw_to_load(PVMIX_SITE_SW), obj["pvmix_jump"])
+    bootstream.write_span(out, sw_to_load(MFX2_SITE_SW), obj["mfx2_jump"])
     result = bytes(out)
     walked = bootstream.walk(result)
     if not walked.complete or walked.stopped_at != len(result):
