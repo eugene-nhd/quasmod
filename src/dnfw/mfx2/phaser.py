@@ -197,18 +197,26 @@ def sample(p: Prog, L: Layout) -> None:
         # six stages: F4 the stage's input, F5 its last input
         p.ldi(5, S[st], 2)
         p.sti(S[st], 2, 4)
-        for j in range(1, 7):
-            p.ldi(6, S[st] + j, 2, f"out_{j}[n-1]")
+        p.e("R8 = I2;")
+        if p.run:
+            p.r[8] = p.i[2]
+        p.iconst(12, 4 * (S[st] + 1))
+        p.iop(8, 8, "+", 12)
+        p.seti(1, 8, "out_1[n-1]")
+        p.fconst(9, 1.0)
+        p.fconst(10, -1.0)
+
+        def stage():
+            p.ldi(6, 0, 1, "out_j[n-1]")
             p.fop(7, 4, "-", 6)
             p.fop(7, 7, "*", 0)
             p.fop(7, 7, "+", 5)
-            p.fconst(1, 1.0)
-            p.fop(7, 7, "MIN", 1)
-            p.fconst(1, -1.0)
-            p.fop(7, 7, "MAX", 1)
-            p.sti(S[st] + j, 2, 7)
+            p.fop(7, 7, "MIN", 9)
+            p.fop(7, 7, "MAX", 10)
+            p.stpost(1, 7)
             p.fpass(5, 6)
             p.fpass(4, 7)
+        p.loop_r(8, 6, stage, one=12)
         # wet, out
         p.fop(4, 4, "+", 3)
         p.fconst(1, 0.70710678)
