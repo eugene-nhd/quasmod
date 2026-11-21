@@ -277,10 +277,10 @@ def sample(p: Prog, L: Layout) -> None:
     p.fconst(0, 0.0)
     p.st(C["sumL"], 0)
     p.st(C["sumR"], 0)
-    for nm, line, acc in (("v0", "lineL", "sumL"), ("v1", "lineL", "sumL"), ("v2", "lineL", "sumL"),
-                          ("v3", "lineR", "sumR"), ("v4", "lineR", "sumR"), ("v5", "lineR", "sumR")):
-        p.ld(6, C[nm])
-        _tap(p, L, 6, line, acc)
+    p.iconst(8, C["v0"])
+    p.seti(3, 8, "the voices' LFO values")
+    for line, acc in (("lineL", "sumL"), ("lineR", "sumR")):
+        p.loop_r(10, 3, lambda line=line, acc=acc: (p.ldpost(6, 3), _tap(p, L, 6, line, acc)), one=12)
     # the line's write address (this sample), the guard word kept equal to word 0
     p.ld(8, C["wpn"])
     p.iconst(9, N - 1)
