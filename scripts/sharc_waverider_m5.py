@@ -697,6 +697,12 @@ def main(argv=None):
             show(results["6_mfx"])
             gc.collect()
 
+        if "mfx2" in steps:
+            print("\nstep 6b: the Monomachine effects ported from its DSP, post-sum (v0.636)")
+            results["6b_mfx2"] = step_mfx2(warm(), sound, machines, a.blocks)
+            show(results["6b_mfx2"])
+            gc.collect()
+
         if "shft" in steps:
             print("\nstep 7: SHFT")
             results["7_shft"] = step_shft(warm(), sound, machines, a.blocks)     # (track 0 is PERC)
@@ -3789,6 +3795,107 @@ def step_frame(init, frames, blocks) -> dict:
                         "inputs_last_block": run["t5_inputs"][-1] if run["ok"] and run["t5_inputs"] else None,
                         "amp_out_peak": V.peak(run["amp_out"]) if run["ok"] else None,
                         "halt": run.get("halt")}}
+
+
+def run_mfx2(init, sound, machines, blocks, plan):
+    """v0.636: like run_mfx, for dnfw.mfx2 (post-sum): at our entry (MFX2_SW) every track's stereo
+    buffer (TRACK_BUF + 256 t, 64 words) and the model (dnfw.mfx2.program.run_frame on the DSP's
+    memory as it is there); where our tail jumps back (SITE + 3): the buffers and the state."""
+    from dnfw.mfx2 import program as P2
+    from dnfw.perc.dsl import Mem as _Mem
+    import gen_mfx2_asm as G2                     # noqa: PLC0415
+    L = G2.layout()
+    taps = []
+
+    def stw(read):
+        return [[read(L.state + P2.STATE_STRIDE * t + 4 * k) for k in range(64)] for t in range(16)]
+
+    def tb(read):
+        return [[read(P2.TRACK_BUF + 256 * t + 4 * k) for k in range(64)] for t in range(16)]
+
+    def at_entry(r):
+        st = r.state
+        mem = _Mem(lambda a, st=st: m2.word(st, a) or 0)
+        before = tb(lambda a, st=st: m2.word(st, a) or 0)
+        p = P2.run_frame(L, mem)
+        taps.append({"before": before, "ftype": [frame_word(st, FR.FILTER + 2 * t) for t in range(16)],
+                     "model": tb(mem.get), "model_state": stw(mem.get), "writes": sorted(mem.w), "steps": p.steps})
+
+    def at_back(r):
+        tap = taps[-1]
+        if "after" in tap:
+            return
+        tap["after"] = tb(lambda a: m2.word(r.state, a) or 0)
+        tap["state"] = stw(lambda a: m2.word(r.state, a) or 0)
+
+    def frames(b):
+        pl = plan(b)
+        t0 = pl.get(0, (4, 0, {}, False))
+        f = base_frame(sound, machines, t0=t0[0], trigger=t0[3], overrides=t0[2] if t0[0] == 1 else None)
+        if t0[0] != 1:
+            f.sound(0, t0[2])
+        f.header(FR.FILTER, 0, t0[1])
+        for t, (mach, ftype, words, trig) in pl.items():
+            if not t:
+                continue
+            f.header(FR.MACHINE, t, mach)
+            f.sound(t, {**(machines.get(mach, {}) if mach in machines else {}),
+                        **({TUN1: TUN1_ZERO} if mach == 1 else {}), **words})
+            f.header(FR.FILTER, t, ftype)
+            if trig:
+                f.trigger(t)
+        return f.to_bytes()
+    run = run_blocks(init, frames, blocks, extra_hooks={dsp.MFX2_SW: at_entry, P2.RETURN: at_back})
+    return run, taps
+
+
+def step_mfx2(init, sound, machines, blocks) -> dict:
+    """v0.636: the Monomachine effects ported from its DSP, post-sum, held to the model bit for bit."""
+    from dnfw.mfx2 import program as P2
+    n = max(24, blocks)
+    lively = {P2.CHORUS: mfx_settings(a=64, b=90, c=100, d=100, e=110, f=64, g=40, trig=True),
+              P2.FLANGER: mfx_settings(a=30, b=127, c=90, d=127, e=110, f=30, trig=True),
+              P2.PHASER: mfx_settings(a=70, b=100, c=80, d=100, e=20, f=90),
+              P2.REVERB: mfx_settings(a=100, b=40, c=127, d=110, e=10, f=90)}
+
+    def plan(b):
+        trig = b in (1, 12)
+        pl = {0: (1, P2.CHORUS, lively[P2.CHORUS], trig),
+              1: (1, P2.FLANGER, lively[P2.FLANGER], trig),
+              2: (1, P2.PHASER, lively[P2.PHASER], trig),
+              3: (1, P2.REVERB, lively[P2.REVERB], trig),
+              4: (1, P2.CHORUS, mfx_settings(d=0), trig),            # MIX 0
+              5: (1, 0, mfx_settings(e=40), trig),                   # Multi-Mode: not ours
+              6: (5, P2.FLANGER, {**perc_words(0), **lively[P2.FLANGER]}, trig)}
+        if b >= 16:
+            pl[2] = (1, P2.CHORUS, lively[P2.CHORUS], trig)           # an effect changes on its track
+        return pl
+    run, taps = run_mfx2(init, sound, machines, n, plan)
+    if not run["ok"] or len(taps) != n or any("after" not in x for x in taps):
+        return {"checks": {"the effects' run returned every block": False},
+                "numbers": {"why": run.get("halt") or f"{len(taps)} entries of {n}"}}
+    out_bad = sum(1 for x in taps for t in range(16) for g, w in zip(x["after"][t], x["model"][t]) if g != w)
+    st_bad = sum(1 for x in taps for t in range(16) for g, w in zip(x["state"][t], x["model_state"][t]) if g != w)
+    changed = {t: max(abs(f32_of(g) - f32_of(w)) for x in taps for g, w in zip(x["after"][t], x["before"][t]))
+               for t in range(16)}
+    checks = {
+        "every track's stereo buffer after the effects is the model's, bit for bit, every block": out_bad == 0,
+        "the effects' state after them is the model's, every word": st_bad == 0,
+        "CHORUS, FLANGER, PHASER, REVERB are each heard (tracks 0-3, 6)": all(changed[t] > 1e-4 for t in (0, 1, 2, 3, 6)),
+        "tracks on stock filter types pass through bit-identical (track 5, and every track with no effect)":
+            all(x["after"][t] == x["before"][t] for x in taps for t in range(16) if not (6 <= x["ftype"][t] <= 10)),
+        "every sample finite": all(math.isfinite(f32_of(g)) for x in taps for t in range(16) for g in x["after"][t]),
+    }
+    def pk(rows):
+        v = [abs(f32_of(g)) for g in rows]
+        return round(max([a for a in v if math.isfinite(a)] or [0.0]), 4), sum(1 for a in v if not math.isfinite(a))
+    peaks = {t: [pk(x["before"][t]) + pk(x["after"][t]) for x in taps[::4]] for t in range(8)}
+    ftypes = {t: sorted({x["ftype"][t] for x in taps}) for t in range(8)}
+    raw = [[hex(w) for w in taps[8]["before"][t]] for t in (0, 1)]
+    return {"checks": checks, "numbers": {"raw8": raw, "peaks_b_nf_a_nf": peaks, "ftypes": ftypes,
+                                          "out_mismatches": out_bad, "state_mismatches": st_bad,
+                                          "changed": {t: round(v, 4) for t, v in changed.items() if v},
+                                          "steps_first": taps[0]["steps"], "steps_last": taps[-1]["steps"]}}
 
 
 if __name__ == "__main__":

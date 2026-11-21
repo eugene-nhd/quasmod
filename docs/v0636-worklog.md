@@ -205,3 +205,10 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   DSP filter number 0 (handed_on) and leaves the state idle. ping.asm 5,244 -> 2,722 B. Section 7:
   1,035,304 B (13,271 B free). The gate's `mfx` step and test_mfx.py still expect the old effects: to
   rewrite for mfx2 (a new runner step: TRACK_BUF compared with dnfw.mfx2.program.run_frame).
+- RUNNER STEP `mfx2` (scripts/sharc_waverider_m5.py --steps mfx2 --blocks 24 --no-selmap --tag mfx2,
+  ~3 min): the assembled mfx2 matches dnfw.mfx2.program bit for bit on the SHARC emulator -- every
+  track's stereo buffer and every state word, every block (PASS x2). FAILS to investigate: only track 0
+  has signal, and TRACK_BUF track 0 holds 0xffffffff (NaN) words BEFORE our code (30 of 64; L half ==
+  R half; values ~ +-1.5..8 between) -- the stock sum (sw 0x1c2512..0x1c2557) in the emulator, not ours
+  (pass-through tracks are bit-identical). Suspects: SIMD/PEy lanes in the stock sum, or inactive voices'
+  blocks (uninitialised memory) x gain. Tracks 1-6 silent: check the plan (base_frame, triggers).
