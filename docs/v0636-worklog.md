@@ -220,3 +220,7 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   at our entry (after the model has read memory) so later blocks sum zeros; skip block 0 in the finite
   check; make sure each test track's note plays on the voice routed to it (or route by what the
   runner's frames allocate). The bit-for-bit PASSes hold throughout.
+- RUNNER mfx2, cont. 2: zeroing via V.TRACK_BUFFERS (ENGINE + 0x137C8) pointers changed nothing: try
+  the sum's own pointer table VOICE_BLOCK 0x257EA8 (docs/link-research.md 7: I4 = 0x257ea8) and check
+  m2.poke really lands. Slots 3, 6, 7 grow by ~8 a block (24 -> 56 -> 88 over 4 blocks): find whether
+  TRACK_BUF is zeroed each block for every slot (0x1c244d) or only accumulated.

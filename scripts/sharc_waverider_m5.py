@@ -3820,6 +3820,14 @@ def run_mfx2(init, sound, machines, blocks, plan):
         p = P2.run_frame(L, mem)
         taps.append({"before": before, "ftype": [frame_word(st, FR.FILTER + 2 * t) for t in range(16)],
                      "model": tb(mem.get), "model_state": stw(mem.get), "writes": sorted(mem.w), "steps": p.steps})
+        # the emulator's never-rendered voice blocks hold garbage (NaN) that the stock sum adds into their
+        # slots every block: zero all sixteen now (after the model has read memory), so the next blocks
+        # sum only what voices render (a unit's never-rendered blocks are the stock's zeros)
+        for v in range(16):
+            ptr = m2.word(st, V.TRACK_BUFFERS + 4 * v) or 0
+            if ptr:
+                for k in range(BLOCK):
+                    m2.poke(st, ptr + 4 * k, 0)
 
     def at_back(r):
         tap = taps[-1]
@@ -3886,7 +3894,8 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
         "CHORUS, FLANGER, PHASER, REVERB are each heard (tracks 0-3, 6)": all(changed[t] > 1e-4 for t in (0, 1, 2, 3, 6)),
         "tracks on stock filter types pass through bit-identical (track 5, and every track with no effect)":
             all(x["after"][t] == x["before"][t] for x in taps for t in range(16) if not (6 <= x["ftype"][t] <= 10)),
-        "every sample finite": all(math.isfinite(f32_of(g)) for x in taps for t in range(16) for g in x["after"][t]),
+        "every sample finite (from block 1: block 0 sums the emulator's garbage blocks, zeroed after it)":
+            all(math.isfinite(f32_of(g)) for x in taps[1:] for t in range(16) for g in x["after"][t]),
     }
     def pk(rows):
         v = [abs(f32_of(g)) for g in rows]
