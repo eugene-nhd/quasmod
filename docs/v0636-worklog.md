@@ -145,3 +145,11 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   for t in 15..0: filter type 6..10 -> params from the track record (dnfw.mfx.program R_A.. offsets;
   convert to 0..127), state/lines per track (clear on start), two MnM blocks on TRACK_BUF + 256 t,
   restore, the stock `I2 = 0x25b768;`, JUMP back); then cost optimisation; then ColdFire pages.
+- DECIDED (hook params): the track record's cells are floats 0..1 (FREQ/RESO value/32768: 127 = 0.992;
+  H centre 0.5); MnM param = clamp(cell x 128, 0, 127). CHORUS A DEL B DEP C SPD D MIX E FB F WID G LP;
+  FLANGER A DEL B DEP C SPD D MIX E FB F WID; PHASER A CNTR B DEP C SPD D MIX E FB F WID; REVERB A DEC
+  B DAMP C GATE D MIX E HP F LP. TRIG = R_TRIG (0x200, page 2 H, the env's RESET): ON restarts the LFO
+  (c = x1 = -1, s = 0) on the track's note (dnfw.perc.program TRIG_WORD >> 16, bit t); REVERB: choke TBD.
+  The MnM FX trig functions are all rts (TRIG is ours). Records at 0x2554B8 + 0x234 t (PP.RECORDS);
+  the frame's filter type: half-word FRAME + 180 + 2 t... read via PP.half (k146 = 146 t).
+  Hook: save R0..R15, I0..I4, M6 (set 1), ASTAT; TRACK_BUF + 256 t: L 32 words, R 32 words.
