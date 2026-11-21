@@ -211,8 +211,20 @@ def main() -> int:
         sys.path.insert(0, str(here.parent / "src"))
         from dnfw import bootanim                                # noqa: PLC0415
         from dnfw.mods import bootscreen                         # noqa: PLC0415
-        aniz = {"show": bootscreen.SPEC["aniz_show"], "zst": bootscreen.SPEC["zst"],
-                "stamp": bootscreen.SPEC["stamp"], "calls": 0, "first_at": None,
+        from dnfw.mods import platform                           # noqa: PLC0415
+        # v0.635: the image's stamp is the boot-screen mod's (SPEC) or the waverider mod's with the
+        # [TRIG] keys' lights (LEDS_SPEC, its decoder state zst further on): the one whose code the
+        # image's appended area carries at the stamp's address
+        writes = platform.runtime(open(args.image, "rb").read())
+        specs = [sp for sp in (bootscreen.LEDS_SPEC, bootscreen.SPEC)
+                 if any(addr == sp["load"] and bytes(data)[:len(bytes.fromhex(sp["code"]))] == bytes.fromhex(sp["code"])
+                        for addr, data in writes)]
+        if not specs:
+            print("  the image carries neither boot stamp at its load address\n\n  DO NOT FLASH.")
+            return 1
+        spec = specs[0]
+        aniz = {"show": spec["aniz_show"], "zst": spec["zst"],
+                "stamp": spec["stamp"], "calls": 0, "first_at": None,
                 "expect": bootanim.images(), "shown": 0, "frames": set(), "wrong": []}
         # from reset the intro first calls the stamp near 316M, and its first frame is
         # shown (aniz_show) after the stock intro routine returns, past 450M; under dspboot
