@@ -120,3 +120,10 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   36..62 dB vs the float64 port: float32 LFO drift (c,s 5e-5 apart after 672 samples, x depth 466 samples).
   The chip's own LFO is 24-bit words, the same order of precision. 4,833 steps an MnM block. Init:
   c = x1 = -1, base = target (r=1: floor(-1021 DEL/128) - 3).
+- PORT, PHASER: DSL src/dnfw/mfx2/phaser.py: vs the chip model at 44.1k 50..101 dB (5 sets), first try.
+  At 48k the coefficient goes through a degree-9 warp polynomial (keeps each all-pass's 90-degree
+  frequency in Hz; 1.4e-6 max error in float32). 4,130 steps an MnM block (5,058 with the warp).
+- TODO (rate check, all effects): continuous-time test signals sampled at 44.1k (chip model) and 48k
+  (DSL), compare spectra/envelopes: notch Hz (PHASER), delay ms (CHORUS/FLANGER), RT60 (REVERB).
+- NEXT: REVERB DSL (research/mnmfx/reverb_ref.py; line lengths x r, all-pass lengths x r, the
+  modulation's sine step per block x 1/r, follower/gate coefficients rescaled, damping k rescaled).
