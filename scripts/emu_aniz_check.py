@@ -111,6 +111,8 @@ def main() -> int:
                 res["wrong"].append(k)
 
         def at_stamp(uc, address, size, user):
+            if "cache0" not in res:                             # v0.636: the driver's last values, before the intro
+                res["cache0"] = bytes(uc.mem_read(0x466B7420, 54))
             res["stamp"] += 1                                   # its first argument: the intro frame
             sp = uc.reg_read(UC_M68K_REG_A7)
             res["counters"].append(int.from_bytes(uc.mem_read(sp + 4, 4), "big"))
@@ -202,36 +204,45 @@ def main() -> int:
         tab = bootanim.table()
         drawn_shown = bootanim.shown()
 
-        def want_levels(f):
+        others = leds.get("others", [])
+
+        def want_calls(f):
+            """-> [(id, value)] in the stamp's order: the sixteen [TRIG] keys, then (v0.636) every
+            other key at their mean level ((sum + 8) / 16)"""
             if f + 1 >= bootanim.INTRO_FRAMES:
-                return [0] * 16
+                return ([(leds["first_id"] + k, 0) for k in range(16)] + [(i, 0) for i in others])
             fr = drawn_shown[tab[f] if f < len(tab) else len(expect) - 1]
-            out = []
+            out, total = [], 0
             for k in range(16):
                 n = sum(bin(x).count("1") for x in fr[64 * k:64 * k + 64])
                 lv = min(15, n >> 2)
-                out.append(leds["white0"] + lv if lv else 0)
-            return out
+                total += lv
+                out.append((leds["first_id"] + k, leds["white0"] + lv if lv else 0))
+            g = (total + 8) >> 4
+            return out + [(i, leds["white0"] + g if g else 0) for i in others]
         by_frame = {}
         for f, lid, val in res["led_calls"]:
             by_frame.setdefault(f, []).append((lid, val))
         frames_seen = sorted(f for f in by_frame if f is not None)
-        led_wrong = [f for f in frames_seen
-                     if by_frame[f] != [(leds["first_id"] + k, v) for k, v in enumerate(want_levels(f))]]
+        led_wrong = [f for f in frames_seen if by_frame[f] != want_calls(f)]
         stray = [f for f in by_frame if f is None]
         lo, hi = spec["load"], spec["load"] + len(bytes.fromhex(spec["code"]))
         callers_ok = all(lo <= r < hi for r in res["led_callers"])
         pal_want = [(leds["white0"] + k, w, w, w) for k, w in enumerate(leds["whites"])]
         # what must have reached the ring: the palette entries (the snapshot's cache holds none), then
         # each light's value where it differs from the one before (the snapshot's cache: all 0)
-        last = {leds["first_id"] + k: 0 for k in range(16)}
+        last = {i: res["cache0"][i - 1] for i in [leds["first_id"] + k for k in range(16)] + list(others)}
         sent_want = [bytes([0xB5, i, r, g, b]) for i, r, g, b in pal_want]
         for f in frames_seen:
             for lid, val in by_frame[f]:
                 if val != last[lid]:
                     sent_want.append(bytes([0xB9, lid - 1, val]))
                     last[lid] = val
-        print(f"  the [TRIG] keys' lights: {len(frames_seen)} intro frame(s) with 16 lights each, "
+        if os.environ.get("ANIZ_DEBUG") and res["sent"] != sent_want:
+            import difflib
+            for d in list(difflib.unified_diff([x.hex() for x in sent_want], [x.hex() for x in res["sent"]], lineterm=""))[:60]:
+                print("    ", d)
+        print(f"  the keys' lights: {len(frames_seen)} intro frame(s) with {16 + len(others)} lights each, "
               f"{len(led_wrong)} wrong ({led_wrong[:6]}), {len(stray)} call(s) outside the intro's frames; "
               f"palette calls {len(res['pal_calls'])} (want the 16 whites once); "
               f"{len(res['sent'])} light/palette message(s) on the ring (want {len(sent_want)}); "
@@ -243,6 +254,8 @@ def main() -> int:
                    and all(v == 0 for _, v in by_frame[frames_seen[-1]]))
         if leds_ok:
             print("  the [TRIG] keys' lights follow every frame, off at the intro's end: PASS")
+            if others:
+                print(f"  and every other key's light ({len(others)}) pulses at their mean level: PASS")
         ok = ok and leds_ok
     if not ok:
         missing = [k for k in range(len(expect)) if k not in set(fr)]

@@ -2007,7 +2007,10 @@ extern const char *smp_lib_name(int k);
 extern int smp_lib_read(int k, u32 off, u32 bytes, void *buf);
 extern u8 *smp_lib_stage(void);
 extern int smp_lib_busy(void);
-#define LPQ 16
+/* v0.636 (owner: "it only loads 16 at a time. I need it to load all of the samples at a time"):
+ * the queue holds a whole selection (a pool's worth and more); before, a 17th was refused and the
+ * browser's marks were cleared, so it was lost */
+#define LPQ 256
 static short lp_q[LPQ] __attribute__((section(".data")));
 static u32 lp_head __attribute__((section(".data"))) = 0, lp_tail __attribute__((section(".data"))) = 0;
 static int lp_k __attribute__((section(".data"))) = -1;      /* the library entry being copied */

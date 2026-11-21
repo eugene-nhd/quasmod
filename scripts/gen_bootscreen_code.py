@@ -101,6 +101,7 @@ WORDS = 256
 LED_DRIVER = 0x40132148                      # (id, value): stock's, sends a light only when it changes (docs/leds.md)
 PALETTE_SET = 0x4013201C                     # (index, r, g, b): stock's, sends an entry only when it changes
 TRIG_LED0 = 26                               # the [TRIG] keys' lights, ids 26..41
+OTHER_LEDS = tuple(range(1, 26)) + tuple(range(42, 54))   # v0.636: every other light (ids 1..53, 0x401f3604 maps each to its own phys; 42..49 the PAGE lights)
 WHITE0 = 98                                  # the palette's whites 98..113, dimmest first
 WHITES = (2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 63)   # stock's own (6-bit, r = g = b),
                                              # read from the running UI (ui800M-v014): 0x402a0b90[98..113]
@@ -115,11 +116,14 @@ LEDS_SOURCE = f"""
 | bitmap): n / 4, at most 15 -- 0 off, 1..15 the palette's whites {WHITE0 + 1}..{WHITE0 + 15}. The
 | panel's palette is sent only after the intro, so the sixteen whites (stock's own values) go
 | first, once; on the intro's last frame every light goes back off, as it was before the intro.
+| v0.636 (owner: "That pulsing effect that correlates with the logo should affect all of the
+| buttons"): every other key's light (the ids in `others`) pulses with the frame too, at the
+| sixteen keys' mean level ((sum + 8) / 16), and goes off with them at the end.
 | All through stock's driver {LED_DRIVER:#x}(id, value), which sends a light only when it changes.
-| Called at aniz_drawn: the intro's frame counter and length at 44 and 48 past the saves.
+| Called at aniz_drawn: the intro's frame counter and length at 48 and 52 past the saves.
 leds:
-    lea     %sp@(-24),%sp
-    moveml  %d2-%d6/%a2,%sp@
+    lea     %sp@(-28),%sp
+    moveml  %d2-%d7/%a2,%sp@
     lea     zst,%a2
     tst.l   %a2@(12)
     bne.s   62f                         | the whites sent already
@@ -142,9 +146,10 @@ leds:
     moveq   #1,%d0
     move.l  %d0,%a2@(12)                | (zst + 12: the decoder never uses it)
 62: movea.l {SOURCE_DATA_PTR:#010x},%a2  | the frame drawn
-    move.l  %sp@(44),%d5                | the intro's frame counter
+    move.l  %sp@(48),%d5                | the intro's frame counter
     addq.l  #1,%d5
-    move.l  %sp@(48),%d6                | its length
+    move.l  %sp@(52),%d6                | its length
+    moveq   #0,%d7                      | the sixteen levels' sum
     moveq   #0,%d2                      | k
 63: moveq   #0,%d3                      | lit pixels
     moveq   #16,%d4                     | longwords
@@ -163,7 +168,8 @@ leds:
     cmp.l   %d0,%d3
     bls.s   67f
     move.l  %d0,%d3
-67: tst.l   %d3
+67: add.l   %d3,%d7
+    tst.l   %d3
     beq.s   68f
     moveq   #{WHITE0},%d0
     add.l   %d0,%d3                     | {WHITE0 + 1}..{WHITE0 + 15}
@@ -180,11 +186,32 @@ leds:
     moveq   #16,%d0
     cmp.l   %d0,%d2
     blt.s   63b
-    moveml  %sp@,%d2-%d6/%a2
-    lea     %sp@(24),%sp
+    addq.l  #8,%d7                      | v0.636: every other key at the mean level
+    lsr.l   #4,%d7
+    tst.l   %d7
+    beq.s   71f
+    moveq   #{WHITE0},%d0
+    add.l   %d0,%d7
+71: cmp.l   %d6,%d5
+    bcs.s   72f
+    moveq   #0,%d7                      | the intro's last frame: off
+72: lea     others,%a2
+73: moveq   #0,%d0
+    move.b  %a2@+,%d0
+    beq.s   74f                         | the list ends with 0
+    move.l  %d7,%sp@-
+    move.l  %d0,%sp@-
+    jsr     {LED_DRIVER:#010x}
+    addq.l  #8,%sp
+    bra.s   73b
+74: moveml  %sp@,%d2-%d7/%a2
+    lea     %sp@(28),%sp
     rts
 whites:
     .byte   {", ".join(map(str, WHITES))}
+others:
+    .byte   {", ".join(map(str, OTHER_LEDS))}, 0
+    .even
 """
 
 
@@ -441,7 +468,7 @@ def generate(leds: bool = False) -> dict:
         "aniz_chunk": ANIZ.decode(), "words": WORDS,
         "tunnel_x_va": 0x400D374E, "tunnel_y_va": 0x400D377E,
         **({"leds": {"driver": LED_DRIVER, "palette_set": PALETTE_SET, "first_id": TRIG_LED0,
-                     "white0": WHITE0, "whites": list(WHITES)}} if leds else {}),
+                     "white0": WHITE0, "whites": list(WHITES), "others": list(OTHER_LEDS)}} if leds else {}),
     }
 
 

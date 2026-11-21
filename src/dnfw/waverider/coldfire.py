@@ -38,6 +38,8 @@ stock bytes it replaces, and every cave must be zero, with a 4-byte margin.
 
 from __future__ import annotations
 
+import pathlib
+
 import struct
 
 from . import pages
@@ -519,6 +521,9 @@ KB_REC_SITES = (0x40072D74, 0x40072DCA)    # v0.48: the RECORD key's jsr 0x40055
 KB_REC_STOCK = bytes.fromhex("4eb940055cca")
 KEYNOTES_SITE = 0x40058BE8              # v0.23: KeyboardView's jsr 0x40034460(kbd, &notes, key)
 KEYNOTES_STOCK = bytes.fromhex("4eb940034460")
+MSEL_OPEN_SITE = 0x4005A9FC             # v0.636: MACHINE SEL's open: bne.w to the SYN column's path
+MSEL_OPEN_STOCK = bytes.fromhex("660000ca")
+MSEL_OPEN_NEW = bytes.fromhex("600000ca")    # bra.w: the SYN column always
 MACHSEL_COLSW_SITE = 0x4005BABE         # v0.35: MACHINE SEL's redraw after LEFT / RIGHT (jsr 0x4011c7ba)
 MACHSEL_COLSW_STOCK = bytes.fromhex("4eb94011c7ba")
 MACHSEL_COMMIT_SITE = 0x4005BBA0        # v0.30: MACHINE SEL's jsr 0x40031880 (commit(model, track, type, 1, 1))
@@ -565,6 +570,10 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                                      base=pages.C_LOAD)
     if cbss:
         raise ComposeError(f"the page renderer has {cbss} bytes of BSS; nothing zeroes it")
+    import os as _os                            # v0.636: the C symbols, for the emulator probes
+    if _os.environ.get("DNFW_CSYMS"):
+        import json as _json
+        pathlib.Path(_os.environ["DNFW_CSYMS"]).write_text(_json.dumps({k: v for k, v in csyms.items()}, indent=0))
     if len(cimage) > pages.C_SPAN:
         raise ComposeError(f"the page renderer ({len(cimage)} B) is larger than its {pages.C_SPAN:#x}")
     ptable = "\n    .align 2\n" + "\n".join(f"    .long {n}" for n in pages.LABELS_OUT) + "\n"
@@ -730,6 +739,14 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          MACHSEL_COLSW_STOCK)
     edit(MACHSEL_COMMIT_SITE, bytes.fromhex("4eb9") + _long(csyms["smp_machine_commit"]),
          "MACHINE SEL's commit: between two sample machines SAMP is kept (rec.c)", MACHSEL_COMMIT_STOCK)
+    # v0.636 (owner: "Instrument selection should not default to the filter page. When Func + Syn is
+    # pressed, it should default to the instrument page"): stock opens MACHINE SEL on the FLTR
+    # column when the track's page is FLTR (0x40046ce2 gives 2), else on SYN; FUNC + FLTR is
+    # SETUP. Now SYN's always (its path clears the column and puts the cursor on the machine);
+    # RIGHT still reaches the FLTR column
+    _need(content, MSEL_OPEN_SITE - 4, bytes.fromhex("7202b280"), "the open path compares the track's page with 2")
+    edit(MSEL_OPEN_SITE, MSEL_OPEN_NEW,
+         "MACHINE SEL opens on the SYN column from any page (stock: FLTR's from the FLTR page)", MSEL_OPEN_STOCK)
 
     # v0.25: modulation on SAMP steps through the loaded samples (link.c, smp_mod_apply)
     _need(content, MODAPPLY_SITE - 4, bytes.fromhex("2f002440"), "the driver pushes the mirror (move.l %d0,-(sp); movea.l %d0,%a2)")

@@ -660,11 +660,13 @@ def main() -> int:
                     good = (rc == 0 and "as the table orders them: PASS" in out
                             and f"{n_anim} of {n_anim} distinct, 0 not his" in out and ", 0 off it" in out
                             and ", 0 wrong; the label (none) over frame(s) []" in out
-                            and "the [TRIG] keys' lights follow every frame, off at the intro's end: PASS" in out)
+                            and "the [TRIG] keys' lights follow every frame, off at the intro's end: PASS" in out
+                            and "and every other key's light (37) pulses at their mean level: PASS" in out)
                     return good, (f"all {n_anim} frames bit for bit, each intro frame the table's (frame f mod "
                                   f"{n_anim}), to the intro's end; the panel showed each, no label; the 16 "
-                                  f"[TRIG] keys' lights at each frame's columns, the palette's whites sent once, "
-                                  f"every message on the UART8 ring as expected, all off at the intro's end"
+                                  f"[TRIG] keys' lights at each frame's columns and (v0.636) every other key's "
+                                  f"at their mean level, the palette's whites sent once, every message on the "
+                                  f"UART8 ring as expected, all off at the intro's end"
                                   if good else out[-800:])
                 good = (rc == 0 and "in order: PASS" in out and f"{n_anim} of {n_anim} distinct, 0 not his" in out
                         and ", 0 wrong; the label" in out and f"over frame(s) [{n_anim - 1}]" in out)
