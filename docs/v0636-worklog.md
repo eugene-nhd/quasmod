@@ -47,3 +47,19 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   2,097,152 (88,161 free). DSP: 1,022,516 of 1,048,575 unpacked (26 KB). emu_depack_check PASS.
 
 ## Notes
+- Reverse-engineering kit: /home/claude/work/mnmre (mnm_dis.cpp: `./mnm_dis A.rec EXT.rec -- START END`,
+  hex P addresses; kernA.lst = kernel A P:0..B50, ext14.lst = P:144C00..148200, ext100.lst; mem.pkl
+  = {(area 0 P/1 X/2 Y, addr): word}). Records: /home/claude/work/gold/fm/w/mnm-a.rec, mnm-ext.rec.
+  Golden harness source: /home/claude/work/in/bench/dn2mk2-bench-main/tools/goldens/mnm/.
+- MnM dispatch (x:$10016B init, x:$10018D trig, x:$1001AF render, + machine id): BBOX(7) 1474E9 /
+  1474ED / 14752B; THRU(12) 14764B/-/14764C; REVERB(13) 14538E/1453DB/1453DC; CHORUS(15) 147661/
+  14767A/14767B; DYNAMIX(16) 1477DE; RINGMOD(17) 14789E/1478C6/1478C7; PHASER(18) 145036/145044/
+  145045; FLANGER(19) 144E81/144E99/144E9A. Params at y:(r6+4..r6+$B) = knob << 16; FX's 8th = INP
+  (input gain, 64 = unity: INP^2 x 4). The post-render chain: kernel A P:$132 -> jmp P:$4A8 (1701
+  words) with r6 = voice - $28, r7 = $100.
+- monomodule Machines.h (reference): AMP defaults ATK0 HOLD0 DEC64 REL64 DIST64 VOL64 PAN64 PORT0;
+  FILT BASE0 WDTH127 HPQ0 LPQ0 ATK0 DEC32 BOFS64 WOFS64; EFX EQF64 EQG64 SRR0 DTIM64 DSND64 DFB28
+  DBAS0 DWID127 (to verify against the MnM's own default kit). BBOX: PTCH STRT - - RTRG RTIM - -
+  (64,0,...). CHORUS DEL DEP SPD MIX FB WID LP INP (64,64,64,127,0,0,127,64); FLANGER/PHASER
+  DEL|CNTR DEP SPD MIX FB WID - INP (64,64,64,127,45,0,127,64); RINGMOD WAVE EXT - MIX - - - INP;
+  REVERB DEC DAMP GATE MIX HP LP - INP (64,2,127,32,0,127,0,64).
