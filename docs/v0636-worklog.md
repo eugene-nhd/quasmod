@@ -127,3 +127,9 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   (DSL), compare spectra/envelopes: notch Hz (PHASER), delay ms (CHORUS/FLANGER), RT60 (REVERB).
 - NEXT: REVERB DSL (research/mnmfx/reverb_ref.py; line lengths x r, all-pass lengths x r, the
   modulation's sine step per block x 1/r, follower/gate coefficients rescaled, damping k rescaled).
+- PORT, REVERB: DSL src/dnfw/mfx2/reverb.py, two passes as the chip (diffusion, lines, wet -> C arr;
+  the follower and gate decision over the block; then gain, HP, LP, out): vs the chip model at 44.1k
+  98..119 dB on 4 sets incl. GATE 0, first run. 11,288 steps an MnM block: TO OPTIMISE.
+  Init: each line's write pointer = Layout.l_wp[i] (read pointers 0). Tables: reverb.tables(word, rate).
+- All four effects ported. NEXT: (1) cost: optimise the DSL (hoist loads, registers, fewer clamps);
+  (2) the rate check; (3) the post-sum hook + track loop + clearing + valve; (4) ColdFire pages; (5) gate.
