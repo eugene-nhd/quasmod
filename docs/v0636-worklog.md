@@ -162,3 +162,7 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   Runner: copy sharc_waverider_m5.run_mfx's pattern (hooks at our entry and at the return site, the
   model run on the DSP's memory, buffers compared bit for bit), TRACK_BUF instead of TRACK_BUFFERS.
   The old mfx loop leaves ping.asm (keep its filter-number zeroing for types 6..10, or rely on FMAP).
+- WIP src/dnfw/mfx2/program.py: constants, Layout, save/restore, params() written; TODO: the track loop
+  (frame type via PP.half, start/clear slices, TRIG -> LFO restart, two MnM blocks a DN2 block, dispatch
+  by type), the tail (restore, `I2 = 0x25b768;`, JUMP RETURN), emit/run_frame. REVERB's _rw embeds the
+  buffer address as a constant: make it runtime (a scratch word: the track's room) before the loop.
