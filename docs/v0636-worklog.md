@@ -104,3 +104,13 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   stereo = two 4-line sums; gate (follower 0.9995/0.0005, rise >= $a8 reopens, GATE^2/4 blocks, +0.01/sample
   up, x0.99 every other sample down); HP one-pole ((1-k)/2 form), LP one-pole; out = 4 (MIX wet + (1-MIX) INP^2 dry).
   Startup: 256 blocks with all-pass gains 0 and damping coefficients 0.
+- PORT, CHORUS: research/mnmfx/port_chorus.py (float64, rate-scaled; at 44.1k vs chip model 41..57 dB on
+  noise+tones, 56..72 with the chip's LFO words: the rest is 24-bit truncation in the taps); the DSL
+  src/dnfw/mfx2/chorus.py (one MnM block a call, run mode = model): vs port 80..94 dB at first, drifting to
+  41..79 dB over 400 blocks (float32 LFO phase), at 44.1k and 48k (research/mnmfx/dsl_chorus_test.py).
+  Init a track's state: c = x1 = -1, s = 0, base = floor(-7.75 DEL r). COST: 5,137 steps an MnM block
+  (~10.3k a DN2 block, ~1.5 % of a frame a track): TO OPTIMISE (hoist dn/pos/wp0/line loads out of the
+  taps, sums in registers) before shipping.
+- NEXT: FLANGER, PHASER, REVERB in the DSL the same way; the post-sum hook (L2 0x200EA000, a JUMP at
+  sw 0x1C2557 replacing `I2 = 0x25b768;`, back to 0x1C255A); the track loop (types 6..10, state, line
+  clearing, valve) adapted from dnfw.mfx.program; ColdFire pages.
