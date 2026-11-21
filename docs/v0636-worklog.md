@@ -188,3 +188,9 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
 - SIZE/CYCLE OPTIMISATION PLAN (do before integrating): loops instead of inline copies (CHORUS's 6 taps,
   PHASER's 6 stages x 2, FLANGER's 2 channels, REVERB's 5 all-passes / 6 lines / 6 writes), +-1.0 kept in
   registers through the sample loops (fewer fconst and clamps), one sine via a table. Target < 12 KB.
+- SIZE: 3,444 -> 2,709 instructions (16.3 KB): cells read once, the state cleared in a loop, PHASER's
+  stages, CHORUS's taps, REVERB's all-passes in loops (outputs unchanged, tests re-run:
+  research/mnmfx/dsl_{chorus,phaser,reverb}_test.py, loop_test.py). REVERB state now: all-passes
+  [ptr, w, off, len] at 16 + 4i, lines [r, w, a] at 40 + 3i. Next size steps: REVERB's line reads and
+  writes in loops (consts in a scratch array), one shared sine. Budget: mfx2 ~15 KB + tables 4.6 KB
+  vs 26 KB free (+ the old mfx's ~5 KB if RING MOD goes too, + ~11.5 KB if DDR tables move to the link).
