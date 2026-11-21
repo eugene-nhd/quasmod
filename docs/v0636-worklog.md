@@ -174,3 +174,8 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   inline Taylor series), (b) loops over taps/stages/lines instead of inline copies (chorus 6 taps,
   phaser 6 stages x 2, reverb 5 all-passes / 6 lines), (c) fewer constant reloads and clamps;
   (d) move DDR tables (~11.5 KB) out of the DSP image into the ColdFire link (task #21).
+- mfx2 track loop model runs (a CHORUS on track 3: lines cleared in blocks 0-2 (8,200 words, 4096 a
+  block), started in block 2, heard from block 3; 11,106 steps a DN2 block for that track, ~600 for the
+  loop over the other 15). NEXT: wire into the build (gen_waverider_sharc: assemble mfx2.asm at
+  0x200EA000, the JUMP at 0x1C2557; the tables' DDR load), a runner step (model vs emulator, bit for
+  bit), then optimise size/cycles, then the ColdFire pages.
