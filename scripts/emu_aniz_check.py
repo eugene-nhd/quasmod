@@ -94,6 +94,7 @@ def main() -> int:
             got = bytes(uc.mem_read(spec["zst"] + 16, 1024))
             res["shown"] += 1
             res["frames"].append(k)
+            res.setdefault("pairs", []).append((res["counters"][-1] if res["counters"] else None, k))
             if not (0 <= k < len(expect)) or got != expect[k]:
                 res["wrong"].append(k)
 
@@ -138,16 +139,27 @@ def main() -> int:
           f"distinct, {len(res['wrong'])} not his, {len(backwards)} going back")
     # the intro to its last frame (the snapshot may come after its first call or two)
     print(f"  shown on the panel: {res['drawn']} time(s), {len(res['drawn_wrong'])} wrong; the label "
-          f"({bootanim.label_text()}) over frame(s) {sorted(res['labelled'])} (the last only: {len(expect) - 1})")
+          f"({bootanim.label_text() if bootanim.LABEL else 'none'}) over frame(s) {sorted(res['labelled'])}"
+          f" ({'the last only: ' + str(len(expect) - 1) if bootanim.LABEL else 'none expected'})")
+    # v0.635: a looping animation goes back to frame 0 by design: there, each intro frame must show
+    # the table's frame (frame f mod n), and no label is drawn
+    tab = bootanim.table()
+    off_table = [(f, k) for f, k in res.get("pairs", []) if f is not None and k != (tab[f] if f < len(tab) else len(expect) - 1)]
+    if bootanim.looping():
+        print(f"  looping: {len(res.get('pairs', []))} intro frame(s) checked against the table, {len(off_table)} off it")
+        order_ok, label_ok = not off_table, not res["labelled"]
+    else:
+        order_ok, label_ok = not backwards, sorted(res["labelled"]) == [len(expect) - 1]
     ok = (bool(c) and c[-1] >= bootanim.INTRO_FRAMES - 1 and distinct == list(range(len(expect)))
-          and not res["wrong"] and not backwards and res["drawn"] >= res["shown"] and not res["drawn_wrong"]
-          and sorted(res["labelled"]) == [len(expect) - 1])
+          and not res["wrong"] and order_ok and res["drawn"] >= res["shown"] and not res["drawn_wrong"]
+          and label_ok)
     if not ok:
         missing = [k for k in range(len(expect)) if k not in set(fr)]
         print(f"  the animation is wrong or incomplete (wrong: {sorted(set(res['wrong']))[:10]}, "
               f"missing: {missing[:10]})\n\n  DO NOT FLASH.")
         return 1
-    print("  every frame of the animation, his frames bit for bit, in order: PASS")
+    print("  every frame of the animation, bit for bit, as the table orders them: PASS" if bootanim.looping()
+          else "  every frame of the animation, his frames bit for bit, in order: PASS")
     return 0
 
 

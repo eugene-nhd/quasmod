@@ -647,11 +647,18 @@ def main() -> int:
         # every frame (v0.39: s!Rwa²'s own 38), each bit for bit his, in order, to the intro's last frame
         if anim:
             from dnfw import bootanim as BA      # noqa: PLC0415
-            n_anim = len(BA.DURATIONS_MS)
+            n_anim = len(BA.images())               # v0.635: the animation's own frame count
             aniz_cmd = [a.venv, "-u", "scripts/emu_aniz_check.py", a.build]
 
             def aniz_body(tdir):
                 rc, out = run("aniz_check", aniz_cmd, logs, trace=tdir)
+                if BA.looping():                    # v0.635: the owner's Elektron logo, looping, no label
+                    good = (rc == 0 and "as the table orders them: PASS" in out
+                            and f"{n_anim} of {n_anim} distinct, 0 not his" in out and ", 0 off it" in out
+                            and ", 0 wrong; the label (none) over frame(s) []" in out)
+                    return good, (f"all {n_anim} frames bit for bit, each intro frame the table's (frame f mod "
+                                  f"{n_anim}), to the intro's end; the panel showed each, no label"
+                                  if good else out[-800:])
                 good = (rc == 0 and "in order: PASS" in out and f"{n_anim} of {n_anim} distinct, 0 not his" in out
                         and ", 0 wrong; the label" in out and f"over frame(s) [{n_anim - 1}]" in out)
                 return good, (f"all {n_anim} frames, each his, in order, to the intro's end; the panel showed "

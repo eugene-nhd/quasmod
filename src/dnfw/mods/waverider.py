@@ -45,10 +45,11 @@ BASE = 0x40000400
 SPEC = json.loads((pathlib.Path(__file__).with_name("waverider_code.json")).read_text())
 
 
-# v0.634 (owner, 2026-11-20: "Remove the startup screen for now."): the start-up animation is left out:
-# no intro hook, no stamp, no ANIZ frames, no version label, so the stock intro plays. The gate checks
-# the animation only when this module has _boot (scripts/ship_gate.py). Set True to bring it back.
-START_ANIMATION = False
+# v0.634 (owner, 2026-11-20: "Remove the startup screen for now."): the start-up animation was left out
+# (no intro hook, stamp or ANIZ frames: the stock intro). v0.635: back, as the owner's Elektron logo
+# animation (dnfw.bootanim.ANIMATION), looping, without the version label. The gate checks the
+# animation only when this module has _boot (scripts/ship_gate.py).
+START_ANIMATION = True
 if START_ANIMATION:
     def _boot():
         """v0.37: the start-up animation (dnfw.bootanim, by s!Rwa²; v0.39: his own frames) through the boot-screen
@@ -184,7 +185,10 @@ def apply(firmware) -> Result:
                            "for unmodified Digitone II 1.11")
         base_os[at:at + 8] = b"\x4e\xf9" + struct.pack(">I", bspec["stamp"]) + b"\x4e\x71"
         codes += [(platform.area.CODE, platform.area.CodeChunk(bspec["load"], bytes.fromhex(bspec["code"])).pack()),
-                  (bspec["aniz_chunk"].encode(), aniz), _label()]
+                  (bspec["aniz_chunk"].encode(), aniz)]
+        from .. import bootanim
+        if bootanim.LABEL:                  # v0.39..v0.633: the version over the last frame
+            codes.append(_label())
     content = platform.join(bytes(base_os), others + codes)
     area_length = len(content) - platform.STOCK_LENGTH
     return Result(payloads={MAIN_OS: content, DSP_STREAM: section7},

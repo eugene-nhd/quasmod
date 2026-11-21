@@ -68,7 +68,8 @@ def test_applies_to_both_sections(applied, dn2_111):
     # v0.634 (owner: "Remove the startup screen for now."): without the animation, no stamp, ANIZ or ANZL
     from dnfw.mods import waverider as W
     kinds = [kind for kind, _ in chunks]
-    anim = [platform.area.CODE, b"ANIZ", b"ANZL"] if W.START_ANIMATION else []
+    from dnfw import bootanim as BA
+    anim = ([platform.area.CODE, b"ANIZ"] + ([b"ANZL"] if BA.LABEL else [])) if W.START_ANIMATION else []
     assert sorted(kinds) == sorted([platform.area.CODE] * (want + 1) + anim)
     assert len(applied.payloads[7]) > len(dn2_111.container.find(7).unpack())
 
@@ -340,22 +341,29 @@ def test_v023_keyboard_notes_ask_slc_keynotes_which_asks_stock():
 
 
 def test_v039_the_startup_animation_chunk_is_his_frames():
-    """dnfw.bootanim: the ANIZ chunk decodes (as the stamp walks it) to s!Rwa²'s 38 frames
-    bit for bit (v0.39: his own 44 PBM frames, 37..43 one picture kept once); its table maps
-    the 175 intro frames onto them in order, every frame shown, the last held; the timing is
-    the owner's (160 ms, then 80 ms each, the last held); it is small (the 2 MiB USB limit)"""
+    """dnfw.bootanim: the ANIZ chunk decodes (as the stamp walks it) to the animation's frames bit
+    for bit, and it is small (the 2 MiB USB limit). v0.39..v0.633: s!Rwa²'s 38 frames (his own 44
+    PBM frames, 37..43 one picture kept once), the table mapping the 175 intro frames onto them in
+    order, the last held, at the owner's timing (160 ms, then 80 ms each). v0.635: the owner's
+    Elektron logo, 60 frames at 30 fps, looping: intro frame f shows frame f mod 60, no label"""
     import json
     from dnfw import bootanim as A
     c = A.chunk()
     ims = A.images()
-    assert len(ims) == 38
-    assert A.DURATIONS_MS == (160,) + (80,) * 36 + (560,) and sum(A.DURATIONS_MS) == 3600
     assert A.decode(c) == ims
     t = A.table()
     assert len(t) == A.INTRO_FRAMES
+    doc = json.loads(A.SOURCE.read_text())
+    if A.ANIMATION == "elektron":
+        assert len(ims) == 60 == doc["frames"] and doc["fps"] == 30 and doc["loop"] and A.looping()
+        assert list(t) == [f % 60 for f in range(A.INTRO_FRAMES)] and not A.LABEL
+        assert A.shown() == ims
+        assert len(c) < 20000
+        return
+    assert len(ims) == 38
+    assert A.DURATIONS_MS == (160,) + (80,) * 36 + (560,) and sum(A.DURATIONS_MS) == 3600
     assert list(t) == sorted(t) and set(t) == set(range(38)) and t[-1] == 37
     assert len(c) < 8192
-    doc = json.loads(A.SOURCE.read_text())
     assert doc["by"] == "s!Rwa²" and doc["frames"] == 38
 
 
@@ -367,8 +375,9 @@ def test_v037_the_build_hooks_the_intro_once_with_the_stamp():
     if not W.START_ANIMATION:       # v0.634: left out (owner); the build carries no intro hook
         assert not hasattr(W, "_boot") and not [e for e in W.extents() if "intro hook" in e.what]
         return                       # (not a skip: the gate counts skips)
+    from dnfw import bootanim as A
     spec, aniz = W._boot()
-    assert spec is B.SPEC and aniz.startswith(struct.pack(">I", 38))
+    assert spec is B.SPEC and aniz.startswith(struct.pack(">I", len(A.images())))
     assert spec["aniz_chunk"] == "ANIZ"
     ext = [e for e in W.extents() if "intro hook" in e.what]
     assert len(ext) == 1 and ext[0].length == 8
@@ -398,6 +407,9 @@ def test_v039_the_version_label_is_ours_over_his_last_frame_only():
     frames, the last with the label ORed over it, and ANIZ (his frames) is unchanged by it"""
     import struct
     from dnfw import bootanim as A
+    if not A.LABEL:                  # v0.635: the Elektron logo carries no label (not a skip: the gate counts skips)
+        assert A.shown() == A.images()
+        return
     lab = A.label_pixels()
     assert A.label_text().startswith("MOD ")
     assert max(x for x, _ in lab) == 126 and max(y for _, y in lab) == 62

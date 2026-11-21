@@ -46,7 +46,25 @@ INTRO_FPS = 30
 INTRO_FRAMES = 175
 CHUNK = b"ANIZ"
 DURATIONS_MS = (160,) + (80,) * 36 + (560,)          # (the last: frames 37..43's 7 x 80 ms, then held)
-SOURCE = pathlib.Path(__file__).with_name("bootanim_dn2mk2.json")
+SOURCES = {"dn2mk2": pathlib.Path(__file__).with_name("bootanim_dn2mk2.json"),       # s!Rwa², v0.37..v0.633
+           "elektron": pathlib.Path(__file__).with_name("bootanim_elektron.json")}  # the owner's, v0.635
+# v0.635 (owner, 2026-11-20): the Elektron logo, 60 frames at 30 fps, looping over the whole intro
+# (its file says loop; the intro runs 175 frames at about 30 fps, so intro frame f shows frame
+# f mod 60); no version label over it (LABEL)
+ANIMATION = "elektron"
+SOURCE = SOURCES[ANIMATION]
+LABEL = ANIMATION == "dn2mk2"
+
+
+def _doc() -> dict:
+    import json
+    return json.loads(SOURCE.read_text())
+
+
+def looping() -> bool:
+    """the animation runs at the intro's own rate, one frame an intro frame, and loops"""
+    doc = _doc()
+    return bool(doc.get("loop")) and doc.get("fps") == INTRO_FPS
 
 
 def frames_pixels() -> list[set[tuple[int, int]]]:
@@ -54,11 +72,15 @@ def frames_pixels() -> list[set[tuple[int, int]]]:
     import json
     doc = json.loads(SOURCE.read_text())
     raw = base64.b64decode(doc["data_base64"])
-    if tuple(doc["durations_ms"]) != DURATIONS_MS:
-        raise ValueError(f"{SOURCE.name}: the timing is not DURATIONS_MS")
     n = len(raw) // FRAME_BYTES
-    if n * FRAME_BYTES != len(raw) or n != len(DURATIONS_MS):
-        raise ValueError(f"{SOURCE.name}: {len(raw)} bytes, {len(DURATIONS_MS)} durations")
+    if looping():
+        if n * FRAME_BYTES != len(raw) or n != doc["frames"]:
+            raise ValueError(f"{SOURCE.name}: {len(raw)} bytes for {doc['frames']} frames")
+    else:
+        if tuple(doc["durations_ms"]) != DURATIONS_MS:
+            raise ValueError(f"{SOURCE.name}: the timing is not DURATIONS_MS")
+        if n * FRAME_BYTES != len(raw) or n != len(DURATIONS_MS):
+            raise ValueError(f"{SOURCE.name}: {len(raw)} bytes, {len(DURATIONS_MS)} durations")
     out = []
     for f in range(n):
         fr = raw[f * FRAME_BYTES:(f + 1) * FRAME_BYTES]
@@ -100,7 +122,11 @@ def delta(prev: bytes, cur: bytes) -> bytes:
 
 
 def table() -> bytes:
-    """intro frame -> the animation frame to show, by his timing at INTRO_FPS"""
+    """intro frame -> the animation frame to show: a looping animation at INTRO_FPS, frame f mod n;
+    else by its own timing at INTRO_FPS"""
+    if looping():
+        n = len(frames_pixels())
+        return bytes(f % n for f in range(INTRO_FRAMES))
     starts, t = [], 0
     for d in DURATIONS_MS:
         starts.append(t)
@@ -161,8 +187,10 @@ def label_chunk() -> bytes:
 
 
 def shown() -> list[bytes]:
-    """what the panel shows for each frame: his frame, and on the last the label ORed over it"""
+    """what the panel shows for each frame: the frame, and with LABEL the label ORed over the last"""
     ims = images()
+    if not LABEL:
+        return ims
     n, *_ = struct.unpack_from(">I", label_chunk())
     body = label_chunk()
     last = bytearray(ims[-1])
