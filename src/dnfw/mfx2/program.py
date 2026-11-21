@@ -35,7 +35,7 @@ class Layout:
     def __init__(self, state: int, scratch: int, bufs: int, tables: int, rate: float = 48000.0):
         self.state, self.scratch, self.bufs, self.tables = state, scratch, bufs, tables
         self.save = scratch                                     # SAVED, then the loop's words
-        self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "cpos"])}
+        self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room"])}
         fx = scratch + 4 * (len(SAVED) + 8)
         self.lpk = tables                                       # CHORUS's LP table (128)
         self.ch = CH.Layout(fx, self.lpk, rate)
@@ -69,3 +69,196 @@ def params(p: Prog, C: dict) -> None:
         p.st(C[f"P{k}"], 0)
     p.fconst(0, 64.0)
     p.st(C["P7"], 0)
+
+
+PEND, CPOS = 63, 62                     # state words: the effect being cleared for, the words done
+
+
+def _init(p: Prog, L: Layout, kind: int) -> None:
+    """a started track's state: zeros, then the effect's own start values (I2 the state)"""
+    p.iconst(0, 0)
+    for k in range(1, 62):
+        p.sti(k, 2, 0)
+    if kind in (CHORUS, FLANGER, PHASER):
+        S = {CHORUS: CH.S, FLANGER: FL.S, PHASER: PH.S}[kind]
+        p.fconst(0, -1.0)
+        p.sti(S["c"], 2, 0)
+        p.sti(S["x1"], 2, 0)
+    C = L.ch.C
+    r = L.rate / CH.MNM_RATE
+    if kind == CHORUS:
+        p.ld(0, C["P0"])
+        p.fconst(1, -7.75 * r)
+        p.fop(0, 0, "*", 1)
+        p.sti(CH.S["base"], 2, 0)
+    elif kind == FLANGER:
+        a, b = FL.base_target(r)
+        p.ld(0, C["P0"])
+        p.fconst(1, a)
+        p.fop(0, 0, "*", 1)
+        p.fconst(1, b)
+        p.fop(0, 0, "+", 1)
+        p.sti(FL.S["base"], 2, 0)
+    elif kind == REVERB:
+        for i in range(RV.NL):
+            p.iconst(0, L.rv.l_wp[i])
+            p.sti(RV.S[f"l{i}w"], 2, 0)
+    p.iconst(0, kind)
+    p.sti(0, 2, 0)
+
+
+def _run(p: Prog, L: Layout, kind: int) -> None:
+    """two MnM blocks on the track's buffer (I0 its L half); C lines/room from R13 (the track's room)"""
+    mod, lay = {CHORUS: (CH, L.ch), FLANGER: (FL, L.fl), PHASER: (PH, L.ph), REVERB: (RV, L.rv)}[kind]
+    C = lay.C
+    if kind in (CHORUS, FLANGER):
+        n = CH.N + 4 if kind == CHORUS else FL.N + 8
+        p.st(C["lineL"], 13)
+        p.iconst(12, 4 * n)
+        p.iop(12, 13, "+", 12)
+        p.st(C["lineR"], 12)
+    elif kind == REVERB:
+        p.st(C["room"], 13)
+    p.ld(8, L.W["buf"])
+    p.seti(0, 8)
+    p.call(f"blk{kind}", lambda: mod.block(p, lay))
+    p.ld(8, L.W["buf"])
+    p.iconst(12, 64)
+    p.iop(8, 8, "+", 12)
+    p.seti(0, 8)
+    p.call(f"blk{kind}", lambda: mod.block(p, lay))
+
+
+def track(p: Prog, L: Layout) -> None:
+    """track R9 (15..0)"""
+    W = L.W
+    p.lsh(12, 9, 8)
+    p.iconst(11, L.state)
+    p.iop(12, 11, "+", 12)
+    p.seti(2, 12, "this track's state")
+    p.iop(10, 9, "+", 9)
+    PP.half(p, 8, FILTER_WORD, 10)
+    p.st(W["kind"], 8)
+    p.lsh(12, 9, 8)
+    p.iconst(11, TRACK_BUF)
+    p.iop(12, 11, "+", 12)
+    p.st(W["buf"], 12, "the track's stereo buffer")
+    p.lsh(12, 9, 17)
+    p.iconst(11, L.bufs)
+    p.iop(13, 11, "+", 12)
+    p.st(W["room"], 13, "the track's room in DDR")
+
+    def record():
+        p.lsh(12, 9, 9)
+        p.lsh(13, 9, 5)
+        p.iop(12, 12, "+", 13)
+        p.lsh(13, 9, 4)
+        p.iop(12, 12, "+", 13)
+        p.lsh(13, 9, 2)
+        p.iop(12, 12, "+", 13)
+        p.iconst(11, PP.RECORDS)
+        p.iop(12, 11, "+", 12)
+        p.seti(4, 12, "the track's record: 0x2554b8 + 0x234 t")
+
+    def ours(kind):
+        record()
+        params(p, L.ch.C)
+        p.ldi(0, 0, 2)
+        p.iconst(12, kind)
+
+        def started():
+            if kind in (CHORUS, FLANGER, PHASER):
+                S = {CHORUS: CH.S, FLANGER: FL.S, PHASER: PH.S}[kind]
+                p.ld(0, PP.TRIG_WORD)
+                p.lsh(0, 0, -16)
+                p.iconst(1, 1)
+                p.e("R1 = LSHIFT R1 BY R9;")
+                if p.run:
+                    p.setR(1, 1 << (p.r[9] & 31))
+                p.iop(0, 0, "AND", 1)
+                p.ldi(1, R_TRIG // 4, 4, "TRIG")
+                p.ifz(1, "NE", lambda: p.ifz(0, "NE", lambda: (
+                    p.fconst(0, -1.0), p.sti(S["c"], 2, 0), p.sti(S["x1"], 2, 0), p.fconst(0, 0.0),
+                    p.sti(S["s"], 2, 0))))
+            p.ld(13, W["room"])
+            _run(p, L, kind)
+
+        def start():
+            n = CLEAR[kind]
+            if n == 0:
+                _init(p, L, kind)
+                return
+            p.ldi(0, PEND, 2)
+            p.iconst(12, kind)
+            p.if_(0, "NE", 12, lambda: (p.sti(PEND, 2, 12), p.iconst(0, 0), p.sti(CPOS, 2, 0)), kind="i")
+            p.ld(0, W["clr"])
+
+            def slice_():
+                p.iconst(0, 1)
+                p.st(W["clr"], 0, "one track's slice a block")
+                p.ldi(1, CPOS, 2)
+                p.iconst(12, n)
+                p.iop(2, 12, "-", 1)
+                p.iconst(12, SLICE)
+                p.iop(2, 2, "MIN", 12)
+                p.lsh(13, 1, 2)
+                p.ld(12, W["room"])
+                p.iop(13, 12, "+", 13)
+                p.seti(1, 13)
+                p.ldi(3, CPOS, 2)
+                p.ipass(8, 3)
+                p.iop(8, 8, "+", 2)
+                p.sti(CPOS, 2, 8)
+                p.iconst(0, 0)
+                p.loop_r(2, None, lambda: p.stpost(1, 0))
+                p.ldi(1, CPOS, 2)
+                p.iconst(12, n)
+                p.if_(1, "GE", 12, lambda: _init(p, L, kind), kind="i")
+            p.ifz(0, "EQ", slice_)
+        p.if_(0, "EQ", 12, started, start, kind="i")
+
+    def idle():
+        p.iconst(0, 0)
+        p.sti(0, 2, 0)
+
+    def dispatch(i):
+        if i == len(OURS):
+            idle()
+            return
+        p.ld(8, W["kind"])
+        p.iconst(12, OURS[i])
+        p.if_(8, "EQ", 12, lambda: ours(OURS[i]), lambda: dispatch(i + 1), kind="i")
+    dispatch(0)
+
+
+def frame(p: Prog, L: Layout) -> None:
+    p.iconst(0, 0)
+    p.st(L.W["clr"], 0)
+
+    def body():
+        p.ld(9, L.W["t"])
+        p.iconst(12, 1)
+        p.iop(9, 9, "-", 12, "t")
+        track(p, L)
+    p.loop(L.W["t"], 16, body)
+
+
+def program(L: Layout) -> str:
+    p = Prog("emit", prefix="m2")
+    p.raw("// mfx2.asm -- the Monomachine effects, post-sum (docs/v0636-mnm-fx-port.md). GENERATED by")
+    p.raw("// dnfw.mfx2.program; do not edit.")
+    p.place("wr_m2_entry")
+    save(p, L)
+    p.e("M6 = 1;")
+    frame(p, L)
+    restore(p, L)
+    p.e(SITE_STOCK, "the instruction the JUMP replaced")
+    p.jump_abs("", RETURN, "back")
+    p.emit_subs()
+    return p.text()
+
+
+def run_frame(L: Layout, mem) -> Prog:
+    p = Prog("run", mem=mem, prefix="m2")
+    frame(p, L)
+    return p

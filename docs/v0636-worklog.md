@@ -166,3 +166,11 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   (frame type via PP.half, start/clear slices, TRIG -> LFO restart, two MnM blocks a DN2 block, dispatch
   by type), the tail (restore, `I2 = 0x25b768;`, JUMP RETURN), emit/run_frame. REVERB's _rw embeds the
   buffer address as a constant: make it runtime (a scratch word: the track's room) before the loop.
+- mfx2/program.py: the track loop written (dispatch by type, params, TRIG -> LFO restart, clearing in
+  4096-word slices one track a block, _init per effect, two MnM blocks via p.call subroutines, emit with
+  save/M6=1/restore/stock instr/JUMP back, run_frame). Not yet run (model or runner).
+- SIZE PROBLEM: the emitted program is 3,444 instructions = 20.7 KB (DSP section has ~26 KB free; the
+  old mfx's ~5 KB comes back). Must shrink AND speed up: (a) one shared sine (a table lookup, not four
+  inline Taylor series), (b) loops over taps/stages/lines instead of inline copies (chorus 6 taps,
+  phaser 6 stages x 2, reverb 5 all-passes / 6 lines), (c) fewer constant reloads and clamps;
+  (d) move DDR tables (~11.5 KB) out of the DSP image into the ColdFire link (task #21).
