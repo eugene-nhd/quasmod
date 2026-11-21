@@ -63,3 +63,14 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   (64,0,...). CHORUS DEL DEP SPD MIX FB WID LP INP (64,64,64,127,0,0,127,64); FLANGER/PHASER
   DEL|CNTR DEP SPD MIX FB WID - INP (64,64,64,127,45,0,127,64); RINGMOD WAVE EXT - MIX - - - INP;
   REVERB DEC DAMP GATE MIX HP LP - INP (64,2,127,32,0,127,0,64).
+- ColdFire done (emulator-checked by probes, gate steps still to write): LPQ 256; MACHINE SEL opens
+  on SYN (edit 0x4005A9FC bne->bra); start-up: every LED id 1..25, 42..53 at the 16 keys' mean
+  level (id 54 aliases phys 1; emu_aniz_check updated, gate text updated); kit box shows the track
+  transpose "+2" (stock getters 0x4003EFDE(view+104) -> 0x40050A1E, KB octave 0x40050564 - 5),
+  "KB+1" over the box; page line ">FLT1/>FLT2" on effects; page_marker (stock's right-edge marker)
+  on 2+ page sets; trig held + D turn opens the SAMP list (smp_lst_lock; closes on trig release);
+  browser FUNC+YES preview plays on after release (stops on the next key).
+- Pitfalls: stock functions return pointers in d0 but our gcc reads a0: declare them returning u32.
+  quickboot (swapping section 3 under an old snapshot) can fault (stale return addresses): use
+  /home/claude/work/tools/mkboot.sh (7 min) for every UI probe. Probe scripts: /home/claude/work/
+  run/v0636/exp/ui1.py (types: track n has type 21-n; PLUS (6,5), MINUS (6,7), KEYBOARD (2,1)).
