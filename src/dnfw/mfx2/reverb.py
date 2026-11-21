@@ -28,9 +28,9 @@ NAP, NL = 5, 6
 S = {"kind": 0, "count": 1, "ph": 2, "env": 3, "peak": 4, "cnt": 5, "gain": 6,
      "hpL": 7, "hxL": 8, "hpR": 9, "hxR": 10, "lpL": 11, "lpR": 12}
 for _i in range(NAP):
-    S[f"ap{_i}p"], S[f"ap{_i}w"] = 16 + 2 * _i, 17 + 2 * _i
+    S[f"ap{_i}p"], S[f"ap{_i}w"], S[f"ap{_i}o"], S[f"ap{_i}n"] = (16 + 4 * _i + k for k in range(4))
 for _i in range(NL):
-    S[f"l{_i}r"], S[f"l{_i}w"], S[f"l{_i}a"] = 32 + 3 * _i, 33 + 3 * _i, 34 + 3 * _i
+    S[f"l{_i}r"], S[f"l{_i}w"], S[f"l{_i}a"] = 40 + 3 * _i, 41 + 3 * _i, 42 + 3 * _i
 STATE_WORDS = 52
 C_NAMES = (["room", "t0", "t2", "gx", "fade", "g", "gt", "off_i", "off_f", "kh", "gh", "kl", "M", "y", "t1", "wl", "wr", "rise", "bmax",
             "open", "gg"] + [f"g{i}" for i in range(NAP)] + [f"k{i}" for i in range(5)] + [f"c{i}" for i in range(6)]
@@ -210,6 +210,7 @@ def prepare(p: Prog, L: Layout) -> None:
     p.st(C["M"], 0)
     p.fconst(0, 0.0)
     p.st(C["bmax"], 0)
+    ap_consts(p, L)
 
 
 def _rw(p: Prog, L: Layout, buf: int, idx: int, d: int, store: bool = False) -> None:
@@ -227,6 +228,28 @@ def _rw(p: Prog, L: Layout, buf: int, idx: int, d: int, store: bool = False) -> 
         p.ldi(d, 0, 1)
 
 
+def _rwr(p: Prog, L: Layout, offr: int, idx: int, d: int, store: bool = False) -> None:
+    """_rw with the buffer's offset in R(offr) (8..15). Clobbers R8, R9, I1."""
+    p.lsh(9, idx, 2)
+    p.iop(9, offr, "+", 9)
+    p.ld(8, L.C["room"])
+    p.iop(9, 8, "+", 9)
+    p.seti(1, 9)
+    if store:
+        p.sti(0, 1, d)
+    else:
+        p.ldi(d, 0, 1)
+
+
+def ap_consts(p: Prog, L: Layout) -> None:
+    """each all-pass's buffer offset and length into its state words (once a block: cheap)"""
+    for i in range(NAP):
+        p.iconst(0, L.ap_buf[i])
+        p.sti(S[f"ap{i}o"], 2, 0)
+        p.iconst(0, L.ap_len[i])
+        p.sti(S[f"ap{i}n"], 2, 0)
+
+
 def sample(p: Prog, L: Layout) -> None:
     C = L.C
     # the input: (L + R) x 2 INP^2 (INP 64: x 0.5), held to +-1
@@ -237,23 +260,50 @@ def sample(p: Prog, L: Layout) -> None:
     p.fop(0, 0, "*", 1)
     _clamp1(p, 0, 1)
     # five all-passes: d = line[ptr]; line[ptr] = w; out = d - g w; ptr on; w = in + g line[ptr]
-    for i in range(NAP):
-        p.ldi(10, S[f"ap{i}p"], 2)
-        _rw(p, L, L.ap_buf[i], 10, 2)
-        p.ldi(3, S[f"ap{i}w"], 2)
-        _rw(p, L, L.ap_buf[i], 10, 3, store=True)
-        p.ld(4, C[f"g{i}"])
+    p.e("R8 = I3;")
+    if p.run:
+        p.r[8] = p.i[3]
+    p.st(C["t2"], 8, "the arrays' pointer, kept")
+    p.e("R8 = I2;")
+    if p.run:
+        p.r[8] = p.i[2]
+    p.iconst(12, 4 * S["ap0p"])
+    p.iop(8, 8, "+", 12)
+    p.seti(4, 8, "the first all-pass's words")
+    p.iconst(8, C["g0"])
+    p.seti(3, 8, "the gains")
+
+    def allpass():
+        p.ldi(10, 0, 4)
+        p.ldi(13, 2, 4)
+        p.ldi(14, 3, 4)
+        p.ldpost(4, 3, "g")
+        _rwr(p, L, 13, 10, 2)
+        p.ldi(3, 1, 4)
+        _rwr(p, L, 13, 10, 3, store=True)
         p.fop(5, 4, "*", 3)
         p.fop(5, 2, "-", 5)
         _clamp1(p, 5, 1)
-        _wrap(p, 10, L.ap_len[i])
-        p.sti(S[f"ap{i}p"], 2, 10)
-        _rw(p, L, L.ap_buf[i], 10, 2)
+        p.iconst(12, 1)
+        p.iop(10, 10, "+", 12)
+        p.iop(12, 14, "-", 10)
+        p.ifz(12, "LE", lambda: p.iconst(10, 0))
+        p.sti(0, 4, 10)
+        _rwr(p, L, 13, 10, 2)
         p.fop(2, 2, "*", 4)
         p.fop(2, 2, "+", 0)
         _clamp1(p, 2, 1)
-        p.sti(S[f"ap{i}w"], 2, 2)
+        p.sti(1, 4, 2)
         p.fpass(0, 5)
+        p.e("R8 = I4;")
+        if p.run:
+            p.r[8] = p.i[4]
+        p.iconst(12, 16)
+        p.iop(8, 8, "+", 12)
+        p.seti(4, 8)
+    p.loop_r(15, NAP, allpass, one=12)
+    p.ld(8, C["t2"])
+    p.seti(3, 8)
     p.st(C["y"], 0, "the diffused input")
     # the six lines' outputs through their low passes (a sample late)
     for i in range(NL):
