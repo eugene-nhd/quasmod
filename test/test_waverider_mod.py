@@ -65,8 +65,11 @@ def test_applies_to_both_sections(applied, dn2_111):
     # v0.37: and the start-up animation: the stamp's code and its frames (ANIZ); v0.39: and
     # the mod's version label over its last frame (ANZL)
     # v0.632: and the Monomachine effects' FLTR-list chunk (dnfw.mfx.coldfire, PING's old place)
+    # v0.634 (owner: "Remove the startup screen for now."): without the animation, no stamp, ANIZ or ANZL
+    from dnfw.mods import waverider as W
     kinds = [kind for kind, _ in chunks]
-    assert sorted(kinds) == sorted([platform.area.CODE] * (want + 2) + [b"ANIZ", b"ANZL"])
+    anim = [platform.area.CODE, b"ANIZ", b"ANZL"] if W.START_ANIMATION else []
+    assert sorted(kinds) == sorted([platform.area.CODE] * (want + 1) + anim)
     assert len(applied.payloads[7]) > len(dn2_111.container.find(7).unpack())
 
 
@@ -133,7 +136,8 @@ def test_rows_5_to_12_of_the_name_table(applied):
     main = applied.payloads[3]
     table = long_at(main, 0x400DC344)
     # v0.26: 6, 7 (and 14..) the Monomachine's machines (RESONATOR's and CZ's until v0.25)
-    assert CF.MACHINE_NAMES[5] == ("Perc", "PRC") and CF.MACHINE_NAMES[13] == ("Slice", "SLC")
+    # v0.634: PERC is MACHINEDRUM (owner)
+    assert CF.MACHINE_NAMES[5] == ("Machinedrum", "MD") and CF.MACHINE_NAMES[13] == ("Slice", "SLC")
     assert CF.MACHINE_NAMES[6] == ("SID 6581", "SID") and CF.MACHINE_NAMES[7] == ("DPRO Wave", "DPW")
     for row in CF.NEW_TYPES:
         lo, sh = (n.encode() + b"\0" for n in CF.MACHINE_NAMES[row])
@@ -360,6 +364,9 @@ def test_v037_the_build_hooks_the_intro_once_with_the_stamp():
     stamp; the stamp's CODE chunk and the ANIZ chunk are in the platform area"""
     import struct
     from dnfw.mods import bootscreen as B, waverider as W
+    if not W.START_ANIMATION:       # v0.634: left out (owner); the build carries no intro hook
+        assert not hasattr(W, "_boot") and not [e for e in W.extents() if "intro hook" in e.what]
+        return                       # (not a skip: the gate counts skips)
     spec, aniz = W._boot()
     assert spec is B.SPEC and aniz.startswith(struct.pack(">I", 38))
     assert spec["aniz_chunk"] == "ANIZ"

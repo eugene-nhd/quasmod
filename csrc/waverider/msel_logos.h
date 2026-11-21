@@ -48,11 +48,21 @@ static const unsigned int MSEL_DIGIPRO[39] = {
     0x000801, 0x000801, 0x0007fe
 };
 
-enum { MSEL_L_MNM, MSEL_L_SID, MSEL_L_VO, MSEL_L_FMPLUS, MSEL_L_DIGIPRO, MSEL_LOGOS };
+/* MD, 40 x 16: MACHINEDRUM (v0.634) */
+static const unsigned int MSEL_MD[40] = {
+    0x000400, 0x000e00, 0x001f00, 0x003f80, 0x007fc0, 0x00ffe0, 0x00fff0, 0x007ff8, 0x003ffc,
+    0x001ffe, 0x000fff, 0x0007ff, 0x0003ff, 0x0001ff, 0x0000ff, 0x00ffff, 0x00ffff, 0x00ffff,
+    0x00ffff, 0x00ffff, 0x00ffff, 0x00ffff, 0x00ffff, 0x00ffff, 0x000000, 0x00e000, 0x00fc00,
+    0x00fc00, 0x00fc00, 0x00fc00, 0x00ff00, 0x00fff0, 0x00ffff, 0x00ffff, 0x00ffff, 0x00ffff,
+    0x00ffff, 0x000fff, 0x0000ff, 0x00000f
+};
+
+enum { MSEL_L_MNM, MSEL_L_SID, MSEL_L_VO, MSEL_L_FMPLUS, MSEL_L_DIGIPRO, MSEL_L_MD, MSEL_LOGOS };
 static const msel_logo_t msel_logos[MSEL_LOGOS] = {
     {4, 17, 40, 20, MSEL_MNM},   /* MNM */
     {4, 16, 40, 21, MSEL_SID},   /* SID */
     {6, 18, 38, 19, MSEL_VO},   /* VO */
     {6, 20, 36, 13, MSEL_FMPLUS},   /* FM+ */
     {5, 21, 39, 15, MSEL_DIGIPRO},   /* DigiPRO */
+    {4, 19, 40, 16, MSEL_MD},   /* MD */
 };

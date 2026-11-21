@@ -75,8 +75,8 @@ TAG = 10                          # the tag every stock SYN descriptor ends with
 # records, so it, the header line and the LFO lists always agree.
 from ..perc import machines as _perc
 
-TITLES = ("PRC 1", "PRC 2")
-SUBTITLE = "Perc"
+TITLES = ("MD 1", "MD 2")                                   # v0.634: PERC is MACHINEDRUM (owner)
+SUBTITLE = "Machinedrum"
 TYPE_ID = _perc.TYPE_REC[0]                                  # 252, DRIF
 PARAM_IDS = tuple(r for r, _slot, _lo, _top in _perc.PARAMS)  # 238 242 254 253 256 257 260 240
 FX_IDS = tuple(r for r, _slot, _lo, _top in _perc.FX_PARAMS)   # 239 246 250 244 243 258 253
@@ -87,7 +87,7 @@ PAGES = (
 # no static labels: wr_label hands every PERC record to the stock getShortName, which
 # reads the names wr_names swapped in
 LABELS: dict[int, str] = {}
-TYPE_NAMES = ("Perc Type", "TYPE")
+TYPE_NAMES = ("MD Type", "TYPE")
 UNUSED = tuple(r for r in range(238, 263) if r != TYPE_ID and r not in PARAM_IDS and r not in FX_IDS)
 UNUSED_LONG, UNUSED_SHORT = "Unused", "-"
 # a parameter's long name (LFO and modulation lists, the header line) from its short one

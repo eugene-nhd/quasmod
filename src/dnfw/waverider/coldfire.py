@@ -53,8 +53,8 @@ from ..mnm import machines as _mnm           # noqa: E402
 from ..sampler import machines as _smpm         # noqa: E402
 NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES, _smpm.BOUNCE_TYPE) + 1))   # v0.44: to 17, BOUNCE
 CLONE = 1                               # WaveTone
-LONG_NAME, SHORT_NAME = "Perc", "PRC"           # v0.11: PERC in Waverider's place
-MACHINE_NAMES = {5: ("Perc", "PRC"),
+LONG_NAME, SHORT_NAME = "Machinedrum", "MD"     # v0.11: PERC in Waverider's place; v0.634: named MACHINEDRUM (owner)
+MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  8: ("Oneshot", "ONE"), 9: ("Werp", "WRP"), 10: ("Stretch", "STR"),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
                  _smpm.BOUNCE_TYPE: ("Flex", "FLX"),       # v0.44: a section of its own, after the sample machines

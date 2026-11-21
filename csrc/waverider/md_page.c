@@ -305,7 +305,7 @@ int md_page_draw(void *view, void *c, int page, int type)
         text(c, SMALL, 2 + (44 - text_w(SMALL, w, len)) / 2, 19, w, len, 0);
     }
     /* the line under it: what this is, and the page */
-    text(c, SYM, 3, 11, page ? ">PERC 2" : ">PERC 1", 7, 1);
+    text(c, SYM, 3, 11, page ? ">MD 2" : ">MD 1", 5, 1);           /* v0.634: PERC is MACHINEDRUM */
     /* the machine line: TRX > BD > SYNT / TFX, inverted */
     fill(c, 1, 2, 45, 6, 1);
     text(c, SMALL, 1, 2, (const char *)mach + 4, 3, 0);
@@ -635,6 +635,7 @@ static const msel_logo_t *msel_logo_of(void *view)
     int t = MSEL_CURSOR_TYPE(view);
     if (col == 0)
         switch (t) {
+        case 5: return &msel_logos[MSEL_L_MD];                      /* MACHINEDRUM (v0.634) */
         case 6: return &msel_logos[MSEL_L_SID];                     /* SID 6581 */
         case 7: case 14: case 15: return &msel_logos[MSEL_L_DIGIPRO];   /* DPRO WAVE, DDRW, DENS */
         case 16: return &msel_logos[MSEL_L_VO];                     /* VO-6 */
