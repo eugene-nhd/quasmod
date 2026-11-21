@@ -74,3 +74,33 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   quickboot (swapping section 3 under an old snapshot) can fault (stale return addresses): use
   /home/claude/work/tools/mkboot.sh (7 min) for every UI probe. Probe scripts: /home/claude/work/
   run/v0636/exp/ui1.py (types: track n has type 21-n; PLUS (6,5), MINUS (6,7), KEYBOARD (2,1)).
+
+## 2026-11-21 afternoon (after "continue" + elektron-firmware-tool)
+- elektron-firmware-tool unpacks the MnM OS's 5 sections; section 4 (1 MB "data") was new to us.
+- BBOX decoded (mnmre/chain_notes.md): 24 ROM sounds, 12-bit packed, 63,049 words, note mod 24 picks the
+  sound, every 24 notes x sqrt2 rate (notes 48..71 play at 46,011 Hz). Incompressible (aPLib 189,599 B):
+  cannot go in the firmware (88 KB room). Plan: pool-backed BBOX + a WAV pack of the exact ROM sounds.
+  Sounds extracted: /home/claude/work/bbox/rom_sounds.npy.
+- CHORUS lifted to a model (/home/claude/work/mnmfx/chorus_ref.py): matches the MnM emulator at 107..125 dB
+  SNR over 5 parameter sets incl. FB 127 / INP 127 (cmp_chorus.py). Needed integer-exact: the base delay's
+  maci smoothing (old value's top word only: settles anywhere in [t, t+1)), the LFO (magic circle, words),
+  the voices' 3-phase mix and R rotation (words), the depth word and its ramp.
+- FLANGER and PHASER lifted (/home/claude/work/mnmfx/{flanger,phaser}_ref.py): bit-exact with the emulator
+  (cmp_nosm.py, 7 parameter sets, 330+ dB) once the emulator's SM quirk is mirrored.
+  FLANGER: 1 voice/channel, L/R LFOs at +-WID's angle (B s +- A c), base -(7.98 DEL + 3), depth (|base|-2) DEP,
+  4096-word lines, feedback from the UNSWEPT base delay (linear, bipolar FB x 0.99), swept read = 4-point
+  Lagrange at int+1+frac, wet 0.707 (dry + swept), LFO 16x chorus's rate (SPD^2 x $9566).
+  PHASER: 6 first-order all-passes in series, alpha = lfo x DEP(1-|c|) + c (c = CNTR bipolar), feedback from
+  stage 6 (bipolar, ramped), wet 0.707 (dry + chain), state as a sliding 7-word window.
+- EMULATOR QUIRK: dsp56kEmu never applies SR.SM (arithmetic saturation, bit 20; limit_arithmeticSaturation is
+  defined but unused). The MnM's FX LFOs set SM; at the LFO's peaks the chip saturates at 48 bits, the
+  emulator doesn't. Models default to the chip (EMU_NO_SM=False); cmp_nosm.py sets it to compare.
+- RINGMOD (P:$1478C7..): reads EXT (x:>$fe), divides/normalises (pitch tracking?), two jsr ($147AB7, $147AD4):
+  not lifted yet. REVERB ($1453DC) next.
+- REVERB lifted (/home/claude/work/mnmfx/reverb_ref.py): bit-exact with the emulator on 6 sets (cmp_rv.py),
+  incl. GATE 0 (the gate's rise detector). Structure in the file's docstring: mono in -> 5 all-passes
+  (47/67/101/149/223, gains -.96 .948 -.92 .888 -.84 x (0.7+0.05 DEC) x fade) -> 6 lines (2679 2463 1827 1637,
+  modulated 2048/1024 by the sine >>21, linear) each through DAMP's one-pole -> DEC's 6-word rotation matrix;
+  stereo = two 4-line sums; gate (follower 0.9995/0.0005, rise >= $a8 reopens, GATE^2/4 blocks, +0.01/sample
+  up, x0.99 every other sample down); HP one-pole ((1-k)/2 form), LP one-pole; out = 4 (MIX wet + (1-MIX) INP^2 dry).
+  Startup: 256 blocks with all-pass gains 0 and damping coefficients 0.
