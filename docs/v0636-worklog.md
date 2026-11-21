@@ -153,3 +153,12 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   The MnM FX trig functions are all rts (TRIG is ours). Records at 0x2554B8 + 0x234 t (PP.RECORDS);
   the frame's filter type: half-word FRAME + 180 + 2 t... read via PP.half (k146 = 146 t).
   Hook: save R0..R15, I0..I4, M6 (set 1), ASTAT; TRACK_BUF + 256 t: L 32 words, R 32 words.
+- HOOK PLAN (memory): code in L2 at 0x200EA000 (sw 0xBF5000; free up to L2_NOCACHE 0x200FA000), assembled
+  like the others in scripts/gen_waverider_sharc.py + a one_jump at SUM_POST_SITE 0x1C2557 (stock
+  `I2 = 0x25b768;` re-done in our tail, then JUMP 0x1C255A); state 16 x 256 B at MFX_STATE_DM 0x2E3B00
+  (L1, the old mfx's); scratch ~0x200 B in L1 at 0x2E2540 (GRAN's old code room: GRAN is not assembled
+  any more -- verify nothing loads there); lines at MFX_BUF_DDR 0x81400000 + 0x20000 t (reverb needs
+  ~54 KB at 48k, flanger 2 x 8195 words). Tables (LPK 128, reverb DAMP/DEC/LPK 896 words) in DDR.
+  Runner: copy sharc_waverider_m5.run_mfx's pattern (hooks at our entry and at the return site, the
+  model run on the DSP's memory, buffers compared bit for bit), TRACK_BUF instead of TRACK_BUFFERS.
+  The old mfx loop leaves ping.asm (keep its filter-number zeroing for types 6..10, or rely on FMAP).
