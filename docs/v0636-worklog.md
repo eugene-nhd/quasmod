@@ -114,3 +114,9 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
 - NEXT: FLANGER, PHASER, REVERB in the DSL the same way; the post-sum hook (L2 0x200EA000, a JUMP at
   sw 0x1C2557 replacing `I2 = 0x25b768;`, back to 0x1C255A); the track loop (types 6..10, state, line
   clearing, valve) adapted from dnfw.mfx.program; ColdFire pages.
+- PORT, FLANGER: research/mnmfx/port_flanger.py (vs chip model 36..71 dB; FB's word is clamped to +-1
+  before x0.99: g = 0.99 clamp((FB-64)/63)); DSL src/dnfw/mfx2/flanger.py (N 8192 + 3 guard words; writes
+  the block first, then the swept reads): exact (1e-10) until the swept taps reach written content, then
+  36..62 dB vs the float64 port: float32 LFO drift (c,s 5e-5 apart after 672 samples, x depth 466 samples).
+  The chip's own LFO is 24-bit words, the same order of precision. 4,833 steps an MnM block. Init:
+  c = x1 = -1, base = target (r=1: floor(-1021 DEL/128) - 3).
