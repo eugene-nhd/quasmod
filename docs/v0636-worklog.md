@@ -179,3 +179,12 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   loop over the other 15). NEXT: wire into the build (gen_waverider_sharc: assemble mfx2.asm at
   0x200EA000, the JUMP at 0x1C2557; the tables' DDR load), a runner step (model vs emulator, bit for
   bit), then optimise size/cycles, then the ColdFire pages.
+- INTEGRATION STEPS (from reading dsp.py / gen_waverider_sharc.py): (1) a generator writes
+  tools/sharc/mfx2.asm from dnfw.mfx2.program.program(L) (jumps resolved by sharc_resolve_jumps);
+  (2) gen_waverider_sharc: assemble("mfx2", MFX2_SW) + one_jump("JUMP MFX2_SW;", SITE) into the spec;
+  (3) dsp.py: MFX2_L2_LOAD 0x200EA000, objects() += mfx2/mfx2_jump, l2_spans() += mfx2 with a TIGHT span
+  (padding counts toward the 1,048,575-byte unpacked DSP section), check the stock bytes at 0x1C2557
+  (`I2 = 0x25b768;`), write_span the JUMP; (4) ddr_spans() += the tables (LPK 128 + REVERB 1024 words).
+- SIZE/CYCLE OPTIMISATION PLAN (do before integrating): loops instead of inline copies (CHORUS's 6 taps,
+  PHASER's 6 stages x 2, FLANGER's 2 channels, REVERB's 5 all-passes / 6 lines / 6 writes), +-1.0 kept in
+  registers through the sample loops (fewer fconst and clamps), one sine via a table. Target < 12 KB.
