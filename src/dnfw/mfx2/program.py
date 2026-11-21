@@ -76,9 +76,14 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 
 def _init(p: Prog, L: Layout, kind: int) -> None:
     """a started track's state: zeros, then the effect's own start values (I2 the state)"""
+    p.e("R8 = I2;")
+    if p.run:
+        p.r[8] = p.i[2]
+    p.iconst(12, 4)
+    p.iop(8, 8, "+", 12)
+    p.seti(1, 8)
     p.iconst(0, 0)
-    for k in range(1, 62):
-        p.sti(k, 2, 0)
+    p.loop_r(10, 61, lambda: p.stpost(1, 0), one=12)
     if kind in (CHORUS, FLANGER, PHASER):
         S = {CHORUS: CH.S, FLANGER: FL.S, PHASER: PH.S}[kind]
         p.fconst(0, -1.0)
@@ -161,8 +166,6 @@ def track(p: Prog, L: Layout) -> None:
         p.seti(4, 12, "the track's record: 0x2554b8 + 0x234 t")
 
     def ours(kind):
-        record()
-        params(p, L.ch.C)
         p.ldi(0, 0, 2)
         p.iconst(12, kind)
 
@@ -225,6 +228,15 @@ def track(p: Prog, L: Layout) -> None:
         if i == len(OURS):
             idle()
             return
+        if i == 0:
+            p.ld(8, W["kind"])
+            p.iconst(12, CHORUS)
+            p.iconst(13, REVERB)
+
+            def maybe():
+                record()
+                params(p, L.ch.C)
+            p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, maybe, kind="i"), kind="i")
         p.ld(8, W["kind"])
         p.iconst(12, OURS[i])
         p.if_(8, "EQ", 12, lambda: ours(OURS[i]), lambda: dispatch(i + 1), kind="i")
