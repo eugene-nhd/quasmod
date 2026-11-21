@@ -844,9 +844,16 @@ static void mq_follow(u32 key, const char *n, int w)
 }
 
 /* the list is up on VIEW's page (rec.c's key filter asks) */
+/* v0.636 (owner: holding a trig on the Digitone and turning D, "my rotating encoder D is
+ * supposed to show a submenu similar to the sample selection"): with a [TRIG] held, a turn of
+ * SAMP (D) sets that trig's lock, stock's way, and brings the list up over the page as the DT2
+ * does, the lock's sample outlined. It follows the turns, takes no keys (UP, DOWN, YES and NO
+ * are the held trig's, stock's), and goes when the trig is let go: the lock stays as turned */
+int smp_lst_lock __attribute__((section(".data"))) = 0;
+
 int smp_list_up(void *view)
 {
-    return smp_lst_open && view == smp_list_view;
+    return smp_lst_open && !smp_lst_lock && view == smp_list_view;
 }
 
 void smp_list_hold(void)
@@ -858,6 +865,7 @@ void smp_list_hold(void)
 void smp_list_close(void)
 {
     smp_lst_open = 0;
+    smp_lst_lock = 0;
     smp_overlay_dirty = 1;
 }
 
@@ -909,18 +917,32 @@ static void sample_list(void *c, void *view, int slot, int kind)
         smp_lst_open = 0;
         return;
     }
+    extern int smp_trig_held(void);
+    extern int smp_knob_code;
+    extern u32 smp_knob_at;
+    int held = smp_trig_held();
+    if (smp_lst_lock && !held) {                /* v0.636: the trig let go: the lock's list goes */
+        smp_lst_open = 0;
+        smp_lst_lock = 0;
+        smp_overlay_dirty = 1;
+        list_slot = slot;
+        return;
+    }
     if (slot != list_slot) {
         /* v0.27: only a turn of SAMP brings the list; a value set otherwise (TRACK + PLAY's
          * clear, a project or sound loaded) is taken as it is (owner: clearing a sample track
          * opened the list) */
         int turned = smp_samp_turned != 0x80000000u && now - smp_samp_turned < 3000u;
+        /* v0.636: or, a trig held, D (SAMP's knob, page 1) just turned: its lock moved */
+        int locked = held && smp_knob_code == 4 && now - smp_knob_at < 3000u;
         smp_samp_turned = 0x80000000u;          /* one turn, one change */
-        if (!smp_lst_open && !turned) {
+        if (!smp_lst_open && !turned && !locked) {
             list_slot = slot;
             return;
         }
         if (!smp_lst_open) {
             smp_lst_open = 1;
+            smp_lst_lock = locked && !turned;
             smp_lst_orig = list_slot;
             smp_overlay_dirty = 1;
         }

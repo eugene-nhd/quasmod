@@ -1478,8 +1478,15 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         lrpt_code = 0;                          /* v0.30: and the list's */
     if (rec_pv_on && it[0] == IT_KEY && !down && (code == K_YES || code == K_FUNC))
         preview(0);                             /* FUNC + YES let go: the preview stops */
-    if (fb_pv && it[0] == IT_KEY && !down && (code == K_YES || code == K_FUNC))
-        fb_preview_stop();                      /* v0.33: and the browser's */
+    /* v0.636 (owner: "When selecting samples, I want the option to preview the selected sample
+     * by pressing Func + YES"): the browser's preview plays on after FUNC + YES is let go, as the
+     * DT2's (its manual 9.7.1: about ten seconds of the highlighted sample). v0.33..v0.635 stopped
+     * it at the release, so a tap -- and every +DRIVE preview, which plays only once its first
+     * part is in -- was cut before it was heard. It stops at the next key that moves or acts in
+     * the browser (below), when the browser closes, or at its end */
+    if (fb_pv && it[0] == IT_KEY && down && !(flags & F_REPEAT) && code != K_FUNC
+        && !(code == K_YES && smp_func_held))
+        fb_preview_stop();
     /* v0.35: a held key's repeat (bit 3 with bit 0: the stock UI's key task sends these
      * while a key stays down, and stock's own handlers take them only where a hold means
      * something, its lists' arrows). Ours read every bit-0 item as a press, so a held

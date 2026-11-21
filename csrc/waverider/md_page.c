@@ -144,6 +144,87 @@ static int fmt_int(char *b, int v, int sign)
     return n;
 }
 
+/* v0.636 (owner: "There's no indicator for how many transpositions are happening when Track +1,
+ * ++, or - is pressed. Ensure that this is present on the machines as well, the instrument
+ * machines that utilize the MonoMachine and machine drum layout"; both "tiny and subtle", no
+ * overlap). Stock's SYN box shows the track's transpose (FUNC + PLUS / MINUS) as "%+d" in its
+ * header (0x4005c9f8); the keyboard's octave ([+] / [-] in KEYBOARD) shows only for a moment, as
+ * the title's "KB Octave: +1". Our pages draw their own left, so both are drawn there (kit_box,
+ * page_line). They are read as stock reads them: the page's pattern (view + 104, which is the
+ * stock box view's + 152) -> 0x4003efde, the active track's object; 0x40050a1e its transpose (a
+ * signed byte), 0x40050564 its keyboard octave (5 the middle). Both return a byte in d0's low
+ * eight bits. */
+#define TRK_OBJ   ((u32 (*)(void *))0x4003EFDEu)    /* (a pointer, in d0: our compiler takes a0 for pointers) */
+#define TRK_TRANS ((int (*)(void *))0x40050A1Eu)
+#define TRK_KBOCT ((int (*)(void *))0x40050564u)
+static void track_marks(void *view, int *tr, int *ko)
+{
+    *tr = 0;
+    *ko = 0;
+    u32 p = *(const u32 *)((const u8 *)view + 104);
+    if (p < 0x40000000u || p >= 0x50000000u)
+        return;
+    u32 ov = TRK_OBJ((void *)p);
+    if (ov < 0x40000000u || ov >= 0x50000000u)
+        return;
+    void *o = (void *)ov;
+    *tr = (signed char)(TRK_TRANS(o) & 0xFF);
+    *ko = (int)(TRK_KBOCT(o) & 0xFF) - 5;
+}
+
+/* the kit box (filled 2..45 x 18..31): TRK:nn over the machine's family; with the track
+ * transposed (v0.636), the transpose at the header's right, as stock's box shows it, and
+ * TRK:nn moved left of it; the keyboard's octave, when not the middle one, as "KB+1" just over
+ * the box (rows 34..38: the tempo's are 41..48) */
+static void kit_box(void *view, void *c, const char *family, int flen)
+{
+    int t = UI_TRACK, tr, ko;
+    track_marks(view, &tr, &ko);
+    fill(c, 2, 18, 45, 31, 1);
+    char b[8] = {'T', 'R', 'K', ':', 0, 0, 0, 0};
+    b[4] = (char)('0' + (t + 1) / 10);
+    b[5] = (char)('0' + (t + 1) % 10);
+    if (tr) {
+        char d[6];
+        int n = fmt_int(d, tr, 1), w = text_w(SMALL, d, n);
+        text(c, SMALL, 4, 25, b, 6, 0);
+        text(c, SMALL, 44 - w + 1, 25, d, n, 0);
+    } else {
+        text(c, SMALL, 2 + (44 - text_w(SMALL, b, 6)) / 2, 25, b, 6, 0);
+    }
+    text(c, SMALL, 2 + (44 - text_w(SMALL, family, flen)) / 2, 19, family, flen, 0);
+    if (ko) {                                   /* the keyboard's octave: over the box, under the tempo */
+        char d[8] = {'K', 'B', 0};
+        int m = 2 + fmt_int(d + 2, ko, 1);
+        text(c, SMALL, 2, 34, d, m, 1);
+    }
+}
+
+/* the line under the kit box: what this is and its page (">MD 1", v0.636 ">FLT1", ...) */
+static void page_line(void *view, void *c, const char *what, int n)
+{
+    (void)view;
+    text(c, SYM, 3, 11, what, n, 1);
+}
+
+/* v0.636 (owner: "It is missing an indicator for when a track is on the filter menu"): the page
+ * marker stock's pages draw at the right edge (x 125..127): the page shown a 3 x 3 square, the
+ * others a dot each, seven rows apart about the middle (screen rows 25, 32, 39, 46 for four pages;
+ * 32, 39 for two). K 0-based, N the pages; one page, none. */
+static void page_marker(void *c, int k, int n)
+{
+    if (n < 2)
+        return;
+    for (int j = 0; j < n; j++) {
+        int ys = (71 + 14 * j - 7 * (n - 1)) / 2;          /* the square's top, screen rows */
+        int yb = 63 - ys;                                   /* our rows count from the bottom */
+        if (j == k)
+            fill(c, 125, yb - 2, 127, yb, 1);
+        else
+            put(c, 126, yb - 1, 1);
+    }
+}
+
 /* a control's knob position 0..127, as the DSP reads it (dnfw.perc.live: the nearest of
  * the Machinedrum's 128) */
 static int knob(void *view, u32 id)
@@ -199,7 +280,7 @@ static void grid(void *c)
     for (int x = 67; x <= 107; x += 20)
         for (int y = 1; y <= SEP_TOP; y += 2)
             put(c, x, y, 1);
-    for (int x = 49; x <= 125; x += 2) {
+    for (int x = 49; x <= 123; x += 2) {          /* v0.636: clear of the page marker (x 125..127) */
         put(c, x, DOT_A, 1);
         put(c, x, DOT_M, 1);
         put(c, x, DOT_B, 1);
@@ -217,7 +298,6 @@ int md_page_draw(void *view, void *c, int page, int type)
     u32 nib = (u32)mach[0] << 24 | (u32)mach[1] << 16 | (u32)mach[2] << 8 | mach[3];
     if (page == 1)
         nib = MD_FX_NIBBLES;
-    int t = UI_TRACK;
     fill(c, 0, 0, 127, 53, 0);
 
     /* the right: the eight cells */
@@ -293,19 +373,14 @@ int md_page_draw(void *view, void *c, int page, int type)
         if (h > 0)
             fill(c, 37, 34, 40, 33 + h, 1);
     }
-    /* the kit box: the track and the machine */
-    fill(c, 2, 18, 45, 31, 1);
+    /* the kit box: the track and the machine (v0.636: and the track's transpose) */
     {
-        char b[8] = {'T', 'R', 'K', ':', 0, 0, 0, 0};
-        b[4] = (char)('0' + (t + 1) / 10);
-        b[5] = (char)('0' + (t + 1) % 10);
-        text(c, SMALL, 2 + (44 - text_w(SMALL, b, 6)) / 2, 25, b, 6, 0);
         const char *w = perc_what_upper[type];
-        int len = slen(w, 11);
-        text(c, SMALL, 2 + (44 - text_w(SMALL, w, len)) / 2, 19, w, len, 0);
+        kit_box(view, c, w, slen(w, 11));
     }
-    /* the line under it: what this is, and the page */
-    text(c, SYM, 3, 11, page ? ">MD 2" : ">MD 1", 5, 1);           /* v0.634: PERC is MACHINEDRUM */
+    /* the line under it: what this is, and the page (v0.636: and the keyboard's octave) */
+    page_line(view, c, page ? ">MD 2" : ">MD 1", 5);              /* v0.634: PERC is MACHINEDRUM */
+    page_marker(c, page, 2);                                        /* v0.636 */
     /* the machine line: TRX > BD > SYNT / TFX, inverted */
     fill(c, 1, 2, 45, 6, 1);
     text(c, SMALL, 1, 2, (const char *)mach + 4, 3, 0);
@@ -427,9 +502,9 @@ static void mnm_widget_draw(void *c, int w, int x0, int ky, int ch, int count)
 /* the left of the Monomachine's screen: the tempo (or the DSP's load, FUNC held), LEV, the kit
  * box (the track and FAMILY), the MNM line, the machine line FAM_SHORT > MACH_SHORT (v0.633: a
  * routine of its own, for the effects' FLTR pages too) */
-static void mnm_left(void *view, void *c, const char *family, const char *fam_short, const char *mach_short)
+static void mnm_left(void *view, void *c, const char *family, const char *fam_short, const char *mach_short,
+                     const char *line)
 {
-    int t = UI_TRACK;
     /* the left: the tempo, LEV, the kit box, the line under it, the machine line */
     {
         u32 bpm120 = CTL_FRAME[TEMPO_WORD];
@@ -468,17 +543,8 @@ static void mnm_left(void *view, void *c, const char *family, const char *fam_sh
         if (h > 0)
             fill(c, 37, 34, 40, 33 + h, 1);
     }
-    fill(c, 2, 18, 45, 31, 1);
-    {
-        char b[8] = {'T', 'R', 'K', ':', 0, 0, 0, 0};
-        b[4] = (char)('0' + (t + 1) / 10);
-        b[5] = (char)('0' + (t + 1) % 10);
-        text(c, SMALL, 2 + (44 - text_w(SMALL, b, 6)) / 2, 25, b, 6, 0);
-        const char *f = family;
-        int len = slen(f, 8);
-        text(c, SMALL, 2 + (44 - text_w(SMALL, f, len)) / 2, 19, f, len, 0);
-    }
-    text(c, SYM, 3, 11, ">MNM", 4, 1);
+    kit_box(view, c, family, slen(family, 8));    /* v0.636: with the track's transpose */
+    page_line(view, c, line, slen(line, 6));      /* v0.636: the page; the keyboard's octave */
     fill(c, 0, 1, 46, 7, 1);                    /* a row clear above and below the letters */
     {
         const char *f = fam_short, *m = mach_short;
@@ -530,7 +596,7 @@ int mnm_page_draw(void *view, void *c, int mi)
             invert(c, x0 + 1, row ? 1 : DOT_M + 1, x0 + 19, row ? DOT_M - 1 : 53);
     }
 
-    mnm_left(view, c, mnm_family[mi], mnm_fam_short[mi], mnm_mach_short[mi]);
+    mnm_left(view, c, mnm_family[mi], mnm_fam_short[mi], mnm_mach_short[mi], ">MNM");
     return 1;
 }
 
@@ -609,7 +675,10 @@ int mfx_page_draw(void *view, void *c, int fx, int page)
         if (locked(view, id))                   /* p-locked, as stock lights it */
             invert(c, x0 + 1, row ? 1 : DOT_M + 1, x0 + 19, row ? DOT_M - 1 : 53);
     }
-    mnm_left(view, c, mfx_box[fx], "FX", mfx_mach[fx]);
+    /* v0.636 (owner: "It is missing an indicator for when a track is on the filter menu"): the
+     * line names the FLTR page and its number, and the stock's page marker is drawn */
+    mnm_left(view, c, mfx_box[fx], "FX", mfx_mach[fx], page ? ">FLT2" : ">FLT1");
+    page_marker(c, page, 2);
     return 1;
 }
 
