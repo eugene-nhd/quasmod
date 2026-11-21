@@ -1113,7 +1113,7 @@ void smp_fb_unmark_all(void)
 #define PRJ_PATTERN_BYTES 122478u
 #define PRJ_KITS 0xEF371Cu
 #define PRJ_KIT_BYTES 23921u
-#define PAT_LOCKS 97872u                        /* the pattern's lock table (rectrig.c) */
+#define PAT_LOCKS 97872u                        /* the pattern's lock table */
 #define LK_RECS 80
 #define LK_REC 258u
 #define LK_INDEX 20640u
@@ -2258,7 +2258,7 @@ static void recording_draw(void *c, int heard)
     LABEL(c, 106, 2, "%s", "YES: STOP");
 }
 
-/* (v0.64: FLEX REC's two pages, bn_view_draw, and a held step's REC trig on H are gone with FLEX:
+/* (v0.631: FLEX REC's two pages, bn_view_draw, and a held step's REC trig on H are gone with FLEX:
  * docs/flex-removal.md) */
 void rec_screen_draw(void *c)
 {
@@ -2295,7 +2295,7 @@ void rec_screen_draw(void *c)
 
     /* SRC, on the left, and over it CHAN (knob B) as its own icon, the DT2's way (v0.44; v0.33
      * ..v0.43 wrote L+R / L / R under SRC): an L and an R cell, the recorded ones filled
-     * (L+R both, L or R one). The same on the BOUNCE panel, whose right column is the grid. */
+     * (L+R both, L or R one). */
     extern int rec_chan;
     const char *src = smp_rec_src[rec_src > SMP_REC_SOURCES - 1 ? SMP_REC_SOURCES - 1 : rec_src];
     LABEL(c, 13, 32, "%s", src);

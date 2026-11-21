@@ -57,7 +57,7 @@ if START_ANIMATION:
         stock bytes, the stamp's CODE chunk, the ANIZ data chunk"""
         from . import bootscreen as B
         from .. import bootanim
-        spec = B.SPEC
+        spec = B.LEDS_SPEC            # v0.635: the stamp whose ANIZ path lights the [TRIG] keys with the frames
         return spec, bootanim.chunk()
 
 
@@ -71,7 +71,7 @@ def extents(firmware=None, area_length: int = 0) -> list[Extent]:
     out = [Extent(MAIN_OS, e["va"] - BASE, len(e["new"]) // 2, e["what"]) for e in SPEC["edits"]]
     from . import bootscreen as B
     if START_ANIMATION:
-        out.append(Extent(MAIN_OS, B.SPEC["intro_va"] - BASE, 8, "v0.37: the intro hook (the start-up animation)"))
+        out.append(Extent(MAIN_OS, B.LEDS_SPEC["intro_va"] - BASE, 8, "v0.37: the intro hook (the start-up animation)"))
     out += platform.extents(area_length)
     size = None
     if firmware is not None:

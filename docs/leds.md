@@ -96,3 +96,36 @@ stock's green stayed on its own page (NiKo's photos: RECORD lit, the screen 1/4 
 on page 4 throughout). From v0.53 `bn_led_walk` claims 42..49 while FLEX REC is up, in the same
 scheme: `bn_page` green, the pattern's other pages dim red, the rest near-off. Closed, they are
 stock's again. Gate: `flexcore` (64 steps, PAGE twice: page 3 green).
+
+## v0.635: the [TRIG] keys' lights follow the start-up animation
+
+The owner, 2026-11-20: "add this startup animation (have the button lights correlate alongside it)".
+
+**Where.** In the waverider mod's own boot stamp (`bootscreen_leds_code.json`,
+`scripts/gen_bootscreen_code.py LEDS_SOURCE`), on the ANIZ path, at `aniz_drawn`. The boot-screen
+mod's stamp, and the site's copy of it, are built without it, byte for byte as before.
+
+**What.** On every intro frame, key k (light id 26 + k) is set to white at the level of the lit
+pixels in the frame's columns 8k..8k+7: n / 4, at most 15. Level 0 is off (value 0); levels 1..15
+are the palette's whites 99..113. On the intro's last frame, every light is set back off, as it
+was before the intro. Afterwards the UI's LedManager sets them as stock does.
+
+**The palette.** The panel's palette is sent only after the intro (the `boot400M` snapshot's
+cache at `0x402a0b90` is all 0xffffffff). So the stamp first sends the sixteen whites 98..113 once
+through `0x4013201c(index, r, g, b)`, with stock's own values read from the running UI
+(r = g = b: 2, 4, 8, 12, ... 56, 63). Stock's later upload finds them unchanged at the same LED
+INTENSITY, and resends them at another.
+
+**How.** Through stock's driver `0x40132148(id, value)`, which sends `[0xB9, id - 1, value]` only
+when a value changes. The intro's own display data already goes over the same UART8 ring, about
+1.2 KB a frame; the lights add 48 bytes at most.
+
+**The gate.** `scripts/emu_aniz_check.py`, on the build's own stamp, checks:
+- every intro frame's 16 calls against the frame shown;
+- the palette's sixteen entries, sent once;
+- every message on the ring (605 for the Elektron logo);
+- that only the stamp called the driver;
+- that all lights are off on the last frame.
+
+Not verified on hardware: how the lights look, and whether the panel controller shows lights that
+early in boot.

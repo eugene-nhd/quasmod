@@ -44,6 +44,22 @@ smp_quant_hook:
         move.w  %d3, 0x14(%a0,%d2.l*2)
         rts
 
+| v0.635: the stored-sound LOAD 0x400dd1ea at 0x400dd2ae (was: move.b 244(%a3),%d0 ; move.l
+| %d0,%d1, 6 bytes; now jsr here): the stored machine type into d0's low byte and d1 = d0, as
+| they were, except that FLEX's old type, 17 (v0.44..v0.63; FLEX is out of the firmware,
+| docs/flex-removal.md), comes back as a ONESHOT, 8, so an old project's FLEX track opens as a
+| ONESHOT with no sample. Only d0's and d1's low bytes are read after (the bound's mvz.b, the
+| and.l of the shi mask), so the moveq's other bytes matter to nothing.
+        .globl  smp_load_type
+smp_load_type:
+        move.b  244(%a3), %d0
+        moveq   #RETIRED_TYPE, %d1
+        cmp.b   %d1, %d0
+        bne.s   1f
+        moveq   #RETIRED_AS, %d0
+1:      move.l  %d0, %d1
+        rts
+
 | The SSI audio ISR 0x40025e36 at 0x40026098 (was: move.l %fp,%d2 ; addi.l #-72,%d2, 8
 | bytes; now jsr here and a nop), v0.16: every mode's transmit fill has ended there
 | (docs/link-research.md 6c), so smp_tdm(h) writes our packet into slots 8..15 of the

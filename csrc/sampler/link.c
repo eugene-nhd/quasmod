@@ -189,30 +189,12 @@ static u32 cmd_seq __attribute__((section(".data"))) = 0;
 /* the DSP's next command (dnfw.sampler.program.recorder); -> its sequence number, which
  * the DSP acts on once. A full queue drops the oldest. */
 static void span_drop(u32 lo, u32 hi);
-/* v0.41: the UI's sequence numbers keep bit 15 of their low half clear: a buffer take's
- * (rectrig.c) has it set, and the DSP echoes the low half (rec.c tells them apart by it) */
+/* (v0.41..v0.634 kept bit 15 of the sequence numbers' low half clear, set on FLEX's buffer takes,
+ * which also had their own unqueued command words: gone with FLEX, docs/flex-removal.md. The DSP
+ * echoes the low half; rec.c compares it with the one it sent) */
 static u32 next_seq(void)
 {
-    ++cmd_seq;
-    if (cmd_seq & 0x8000u)
-        cmd_seq += 0x8000u;
-    return cmd_seq;
-}
-
-/* v0.41 (QREC, rectrig.c): a command's words with its sequence number, not queued: the
- * audio interrupt sends it at its boundary (smp_tdm) -> the sequence number */
-u32 smp_command_words(u32 *w, u32 cmd, u32 src, u32 chan, u32 thres, u32 dest_frames)
-{
-    if (cmd == 1 || cmd == 2 || cmd == 5)
-        span_drop(REC_OFFSET, REC_END);
-    w[0] = next_seq();
-    w[1] = cmd;
-    w[2] = src;
-    w[3] = chan;
-    w[4] = thres;
-    w[5] = dest_frames;
-    smp_cmds++;
-    return w[0];
+    return ++cmd_seq;
 }
 
 u32 smp_command(u32 cmd, u32 src, u32 chan, u32 thres, u32 dest_frames)
@@ -378,7 +360,7 @@ static u32 blank_left __attribute__((section(".data"))) = 0;
 #define BLANK_PACKETS ((ENTRY_WORDS + RX_WORDS - 1u) / RX_WORDS)
 u32 smp_blank_sent __attribute__((section(".data"))) = 0;
 
-/* (v0.64: FLEX is out, and with it v0.41's REC trig and QREC commands, which were sent ahead
+/* (v0.631: FLEX is out, and with it v0.41's REC trig and QREC commands, which were sent ahead
  * of the queue: docs/flex-removal.md) */
 
 void smp_tdm(u32 h)
@@ -1328,7 +1310,7 @@ u32 smp_rec_place(int dest, u32 *room)
     /* v0.38: and every other project's recordings (pools.c): their ends are candidates too,
      * and nothing starts inside one or runs into one */
     int nres = smp_pl_res_count();
-    /* (v0.64: FLEX's buffer takes and planned places are gone: docs/flex-removal.md) */
+    /* (v0.631: FLEX's buffer takes and planned places are gone: docs/flex-removal.md) */
     for (int c = -1; c < POOL_SLOTS + nres; c++) {    /* each candidate start: 0, or a recording's end */
         u32 s = 0;
         if (c >= POOL_SLOTS) {
@@ -2939,22 +2921,9 @@ void smp_mod_apply(void *mirror)
 {
     snap_slots();
     MOD_APPLY(mirror);
-    /* v0.64: FLEX is out (docs/flex-removal.md). A FLEX track from an older project (type 17)
-     * plays nothing: its SAMP is written OFF every frame, with or without a pool directory. A
-     * sample machine whose SAMP names a FLEX buffer (v0.55..v0.63: a value past the pool's
-     * slots, the sound's or a lock's) is OFF too: no buffer is ever recorded now */
-    for (u32 b = 0; b < 16; b++) {
-        u8 *snd = VOICE_SOUND(b);
-        if (!snd)
-            continue;
-        volatile u16 *cell = MIRROR_CELL(b, SAMP_SLOT);
-        if (snd[SOUND_TYPE] == BOUNCE_TYPE
-            || (snd[SOUND_TYPE] >= 8 && snd[SOUND_TYPE] <= 13
-                && (u32)(*TARGET_CELL(b, SAMP_SLOT) >> 8) > POOL_SLOTS)) {
-            if (*cell >> 8)
-                *cell = 0;
-        }
-    }
+    /* (v0.631..v0.634 wrote SAMP OFF here for an old project's FLEX track and for a SAMP on a
+     * FLEX buffer's code. v0.635: FLEX is out whole, docs/flex-removal.md: such a track LOADs
+     * as a ONESHOT, and the DSP plays nothing for a SAMP past the pool's slots) */
     if (!dir_ok)
         return;
     /* v0.33: the loaded slots, listed once a frame and only if a voice needs them (this runs
@@ -2969,8 +2938,6 @@ void smp_mod_apply(void *mirror)
         if (snd[SOUND_TYPE] < 8 || snd[SOUND_TYPE] > 13)
             continue;                           /* not a sample machine */
         u32 set = *TARGET_CELL(b, SAMP_SLOT) >> 8;   /* the sound's or the lock's: 0 OFF, k: slot k - 1 */
-        if (set > POOL_SLOTS)
-            continue;                           /* a FLEX buffer's code from v0.55..v0.63: OFF (above) */
         volatile u16 *cell = MIRROR_CELL(b, SAMP_SLOT);
         int heard = *cell >> 8;
         int k = heard - (int)set;

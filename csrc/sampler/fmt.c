@@ -188,7 +188,7 @@ static int func_kind(u8 *s, int slot, u32 id)
             }
         return F_NONE;
     }
-    int type = SMP_IDX(ty - 4);                 /* v0.44: the sample row (BOUNCE's is 6, type 17) */
+    int type = SMP_IDX(ty - 4);                 /* the sample row */
     if (type < 0)
         return F_OFF;                           /* a stock machine: stock's */
     if (slot == SMP_TUNE_SLOT)
@@ -225,7 +225,7 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
     int mi = mnm_index((signed char)s[SOUND_TYPE] - 4);     /* v0.27: is_wr's kind */
     if (mi >= 0)
         return mnm_quant(mi, slot, *(volatile u16 *)(s + SOUND_VALUES + 2 * slot), value);
-    int type = SMP_IDX((signed char)s[SOUND_TYPE] - 4);   /* v0.44: BOUNCE's row too */
+    int type = SMP_IDX((signed char)s[SOUND_TYPE] - 4);
     if (type < 0)
         return value;
     if (slot == SMP_SAMP_SLOT) {                /* v0.27: SAMP turned by hand (smp_page.c's list) */
@@ -429,7 +429,7 @@ void smp_formats(int kind)
             stock_fmt[k] = RECORD_FMT(fmt_ids[k]);
         fmt_saved = 1;
     }
-    int smp = SMP_IDX(kind) >= 0;   /* (v0.26: 10.. the Monomachine's; v0.44: 13 BOUNCE) */
+    int smp = SMP_IDX(kind) >= 0;   /* (v0.26: 10.. the Monomachine's) */
     for (int k = 0; k < NFMT; k++) {
         void *f = stock_fmt[k];
         if (fmt_ids[k] == MNM_TUNE_REC) {       /* v0.47: on a Monomachine machine's track only */
@@ -440,7 +440,7 @@ void smp_formats(int kind)
         int slices = fmt_ids[k] == SMP_SLICE_ID || fmt_ids[k] == SMP_SLEN_ID;  /* GRID's, SLICE's */
         if (smp && (!grid_only || kind == SMP_GRID_KIND)
             && (!slices || kind == SMP_GRID_KIND || kind == SMP_SLICE_KIND)
-            && (fmt_ids[k] != SMP_MODE_REC || kind == SMP_WERP_KIND))   /* (v0.64: FLEX's BUF text gone: 244 stock's) */
+            && (fmt_ids[k] != SMP_MODE_REC || kind == SMP_WERP_KIND))
             f = (void *)fmt_fns[k];
         RECORD_FMT(fmt_ids[k]) = f;
     }
@@ -451,7 +451,7 @@ void smp_formats(int kind)
  * Its 1.17 OS gives them fine-resolution records (range 0x7800 = 120.00, LEN's default
  * 120.00, the fine flag set), so the knob moves in 1/256 and the screen shows 0.00..120.00.
  * The DN2's own fine controls (FREQ, record 36) are the reference: while the active track is
- * ONESHOT (all three), STRETCH, REPITCH or BOUNCE (STRT and LEN), records 239/258/257 get
+ * ONESHOT (all three), STRETCH or REPITCH (STRT and LEN), records 239/258/257 get
  * that range, default and flag, FREQ's value type (the 4 words at +4 of its runtime entry,
  * which the knob step 0x4011336e reads: 1/256 a count, push for whole steps) and FREQ's
  * two-decimal formatter (0x400e2ef6, generic); otherwise the stock words go back, so
@@ -472,7 +472,7 @@ int smp_fine_mask(int kind)
 {
     if (kind == SMP_KIND0)
         return 7;                               /* ONESHOT: STRT, LEN, LOOP */
-    if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND || kind == SMP_BOUNCE_KIND)
+    if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND)
         return 3;                               /* STRT, LEN */
     return 0;
 }

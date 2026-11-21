@@ -47,3 +47,37 @@ Remove what FLEX **does** on the ColdFire. Keep what an **older project** needs 
   MUTE_SITE hold stock's bytes, SAMP stops at 127).
 - `link16`'s fifth take (`smp_save_keep`) goes with the save it tested.
 - A full `ship_gate.py` run. Nothing here is cleared.
+
+## v0.635: FLEX out whole
+
+Mark, 2026-11-20: "ensure that no leftover and unused code is present in regards to Flex. Use
+that to make space." v0.631 kept what an older project needed (the rule above); v0.635 keeps none
+of FLEX's code and handles an older project another way.
+
+**An older project.**
+- A FLEX track (type 17) loads as a **ONESHOT**, its values as they were. The stored-sound LOAD
+  (`0x400dd1ea`) reads the type byte through `smp_load_type` (`csrc/sampler/hooks.S`; site
+  `0x400dd2ae`, `coldfire.LOAD_TYPE_SITE`), which turns 17 into 8. No sound in RAM has type 17
+  now; its rows in the type tables are ONESHOT's names (`coldfire.ROW_OF`), an empty label row,
+  and the DSP's machine lookup reads FM Tone for it, as for any type with no engine.
+- Its SAMP (a buffer's code, 129..144) arrives at the DSP as stock's smoother clamps it, 0..127:
+  127, slot 126, one of the DSP's own (`REC_FIRST`..), which no loader or take fills, so it is
+  silent. The same holds for a sample machine whose SAMP was set on a buffer (v0.55..v0.63).
+- Recorder trigs (the lock store's stored id 202) load as nothing: stock's LOAD skips the id and
+  `sl_load` no longer brings it back. Slides beside them load as they were.
+
+**What went, besides v0.631's.**
+- ColdFire: the per-frame SAMP OFF loop (`smp_mod_apply`), type 17's sample row (the sample
+  tables have six rows again, `SMP_IDX` one range), BOUNCE's page pick in `wr_page`, the FLEX
+  page, record 244 (BUF), the FLEX REC defines, the REC trig lock kind (k 2) in `slide.c` with its
+  clipboard, knob and page helpers, the QREC command words and the sequence numbers' bit-15 skip,
+  v0.41's REC TRIGS view flag, "Flex" / "FLX".
+- DSP (`dnfw.sampler.program`): type 17 played as ONESHOT, the buffer halves (the slot bound back
+  to the pool's 128), the buffer directory's entry and take destination, the take's steps and its
+  tempo fit, the take GAIN (its two words at `0x2e0080`; MON stays at `0x2e0088`); the sample
+  machines dispatched by one range again. `smp.asm` 4,984 -> 4,798 instructions.
+- The gate: the SHARC runner's `flexlevel` step; the rec step's buffer run (now: a ONESHOT on SAMP
+  129 plays nothing); the dead `flexpool`, `flexplay` and `mute` steps and their scripts;
+  `flexgone` rewritten for the above.
+
+**Measured** (with the v0.635 start-up animation in): MAIN OS -744 bytes stored, DSP -284.

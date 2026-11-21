@@ -1,15 +1,20 @@
-"""v0.631 (docs/flex-removal.md): FLEX is out of the firmware, as BOUNCE was in v0.48: this is
-v0.48's bouncegone (scripts/emu_bouncegone.py at 04b558c), unchanged but for three checks added for
-what FLEX gained after it. What an older project needs still works and nothing of FLEX runs: a FLEX
-track (type 17, BOUNCE's) loaded in the kit plays SAMP OFF every frame with the sequencer running
-over recorder trigs on its steps, sends nothing to the DSP and makes the recordings' allocator keep
-nothing clear; recorder trigs (the lock store's third kind, stored id 202) and a slide beside them
-go through SAVE and LOAD byte for byte; the LED compose's site and (new) the frame ISR's MUTE SRC
-site hold stock's bytes; record 244's text is stock's on every machine; FUNC + VOICE on the track
-opens the plain RECORDER; (new) a sample machine's SAMP on a FLEX buffer's code is OFF, and SAMP
-cannot be set past 127. Kept: SAMP never glides (v0.45), the RECORDER's CHAN knob and FILE NAME
-keys through the panel (v0.44), the Monomachine's TUNE text and steps (v0.47). Its messages still
-say BOUNCE where v0.48's did: type 17 is the same track."""
+"""v0.635 (docs/flex-removal.md; owner, 2026-11-20: "ensure that no leftover and unused code is
+present in regards to Flex"): FLEX is out of the firmware whole. v0.631..v0.634 kept type 17 as a
+machine that played SAMP OFF, recorder trigs in the lock store and SAMP OFF for a buffer's code;
+v0.635 keeps none of it. What an older project needs still works:
+
+- a FLEX track (type 17) in a stored sound LOADs, through the real converter (0x400dd1ea), as a
+  ONESHOT, its values as they were (its SAMP a buffer's code, past the pool's slots);
+- the pattern plays it: SAMP is heard as set (the DSP plays nothing past its slots: the SHARC
+  runner's rec step), nothing is queued for or sent to the DSP;
+- recorder trigs (the lock store's stored id 202) LOAD as nothing, a slide on the same step as it
+  was, and the pattern saves again with no id 202 in it;
+- the LED compose's site and the frame ISR's MUTE SRC site hold stock's bytes; record 244's text
+  is stock's on every machine; FUNC + VOICE on the track opens the plain RECORDER; a sample
+  machine's SAMP past the slots is heard as set, and SAMP cannot be set past 127.
+
+Kept from v0.48's bouncegone: SAMP never glides (v0.45), the RECORDER's CHAN knob and FILE NAME
+keys through the panel (v0.44), the Monomachine's TUNE text and steps (v0.47)."""
 
 from __future__ import annotations
 
@@ -34,16 +39,18 @@ KIT, SOUND_STRIDE = 0x800052A0, 1163
 SYNC, UNDO, BITMAP_CLEAR = 0x4002549C, 0x400DAF44, 0x400DB052
 BUILD, APPLY = 0x400D85E8, 0x400DB092
 LOAD, SAVE, CLEAR = 0x400DE51E, 0x400DE718, 0x4003D14E
+SOUND_LOAD, SOUND_SAVE = 0x400DD1EA, 0x400DD6A6     # (live, stored), (stored, live, flag): emu_boot_engine.py's
+SOUND_BYTES, STORED_BYTES, STORED_TYPE = 1163, 512, 244
 SEQ_PLAYING, SEQ_PATTERN, TRACK_CUR = 0x42C5A918, 0x42C5A9A0, 0x42C5A984
 PAT_LENGTH, PAT_MODE = 122196, 122201
 REC, RECS, INDEX, TABLE_BYTES = 258, 80, 20640, 22256 + 2048
 LIST_BYTES = 20 + 202 * 8
 STACK_TOP, SENTINEL = 0x46A20000, 0x46A20400
 REC_FIRST = 123
-RAM_REC, ID_REC, TAG = 0x52, 202, 0x20
+RAM_REC, ID_REC, TAG = 0x52, 202, 0x20             # v0.41..v0.634's recorder trig record
 PAT_LOCK_TABLE = 97872                  # v0.44: the pattern's lock table inside the pattern object (rectrig.c)
 CTL_FRAME = 0x80005E60
-BOUNCE = 17
+FLEX, ONESHOT = 17, 8
 SLOT_BUF, SLOT_SRC, SLOT_RLEN, SLOT_CHAN = 35, 38, 40, 46
 
 report: dict = {"checks": {}}
@@ -148,7 +155,8 @@ def main() -> int:
     check("the playing pattern's lock table is PATTERN + 97,872 (the model's getter says so)",
           got == table, f"getter {got:#x}, PATTERN + off {table:#x}")
 
-    # ---- track 0 BOUNCE, as an older project holds it (type 17, BUF 1, R.LEN 4, SRC MAIN) ------
+    # ---- track 0: an older project's FLEX track (type 17, BUF 1, R.LEN 4, SRC MAIN, SAMP a buffer's
+    # code, 129), through the real stored-sound converters: SAVE as v0.634 saved it, then LOAD --------
     T = 0
     kit = machine.long(KIT)
 
@@ -161,77 +169,93 @@ def main() -> int:
         snd = kit + 52 + SOUND_STRIDE * t
         machine.write(snd + 0xDE, bytes([ty]))
         put16(CTL_FRAME + 148 + 2 * t, ty)
-    type_put(T, BOUNCE)
-    ctl_put(T, SLOT_BUF, 0)
-    ctl_put(T, SLOT_RLEN, 4)
-    ctl_put(T, SLOT_SRC, 1)
-    ctl_put(T, SLOT_CHAN, 0)
+    SAMP_SLOT = 43
+    snd0 = kit + 52 + SOUND_STRIDE * T
+    machine.at = 0x46A30000
+    live = machine.alloc(SOUND_BYTES + 16)
+    old = bytearray(machine.read(snd0, SOUND_BYTES))
+    old[0xDE] = FLEX
+    for slot, v in ((SLOT_BUF, 0), (SLOT_RLEN, 4), (SLOT_SRC, 1), (SLOT_CHAN, 0), (SAMP_SLOT, 129)):
+        old[0x14 + 2 * slot:0x14 + 2 * slot + 2] = struct.pack(">H", v << 8)
+    machine.write(live, bytes(old))
+    stored_snd = machine.alloc(STORED_BYTES)
+    call(SOUND_SAVE, stored_snd, live, 0)
+    on_disk = machine.read(stored_snd + STORED_TYPE, 1)[0]
+    call(SOUND_LOAD, snd0, stored_snd)
+    got_type = machine.read(snd0 + 0xDE, 1)[0]
+    got_vals = machine.read(snd0 + 0x14, 202)
+    check("an older project's FLEX track (type 17, saved as 17) LOADs as a ONESHOT through the stock "
+          "converter, its values as they were (SAMP 129, a buffer's code, among them)",
+          on_disk == FLEX and got_type == ONESHOT and got_vals == bytes(old[0x14:0x14 + 202]),
+          f"saved {on_disk}, loaded type {got_type}, values {'kept' if got_vals == bytes(old[0x14:0x14 + 202]) else 'changed'}")
+    # the frame as the UI's load leaves it: the track's type and SAMP
+    type_put(T, got_type)
+    ctl_put(T, SAMP_SLOT, struct.unpack(">H", got_vals[2 * SAMP_SLOT:2 * SAMP_SLOT + 2])[0] >> 8)
 
-    def rec_lock(tab, step, k=2):
+    def lock(tab, step, k):
         return call(lay["sl_lock_get"], tab, T, step, k)[0] & 0xFFFF
 
-    # ---- recorder trigs and a slide in the pattern, as v0.44..v0.47 saved them ----------------
-    call(lay["sl_lock_set"], table, T, 4, 2, 1)       # a recorder trig on step 4
-    call(lay["sl_lock_set"], table, T, 8, 2, 2)       # a one-shot on step 8
+    # ---- recorder trigs beside a slide in the pattern, as v0.41..v0.634 saved them: LOAD drops the
+    # recorder trigs (stored id 202), keeps the slide; saved again, no id 202 -----------------------
     call(lay["sl_lock_set"], table, T, 4, 0, 5)       # a slide on step 4 (the store's first kind)
-    before = [rec_lock(table, 4), rec_lock(table, 8), rec_lock(table, 4, 0), rec_lock(table, 5)]
-    machine.at = 0x46A30000
+    refused = call(lay["sl_lock_set"], table, T, 4, 2, 1)[0]
     stored = machine.alloc(TABLE_BYTES)
     call(SAVE, stored, table)
     ids = [machine.read(stored + REC * i, 1)[0] for i in range(RECS)]
+    free = [i for i in range(RECS) if ids[i] == 0xFF]
+    rec_rec = bytearray(b"\xff" * REC)               # v0.634's recorder trigs on steps 4 and 8
+    rec_rec[0], rec_rec[1] = ID_REC, T
+    rec_rec[2 + 2 * 4:2 + 2 * 4 + 2] = struct.pack(">H", 1)
+    rec_rec[2 + 2 * 8:2 + 2 * 8 + 2] = struct.pack(">H", 2)
+    machine.write(stored + REC * free[0], bytes(rec_rec))
     ram2 = machine.alloc(TABLE_BYTES)
     machine.write(ram2, b"\xff" * (REC * RECS))
     machine.write(ram2 + INDEX, b"\xff" * (16 * 101))
     call(LOAD, ram2, stored)
-    after = [rec_lock(ram2, 4), rec_lock(ram2, 8), rec_lock(ram2, 4, 0), rec_lock(ram2, 5)]
+    heads = [machine.read(ram2 + REC * i, 2) for i in range(RECS)]
     stored2 = machine.alloc(TABLE_BYTES)
     call(SAVE, stored2, ram2)
-    check("recorder trigs (id 202) and a slide on the same step go through SAVE and LOAD as they were, "
-          "and save again byte for byte", before == [1, 2, 5, 0xFFFF] and after == before and ID_REC in ids
-          and machine.read(stored, TABLE_BYTES) == machine.read(stored2, TABLE_BYTES),
-          f"before {before}, after {after}, ids {sorted(set(ids) - {255})}")
+    ids2 = [machine.read(stored2 + REC * i, 1)[0] for i in range(RECS)]
+    check("recorder trigs (stored id 202, v0.41..v0.634) LOAD as nothing; the slide on the same step "
+          "LOADs as it was; saved again, the pattern holds no id 202 and the slide's id 200",
+          refused == 0 and lock(ram2, 4, 0) == 5 and lock(ram2, 4, 1) == 0xFFFF
+          and not any(h == bytes([RAM_REC, TAG | T]) for h in heads)
+          and ID_REC not in ids2 and 200 in ids2 and free,
+          f"third kind {'refused' if refused == 0 else 'TAKEN'}, slide {lock(ram2, 4, 0)}, "
+          f"ids {sorted(set(ids2) - {255})}")
 
-    # ---- the allocator keeps nothing clear for a BOUNCE track ----------------------------------
-    rm = machine.alloc(8)
-    p_b = call(lay["smp_rec_place"], 0, rm)[0]
-    r_b = machine.long(rm)
-    type_put(T, 8)                                     # the same track ONESHOT
-    p_o = call(lay["smp_rec_place"], 0, rm)[0]
-    r_o = machine.long(rm)
-    type_put(T, BOUNCE)
-    check("a recording's place and room are the same with a BOUNCE track as with an ONESHOT one",
-          (p_b, r_b) == (p_o, r_o) and r_b > 0, f"bounce {p_b:#x}+{r_b:#x}, oneshot {p_o:#x}+{r_o:#x}")
-
-    # ---- the sequencer plays over the recorder trigs: nothing fires, the voice plays OFF --------
-    SAMP_SLOT, VOICE_SOUND, MIRROR = 43, 0x800052A8, 0x800068E4
-    snd0 = kit + 52 + SOUND_STRIDE * T
+    # ---- the sequencer plays the old track, now a ONESHOT on SAMP 129 (its voice's target, as a
+    # trig sets it): heard as stock's frame clamps it, 127 (slot 126: no loader or take fills the
+    # DSP's own slots, REC_FIRST..), nothing queued for or sent to the DSP ------------------------
+    VOICE_SOUND, MIRROR, TARGET = 0x800052A8, 0x800068E4, 0x80003AF0
     put32(VOICE_SOUND + 4 * 0, snd0)                   # voice 0 plays track 0's sound
     mir = MIRROR + 34 + 202 * 0 + 2 * SAMP_SLOT
-    put16(mir, 129 << 8)                               # a buffer half's SAMP, as v0.47 would have heard
+    put16(TARGET + 34 + 202 * 0 + 2 * SAMP_SLOT, 129 << 8)
+    put16(mir, 129 << 8)
     qhead = machine.read(lay["smp_cmds"], 4)
     sent0 = L("smp_tdm_sent")
     put32(SEQ_PLAYING, 1)
     put32(FRAMES, 40_000)
     heard = []
     for _ in range(2):
-        for s in range(16):
-            machine.write(TRACK_CUR + T, bytes([s]))
+        for st_ in range(16):
+            machine.write(TRACK_CUR + T, bytes([st_]))
             for _ in range(2):
                 put32(FRAMES, machine.long(FRAMES) + 1)
                 frame()
                 heard.append(struct.unpack(">H", machine.read(mir, 2))[0] >> 8)
     put32(SEQ_PLAYING, 0)
-    check("two passes of the pattern over the recorder trigs: the BOUNCE voice plays SAMP OFF every frame",
-          heard and all(h == 0 for h in heard), f"{sorted(set(heard))}")
+    check("two passes of the pattern: the old FLEX track, a ONESHOT now on SAMP 129, is heard as stock's "
+          "frame clamps SAMP, 127, every frame (slot 126, one of the DSP's own that nothing fills)",
+          heard and all(h == 127 for h in heard), f"{sorted(set(heard))}")
     check(".. and nothing goes to the DSP (no command queued, no packet sent)",
           machine.read(lay["smp_cmds"], 4) == qhead and L("smp_tdm_sent") == sent0,
           f"queue {qhead.hex()} -> {machine.read(lay['smp_cmds'], 4).hex()}, sent {L('smp_tdm_sent') - sent0}")
-    check(".. and the recorder trigs are where they were", [rec_lock(table, 4), rec_lock(table, 8)] == [1, 2])
     put32(VOICE_SOUND + 4 * 0, 0)
 
     # ---- the LED compose's walk is stock's -----------------------------------------------------
     led_site = machine.read(0x4002C880, 6)
-    check("the LED compose's site holds stock's jsr 0x4011d3b2 (the BOUNCE REC panel's LEDs gone)",
+    check("the LED compose's site holds stock's jsr 0x4011d3b2 (FLEX REC's LEDs gone)",
           led_site == bytes.fromhex("4eb94011d3b2"), led_site.hex())
     # v0.631: v0.52's FLEX MUTE SRC hook in the frame ISR (coldfire.py MUTE_SITE) is stock's again
     mute_site = machine.read(0x400275B0, 6)
@@ -242,10 +266,10 @@ def main() -> int:
     REC244 = 0x401F7F94 + 60 * 244
     stock_f = machine.long(REC244 + 0x34)
     fs = []
-    for kind in (13, 4, 0, 2):                         # BOUNCE, ONESHOT, a stock machine, SID
+    for kind in (13, 4, 0, 2):                         # FLEX's old kind, ONESHOT, a stock machine, SID
         call(lay["smp_formats"], kind)
         fs.append(machine.long(REC244 + 0x34))
-    check("record 244's text is stock's on every machine, BOUNCE's too", all(f == stock_f for f in fs),
+    check("record 244's text (FLEX's BUF until v0.63) is stock's on every machine", all(f == stock_f for f in fs),
           f"{[hex(f) for f in fs]} want {stock_f:#x}")
     call(lay["smp_formats"], 0)
 
@@ -280,9 +304,10 @@ def main() -> int:
     check("SAMP past the loaded slots is heard at once, never a loaded one in its place "
           "(v0.45: the smoother's glide was taken for modulation)",
           heard0 == 2 and all(s == 10 for s in seen), f"before {heard0}, after {seen}")
-    # v0.631: a sample machine whose SAMP is a FLEX buffer's code (v0.55..v0.63: a value past the
-    # pool's 128 slots, the sound's or a lock's) plays SAMP OFF every frame: no buffer is recorded
-    # now. The negative control is the check above: SAMP 10, inside the pool, is heard as set
+    # v0.635: a sample machine whose SAMP is a FLEX buffer's code (v0.55..v0.63: a value past the
+    # pool's 128 slots, the sound's or a lock's) is heard as stock's frame clamps it, to the record's
+    # 0..127: 127, slot 126, one of the DSP's own (REC_FIRST..) that no loader or take fills, so
+    # silent; 255 reads as -1, OFF (v0.631..v0.634 wrote every such value OFF here every frame)
     buf_seen = {}
     for code in (129, 131, 143, 255):
         ctl_put(T1, SAMP_SLOT, code)
@@ -292,8 +317,9 @@ def main() -> int:
             frame()
             got.append(struct.unpack(">H", machine.read(mir, 2))[0] >> 8)
         buf_seen[code] = got
-    check("v0.631: SAMP on a FLEX buffer's code (past the pool's slots) is OFF every frame",
-          all(g == [0, 0, 0] for g in buf_seen.values()), buf_seen)
+    check("v0.635: SAMP on a FLEX buffer's code (past the pool's slots) is heard as stock clamps it: "
+          "127 (slot 126, which nothing fills), 255 as OFF, every frame",
+          all(g == [127 if c < 255 else 0] * 3 for c, g in buf_seen.items()), buf_seen)
     # ... and SAMP cannot be set past 127 (v0.55..v0.63's B1..B8 rows are gone): smp_set_samp refuses
     ctl_put(T1, SAMP_SLOT, 5)
     refused = [call(lay["smp_set_samp"], T1, v)[0] for v in (128, 129, 136, 143)]
@@ -335,11 +361,11 @@ def main() -> int:
                 got = leds()
             return got
         led_stock = leds_whole()
-        call(lay["rec_combo"])                              # FUNC + VOICE on the BOUNCE track
+        call(lay["rec_combo"])                              # FUNC + VOICE on the old FLEX track
         panel.settle(10_000_000)
-        panel.screen("bounce_track_recorder")
-        check("FUNC + VOICE on a BOUNCE track opens the plain RECORDER (phase REC)",
-              L("rec_overlay") == 1 and L("rec_phase") == 0 and machine.read(kit + 52 + SOUND_STRIDE * T + 0xDE, 1)[0] == BOUNCE,
+        panel.screen("old_flex_track_recorder")
+        check("FUNC + VOICE on the old FLEX track (a ONESHOT now) opens the plain RECORDER (phase REC)",
+              L("rec_overlay") == 1 and L("rec_phase") == 0 and machine.read(kit + 52 + SOUND_STRIDE * T + 0xDE, 1)[0] == ONESHOT,
               f"overlay {L('rec_overlay')}, phase {L('rec_phase')}")
         led_up = leds_whole()
         check(".. and the trig LEDs stay stock's", led_up == led_stock, f"{led_up[:4]} vs {led_stock[:4]}")
@@ -348,7 +374,7 @@ def main() -> int:
         check("NO closes it", L("rec_overlay") == 0)
 
         # ---- v0.44 F1: the plain RECORDER (an ONESHOT track): CHAN as its own L/R icon over
-        # SRC (the same place on the BOUNCE panel); knob B turns it L+R -> L -> R
+        # SRC; knob B turns it L+R -> L -> R
         type_put(T, 8)                                      # ONESHOT (the UI reads the kit's sound)
         put32(lay["rec_overlay"], 1)                        # (a write, not a call: the UI task keeps the CPU)
         put32(lay["rec_phase"], 0)
@@ -390,7 +416,6 @@ def main() -> int:
         check("NO on ASSIGN: back to the RECORDER", L("rec_phase") == 0, f"phase {L('rec_phase')}")
         put32(lay["rec_overlay"], 0)
         put32(lay["smp_overlay_dirty"], 1)
-        type_put(T, BOUNCE)
     # v0.47: the Monomachine's TUNE (knob H, record 240): its header text a signed knob
     # (-64..+63, 0 in tune), not stock's percentage; FUNC + turn steps by semitones (32)
     if "smp_quant" in lay:

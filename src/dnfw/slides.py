@@ -19,11 +19,10 @@ PARAM_TABLE, PARAM_RECORDS, PARAM_BYTES = 0x401F7F94, 321, 60
 
 ID_SLD, ID_SLEN = 200, 201              # stored lock ids (stock: 0..106; arp p-locks 107..129)
 RAM_SLD, RAM_SLEN = 0x50, 0x51          # RAM header byte 0 (kept inside 0..100, like a slot)
-# v0.41: a REC trig's lock (docs/rectrig.md): the buffer a step records into, 1 or 2; the
-# same kind of record as SLD/SLEN, kept, copied and cleared with them
-ID_REC, RAM_REC = 202, 0x52
+# (v0.41..v0.634: a REC trig's lock, FLEX's, stored id 202, RAM head 0x52, kept, copied and
+# cleared with SLD/SLEN. v0.635: FLEX is out; LOAD drops such a record, docs/flex-removal.md)
 RAM_TAG = 0x20                          # RAM header byte 1: track | RAM_TAG (stock's track loops skip it)
-EXT_OFFSET = 1600                       # in a lock list (20 + 202 x 8 = 1636 bytes): our 16 bytes (v0.41: 12 before)
+EXT_OFFSET = 1600                       # in a lock list (20 + 202 x 8 = 1636 bytes): our 12 bytes (v0.41..v0.634: 16, with REC)
 
 # SLEN: the slide's length, in 1/24 of a track step (the track's own scale followed).
 SLEN_UNITS = (3, 6, 12, 18, 24, 36, 48, 72, 96, 144, 192, 288, 384, 768, 1536)
@@ -64,8 +63,7 @@ SAMPLE_SLIDE = {8: (25, 30, 26, 45, 44),          # ONESHOT
                 10: (25, 30, 26, 45),             # STRETCH
                 11: (30, 26, 45),                 # REPITCH (no TUNE on its page)
                 12: (25, 30),                     # GRID
-                13: (25, 30),                     # SLICE
-                17: (25, 30, 26, 45, 44)}         # v0.49 FLEX: ONESHOT's (it is ONESHOT to the DSP)
+                13: (25, 30)}                     # SLICE
 # PERC (type 5): the Machinedrum's machines (dnfw.md). Their eight controls (dnfw.perc.machines
 # PARAMS: frame slots 25, 31, 41, 30, 43, 44, 47, 29) reach the MD's own DSP code through its
 # host words, recomputed on a block with a change; whether a change is heard while the note
@@ -157,7 +155,7 @@ def c_header(stock: bytes) -> str:
         return "{" + ", ".join(f"0x{(m >> (32 * k)) & 0xFFFFFFFF:08x}u" for k in range(4)) + "}"
     rows = ",\n ".join(words(m) for m in machine)
     from .md import machines as MD
-    samp = ",\n ".join(words(sum(1 << x for x in SAMPLE_SLIDE[t])) for t in (*range(8, 14), 17))
+    samp = ",\n ".join(words(sum(1 << x for x in SAMPLE_SLIDE[t])) for t in range(8, 14))
     md_bits = ", ".join(str(sum(1 << k for k, c in enumerate(MD_MIDNOTE[M.NAME]) if c == "1"))
                         for M in MD.MACHINES)
     fx = words(sum(1 << x for x in PERC_FX_SLOTS))
@@ -166,7 +164,6 @@ def c_header(stock: bytes) -> str:
     return (f"\n/* parameter slides (dnfw.slides) */\n#ifdef SLIDE_C\n"
             f"#define SL_ID_SLD {ID_SLD}\n#define SL_ID_SLEN {ID_SLEN}\n"
             f"#define SL_RAM_SLD {RAM_SLD}\n#define SL_RAM_SLEN {RAM_SLEN}\n#define SL_TAG {RAM_TAG}\n"
-            f"#define SL_ID_REC {ID_REC}\n#define SL_RAM_REC {RAM_REC}\n"
             f"#define SL_EXT {EXT_OFFSET}\n#define SL_NLEN {len(SLEN_UNITS)}\n"
             f"#define SL_LEN_DEFAULT {SLEN_DEFAULT}\n"
             f"static const unsigned int sl_shared[4] = {words(shared)};\n"
@@ -178,4 +175,4 @@ def c_header(stock: bytes) -> str:
             f"static const unsigned char sl_perc_slot[8] = {{{', '.join(map(str, PERC_SLOTS))}}};\n"
             f"static const unsigned char sl_perc_bits[{len(MD.MACHINES)}] = {{{md_bits}}};\n"
             f"static const unsigned int sl_perc_fx[4] = {fx};\n"
-            f"static const unsigned int sl_samp[7][4] = {{\n {samp}}};\n#endif\n")
+            f"static const unsigned int sl_samp[6][4] = {{\n {samp}}};\n#endif\n")

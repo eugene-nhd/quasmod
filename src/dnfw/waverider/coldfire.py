@@ -51,16 +51,18 @@ from ..mnm import machines as _mnm           # noqa: E402
 # PERC; the Monomachine's machines (docs/mnm.md: 6, 7, then 14.. after the sample machines);
 # the Digitakt II's sample machines (docs/sampler.md, 8..13): all WaveTone clones
 from ..sampler import machines as _smpm         # noqa: E402
-NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES, _smpm.BOUNCE_TYPE) + 1))   # v0.44: to 17, BOUNCE
+NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES) + 1))   # v0.59: to 20, FM+
 CLONE = 1                               # WaveTone
 LONG_NAME, SHORT_NAME = "Machinedrum", "MD"     # v0.11: PERC in Waverider's place; v0.634: named MACHINEDRUM (owner)
 MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  8: ("Oneshot", "ONE"), 9: ("Werp", "WRP"), 10: ("Stretch", "STR"),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
-                 _smpm.BOUNCE_TYPE: ("Flex", "FLX"),       # v0.44: a section of its own, after the sample machines
                  **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)}}   # v0.26
-if set(MACHINE_NAMES) != set(NEW_TYPES):
-    raise ImportError(f"machine types {sorted(set(NEW_TYPES) - set(MACHINE_NAMES))} have no machine")
+# v0.635: FLEX's type 17 is no machine (dnfw.sampler.machines.RETIRED_TYPE): LOAD makes it a
+# ONESHOT, so no sound in RAM has it; its row in the type tables is ONESHOT's (the same names)
+ROW_OF = {t: t for t in MACHINE_NAMES} | {_smpm.RETIRED_TYPE: _smpm.RETIRED_AS}
+if set(ROW_OF) != set(NEW_TYPES):
+    raise ImportError(f"machine types {sorted(set(NEW_TYPES) - set(ROW_OF))} have no machine")
 # RESONATOR (2026-10-18): the shims, the name table, the attribute rows and the list
 # outgrew the three caves W5 used, so all of it is a platform CODE chunk in RAM, after
 # what was PING's (0x4670F000..; v0.45: PING removed) and below the platform runtime; the caves are
@@ -74,7 +76,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, 5, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, *((_smpm.BOUNCE_TYPE,) if _smpm.BOUNCE_LISTED else ()), 4)   # v0.19: SLICE before GRID, the DT2's order; v0.44 BOUNCE after them (group 3: its own divider)
+LIST_NEW = (0, 2, 1, 3, 5, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID, the DT2's order
 LIST_ALLOC = 0x4004D8E0                 # pea 0x14 -- the vector's storage, 5 longs
 LIST_END = 0x4004D900                   # pea 0x401ddd6c -- the copy's end
 LIST_CAP = 0x4004D906                   # lea %a0@(20),%a0 -- the vector's capacity
@@ -109,6 +111,10 @@ SLOT_RESUME = 0x400DC03A
 # a `moveq #6,%d2` reused for nothing else before the compare (the filter type
 # loads its own `moveq #7`). SAVE copies `sound+0xDE` to `stored+244` as it is.
 LOAD_BOUND = 0x400DD286
+# v0.635: the type byte's read, 6 bytes on (`move.b 244(%a3),%d0 ; move.l %d0,%d1`), becomes a jsr
+# to smp_load_type (csrc/sampler/hooks.S): FLEX's old type 17 loads as a ONESHOT
+LOAD_TYPE_SITE = 0x400DD2AE
+LOAD_TYPE_STOCK = bytes.fromhex("102b00f42200")
 
 # the caves: clean runs from `dnfw cave scan` that no other mod writes, entered
 # 4 bytes in and left 4 bytes short, as arpmodes does (docs/memory-map.md).
@@ -581,9 +587,10 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     _need(content, LIST_STOCK_VA, b"".join(_long(t) for t in LIST_STOCK), "the MACHINE SEL list")
     names_rows = _read(content, NAMES_STOCK_VA, NAME_ROW * 5)
     attr_rows = _read(content, ATTR_STOCK_VA, ATTR_ROW * 5)
+    named = tuple(t for t in NEW_TYPES if t in MACHINE_NAMES)
     strings = "\n".join(f'name_long_{t}:\n    .asciz "{MACHINE_NAMES[t][0]}"\n'
-                        f'name_short_{t}:\n    .asciz "{MACHINE_NAMES[t][1]}"' for t in NEW_TYPES)
-    labels = SHIM_LABELS + SHIM2_LABELS + tuple(f"name_{c}_{t}" for t in NEW_TYPES
+                        f'name_short_{t}:\n    .asciz "{MACHINE_NAMES[t][1]}"' for t in named)
+    labels = SHIM_LABELS + SHIM2_LABELS + tuple(f"name_{c}_{t}" for t in named
                                                 for c in ("long", "short")) + ("mdata",)
     table = "\n    .align 2\n" + "\n".join(f"    .long {n}" for n in labels) + "\n"
     src = SHIMS + SHIMS2 + "\n" + strings + "\n    .align 2\nmdata:\n" + table
@@ -595,7 +602,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     layout["long_name"], layout["short_name"] = layout["name_long_5"], layout["name_short_5"]
     rows = bytearray(names_rows)
     for t in NEW_TYPES:
-        rows += _long(layout[f"name_long_{t}"]) + _long(layout[f"name_short_{t}"]) + _long(0)
+        rows += _long(layout[f"name_long_{ROW_OF[t]}"]) + _long(layout[f"name_short_{ROW_OF[t]}"]) + _long(0)
     n_rows = 5 + len(NEW_TYPES)
     layout["names"] = layout["mdata"]
     layout["attributes"] = layout["names"] + NAME_ROW * n_rows
@@ -790,6 +797,13 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "RECORDER page records; every other key and page goes on to stock's 0x40016480",
          _long(KEY_STOCK))
 
+    # v0.635: FLEX's old type (17) LOADs as a ONESHOT (smp_load_type); the bound's add and its
+    # mvz.b follow, as stock's
+    _need(content, LOAD_TYPE_SITE + 6, bytes.fromhex("52817381b481"), "the type's +1, mvz.b and the bound's cmp after")
+    edit(LOAD_TYPE_SITE, bytes.fromhex("4eb9") + _long(csyms["smp_load_type"]),
+         "stored-sound LOAD: the machine type's read; FLEX's old type 17 comes back as a ONESHOT (8)",
+         LOAD_TYPE_STOCK)
+
     # one detent a choice (v0.15): the setter's write through smp_quant_hook
     _need(content, QUANT_SITE - 4, bytes.fromhex("4e90588f"), "the setter's jsr %a0@ ; addq #4 before its write")
     _need(content, QUANT_SITE + 6, bytes.fromhex("4a07"), "... and its tst.b %d7 after")
@@ -877,7 +891,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "rec_overlay", "rec_src", "rec_dest", "smp_ram", "rec_phase", "trim_slot",
                  "trim_n", "trim_s", "trim_e", "nm_cur", "nm_text", "slc_state", "slc_page_seen", "slc_seen_draw", "slc_letgo", "slc_open_track",
                  "smp_analyse", "smp_analysis", "smp_onsets", "smp_slices_set", "smp_slices_get",
-                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "sl_ui_table_now", "sl_rec_knob", "sl_rec_held", "sl_rec_table", "rec_view", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "sl_rec_page", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "sl_knob_push", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from", 
+                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "sl_knob_push", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from", 
                  "jmp_on", "jmp_armed", "jmp_pending", "jmp_count", "jmp_last", "jmp_loaded", "jmp_dirty",
                  "jmp_reads", "jmp_writes", "jmp_to", "jmp_from", "jmp_key", "jmp_poll", "jmp_forced",
                  # v0.38: per-project pools

@@ -215,7 +215,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("drivenav", "+DRIVE keys and long names (ColdFire)"),
        ("jump", "DIRECT JUMP (ColdFire)"),
        ("slides", "parameter slides (ColdFire)"),
-       ("flexgone", "FLEX out: an older project's FLEX track and recorder trigs (ColdFire)"),
+       ("flexgone", "FLEX out: an older project's FLEX track and recorder trigs (ColdFire)"),   # v0.635: whole
        ("rectext", "RECORDER text inside its places, every state and R.LEN value (ColdFire)"),
        ("kbrec", "KEYBOARD kept through grid recording (ColdFire)"),
        ("tune", "microtuning: KB SETUP's TUNE, the TUNING page, the frame's retune (ColdFire)"),
@@ -655,9 +655,12 @@ def main() -> int:
                 if BA.looping():                    # v0.635: the owner's Elektron logo, looping, no label
                     good = (rc == 0 and "as the table orders them: PASS" in out
                             and f"{n_anim} of {n_anim} distinct, 0 not his" in out and ", 0 off it" in out
-                            and ", 0 wrong; the label (none) over frame(s) []" in out)
+                            and ", 0 wrong; the label (none) over frame(s) []" in out
+                            and "the [TRIG] keys' lights follow every frame, off at the intro's end: PASS" in out)
                     return good, (f"all {n_anim} frames bit for bit, each intro frame the table's (frame f mod "
-                                  f"{n_anim}), to the intro's end; the panel showed each, no label"
+                                  f"{n_anim}), to the intro's end; the panel showed each, no label; the 16 "
+                                  f"[TRIG] keys' lights at each frame's columns, the palette's whites sent once, "
+                                  f"every message on the UART8 ring as expected, all off at the intro's end"
                                   if good else out[-800:])
                 good = (rc == 0 and "in order: PASS" in out and f"{n_anim} of {n_anim} distinct, 0 not his" in out
                         and ", 0 wrong; the label" in out and f"over frame(s) [{n_anim - 1}]" in out)
@@ -672,8 +675,11 @@ def main() -> int:
         from dnfw.waverider import coldfire as _cf
         last = _cf.TYPES_LAST
         mtypes = sorted({5, 6, 7, 8, 12, 13, *range(14, last + 1), last + 1})
+        # v0.635: FLEX's old type 17 loads as a ONESHOT (csrc/sampler/hooks.S smp_load_type)
+        from dnfw.sampler import machines as _sm   # noqa: PLC0415
         types = ["--machine-type", "3"] + ([x for t in mtypes for x in ("--machine-type", str(t))]
-                                           + ["--machine-max", str(last)]
+                                           + ["--machine-max", str(last),
+                                              "--machine-as", f"{_sm.RETIRED_TYPE}:{_sm.RETIRED_AS}"]
                                            if dsp_changed else [])
         # v0.27: SHFT (7) and GRAN (8) removed: 7 and 8 load as Multi-Mode now; v0.45: PING (6)
         # removed too, so the LOAD bound is stock again and every type above 5 loads as Multi-Mode
@@ -683,8 +689,6 @@ def main() -> int:
         fmax = _mfc.NEW_FILTERS[-1] if "mfx_slot" in W.SPEC.get("layout", {}) else 5
         types += ["--filter-type", "2"] + ([x for t in (6, 7, 8, 9, 10, 11) for x in ("--filter-type", str(t))]
                                            + ["--filter-max", str(fmax)] if dsp_changed else [])
-        if "fx_get" in W.SPEC.get("layout", {}):   # v0.51: FLEX REC's settings in the sound, through SAVE/LOAD
-            types += ["--fx-roundtrip"]
         eng_cmd = [a.venv, "-u", "scripts/emu_boot_engine.py", "--build", bdir, "--frames", "8", *types]
 
         def eng_body(tdir):
@@ -1979,83 +1983,7 @@ def main() -> int:
                               "with a stale knob, or on a stock machine" if good else why)
             later("functurn", "FUNC + turn (ColdFire)", "FUNC + turn (ColdFire)", [f_cmd, sorted(EMU_ENV.items())], f_body)
 
-        # 6m2. v0.55 (owner: "add the recorded buffers (1-8) to the end of the project RAM list"):
-        # SAMP on a sample machine goes on past 127 to the eight FLEX buffers (their codes,
-        # BUF_SAMP0 + 2 b). The knob (the setter's own call of smp_quant, the knob's last turn
-        # poked fresh): 127 -> B1, B1 -> B2, B1 -> 127, B8 held, 5 -> 6 and 122 -> 123 as before, a
-        # stale knob as before. Knob D at 127 turned right by the panel's encoder (the stock knob
-        # stops at the record's 127: smp_ui_pop takes it on): B1, the list up on it, naming the
-        # buffer; DOWN B2, UP B1, UP 127 (smp_set_samp's write past the record, through smp_quant)
-        if "rt_buf_code" in lay:
-            from dnfw.sampler import machines as SMp   # noqa: PLC0415
-            kit = 0x4210C08C
-            snd0 = kit + 52
-            samp0 = snd0 + 20 + 2 * 43
-            clock, memcpy = 0x4058E8D4, 0x40134490
-            srec = SMp.SAMP_REC
-            b1, b2, b8 = SMp.BUF_SAMP0, SMp.BUF_SAMP0 + 2, SMp.BUF_SAMP0 + 14
-
-            def pcase(ty, old, knob, fresh, value):
-                q = [f"poke:{snd0 + 0xDE:#x}:{ty:02x}", f"poke:{samp0:#x}:{old:04x}",
-                     f"poke:{lay['smp_knob_d']:#x}:{knob & 0xFFFFFFFF:08x}"]
-                q += [f"call:{memcpy:#x}:{lay['smp_knob_at']:#x}:{clock:#x}:4"] if fresh else \
-                     [f"poke:{lay['smp_knob_at']:#x}:80000000"]
-                return q + [f"call:{lay['smp_quant']:#x}:sound0:43:{value:#x}:{srec}"]
-            pcases = [("127, a detent right: B1", (8, 0x7F00, 1, True, 0x8000), b1 << 8),
-                      ("B1, right: B2", (8, b1 << 8, 1, True, (b1 + 1) << 8), b2 << 8),
-                      ("B1, left: 127", (8, b1 << 8, -1, True, (b1 - 1) << 8), 0x7F00),
-                      ("B8, right: held", (8, b8 << 8, 1, True, (b8 + 1) << 8), b8 << 8),
-                      ("STRETCH 127, right: B1", (10, 0x7F00, 1, True, 0x8000), b1 << 8),
-                      ("5, right: 6 (as before)", (8, 0x0500, 1, True, 0x0600), 0x0600),
-                      ("122, right: 123 (as before)", (8, 0x7A00, 1, True, 0x7B00), 0x7B00),
-                      ("a stale knob: as it is", (8, 0x7F00, 1, False, 0x7F00), 0x7F00)]
-            ps = ["wait:3"] + [f"poke:{kit + 52 + 1163 * t + 0xDE:#x}:08" for t in range(16)]
-            for _n, args, _w in pcases:
-                ps += pcase(*args)
-            # the list and the pages, buffer 1 holding a take (its bytes poked), the others empty
-            # (rt_on follows the pool's directory: smp_dir_ok set first, then the take's bytes)
-            ps += [f"poke:{lay['smp_dir_ok']:#x}:00000001", "wait:4", f"poke:{lay['rt_play']:#x}:" + "00" * 8,
-                   f"poke:{lay['rt_rbytes']:#x}:00001000" + "00000000" * 15,
-                   f"poke:{snd0 + 0xDE:#x}:08", f"poke:{samp0:#x}:7f00", f"poke:{lay['smp_knob_at']:#x}:80000000",
-                   "wait:6", "tap:2", "wait:10", "spin:3:1", "wait:10", "png:list_b1",
-                   f"mem:{samp0:#x}:2", f"mem:{lay['smp_lst_open']:#x}:4",
-                   "down", "wait:8", "png:list_b2", f"mem:{samp0:#x}:2",
-                   "up", "wait:8", f"mem:{samp0:#x}:2", "up", "wait:8", f"mem:{samp0:#x}:2",
-                   "no", "wait:8", f"poke:{lay['smp_samp_turned']:#x}:80000000",   # (no turn: the list stays shut)
-                   f"poke:{samp0:#x}:{b1:02x}00", f"poke:{lay['smp_overlay_dirty']:#x}:00000001",
-                   "wait:10", "png:page1_b1", "tap:2", "wait:10", "png:page2_b1",
-                   f"poke:{samp0:#x}:{b2:02x}00", f"poke:{lay['smp_overlay_dirty']:#x}:00000001", "wait:10",
-                   "png:page2_b2", f"mem:{lay['rt_on']:#x}:4", f"mem:{lay['rt_rbytes']:#x}:4",
-                   f"poke:{snd0 + 0xDE:#x}:01", "wait:4"]
-            pjs = work / "flexpool.json"
-            p_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
-                     "--snapshot", snap, "--steps", ",".join(ps), "--png-dir", work / "flexpool", "--json", pjs]
-
-            def p_body(tdir):
-                rc, out = run("FLEX buffers in the list", p_cmd, logs, env=EMU_ENV, trace=tdir)
-                why, good = out[-800:], False
-                if rc == 0 and pjs.exists():
-                    r = json.loads(pjs.read_text())
-                    calls = [c for c in r["direct_calls"] if int(str(c.get("fn", "0")), 0) == lay["smp_quant"]]
-                    got = [c["d0"] & 0xFFFF for c in calls]
-                    facts = {n: (g == w) for (n, _a, w), g in zip(pcases, got)}
-                    m = r["memory"]
-                    lo, sp = hex(lay["smp_lst_open"]), hex(samp0)
-                    sh = {n: pathlib.Path(r["screens"][n]).read_bytes() if n in r["screens"] else b""
-                          for n in ("list_b1", "list_b2", "page1_b1", "page2_b1", "page2_b2")}
-                    facts["knob D at 127, a detent right (the panel's encoder): B1, the list up on it"] = \
-                        m.get(sp) == f"{b1:02x}00" and int(m.get(lo, "0"), 16) == 1
-                    facts["DOWN: B2, UP: B1, UP: 127"] = [m.get(f"{sp}@2"), m.get(f"{sp}@3"), m.get(f"{sp}@4")] == \
-                        [f"{b2:02x}00", f"{b1:02x}00", "7f00"]
-                    facts["each view drawn, B1 and B2 told apart (FLEX BUF 1 holding its take, FLEX EMPTY 2)"] = \
-                        all(sh.values()) and len(set(sh.values())) == 5 and \
-                        m.get(hex(lay["rt_on"])) == "00000001" and m.get(hex(lay["rt_rbytes"])) == "00001000"
-                    good = len(got) == len(pcases) and all(facts.values())
-                    why = f"{facts} got={[hex(g) for g in got]} mem={m}"
-                return good, ("SAMP past 127 to the FLEX buffers B1..B8 by the knob and in the list, as before "
-                              "below; a stale knob as before; the list and both pages name the buffer" if good else why)
-            later("flexpool", "FLEX buffers in every sample machine's SAMP (ColdFire)",
-                  "FLEX buffers in every sample machine's SAMP (ColdFire)", [p_cmd, sorted(EMU_ENV.items())], p_body)
+        # (6m2, v0.55..v0.63's flexpool, FLEX buffers in SAMP: gone with FLEX, v0.631/v0.635)
 
         # 6n. v0.32: the DSP load meter. smp_dsp_load gives the last half second's peak (the
         # idle packets' unit 18, permille) in percent, rounded, and -1 when none came in the last
@@ -2222,6 +2150,8 @@ def main() -> int:
         # SYN) and every row of LIST_NEW picked through MACHINE SEL's own list. A read below
         # 0x40000000 by code that is not stock's fails, as does EXCEPTION (scripts/emu_machine_boot.py,
         # scripts/emu_machine_sweep.py)
+        # (v0.635: 17, FLEX's old type, is no machine and LOAD makes it a ONESHOT; set on a track here
+        # without LOAD, it stands for a type met with no machine: its tables' rows must hold)
         from dnfw.waverider import coldfire as _cfm     # noqa: PLC0415
         mb_types = sorted(_cfm.NEW_TYPES, reverse=True)
         mb_snap, mb_js, ms_js = work / "machines-boot.snap", work / "machines-boot.json", work / "machines.json"
@@ -2435,9 +2365,10 @@ def main() -> int:
             later("slides", "parameter slides (ColdFire)", "parameter slides (ColdFire)",
                   [*sl_cmds, sorted(EMU_ENV.items())], sl_body)
 
-        # v0.631 (docs/flex-removal.md): FLEX is out, as BOUNCE was in v0.48; this replaces v0.49's
-        # flexcore with v0.48's bouncegone (three checks added) and keeps that step's other checks
+        # v0.631 (docs/flex-removal.md): FLEX is out, as BOUNCE was in v0.48; this replaced v0.49's
+        # flexcore with v0.48's bouncegone (three checks added) and kept that step's other checks
         # (SAMP never glides, the RECORDER's CHAN knob and FILE NAME keys, the Monomachine's TUNE).
+        # v0.635: FLEX out whole: an old FLEX track LOADs as a ONESHOT, recorder trigs LOAD as nothing.
         # Always run: not keyed to a symbol, so it can never drop out unseen
         fg_js = work / "flexgone.json"
         fg_cmd = [a.venv, "-u", "scripts/emu_flexgone.py", "--build", bdir, "--snapshot", snap,
@@ -2448,12 +2379,13 @@ def main() -> int:
             last = out.strip().splitlines()[-1] if out.strip() else ""
             if rc != 0 or not last.startswith("PASS"):
                 return False, out[-900:]
-            return True, (f"{last[6:]}: a FLEX track from an older project plays SAMP OFF with the sequencer "
-                          f"over its recorder trigs, nothing sent to the DSP, nothing kept clear in the "
-                          f"recordings' area; recorder trigs and a slide through SAVE/LOAD byte for byte; the "
-                          f"LED site and the MUTE SRC site stock's; record 244's text stock's; FUNC + VOICE the "
-                          f"plain RECORDER; a buffer's SAMP code OFF, SAMP not past 127; SAMP never glides; "
-                          f"CHAN, FILE NAME; the Monomachine's TUNE")
+            return True, (f"{last[6:]}: an older project's FLEX track (type 17) LOADs through the stock "
+                          f"converter as a ONESHOT, its values kept; played, its SAMP (a buffer's code) heard "
+                          f"as set, nothing sent to the DSP; recorder trigs (id 202) LOAD as nothing, the slide "
+                          f"beside them kept, saved again with no id 202; the LED site and the MUTE SRC site "
+                          f"stock's; record 244's text stock's; FUNC + VOICE the plain RECORDER; SAMP past the "
+                          f"slots heard as set, not settable past 127; SAMP never glides; CHAN, FILE NAME; the "
+                          f"Monomachine's TUNE")
         later("flexgone", "FLEX out: an older project's FLEX track and recorder trigs (ColdFire)",
               "FLEX out: an older project's FLEX track and recorder trigs (ColdFire)",
               [fg_cmd, sorted(EMU_ENV.items())], fg_body)
@@ -2679,52 +2611,11 @@ def main() -> int:
         later("thres", "THRES on both processors (coupled)", "THRES on both processors (coupled)",
               [th_cmd, sorted(EMU_ENV.items())], th_body)
 
-        # (v0.631: v0.49's coupled flex step is gone with FLEX: docs/flex-removal.md)
-
-        # v0.55 (owner: the FLEX buffers in every sample machine): the take recorded as in flex,
-        # then a ONESHOT track on SAMP B1 plays it (emu_coupled_flex.py --pool, links P0..P3)
-        if "rt_buf_code" in lay:
-            fp_js = work / "flexplay.json"
-            fp_cmd = [a.coupled_py, "-u", "scripts/emu_coupled_flex.py", "--build", a.build, "--stock", a.stock,
-                      "--snapshot", snap, "--pool", "--json", fp_js]
-
-            def fp_body(tdir):
-                rc, out = run("flexplay coupled", fp_cmd, logs, env=EMU_ENV, trace=tdir)
-                last = out.strip().splitlines()[-1] if out.strip() else ""
-                if rc != 0 or not last.startswith("PASS"):
-                    return False, out[-900:]
-                return True, ("on the ColdFire and the DSP together: a take recorded into buffer 1; a ONESHOT "
-                              "track on SAMP B1: its voice sent buffer 1's playing half (SAMP 129), the DSP "
-                              "renders it, the render is the take at the note's pitch; v0.57: MUTE SRC holds "
-                              "its SRC muted only while the FLEX track plays the take (M1..M3)")
-            later("flexplay", "FLEX buffers played by a ONESHOT track, on both processors (coupled)",
-                  "FLEX buffers played by a ONESHOT track, on both processors (coupled)",
-                  [fp_cmd, sorted(EMU_ENV.items())], fp_body)
-
-        # v0.52 FLEX MUTE SRC (owner, option B): knob H on REC SETUP turns it ON; a note on the SRC
-        # track: its voices' frame LEVEL and FX sends 0 (the DSP's LEVEL too), the other voices' as
-        # unmuted, its block after the chain (the TRK source) as loud; OFF gives them back
-        if "ms_frame" in lay:
-            mu_js = work / "mute.json"
-            mu_cmd = [a.coupled_py, "-u", "scripts/emu_coupled_mute.py", "--build", a.build, "--stock", a.stock,
-                      "--snapshot", snap, "--json", mu_js]
-
-            def mu_body(tdir):
-                rc, out = run("mute coupled", mu_cmd, logs, env=EMU_ENV, trace=tdir)
-                last = out.strip().splitlines()[-1] if out.strip() else ""
-                if rc != 0 or not last.startswith("PASS"):
-                    return False, out[-900:]
-                return True, ("on the ColdFire and the DSP together: knob H on FLEX REC SETUP turns MUTE ON; the "
-                              "SRC track's voices get LEVEL and FX sends 0 in the frame and the DSP, the other "
-                              "voices' LEVEL unchanged, its block after the chain (the TRK source) as loud; OFF "
-                              "gives LEVEL and the sends back; v0.57: none of it without a take, or while the "
-                              "FLEX track is not playing (1b..1e)")
-            later("mute", "FLEX MUTE SRC: the SRC track out of the mix, still recorded, on both processors (coupled)",
-                  "FLEX MUTE SRC: the SRC track out of the mix, still recorded, on both processors (coupled)",
-                  [mu_cmd, sorted(EMU_ENV.items())], mu_body)
+        # (v0.631: v0.49's coupled flex step is gone with FLEX; v0.635: v0.55's flexplay and v0.52's
+        # FLEX MUTE SRC steps, keyed to symbols no build has had since v0.631, too: docs/flex-removal.md)
 
         # v0.48 (impbox, the owner: "exact dt2"): STRT, LEN, LOOP's fine records (fmt.c
-        # smp_fine), on the ColdFire emulator: swapped in on ONESHOT/STRETCH/REPITCH/BOUNCE,
+        # smp_fine), on the ColdFire emulator: swapped in on ONESHOT/STRETCH/REPITCH (v0.48..v0.634 BOUNCE too),
         # every byte back on WaveTone, none on GRID/SLICE/WERP, a fresh machine's LEN 120.00
         fs_js = work / "fineswap.json"
         fs_cmd = [a.venv, "-u", "scripts/emu_fine_swap.py", "--build", a.build, "--snapshot", snap, "--json", fs_js]
@@ -2734,8 +2625,8 @@ def main() -> int:
             last = out.strip().splitlines()[-1] if out.strip() else ""
             if rc != 0:
                 return False, "\n".join(l for l in out.splitlines() if l.startswith("FAIL"))[-900:] or out[-900:]
-            return True, (f"{last}: STRT/LEN/LOOP carry FREQ's fine words while ONESHOT (all three), STRETCH, "
-                          f"REPITCH, BOUNCE (STRT, LEN) is the active track; every byte of the records and "
+            return True, (f"{last}: STRT/LEN/LOOP carry FREQ's fine words while ONESHOT (all three), STRETCH or "
+                          f"REPITCH (STRT, LEN) is the active track; every byte of the records and "
                           f"runtime entries back on WaveTone; none on GRID, SLICE, WERP; a fine STRT kept "
                           f"through track changes; a fresh machine's LEN at 120.00")
         later("fineswap", "STRT/LEN/LOOP fine records swapped in and out (ColdFire)",
@@ -2877,7 +2768,7 @@ def main() -> int:
     record = {"build": a.build.name, "sha256": sha, "stock": a.stock.name,
               "date": datetime.datetime.now().isoformat(timespec="seconds"),
               "gates": results, "logs": str(logs),
-              "interpreters": {"SHARC runner": a.sharc_py, "coupled (THRES, FLEX)": a.coupled_py,
+              "interpreters": {"SHARC runner": a.sharc_py, "coupled (THRES)": a.coupled_py,
                                "ColdFire steps": a.venv},
               "reused": {k: f"the pass of {v}: every file it read is byte-identical" for k, v in reused.items()}}
     out = a.build.with_name(a.build.name + ".gate.json")

@@ -47,8 +47,8 @@ def test_lengths():
 def test_ids_clear_of_stock_and_arp():
     assert SL.ID_SLD > 129 and SL.ID_SLEN > 129 and 0xFF not in (SL.ID_SLD, SL.ID_SLEN)
     assert SL.RAM_SLD <= 100 and SL.RAM_SLEN <= 100
-    assert SL.ID_REC > 129 and SL.ID_REC not in (SL.ID_SLD, SL.ID_SLEN, 0xFF)          # v0.41
-    assert SL.RAM_REC <= 100 and SL.RAM_REC not in (SL.RAM_SLD, SL.RAM_SLEN)
+    # v0.635: FLEX's REC trig lock (stored id 202) is gone: LOAD drops such a record
+    assert not hasattr(SL, "ID_REC") and not hasattr(SL, "RAM_REC")
 
 
 def test_spec_hooks():
@@ -109,5 +109,6 @@ def test_md_midnote_table():
 
 def test_header_tables(stock):
     h = SL.c_header(stock)
-    for name in ("sl_perc_bits[34]", "sl_perc_slot[8]", "sl_perc_fx[4]", "sl_samp[7][4]", "SL_ID_REC 202"):
+    for name in ("sl_perc_bits[34]", "sl_perc_slot[8]", "sl_perc_fx[4]", "sl_samp[6][4]"):
         assert name in h, name
+    assert "SL_ID_REC" not in h and "SL_RAM_REC" not in h          # v0.635: FLEX's REC trig lock gone

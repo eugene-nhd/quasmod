@@ -358,14 +358,12 @@ def start(p: Prog, L: Layout) -> None:
     vs(p, "on", 0)
     vs(p, "fixed", 0)
     p.ld(0, C["type"])
-    # v0.49: FLEX is ONESHOT on its buffer (the ColdFire writes the buffer's SAMP; v0.44..v0.47
-    # BOUNCE was STRETCH, fitted to the take's steps)
-    p.iconst(12, SM.TYPE_OF["FLEX"])
-    p.if_(0, "EQ", 12, lambda: p.iconst(0, SM.TYPE_OF["ONESHOT"]), kind="i")
+    # (v0.635: FLEX is out, docs/flex-removal.md: v0.49..v0.63 played type 17 as ONESHOT on its
+    # buffer; an old project's FLEX track now loads as a ONESHOT, csrc/sampler/hooks.S load_type)
     vs(p, "mach", 0)
     p.ld(9, C["t"])
     PP.t146(p, 10, 9)
-    ctl(p, 4, SM.SAMP_REC, 10)               # 0..127; v0.44: to 144 (a buffer half)
+    ctl(p, 4, SM.SAMP_REC, 10)               # 0..255 (SM.RECORDS: a value past the slots plays nothing)
     p.st(C["samp"], 4)
     ctl(p, 4, SM.PLAY_REC, 10)               # 0..127 -> 0..3
     p.lsh(4, 4, -5)
@@ -380,51 +378,25 @@ def start(p: Prog, L: Layout) -> None:
         p.iconst(12, -1)
         p.iop(4, 12, "+", 4)                 # SAMP 0 is OFF: slot = SAMP - 1
         p.st(C["samp"], 4)
-        # the recorder's slots are the DSP's own, whatever count the pool has; v0.44: so are
-        # BOUNCE's buffer halves (slots BUF_SLOT0..: the buffer directory, SM.BUF_DIR)
+        # the recorder's slots are the DSP's own, whatever count the pool has (v0.635: as before
+        # v0.44; v0.44..v0.634 took FLEX's buffer halves past them, slots 128..143, too)
         p.iconst(12, SM.REC_FIRST)
-        p.if_(4, "GE", 12, lambda: p.iconst(0, SM.BUF_SLOT0 + SM.BUF_HALVES), kind="i")
+        p.if_(4, "GE", 12, lambda: p.iconst(0, SM.POOL_SLOTS), kind="i")
         p.e("COMP(R4, R0);")
 
         def have():
             p.ld(4, C["samp"])
-            p.iconst(13, 0)                  # R13: a buffer half's steps (0: a pool slot)
-            p.iconst(12, SM.BUF_SLOT0)
-
-            def pool_entry():
-                p.lsh(4, 4, 4)               # 16 bytes an entry
-                p.iconst(12, L.pool + 8)
-                p.iop(4, 12, "+", 4)
-                p.seti(1, 4)
-                p.ldi(5, 0, 1)
-                p.ldi(6, 1, 1)
-                p.ldi(7, 2, 1)
-                p.ldi(8, 3, 1)               # the format: 0 float32, 1 int16 (v0.14)
-
-            def buf_entry():                 # v0.44: address, frames, steps; rate 1, int16
-                p.iconst(12, -SM.BUF_SLOT0)
-                p.iop(4, 12, "+", 4)
-                p.lsh(5, 4, 3)
-                p.lsh(4, 4, 2)
-                p.ipass(12, 5)
-                p.iop(4, 12, "+", 4)         # x 12
-                p.iconst(12, L.pool + SM.BUF_DIR)
-                p.iop(4, 12, "+", 4)
-                p.seti(1, 4)
-                p.ldi(5, 0, 1)
-                p.ldi(6, 1, 1)
-                p.ldi(13, 2, 1)
-                p.iconst(12, 0x7FFF)
-                p.iop(13, 13, "AND", 12)
-                p.iconst(12, 1)
-                p.iop(13, 13, "MAX", 12)     # 1..32767 steps (0 would divide by it)
-                p.fconst(7, 1.0)
-                p.iconst(8, SM.FMT_I16)
-            p.if_(4, "GE", 12, buf_entry, pool_entry, kind="i")
+            p.lsh(4, 4, 4)                   # 16 bytes an entry
+            p.iconst(12, L.pool + 8)
+            p.iop(4, 12, "+", 4)
+            p.seti(1, 4)
+            p.ldi(5, 0, 1)
+            p.ldi(6, 1, 1)
+            p.ldi(7, 2, 1)
+            p.ldi(8, 3, 1)                   # the format: 0 float32, 1 int16 (v0.14)
             vs(p, "base", 5)
             vs(p, "frames", 6)
             vs(p, "rate", 7)
-            p.st(C["x"], 13)                 # the steps, for below (entry_check clobbers R9..R13)
             entry_check(p, L)                # v0.33: an entry that does not lie in the pool plays as empty
             vs(p, "base", 5)
             vs(p, "frames", 6)
@@ -447,11 +419,6 @@ def start(p: Prog, L: Layout) -> None:
                 p.iconst(12, L.pool + SM.SLICE_AREA)
                 p.iop(9, 12, "+", 4)
             p.ifz(9, "NE", area)
-            # v0.44: a BOUNCE take (steps in C['x']) has no slices; its steps go in 'sla',
-            # tagged negative (an address never is), for tempo(): STRETCH fits the take to
-            # them. (slice_bounds reads 'sla' only with slices, which a take never has)
-            p.ld(13, C["x"])
-            p.ifz(13, "NE", lambda: (p.iconst(12, -0x80000000), p.iop(9, 13, "OR", 12), p.iconst(12, 0), vs(p, "nsl", 12)))
             vs(p, "sla", 9)
             p.iconst(12, 0xFF)
             p.iop(8, 8, "AND", 12)
@@ -1287,17 +1254,6 @@ def _tempo(p: Prog, L: Layout) -> None:
     p.float_(8, 8, 5)                        # bars = 2^idx
     p.fconst(12, 4 * 60 * 48000 * 120.0)
     p.fop(8, 8, "*", 12)                     # bars x 1.3824e9
-    # v0.44 BOUNCE: a take (sla negative: its steps in the low bits) lasts its steps at the
-    # tempo, not BARS: steps x 60 x 48000 x 120 / 4
-    v(p, 11, "sla")
-
-    def steps():
-        p.iconst(12, 0x7FFF)
-        p.iop(11, 11, "AND", 12)
-        tofloat(p, 8, 11)
-        p.fconst(12, 60 * 48000 * 120.0 / 4)
-        p.fop(8, 8, "*", 12)
-    p.ifz(11, "LT", steps)
     p.iconst(10, 0)
     PP.half(p, 6, TEMPO_OFFSET, 10)
     p.ifz(6, "EQ", lambda: p.iconst(6, 120 * 120))
@@ -1834,21 +1790,9 @@ def recorder(p: Prog, L: Layout) -> None:
         p.ld(4, cmd + 16)                     # the threshold, 0..32767 for a peak 0..1
         tofloat(p, 5, 4, 1.0 / 32767.0)
         p.st(C["rthr"], 5)
-        # v0.50: a FLEX take's GAIN, the channel word's bits 24..29: 0 none (the RECORDER: v0.49's
-        # scaling, exactly), 1..63 GAIN_ZERO - 24 .. + 38 dB, its factor made here once:
-        # 10^((g - GAIN_ZERO) / 20) as a product over g's bits
-        p.ld(4, cmd + 12)
-        p.lsh(4, 4, -24)
-        p.iconst(12, 0x3F)
-        p.iop(4, 4, "AND", 12)
-        p.st(SM.REC_GAIN, 4)
-        p.fconst(5, 10.0 ** (-SM.GAIN_ZERO / 20.0))
-        for bit in range(6):
-            p.iconst(12, 1 << bit)
-            p.iop(6, 4, "AND", 12)
-            p.ifz(6, "NE", lambda bit=bit: (p.fconst(12, 10.0 ** ((1 << bit) / 20.0)), p.fop(5, 5, "*", 12)))
-        p.st(SM.REC_GAIN + 4, 5)
-        # v0.59 MON: bit MON_BIT of the channel word (the RECORDER's C; FLEX REC sends 0)
+        # (v0.635: v0.50..v0.634's FLEX take GAIN, the channel word's bits 24..29, is gone with
+        # FLEX: the RECORDER always sent 0, none)
+        # v0.59 MON: bit MON_BIT of the channel word (the RECORDER's C)
         p.ld(4, cmd + 12)
         p.lsh(4, 4, -SM.MON_BIT)
         p.iconst(12, 1)
@@ -1900,48 +1844,21 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.iconst(13, L.pool + SM.REC_OFFSET)
                 p.iop(6, 13, "+", 6)
                 p.st(C["rbase"], 6)
-                p.lsh(5, 4, -24)              # dest: the slot, 0 .. POOL_SLOTS - 2 (SAMP 1..),
-                p.iconst(12, SM.BUF_SLOT0)    # or v0.44 a buffer half BUF_SLOT0.. (its entry in
-                                              # the buffer directory: address, frames, steps)
-
-                def pool_dest():
-                    p.iconst(12, SM.POOL_SLOTS - 2)
-                    p.iop(5, 5, "MIN", 12)
-                    p.lsh(5, 5, 4)
-                    p.iconst(13, L.pool + 8)
-                    p.iop(5, 13, "+", 5)
-                    p.st(C["rent"], 5)
-                    p.seti(1, 5)
-                    p.sti(0, 1, 6)            # address
-                    p.iconst(7, 0)
-                    p.sti(1, 1, 7)            # frames: none yet
-                    p.fconst(7, 1.0)
-                    p.sti(2, 1, 7)            # rate 1
-                    p.iconst(7, SM.FMT_I16)
-                    p.sti(3, 1, 7)
-
-                def buf_dest():
-                    p.iconst(12, SM.BUF_SLOT0 + SM.BUF_HALVES - 1)
-                    p.iop(5, 5, "MIN", 12)
-                    p.iconst(12, -SM.BUF_SLOT0)
-                    p.iop(5, 12, "+", 5)
-                    p.lsh(7, 5, 3)
-                    p.lsh(5, 5, 2)
-                    p.ipass(12, 7)
-                    p.iop(5, 12, "+", 5)      # x 12
-                    p.iconst(13, L.pool + SM.BUF_DIR)
-                    p.iop(5, 13, "+", 5)
-                    p.st(C["rent"], 5)
-                    p.seti(1, 5)
-                    p.sti(0, 1, 6)            # address
-                    p.iconst(7, 0)
-                    p.sti(1, 1, 7)            # frames: none yet
-                    p.ld(7, cmd + 16)         # the take's steps: the threshold word's bits 16..30
-                    p.lsh(7, 7, -16)
-                    p.iconst(12, 0x7FFF)
-                    p.iop(7, 7, "AND", 12)
-                    p.sti(2, 1, 7)
-                p.if_(5, "GE", 12, buf_dest, pool_dest, kind="i")
+                p.lsh(5, 4, -24)              # dest: the slot, 0 .. POOL_SLOTS - 2 (SAMP 1..)
+                p.iconst(12, SM.POOL_SLOTS - 2)
+                p.iop(5, 5, "MIN", 12)
+                p.lsh(5, 5, 4)
+                p.iconst(13, L.pool + 8)
+                p.iop(5, 13, "+", 5)
+                p.st(C["rent"], 5)
+                p.seti(1, 5)
+                p.sti(0, 1, 6)                # address
+                p.iconst(7, 0)
+                p.sti(1, 1, 7)                # frames: none yet
+                p.fconst(7, 1.0)
+                p.sti(2, 1, 7)                # rate 1
+                p.iconst(7, SM.FMT_I16)
+                p.sti(3, 1, 7)
                 p.iconst(7, 0)
                 p.st(C["rpos"], 7)
                 p.iconst(7, state)
@@ -2192,15 +2109,6 @@ def recorder(p: Prog, L: Layout) -> None:
         p.if_(8, "GE", 12, lambda: (p.fconst(12, 1.0 / SM.TRK_GAIN), p.fop(3, 3, "*", 12)),
               kind="i")                       # a track's slot carries it x TRK_GAIN
 
-        def gained():                         # v0.50: a FLEX take's GAIN (settings()), and a track's
-            p.ld(12, SM.REC_GAIN + 4)         # unity: x TRK_UNITY, the sample voice's -21.9 dB
-            p.fop(3, 3, "*", 12)              # at its defaults made up
-            p.ld(8, C["rsrc"])
-            p.iconst(12, 2)
-            p.if_(8, "GE", 12, lambda: (p.fconst(12, SM.TRK_UNITY * 10.0 ** (SM.TRK_HW_DB / 20.0)),
-                                        p.fop(3, 3, "*", 12)), kind="i")   # v0.63: + TRK_HW_DB (the unit's)
-        p.ld(8, SM.REC_GAIN)
-        p.ifz(8, "NE", gained)
         p.fconst(12, 0.999969)
         p.fop(3, 3, "MIN", 12)
         p.fconst(12, -1.0)
@@ -3041,21 +2949,19 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
     p.ipass(0, 2)
     p.st(L.C["type"], 0)
     other = p.label("other")
-    ours = [SM.TYPE_OF[n] for n in SM.ENGINED]
     body = p.label("body")
-    for ty in ours:
-        p.iconst(12, ty)
-        p.e("COMP(R0, R12);")
-        p.jump("EQ", body)
-    # a sample machine with no renderer yet: its engine slot (PERC's) writes nothing, so
-    # the buffer is cleared here rather than left holding an old block (v0.44: the types
-    # are no longer one run, 8..13 and BOUNCE's 17, so each is named; every one is engined)
-    for ty in SM.TYPES:
-        if ty not in ours:
-            p.iconst(12, ty)
-            p.e("COMP(R0, R12);")
-            p.jump("EQ", mute := p.label("mute"))
-    p.jump("", other)
+    # v0.635: the sample machines are one run of types again, 8..13, every one engined (v0.44..
+    # v0.634 named each, BOUNCE/FLEX's 17 standing apart, and cleared the buffer of any without
+    # a renderer): a type outside the run is not a sample machine's
+    run = sorted(SM.TYPE_OF[n] for n in SM.ENGINED)
+    if run != list(range(run[0], run[0] + len(run))) or set(run) != set(SM.TYPES):
+        raise ValueError("the sample machines' types are not one run, each engined")
+    p.iconst(12, run[0])
+    p.e("COMP(R0, R12);")
+    p.jump("LT", other)
+    p.iconst(12, run[-1])
+    p.e("COMP(R0, R12);")
+    p.jump("GT", other)
     p.place(body)
     from ..perc import guard as G
     def stop():                              # v0.49: left out twice in a note: ended until the next
@@ -3069,9 +2975,6 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
     G.around(p, L.C["t"], G.COST_SMP, PP.BUFFERS, lambda: voice(p, L),   # v0.27: if it fits in the frame
              struck=G.STRUCK, stop=stop)
     p.jump("", nxt)
-    if any(ty not in ours for ty in SM.TYPES):
-        p.place(mute)
-        silence(p, L)
     p.place(other)                           # not a sample machine: its voice off
     p.ld(9, L.C["t"])
     p.lsh(12, 9, 7)

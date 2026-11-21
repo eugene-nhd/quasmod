@@ -16,28 +16,26 @@ and default suit it (a DT2 default of "full" on a record whose default is its to
 from __future__ import annotations
 
 FIRST_TYPE = 8
-# types 8..13 (v0.19: SLICE); v0.44: BOUNCE, type 17 (14..16 are the Monomachine's): to the DSP
-# it is STRETCH on its track's recorder buffer (BUF_*, below); the ColdFire's own machine
-# v0.49 FLEX (docs/flex-design.md) takes BOUNCE's type 17: every table already covers it (v0.44's
-# freeze was a new type a table missed), and an old project's BOUNCE track opens as a FLEX track
-# (the same records: BUF, SRC, R.LEN; recorder trigs in the lock store's record 202)
-NAMES = ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE", "FLEX")
-SHORT = ("ONE", "WRP", "STRE", "RPI", "GRD", "SLC", "FLX")
-BOUNCE_TYPE = 17
-FLEX_TYPE = BOUNCE_TYPE
-# v0.45 (owner, 2026-11-08): listed again: v0.44's freeze on picking it (wr_label, pages.py) is
-# fixed, and the gate's `machines` step picks every row of the real list. False hides it
-# (still built: its type, pages and DSP path stay, so a project that holds it loads)
-# v0.47 (owner, 2026-11-09): hidden again, to be redesigned ("pull it out for now, without
-# breaking or affecting anything else"): only MACHINE SEL's row goes; a project holding a
-# BOUNCE track loads and plays as on v0.46 (the gate's `machines` power-on still boots one)
-BOUNCE_LISTED = False                     # v0.64: FLEX is out of MACHINE SEL (docs/flex-removal.md); v0.49..v0.63 listed it
-TYPE_OF = {n: FIRST_TYPE + k for k, n in enumerate(NAMES[:6])} | {"FLEX": FLEX_TYPE, "BOUNCE": FLEX_TYPE}
+# types 8..13 (v0.19: SLICE)
+NAMES = ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE")
+SHORT = ("ONE", "WRP", "STRE", "RPI", "GRD", "SLC")
+TYPE_OF = {n: FIRST_TYPE + k for k, n in enumerate(NAMES)}
 TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
+# v0.635 (owner, 2026-11-20: "ensure that no leftover and unused code is present in regards to
+# Flex"): FLEX is out of the firmware whole (docs/flex-removal.md). Its type, 17 (v0.44 BOUNCE's,
+# v0.49..v0.63 FLEX's: ONESHOT on a buffer), is no machine now: the stored-sound LOAD turns it
+# into a ONESHOT (csrc/sampler/hooks.S load_type), so an old project's FLEX track opens as a
+# ONESHOT with no sample (its SAMP, a buffer's code past the slots, plays nothing)
+RETIRED_TYPE, RETIRED_AS = 17, TYPE_OF["ONESHOT"]
 ENGINED = NAMES                           # the machines this build renders (v0.15: all five)
 
 # record id -> (frame slot, low, top): value = clamp((word >> 8) - low, 0, top)
-RECORDS = {238: (25, 4, 120), 254: (41, 0, 127), 256: (43, 0, 144), 239: (26, 0, 120),   # v0.44: SAMP to 144 (BOUNCE's buffers, below); the knob stays 0..127
+# v0.635: SAMP is read 0..255, unclamped (v0.44..v0.634: to 144, FLEX's buffer halves; to 127
+# before): a value past the pool's slots is past the DSP's bound and plays nothing. (The frame
+# carries SAMP as stock's smoother clamps it to the record's 0..127, so an old project's FLEX
+# buffer code, 129..144, arrives as 127: slot 126, one of the DSP's own, which nothing fills.)
+# The knob stays 0..127
+RECORDS = {238: (25, 4, 120), 254: (41, 0, 127), 256: (43, 0, 255), 239: (26, 0, 120),
            258: (45, 0, 127), 257: (44, 0, 127), 241: (30, 0, 127), 260: (47, 0, 127),
            # v0.15, the time machines: BARS on PD1 (0..100, default 50: 1 bar), SEG on TUN2
            # (default 60: 16 segments), MODE on DEC (default 127: FWD)
@@ -45,8 +43,7 @@ RECORDS = {238: (25, 4, 120), 254: (41, 0, 127), 256: (43, 0, 144), 239: (26, 0,
            # the recorder (page 3, v0.15): ARM on TBL1 (0/1), DEST on MOD (0..3), THRES on
            # WAV2, SRC on DRIF, R.LEN on ATK, CHAN on TYPE (0..2), R.STRT on TBL2 -- all default 0
            247: (27, 0, 1), 248: (37, 0, 3), 243: (32, 0, 120), 252: (38, 0, 127), 253: (40, 0, 127),
-           259: (46, 0, 2), 251: (33, 0, 1),
-           244: (35, 0, 7)}                  # v0.44 BOUNCE's BUF: buffer 1..8 (PERC's slot 35, free here)
+           259: (46, 0, 2), 251: (33, 0, 1)}
 
 # the eight controls each machine shows, in page order A..H: (record, short, long)
 PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty), D SAMP on top
@@ -59,10 +56,6 @@ PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty),
     "STRETCH": ((238, "TUNE", "Tune"), (254, "PLAY", "Play Mode"), (0, "-", "Unused"),
                 (256, "SAMP", "Sample Slot"), (239, "STRT", "Start"), (258, "LEN", "Length"),
                 (240, "BARS", "Bars"), (241, "LEV", "Sample Level")),
-    # v0.49 FLEX: ONESHOT's page with the slot's place taken by BUF (which buffer, 1..8)
-    "FLEX": ((238, "TUNE", "Tune"), (254, "PLAY", "Play Mode"), (0, "-", "Unused"),
-             (244, "BUF", "Buffer"), (239, "STRT", "Start"), (258, "LEN", "Length"),
-             (257, "LOOP", "Loop Pos"), (241, "LEV", "Sample Level")),
     "REPITCH": ((0, "-", "Unused"), (254, "PLAY", "Play Mode"), (0, "-", "Unused"),
                 (256, "SAMP", "Sample Slot"), (239, "STRT", "Start"), (258, "LEN", "Length"),
                 (240, "BARS", "Bars"), (241, "LEV", "Sample Level")),
@@ -76,11 +69,9 @@ PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty),
 }
 # how page.c draws each control (v0.15, after the DT2's widgets)
 WIDGETS = {238: "bipolar", 254: "play", 260: "knob", 256: "samp", 239: "knob", 258: "knob",
-           257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars",
-           244: "knob"}                           # v0.44 BOUNCE: BUF 1..8 as a knob
+           257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars"}
 # what each control's value means here
 TUNE_REC, PLAY_REC, SAMP_REC, LEV_REC = 238, 254, 256, 241
-BUF_REC = 244                              # v0.44 BOUNCE: its buffer (0..7 -> BUF 1..8)
 STRT_REC, LEN_REC, LOOP_REC = 239, 258, 257
 GRID_REC, SLICE_REC, SLEN_REC = 239, 257, 260
 BARS_REC, SEG_REC, MODE_REC = 240, 242, 255
@@ -166,31 +157,13 @@ TRK_STRIDE = 0x100                         # + 0x100 k, R at + 0x80 (Overbridge'
 TRK_ROUTE = 0x257898                       # k = the s16 at TRK_ROUTE + 2t (the ColdFire's slot map)
 TRK_GAIN = 11.627                          # 0x1c244d's gain into that buffer, between triggers
 REC_STAGE = 0x2DF800                       # 32 floats of the block being recorded (dnfw.waverider.dsp)
-REC_GAIN = 0x2E0080                        # v0.50: a FLEX take's GAIN index (0 none) and factor (dnfw.waverider.dsp)
 # v0.59 MON (the RECORDER's C): the command's channel word's bit MON_BIT, kept here by every
-# recorder command (REC_GAIN's gap); with it, SRC IN and the recorder armed or recording, pvmix
-# adds the input (IN_BUF, L and R) to the main mix at unity, after the MAIN tap
-REC_MON = REC_GAIN + 8
+# recorder command (in the gap the decimators leave before W2_RND_DM: dnfw.waverider.dsp); with
+# it, SRC IN and the recorder armed or recording, pvmix adds the input (IN_BUF, L and R) to the
+# main mix at unity, after the MAIN tap. (v0.50..v0.634 kept FLEX's take GAIN, its index and
+# factor, in the two words before it: gone with FLEX, docs/flex-removal.md)
+REC_MON = 0x2E0088
 MON_BIT = 30
-# v0.50 (impbox: FLEX takes far quieter than their source): measured on the SHARC runner
-# (2026-11-12, step 3f flexlevel: track 0 ONESHOT looping at its defaults, each track routed to
-# its own slot, RMS past the amp envelope's attack). A take of TRK1 made with the RECORDER's
-# scaling (/ TRK_GAIN), played on the same machine at its defaults, renders at 0.0725 RMS where
-# its source rendered 0.1696, and comes out of the amp 6.0 dB under the source. A FLEX take of a
-# track is scaled by that render ratio, so it reaches the track's chain at its source's level and
-# comes out as loud (the chain is not quite linear: matching the output by a fixed factor, x 2.0,
-# came out 1.8 dB short; a first estimate, x 12.44 from the chain's -21.9 dB, clipped). Not
-# measured on hardware: the runner does not model everything after the per-track buffer; GAIN's
-# range (-24..+38 dB) covers either way
-TRK_UNITY = 0.1696 / 0.0725                # 2.339 (+7.4 dB): x the 1 / TRK_GAIN the RECORDER keeps
-# v0.63 (the owner, measured on his unit 2026-11-19: "the number for flex gain is +24"): on the
-# DN2 itself a v0.62 take of a single track at GAIN 0 played 24 dB under its source; GAIN +24 made
-# it match by ear. The loss is in stages the SHARC runner does not model (on the runner the same
-# take came out at its source's level, and a synth track's 7 dB over: scratch probe, bench STATE
-# 2026-11-19 09:30), so it is the unit's number, not the runner's. A FLEX take of a track is made
-# TRK_HW_DB louder on top of TRK_UNITY: GAIN 0 is what was +24; GAIN -24 is v0.50..v0.62's unity
-TRK_HW_DB = 24
-GAIN_ZERO = 25                             # the index of 0 dB: 1..63 is -24..+38 dB
 CMD_OFFSET = 0xF00                         # the command block in the pool's directory page:
 CMD_WORDS = 6                              #   seq, cmd, src, chan, thres (0..32767), dest << 24 | frames
 CMD_NONE, CMD_ARM, CMD_NOW, CMD_STOP, CMD_MONITOR, CMD_ARM_PLAY, CMD_SEND, CMD_VERIFY = 0, 1, 2, 3, 4, 5, 6, 7
@@ -302,20 +275,8 @@ META_BYTES = 12 + META_FOLDERS * META_FOLDER_BYTES + 128 * META_SLOT_BYTES     #
 # a library sample to be in a slot only by this (smp_lib_slot_of): a pack's samples of one
 # length whose 35-character names are one (v0.38: all shown in one slot, all previewed as it)
 LIBID_OFFSET = 0xC20
-# v0.44 BOUNCE: the buffer directory, in the directory page after the library ids (0xC20 +
-# 123 x 4 = 0xE0C) and before the command block (0xF00): BUF_N buffers of two halves each,
-# BUF_ENTRY bytes a half: the take's address, its frames (the DSP's recorder keeps both
-# current, as a slot's entry), its length in steps (the ColdFire's R.LEN; STRETCH fits the
-# take to that many steps at the tempo now). A voice reaches half h of buffer b as SAMP
-# BUF_SAMP0 + 2 b + h (the ColdFire's rt_map writes that into a BOUNCE track's SAMP word; the
-# knob never goes past 127); no count, no names, no slices, rate 1, int16.
-BUF_N = 8
-BUF_HALVES = 2 * BUF_N
-BUF_ENTRY = 12
-BUF_DIR = 0xE10                             # .. 0xECF
-BUF_SLOT0 = 128                             # the slot index of half 0 of buffer 0
-BUF_SAMP0 = BUF_SLOT0 + 1                   # its SAMP value (SAMP 0 is OFF: slot = SAMP - 1)
-assert BUF_DIR + BUF_HALVES * BUF_ENTRY <= CMD_OFFSET and BUF_DIR >= LIBID_OFFSET + 4 * REC_FIRST
+# (v0.44..v0.634: FLEX's buffer directory, 0xE10..0xECF, between the library ids and the command
+# block, is gone with FLEX: docs/flex-removal.md)
 POS_MAGIC = 0x5A34                          # v0.25: idle, the voices' play positions (tdm_tx)
 POS_NONE = 0xFFFF                           #   a track that plays nothing
 POS_ONE = 0xFFFE                            #   a position: its fraction of the sample, x this

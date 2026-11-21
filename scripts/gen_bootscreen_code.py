@@ -98,6 +98,102 @@ CLEAR_BITMAP = 0x40114D94                    # (bitmap, 0, 1): what the intro ca
 BLIT = 0x401157FC                            # (dst, src, 0, 0, 0): its plain copy, frames 0-4
 WORDS = 256
 
+LED_DRIVER = 0x40132148                      # (id, value): stock's, sends a light only when it changes (docs/leds.md)
+PALETTE_SET = 0x4013201C                     # (index, r, g, b): stock's, sends an entry only when it changes
+TRIG_LED0 = 26                               # the [TRIG] keys' lights, ids 26..41
+WHITE0 = 98                                  # the palette's whites 98..113, dimmest first
+WHITES = (2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 63)   # stock's own (6-bit, r = g = b),
+                                             # read from the running UI (ui800M-v014): 0x402a0b90[98..113]
+
+# v0.635 (owner, 2026-11-20: "have the button lights correlate alongside it"): the [TRIG] keys' lights
+# follow the ANIZ animation, frame by frame. Only in the waverider mod's own stamp
+# (bootscreen_leds_code.json): the boot-screen mod's (bootscreen_code.json, and the site's copy)
+# is assembled without it, byte for byte as before.
+LEDS_SOURCE = f"""
+| v0.635: the 16 [TRIG] keys' lights follow the frame just drawn. Key k (light id {TRIG_LED0} + k)
+| shows the lit pixels of the frame's columns 8k..8k+7 (longwords 16k..16k+15 of the source
+| bitmap): n / 4, at most 15 -- 0 off, 1..15 the palette's whites {WHITE0 + 1}..{WHITE0 + 15}. The
+| panel's palette is sent only after the intro, so the sixteen whites (stock's own values) go
+| first, once; on the intro's last frame every light goes back off, as it was before the intro.
+| All through stock's driver {LED_DRIVER:#x}(id, value), which sends a light only when it changes.
+| Called at aniz_drawn: the intro's frame counter and length at 44 and 48 past the saves.
+leds:
+    lea     %sp@(-24),%sp
+    moveml  %d2-%d6/%a2,%sp@
+    lea     zst,%a2
+    tst.l   %a2@(12)
+    bne.s   62f                         | the whites sent already
+    moveq   #0,%d2
+60: moveq   #0,%d0
+    lea     whites,%a0
+    move.b  %a0@(0,%d2:l),%d0
+    move.l  %d0,%sp@-                   | b
+    move.l  %d0,%sp@-                   | g
+    move.l  %d0,%sp@-                   | r
+    moveq   #{WHITE0},%d1
+    add.l   %d2,%d1
+    move.l  %d1,%sp@-                   | the palette's index
+    jsr     {PALETTE_SET:#010x}
+    lea     %sp@(16),%sp
+    addq.l  #1,%d2
+    moveq   #16,%d0
+    cmp.l   %d0,%d2
+    blt.s   60b
+    moveq   #1,%d0
+    move.l  %d0,%a2@(12)                | (zst + 12: the decoder never uses it)
+62: movea.l {SOURCE_DATA_PTR:#010x},%a2  | the frame drawn
+    move.l  %sp@(44),%d5                | the intro's frame counter
+    addq.l  #1,%d5
+    move.l  %sp@(48),%d6                | its length
+    moveq   #0,%d2                      | k
+63: moveq   #0,%d3                      | lit pixels
+    moveq   #16,%d4                     | longwords
+64: move.l  %a2@+,%d0
+65: tst.l   %d0
+    beq.s   66f
+    move.l  %d0,%d1
+    subq.l  #1,%d1
+    and.l   %d1,%d0
+    addq.l  #1,%d3
+    bra.s   65b
+66: subq.l  #1,%d4
+    bne.s   64b
+    lsr.l   #2,%d3                      | n / 4
+    moveq   #15,%d0
+    cmp.l   %d0,%d3
+    bls.s   67f
+    move.l  %d0,%d3
+67: tst.l   %d3
+    beq.s   68f
+    moveq   #{WHITE0},%d0
+    add.l   %d0,%d3                     | {WHITE0 + 1}..{WHITE0 + 15}
+68: cmp.l   %d6,%d5
+    bcs.s   69f
+    moveq   #0,%d3                      | the intro's last frame: off
+69: move.l  %d3,%sp@-
+    moveq   #{TRIG_LED0},%d0
+    add.l   %d2,%d0
+    move.l  %d0,%sp@-
+    jsr     {LED_DRIVER:#010x}
+    addq.l  #8,%sp
+    addq.l  #1,%d2
+    moveq   #16,%d0
+    cmp.l   %d0,%d2
+    blt.s   63b
+    moveml  %sp@,%d2-%d6/%a2
+    lea     %sp@(24),%sp
+    rts
+whites:
+    .byte   {", ".join(map(str, WHITES))}
+"""
+
+
+def source(leds: bool = False) -> str:
+    """the stamp's assembly; LEDS: v0.635, the [TRIG] keys' lights follow an ANIZ animation"""
+    call = "    bsr     leds                        | v0.635: the [TRIG] keys' lights\n" if leds else ""
+    return SOURCE.replace("@LEDS_CALL@\n", call).replace("@LEDS_CODE@\n", LEDS_SOURCE if leds else "")
+
+
 SOURCE = f"""
     .text
 | ---- stamp: an ANIM chunk plays frames; else a BOOT image goes over the source ----
@@ -315,7 +411,9 @@ aniz_show:                              | (the gate reads zst here: the frame de
     bne.s   54b
 55:
 aniz_drawn:                             | (the gate reads the source bitmap here: what the panel shows)
+@LEDS_CALL@
     bra     23b                         | clear the panel and blit, as ANIM
+@LEDS_CODE@
 
     .align 4
 zst:                                    | the decoder's state: magic, decoded, next changes, -, the frame
@@ -325,9 +423,9 @@ zst:                                    | the decoder's state: magic, decoded, n
 LABELS = ("stamp", "aniz_show", "zst", "aniz_drawn")
 
 
-def generate() -> dict:
+def generate(leds: bool = False) -> dict:
     table = "\n    .align 2\n" + "\n".join(f"    .long {n}" for n in LABELS) + "\n"
-    blob = assemble(SOURCE + table, base=LOAD_VA)
+    blob = assemble(source(leds) + table, base=LOAD_VA)
     code = blob[:-4 * len(LABELS)]
     addrs = dict(zip(LABELS, struct.unpack(f">{len(LABELS)}I", blob[-4 * len(LABELS):])))
     if len(code) > CODE_CAP:
@@ -342,6 +440,8 @@ def generate() -> dict:
         "magic": MAGIC.decode(), "boot_chunk": BOOT.decode(), "anim_chunk": ANIM.decode(),
         "aniz_chunk": ANIZ.decode(), "words": WORDS,
         "tunnel_x_va": 0x400D374E, "tunnel_y_va": 0x400D377E,
+        **({"leds": {"driver": LED_DRIVER, "palette_set": PALETTE_SET, "first_id": TRIG_LED0,
+                     "white0": WHITE0, "whites": list(WHITES)}} if leds else {}),
     }
 
 
@@ -351,6 +451,10 @@ def main() -> int:
     spec = generate()
     root = HERE.parent
     (root / "src/dnfw/mods/bootscreen_code.json").write_text(json.dumps(spec, indent=1) + "\n", newline="\n")
+    # v0.635: the waverider mod's own stamp, with the [TRIG] keys' lights (not the site's)
+    leds = generate(leds=True)
+    (root / "src/dnfw/mods/bootscreen_leds_code.json").write_text(json.dumps(leds, indent=1) + "\n", newline="\n")
+    print(f"with the lights: code {len(bytes.fromhex(leds['code']))} B; stamp {leds['stamp']:#x}")
     (root / "site/js/mods/bootscreen-code.js").write_text(
         "// Generated by scripts/gen_bootscreen_code.py -- do not edit by hand.\n"
         f"export const CODE = {json.dumps(spec, indent=1)};\n", newline="\n")

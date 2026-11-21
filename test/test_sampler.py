@@ -137,8 +137,7 @@ def test_the_pages_follow_the_dt2_layout():
     # v0.15: A TUNE (or nothing), B PLAY, C empty, D SAMP on every machine
     for name, page in SM.PAGES.items():
         assert page[1][0] == SM.PLAY_REC, name
-        # v0.44: BOUNCE's D is BUF (its track's buffer), the rest D SAMP
-        assert page[3][0] == (SM.BUF_REC if name == "FLEX" else SM.SAMP_REC), name
+        assert page[3][0] == SM.SAMP_REC, name     # (v0.44..v0.634: FLEX's D was BUF)
         assert page[7][0] == SM.LEV_REC, name
         assert page[2][0] == 0, name                 # the DT2: C is an empty box on every machine
     from dnfw.waverider import pages
@@ -358,13 +357,14 @@ def test_a_recording_goes_where_it_is_placed_and_stops_at_the_areas_end():
     h.command(SM.CMD_NOW, dest=SM.POOL_SLOTS - 1)                   # a slot past the last: the last
     h.block(ONE, recorder=True, inp=[0.3] * 32)
     assert h.mem.get(h.L.pool + 8 + 16 * (SM.POOL_SLOTS - 2) + 4) == 32
-    # v0.44: a dest of BUF_SLOT0.. is a BOUNCE buffer half: its entry in the buffer directory
-    # (address, frames, steps), the last half for one past them
+    # v0.635: FLEX's buffer halves are gone (v0.44..v0.634: a dest of 128.. was one, its entry in a
+    # buffer directory at 0xE10..0xECF of the directory page): any dest past the slots is the last
+    # slot, and nothing is written where that directory was
+    h.mem.put(h.L.pool + 8 + 16 * (SM.POOL_SLOTS - 2) + 4, 7)
     h.command(SM.CMD_NOW, dest=200, steps=16)
     h.block(ONE, recorder=True, inp=[0.3] * 32)
-    e = h.L.pool + SM.BUF_DIR + SM.BUF_ENTRY * (SM.BUF_HALVES - 1)
-    assert h.mem.get(e + 4) == 32 and h.mem.get(e + 8) == 16 and h.mem.get(e) >= h.L.pool + SM.REC_OFFSET
-    assert h.mem.get(h.L.pool + 8 + 16 * (SM.POOL_SLOTS - 2) + 4) == 32        # the pool's untouched
+    assert h.mem.get(h.L.pool + 8 + 16 * (SM.POOL_SLOTS - 2) + 4) == 32
+    assert all(h.mem.get(h.L.pool + a) == 0 for a in range(0xE10, 0xED0, 4))
 
 
 def test_r_strt_play_starts_at_the_first_note():
@@ -1079,37 +1079,32 @@ def test_v038_a_slot_past_the_count_plays_once_the_count_covers_it():
     assert SL.slot_plays(h.mem.get, pool, count) and _plays_on_dsp(h, count)
 
 
-def test_v044_a_bounce_take_plays_from_the_buffer_directory_for_its_steps_at_the_tempo():
-    """v0.44 BOUNCE: a take recorded into buffer half BUF_SLOT0 + 3 (steps 8) has its entry in the
-    buffer directory, not the pool's; a STRETCH voice on SAMP BUF_SAMP0 + 3 plays it, fitted to
-    8 steps at the frame's tempo (twice as fast at twice the tempo), with no slices; SAMP past
-    the halves, or a half never recorded, is silent"""
+def test_v0635_flex_buffers_are_gone_and_a_samp_past_the_slots_plays_nothing():
+    """v0.635 (FLEX out whole, docs/flex-removal.md): v0.44..v0.634 played SAMP 129..144 from FLEX's
+    buffer halves (a buffer directory at 0xE10 of the directory page). The DSP reads SAMP 0..255
+    unclamped now: any value past the pool's slots plays nothing, whatever lies where the buffer
+    directory was, while SAMP 1 of the same voice plays its sample. (On the instrument the frame
+    carries SAMP as stock's smoother clamps it, 0..127: scripts/emu_flexgone.py)"""
     STR = SM.TYPE_OF["STRETCH"]
+    assert SM.RECORDS[SM.SAMP_REC][1:] == (0, 255)
     h = SL.Harness(0)
     h.defaults()
-    h.command(SM.CMD_NOW, dest=SM.BUF_SLOT0 + 3, place=64, steps=8)
-    for b in range(40):
-        h.block(STR, recorder=True, inp=[0.5 * (1 if (b * 32 + k) % 16 < 8 else -1) for k in range(32)])
-    h.command(SM.CMD_STOP)
-    h.block(STR, recorder=True, inp=[0.0] * 32)
-    e = h.L.pool + SM.BUF_DIR + SM.BUF_ENTRY * 3
-    assert h.mem.get(e) == h.L.pool + SM.REC_OFFSET + 64 * SM.REC_UNIT and h.mem.get(e + 4) == 40 * 32 and h.mem.get(e + 8) == 8
-    assert h.mem.get(h.L.pool + 8 + 16 * (SM.POOL_SLOTS - 2) + 4) == 0 and h.mem.get(h.L.pool + 8 + 16 * SM.REC_FIRST + 4) == 0
+    pool = h.L.pool
+    # a plausible take entry where FLEX's directory was (address, frames, steps): never read now
+    for half in range(16):
+        h.mem.put(pool + 0xE10 + 12 * half, pool + SM.DATA_OFFSET)
+        h.mem.put(pool + 0xE10 + 12 * half + 4, 4096)
+        h.mem.put(pool + 0xE10 + 12 * half + 8, 8)
 
-    def play(tempo, samp):
+    def play(samp):
         h.set(SM.SAMP_REC, samp)
         h.set(SM.PLAY_REC, 127)
-        h.tempo(tempo)
+        h.tempo(120)
         outs = []
         for b in range(6):
             outs += h.block(STR, note=60.0, trig=b == 0)
-        return outs, flt(h.mem.get(h.L.C["sr"]))
-    slow, sr120 = play(120, SM.BUF_SAMP0 + 3)
-    fast, sr240 = play(240, SM.BUF_SAMP0 + 3)
-    assert max(abs(x) for x in slow) > 0.1 and max(abs(x) for x in fast) > 0.1
-    # fitted to the steps, not BARS: the source frames an output sample = frames over the
-    # output samples 8 steps last at the tempo (1280 / 48000 at 120 BPM), twice that at 240
-    assert abs(sr120 - 1280 / 48000) < 1e-6 and abs(sr240 - 2 * 1280 / 48000) < 1e-6
+        return outs
+    assert max(abs(x) for x in play(1)) > 0.01                      # slot 0: the test sound
     # (the first block fades the note before out, as the DT2's retrigger does)
-    assert all(x == 0.0 for x in play(120, SM.BUF_SAMP0 + SM.BUF_HALVES)[0][32:])      # past the halves
-    assert all(x == 0.0 for x in play(120, SM.BUF_SAMP0 + 5)[0][32:])                  # never recorded
+    for samp in (129, 130, 144, 200, 255):
+        assert all(x == 0.0 for x in play(samp)[32:]), samp

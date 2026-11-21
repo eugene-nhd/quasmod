@@ -1,13 +1,13 @@
 """The PyPy cross-check (2026-11-12, owner: "Yes, with a cross-check"; docs/gate-speed.md).
 
-The gate runs the SHARC emulator's steps (the SHARC runner's parts, the coupled THRES and FLEX)
+The gate runs the SHARC emulator's steps (the SHARC runner's parts, the coupled THRES; FLEX's until v0.63)
 under PyPy. This reruns each of them under CPython, on the same build, and compares what each
 wrote with the gate's own reports:
 
 - the SHARC runner: m5_report_part_*.json (every field but `wall_s` and `seconds`, the run's
   own timing; `rms`, numpy's after the run, to 1e-12 relative), every frame WAV and every WAV
   the report names, byte for byte;
-- THRES and FLEX: their JSON reports, every field; floating-point numbers that are computed
+- THRES: its JSON report, every field; floating-point numbers that are computed
   from the emulation afterwards (correlations, levels) equal to 1e-12 relative, everything else
   exact; the work folder's path, which they record, normalised.
 
@@ -17,7 +17,7 @@ skipped), e.g.
 
     DT2_SECTIONS=../sec111 python3 scripts/gate_crosscheck.py STOCK BUILD.syx GATE_WORK_DIR
 
-GATE_WORK_DIR is the gate's out/ship_gate_* folder with thres.json and flex.json. Prints
+GATE_WORK_DIR is the gate's out/ship_gate_* folder with thres.json. Prints
 `CROSS-CHECK SAME` when every report matched, `CROSS-CHECK DIFFERS` (exit 1) otherwise; the
 per-part results are in out/crosscheck/SHA16/.
 """
@@ -97,13 +97,13 @@ def main() -> int:
                    help="CPython with digikit's emulator deps (the coupled tests)")
     p.add_argument("--digikit-sharc", default=os.environ.get(
         "DNFW_DIGIKIT_SHARC", str(ROOT.parent / "digikit-wt-sharcemu")))
-    p.add_argument("--only", help="comma-separated: sharc, thres, flex (default all)")
+    p.add_argument("--only", help="comma-separated: sharc, thres (default both)")
     a = p.parse_args()
 
     sha = hashlib.sha256(a.build.read_bytes()).hexdigest()
     out = ROOT / "out" / "crosscheck" / sha[:16]
     out.mkdir(parents=True, exist_ok=True)
-    want = set((a.only or "sharc,thres,flex").split(","))
+    want = set((a.only or "sharc,thres").split(","))
     results: dict[str, list[str]] = {}
 
     def done(name, diffs):
@@ -165,7 +165,7 @@ def main() -> int:
     snap = ROOT.parent / "digikit/out/snapshots/dn2-1.11/ui800M-v014.snap"
     env = {"DT2_MAIN_IMG": str(pathlib.Path(os.environ["DT2_SECTIONS"]) / "section_3_MAIN_OS.bin"),
            "DNFW_EMU_FLAGS": '{"weakptr": false}', "DNFW_LOWTRAP": "1"}     # the gate's EMU_ENV
-    for name, script in (("thres", "emu_coupled_thres.py"), ("flex", "emu_coupled_flex.py")):
+    for name, script in (("thres", "emu_coupled_thres.py"),):    # (v0.49..v0.63: and flex, gone with FLEX)
         if name not in want or earlier(name):
             continue
         gate_js = a.work / f"{name}.json"

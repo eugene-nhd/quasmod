@@ -50,14 +50,26 @@ def main() -> int:
     a = ap.parse_args()
 
     content = load(read_image(a.build)).container.find(3).unpack()
-    spec = bootscreen.SPEC
+    writes0 = platform.runtime(content)
+    # v0.635: the build's stamp is the boot-screen mod's (SPEC) or the waverider mod's with the
+    # [TRIG] keys' lights (LEDS_SPEC): the one whose code the build carries at the stamp's address
+    specs = [sp for sp in (bootscreen.LEDS_SPEC, bootscreen.SPEC)
+             if any(addr == sp["load"] and bytes(data).startswith(bytes.fromhex(sp["code"])[:64])
+                    and bytes(data)[:len(bytes.fromhex(sp["code"]))] == bytes.fromhex(sp["code"])
+                    for addr, data in writes0)]
+    if not specs:
+        print("  the build carries neither stamp at its load address\n\n  DO NOT FLASH.")
+        return 1
+    spec = specs[0]
+    leds = spec.get("leds")
     va = spec["intro_va"]
     hook = bytes(content[va - bootscreen.BASE:va - bootscreen.BASE + 8])
-    writes = [(va, hook)] + platform.runtime(content)
+    writes = [(va, hook)] + writes0
     expect = bootanim.images()
     drawn = bootanim.shown()
     res = {"shown": 0, "frames": [], "wrong": [], "stamp": 0, "written": [], "skipped": [], "counters": [],
-           "drawn": 0, "drawn_wrong": [], "labelled": set()}
+           "drawn": 0, "drawn_wrong": [], "labelled": set(),
+           "led_calls": [], "pal_calls": [], "sent": [], "led_callers": set()}
 
     import guirun                                               # digikit
     from unicorn import UC_HOOK_CODE
@@ -115,6 +127,34 @@ def main() -> int:
                 res["drawn_wrong"].append(k)
         m.uc.hook_add(UC_HOOK_CODE, at_drawn, begin=spec["aniz_drawn"], end=spec["aniz_drawn"])
         m.uc.hook_add(UC_HOOK_CODE, at_stamp, begin=spec["stamp"], end=spec["stamp"])
+
+        # v0.635: the [TRIG] keys' lights. Every call of stock's LED driver and palette setter
+        # during the intro, with the intro frame it came in and who called it; and every message
+        # that reached the UART8 ring (0x4000220c(n, bytes)) that is a light's or a palette entry's
+        def rd32(uc, a):
+            return int.from_bytes(uc.mem_read(a, 4), "big")
+        LED_DRIVER, PALETTE_SET, RING = 0x40132148, 0x4013201C, 0x4000220C
+
+        def at_led(uc, address, size, user):
+            sp = uc.reg_read(UC_M68K_REG_A7)
+            res["led_calls"].append((res["counters"][-1] if res["counters"] else None, rd32(uc, sp + 4), rd32(uc, sp + 8)))
+            res["led_callers"].add(rd32(uc, sp))
+
+        def at_pal(uc, address, size, user):
+            sp = uc.reg_read(UC_M68K_REG_A7)
+            res["pal_calls"].append(tuple(rd32(uc, sp + 4 * k) for k in range(1, 5)))
+            res["led_callers"].add(rd32(uc, sp))
+
+        def at_ring(uc, address, size, user):
+            sp = uc.reg_read(UC_M68K_REG_A7)
+            n, ptr = rd32(uc, sp + 4), rd32(uc, sp + 8)
+            if n in (3, 5):
+                b = bytes(uc.mem_read(ptr, n))
+                if b[0] in (0xB9, 0xB5):
+                    res["sent"].append(b)
+        m.uc.hook_add(UC_HOOK_CODE, at_led, begin=LED_DRIVER, end=LED_DRIVER)
+        m.uc.hook_add(UC_HOOK_CODE, at_pal, begin=PALETTE_SET, end=PALETTE_SET)
+        m.uc.hook_add(UC_HOOK_CODE, at_ring, begin=RING, end=RING)
         return out
 
     guirun.build = build
@@ -153,6 +193,57 @@ def main() -> int:
     ok = (bool(c) and c[-1] >= bootanim.INTRO_FRAMES - 1 and distinct == list(range(len(expect)))
           and not res["wrong"] and order_ok and res["drawn"] >= res["shown"] and not res["drawn_wrong"]
           and label_ok)
+    # v0.635: the [TRIG] keys' lights (LEDS_SPEC's stamp): at every intro frame the 16 lights, ids
+    # first_id.., each the white of its 8 columns' lit pixels / 4 (0 off) in the frame shown, and
+    # off on the intro's last frame; the sixteen whites sent to the palette once, first, with
+    # stock's values; every change on the UART8 ring as [0xB9, id - 1, value], every palette entry as
+    # [0xB5, index, r, g, b]; nothing else lit or set the lights during the intro
+    if leds:
+        tab = bootanim.table()
+        drawn_shown = bootanim.shown()
+
+        def want_levels(f):
+            if f + 1 >= bootanim.INTRO_FRAMES:
+                return [0] * 16
+            fr = drawn_shown[tab[f] if f < len(tab) else len(expect) - 1]
+            out = []
+            for k in range(16):
+                n = sum(bin(x).count("1") for x in fr[64 * k:64 * k + 64])
+                lv = min(15, n >> 2)
+                out.append(leds["white0"] + lv if lv else 0)
+            return out
+        by_frame = {}
+        for f, lid, val in res["led_calls"]:
+            by_frame.setdefault(f, []).append((lid, val))
+        frames_seen = sorted(f for f in by_frame if f is not None)
+        led_wrong = [f for f in frames_seen
+                     if by_frame[f] != [(leds["first_id"] + k, v) for k, v in enumerate(want_levels(f))]]
+        stray = [f for f in by_frame if f is None]
+        lo, hi = spec["load"], spec["load"] + len(bytes.fromhex(spec["code"]))
+        callers_ok = all(lo <= r < hi for r in res["led_callers"])
+        pal_want = [(leds["white0"] + k, w, w, w) for k, w in enumerate(leds["whites"])]
+        # what must have reached the ring: the palette entries (the snapshot's cache holds none), then
+        # each light's value where it differs from the one before (the snapshot's cache: all 0)
+        last = {leds["first_id"] + k: 0 for k in range(16)}
+        sent_want = [bytes([0xB5, i, r, g, b]) for i, r, g, b in pal_want]
+        for f in frames_seen:
+            for lid, val in by_frame[f]:
+                if val != last[lid]:
+                    sent_want.append(bytes([0xB9, lid - 1, val]))
+                    last[lid] = val
+        print(f"  the [TRIG] keys' lights: {len(frames_seen)} intro frame(s) with 16 lights each, "
+              f"{len(led_wrong)} wrong ({led_wrong[:6]}), {len(stray)} call(s) outside the intro's frames; "
+              f"palette calls {len(res['pal_calls'])} (want the 16 whites once); "
+              f"{len(res['sent'])} light/palette message(s) on the ring (want {len(sent_want)}); "
+              f"callers {'the stamp only' if callers_ok else sorted(hex(r) for r in res['led_callers'])}; "
+              f"last frame's lights {by_frame.get(frames_seen[-1]) and [v for _, v in by_frame[frames_seen[-1]]]}")
+        leds_ok = (frames_seen == sorted(set(c)) and not led_wrong and not stray and callers_ok
+                   and res["pal_calls"] == pal_want and res["sent"] == sent_want
+                   and frames_seen[-1] == bootanim.INTRO_FRAMES - 1
+                   and all(v == 0 for _, v in by_frame[frames_seen[-1]]))
+        if leds_ok:
+            print("  the [TRIG] keys' lights follow every frame, off at the intro's end: PASS")
+        ok = ok and leds_ok
     if not ok:
         missing = [k for k in range(len(expect)) if k not in set(fr)]
         print(f"  the animation is wrong or incomplete (wrong: {sorted(set(res['wrong']))[:10]}, "

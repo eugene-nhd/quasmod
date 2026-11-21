@@ -121,7 +121,7 @@ def test_no_wave_display_chunk_since_perc():
 
 def test_each_sample_machine_has_its_descriptor_and_names():
     from dnfw.sampler import machines as SM
-    assert len(pages.SMP_PAGES) == len(SM.NAMES) == 7               # v0.19: SLICE; v0.44: BOUNCE
+    assert len(pages.SMP_PAGES) == len(SM.NAMES) == 6               # v0.19: SLICE (v0.44..v0.634: and FLEX)
     for k, ids in enumerate(pages.SMP_PAGES):
         at = CHUNK.find(struct.pack(">8I", *ids))
         assert at >= 8, SM.NAMES[k]
@@ -155,9 +155,13 @@ def test_every_new_type_has_our_pages():
     from dnfw.sampler import machines as SM
     assert P.TYPES_LAST == CF.TYPES_LAST == max(CF.NEW_TYPES)
     assert P.NEW_TYPE == CF.NEW_TYPES[0]
-    assert len(P.SMP_PAGES) == CF.SAMPLER_LAST - CF.SAMPLER_FIRST + 2 == len(SM.NAMES)   # v0.44: and BOUNCE (17)
-    assert all(SM.TYPE_OF[n] == CF.SAMPLER_FIRST + k for k, n in enumerate(SM.NAMES[:6]))
-    assert SM.TYPE_OF["BOUNCE"] == SM.BOUNCE_TYPE == 17 and 17 in CF.NEW_TYPES and (17 in CF.LIST_NEW) == SM.BOUNCE_LISTED
-    # v0.44: BOUNCE's kind (13) reaches the sample tables' seventh row through SMP_IDX
+    assert len(P.SMP_PAGES) == CF.SAMPLER_LAST - CF.SAMPLER_FIRST + 1 == len(SM.NAMES)
+    assert all(SM.TYPE_OF[n] == CF.SAMPLER_FIRST + k for k, n in enumerate(SM.NAMES))
+    # v0.635: FLEX is out whole (docs/flex-removal.md). Its type 17 is no machine: not listed, its
+    # name row ONESHOT's, no row of the sample tables (six again), no FLEX REC defines
+    assert SM.RETIRED_TYPE == 17 and SM.RETIRED_AS == SM.TYPE_OF["ONESHOT"]
+    assert 17 in CF.NEW_TYPES and 17 not in CF.LIST_NEW and 17 not in CF.MACHINE_NAMES
+    assert CF.ROW_OF[17] == 8 and all(CF.ROW_OF[t] == t for t in CF.MACHINE_NAMES)
+    assert "FLEX" not in SM.NAMES and "FLEX" not in SM.PAGES and 244 not in SM.RECORDS
     h = P.c_header()
-    assert "#define SMP_N 7" in h and "#define SMP_N0 6" in h and "#define SMP_BOUNCE_KIND 13" in h
+    assert "#define SMP_N 6" in h and "SMP_N0" not in h and "BOUNCE" not in h and "FX_MUTE" not in h

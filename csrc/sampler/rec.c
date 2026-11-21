@@ -200,8 +200,8 @@ static u32 rec_length(void)
     return f > full ? full : f;
 }
 
-/* v0.41: SAMP 1..123 (slots 0..122): the four recorder slots past them are the REC
- * buffers' (rectrig.c); a recording put there (v0.33..v0.40, a full pool) turned them off */
+/* v0.41: SAMP 1..123 (slots 0..122): the four slots past them are the DSP's own (REC_FIRST);
+ * a recording put there (v0.33..v0.40, a full pool) turned them off */
 static int next_empty(int from)
 {
     for (int j = 0; j < REC_FIRST; j++) {
@@ -273,7 +273,7 @@ static void send(int cmd)
         if (len > rec_room / 2u)
             len = (rec_room / 2u) & ~31u;
     }
-    /* (v0.64: no buffer takes, no Q.REC, no take GAIN: FLEX is out, docs/flex-removal.md) */
+    /* (v0.631: no buffer takes, no Q.REC, no take GAIN: FLEX is out, docs/flex-removal.md) */
     u32 m = rec_mon ? MON_BIT : 0u;             /* v0.59 MON */
     rec_sent_chan = chan | (place / 512u) << 8 | m;
     sent_seq = smp_command((u32)cmd, src, rec_sent_chan, thr, (u32)rec_dest << 24 | len);
@@ -298,10 +298,9 @@ void rec_halt(void)
         send(CMD_STOP);
 }
 
-int rec_view __attribute__((section(".data"))) = 0;      /* v0.41's REC TRIGS view; v0.44: always 0 (the
-                                                         * RECORDER has one page; BOUNCE tracks their panel) */
-/* (v0.64: FLEX REC, the panel a FLEX track's RECORDER was, is gone with FLEX: its pages, recorder
- * trigs, trig and page LEDs, CLEAR BUF and FUNC + YES save. docs/flex-removal.md) */
+/* (v0.631: FLEX REC, the panel a FLEX track's RECORDER was, is gone with FLEX: its pages, recorder
+ * trigs, trig and page LEDs, CLEAR BUF and FUNC + YES save; v0.635: v0.41's REC TRIGS view flag,
+ * always 0 since v0.44, too. docs/flex-removal.md) */
 void rec_yes(void)
 {
     send(rec_state == 2 ? CMD_STOP : CMD_NOW);
@@ -503,10 +502,10 @@ static int rec_choice_step(int index, int delta)    /* -> the choices to move */
 /* a knob on the recorder's screen: INDEX 1..8 (A..H), DELTA detents */
 
 /* v0.50: no jump tables here (data in .text: cbuild's ColdFire check reads a table's words as
- * instructions, and one read as a scaled-8 mode once FLEX REC's knobs filled indexes 1..7) */
+ * instructions, and one read as a scaled-8 mode once v0.50's knobs filled indexes 1..7) */
 __attribute__((optimize("no-jump-tables"))) static void knob(int index, int delta)
 {
-    /* (v0.64: FLEX REC's knobs are gone with FLEX; H is ARM, a held step's REC trig lock too) */
+    /* (v0.631: FLEX REC's knobs are gone with FLEX; H is ARM) */
     if (index == 1)
         rec_src = clamp(rec_src + rec_choice_step(1, delta), 0, SMP_REC_SOURCES - 1);
     else if (index == 2) {
@@ -550,10 +549,8 @@ static int closes(u32 code)
 #define KIT (*(volatile u32 *)0x800052A0u)
 #define SOUND_TYPE(t) (*(volatile signed char *)(KIT + 52u + 1163u * (u32)(t) + 0xDEu))
 
-#define ONESHOT 8                               /* dnfw.sampler.machines.TYPE_OF; the pool-playing sample
-                                                 * machines are 8..13 (v0.44: SMP_N is 7 with BOUNCE, type 17,
-                                                 * which plays its buffer, not a SAMP: not one of these; 14 is
-                                                 * a Monomachine machine) */
+#define ONESHOT 8                               /* dnfw.sampler.machines.TYPE_OF; the sample machines
+                                                 * are 8..13 (14 is a Monomachine machine) */
 #define SAMP_MACHINE(ty) ((ty) >= ONESHOT && (ty) <= 13)
 
 int smp_assign(int track, int slot)
@@ -564,7 +561,7 @@ int smp_assign(int track, int slot)
     if (!owner)
         return -1;
     int ty = SOUND_TYPE(track);
-    if (!SAMP_MACHINE(ty)) {                    /* not a sample machine (BOUNCE too): ONESHOT, as the DT2's audio tracks */
+    if (!SAMP_MACHINE(ty)) {                    /* not a sample machine: ONESHOT, as the DT2's audio tracks */
         MACHINE_COMMIT(owner + 0xF4u, (u32)track, ONESHOT, 1, 1);
         if (SOUND_TYPE(track) != ONESHOT)
             return -1;                          /* refused (stock's permission): nothing set */
@@ -610,7 +607,7 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
     u32 r = MACHINE_COMMIT(model, track, type, a, b);
     if (keep > 0 && SOUND_TYPE(track) == (int)type && smp_samp_of((int)track) != keep)
         smp_set_samp((int)track, keep);
-    /* v0.48: a fresh ONESHOT/STRETCH/REPITCH/BOUNCE starts at the DT2's LEN, 120.00 (fmt.c
+    /* v0.48: a fresh ONESHOT/STRETCH/REPITCH starts at the DT2's LEN, 120.00 (fmt.c
      * smp_fine). The commit sets the shared record's default, WaveTone's 0x7f00 while the
      * records are still stock; anything left above 120.00 is put at it. */
     extern int smp_fine_mask(int kind);

@@ -60,7 +60,7 @@ SOUND_BASE, SOUND_STRIDE, SOUND_TYPE = 52, 1163, 0xDE
 NEW_TYPE, CLONE = 5, 1
 from ..mnm import machines as _mnm_types
 from ..sampler import machines as _smp
-TYPES_LAST = max(13, *_mnm_types.TYPES, _smp.BOUNCE_TYPE)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
+TYPES_LAST = max(13, *_mnm_types.TYPES)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
                                   # SLICE, had been left out here: its track got WaveTone's pages;
                                   # v0.26: the Monomachine's from 14 on)
 GET_SHORT_NAME = 0x400372DA
@@ -395,9 +395,15 @@ def c_header() -> str:
     order = sorted(set(wr) | set(PARAM_IDS) | {r for m in mnm + smp for r in m})
     # by kind (is_wr: the type - 4), from 1: PERC, the sample machines at SMP_FIRST_KIND..,
     # the Monomachine's at MNM_KINDS
-    # (v0.44: a sample machine's kind is its type - 4: 4..9, and BOUNCE's 13)
+    # (a sample machine's kind is its type - 4: 4..9)
     by_kind = {1: wr, **{_smp.TYPE_OF[n] - 4: m for n, m in zip(_smp.NAMES, smp)},
                **{kd: m for kd, m in zip(MNM_KINDS, mnm)}}
+    # v0.635: FLEX's kind 13 (type 17) is no machine now: its row names nothing (LOAD makes such
+    # a track a ONESHOT, so no track has it); every other kind 1..n is a machine's
+    retired = _smp.RETIRED_TYPE - 4
+    if retired in by_kind:
+        raise ValueError(f"kind {retired} is a machine's again")
+    by_kind[retired] = {}
     if sorted(by_kind) != list(range(1, len(by_kind) + 1)):
         raise ValueError(f"the kinds are not 1..n: {sorted(by_kind)}")
     kinds = [by_kind[k] for k in sorted(by_kind)]
@@ -423,11 +429,10 @@ def smp_c_header() -> str:
     ids = ",\n".join(" {" + ", ".join(str(r) for r in page) + "}" for page in SMP_PAGES)
     names = ", ".join(q + n + q for n in _smp.NAMES)
     snd = ", ".join(q + n + q for n in smp_live.TEST_NAMES)
-    # v0.44: the kinds 4..9 are the six DT2 machines, in a run; BOUNCE's kind is 13 (type 17),
-    # its tables' row SMP_N0 (page.c's SMP_IDX(kind) gives the row, -1 for another kind)
-    return (f"#define SMP_KIND0 4\n#define SMP_N {len(_smp.NAMES)}\n#define SMP_N0 {len(_smp.NAMES) - 1}\n"
-            f"#define SMP_BOUNCE_KIND {_smp.BOUNCE_TYPE - 4}\n#define SMP_BUF_ID {_smp.BUF_REC}\n"
-            f"#define SMP_IDX(kind) ((kind) >= SMP_KIND0 && (kind) < SMP_KIND0 + SMP_N0 ? (kind) - SMP_KIND0 : (kind) == SMP_BOUNCE_KIND ? SMP_N0 : -1)\n"
+    # the kinds 4..9 are the six DT2 machines, in a run (v0.635: FLEX's kind 13, type 17, and its
+    # seventh row are gone); page.c's SMP_IDX(kind) gives the row, -1 for another kind
+    return (f"#define SMP_KIND0 4\n#define SMP_N {len(_smp.NAMES)}\n"
+            f"#define SMP_IDX(kind) ((kind) >= SMP_KIND0 && (kind) < SMP_KIND0 + SMP_N ? (kind) - SMP_KIND0 : -1)\n"
             f"#define WR_TYPES_LAST {TYPES_LAST}\n"
             f"static const unsigned short smp_ids[SMP_N][8] = {{\n{ids}\n}};\n"
             f"static const char smp_machine[SMP_N][8] = {{{names}}};\n"
@@ -450,10 +455,6 @@ def smp_c_header() -> str:
             f"#define SMP_REC_SECONDS10 {_smp.REC_FRAMES * 10 // 48000}\n"
             f"#define SMP_REC_SOURCES {len(_smp.SRC_NAMES)}\n"
             f"#define SMP_REC_CHANS {len(_smp.CHAN_NAMES)}\n"
-            # v0.51: FLEX REC's settings kept per track in its sound (rectrig.c fx_get / fx_set)
-            "#define FX_SRC 0\n#define FX_CHAN 1\n#define FX_RLEN 2\n#define FX_GAIN 3\n#define FX_QREC 4\n#define FX_ARM 5\n"
-            # v0.52: MUTE SRC (owner, option B: the SRC track out of the mix while ON, still recorded)
-            "#define FX_MUTE 6\n#define FX_N 7\n"
             f"static const char smp_rec_chan[3][4] = {{{', '.join(q + m + q for m in ('L+R', 'L', 'R'))}}};\n"
             f"static const char smp_rec_src[{len(_smp.SRC_NAMES)}][8] = {{{', '.join(q + m + q for m in _smp.SRC_NAMES)}}};\n"
             f"static const char smp_bars[8][4] = {{{', '.join(q + b + q for b in ('1', '2', '4', '8', '8', '8', '8', '8'))}}};\n"
@@ -504,7 +505,7 @@ def smp_quant_header() -> str:
             f"#define PERC_PTCH_SLOT {_perc.PARAMS[0][1]}\n"
             f"#define PERC_TYPE_SLOT {_perc.TYPE_REC[1]}\n")
 SMP_WAVE_W, SMP_WAVE_AMP = 100, 11         # the waveform strip: columns, half-height in pixels
-SMP_GLYPHS = "0123456789AB/-YESLRMPTDCWIU."  # v0.44: L, R for the CHAN icon; v0.51: FLEX REC's state column
+SMP_GLYPHS = "0123456789AB/-YESLRMPTDCWIU."  # v0.44: L, R for the CHAN icon
 
 
 def smp_widgets_header() -> str:
@@ -686,16 +687,10 @@ wr_page:
     addi.l  #descriptors,%d0
     bra.w   2f
 | d0 = kind - 1. v0.60 (zuzsw, Thos Grol on v0.59): each Monomachine kind by an explicit
-| test (MNM_KINDS), as wr_label's; v0.59 took "9.. -> 2.." by arithmetic, which BOUNCE's kind 13
-| between VO-6 (12) and FM+ (14..16) broke: STAT got PAR's descriptor, PAR DYN's, and DYN read
-| past mnm_descriptors into the sample machines' (its knobs on ONESHOT's records, "unused").
-| v0.44: 12 (BOUNCE, kind 13) -> the sample row 6 (d0 9 at 4:, as 3..8 give 0..5)
-5:  moveq   #{_smp.BOUNCE_TYPE - 5},%d1
-    cmp.l   %d1,%d0
-    bne.w   10f
-    moveq   #{len(_smp.NAMES) + 2},%d0
-    bra.w   4f
-10:
+| test (MNM_KINDS), as wr_label's; v0.59 took "9.. -> 2.." by arithmetic, which FLEX's kind 13
+| between VO-6 (12) and FM+ (14..16) broke. (v0.635: kind 13, type 17, is no machine now:
+| the stored-sound LOAD makes it a ONESHOT; were it met here, it reads the stock empty page)
+5:
 {mnm_page_pick}
     moveq   #3,%d1
     cmp.l   %d1,%d0
@@ -746,12 +741,11 @@ wr_label:
     subq.l  #1,%d0
     beq.s   0f
 | d0 = kind - 1. Only a Monomachine machine's kind (MNM_KINDS, each named below) reads
-| mnm_label_tables; every other kind -- the sample machines, BOUNCE, and any type
-| added later -- gets the stock names (wr_names swapped them in). v0.44 tested ranges
-| here (3..8 stock, 9.. "the Monomachine's"), so BOUNCE (kind 13) read entry 5 of the
-| five-entry table: the first id of table 0 (0xEE), walked as a label table from
-| absolute address 0x000000EE -- the unit froze drawing the first cell of any page of a
-| BOUNCE track (MACHINE SEL's YES; every boot of a project holding one).
+| mnm_label_tables; every other kind -- the sample machines and any type added later --
+| gets the stock names (wr_names swapped them in). v0.44 tested ranges here (3..8 stock,
+| 9.. "the Monomachine's"), so kind 13 (BOUNCE) read entry 5 of the five-entry table: the
+| first id of table 0 (0xEE), walked as a label table from absolute address 0x000000EE --
+| the unit froze drawing the first cell of any page of such a track.
 {mnm_label_pick}
     bra.s   9f
 wl_hit:

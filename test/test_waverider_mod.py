@@ -8,7 +8,6 @@ asserted here is that the shipped JSON still does, and what the data means.
 SYN page, the frame), `scripts/sharc_waverider_m5.py` the DSP's.
 """
 
-from dnfw.sampler import machines as SMB
 import pathlib
 import struct
 
@@ -126,8 +125,8 @@ def test_the_list_offers_our_machines_then_the_sample_machines_before_midi(appli
     # v0.15: the five sample machines in the Digitakt II's order (v0.13: ONESHOT, GRID)
     # v0.26: the Monomachine's machines after PERC (6, 7, then 14..)
     from dnfw.mnm import machines as MM
-    # v0.19: SLICE before GRID; v0.44: BOUNCE (17) last of the sample machines
-    assert types == [0, 2, 1, 3, 5, *MM.TYPES, 8, 9, 10, 11, 13, 12, *([17] if SMB.BOUNCE_LISTED else []), 4]
+    # v0.19: SLICE before GRID (v0.44..v0.63: BOUNCE/FLEX, 17, after them when listed)
+    assert types == [0, 2, 1, 3, 5, *MM.TYPES, 8, 9, 10, 11, 13, 12, 4]
     n = 4 * len(types)
     assert at(main, CF.LIST_ALLOC, 4) == bytes.fromhex("4878") + n.to_bytes(2, "big")   # v0.19: 14 longs
     assert at(main, CF.LIST_CAP, 4) == bytes.fromhex("41e8") + n.to_bytes(2, "big")
@@ -141,9 +140,12 @@ def test_rows_5_to_12_of_the_name_table(applied):
     assert CF.MACHINE_NAMES[5] == ("Machinedrum", "MD") and CF.MACHINE_NAMES[13] == ("Slice", "SLC")
     assert CF.MACHINE_NAMES[6] == ("SID 6581", "SID") and CF.MACHINE_NAMES[7] == ("DPRO Wave", "DPW")
     for row in CF.NEW_TYPES:
-        lo, sh = (n.encode() + b"\0" for n in CF.MACHINE_NAMES[row])
+        # v0.635: FLEX's type 17 is no machine: its row is ONESHOT's, the same two strings
+        lo, sh = (n.encode() + b"\0" for n in CF.MACHINE_NAMES[CF.ROW_OF[row]])
         long_ptr, short_ptr = _clong(table + 12 * row), _clong(table + 12 * row + 4)
         assert _chunked(long_ptr, len(lo)) == lo and _chunked(short_ptr, len(sh)) == sh
+    assert _clong(table + 12 * 17) == _clong(table + 12 * 8) and _clong(table + 12 * 17 + 4) == _clong(table + 12 * 8 + 4)
+    assert 17 not in CF.MACHINE_NAMES
     for bound in (0x400DC332, 0x400DC358, 0x400DC37E):
         assert at(main, bound, 2) == bytes([0x72, CF.TYPES_LAST])    # rows to TYPES_LAST (v0.19: 13)
 
@@ -377,7 +379,9 @@ def test_v037_the_build_hooks_the_intro_once_with_the_stamp():
         return                       # (not a skip: the gate counts skips)
     from dnfw import bootanim as A
     spec, aniz = W._boot()
-    assert spec is B.SPEC and aniz.startswith(struct.pack(">I", len(A.images())))
+    assert spec is B.LEDS_SPEC and aniz.startswith(struct.pack(">I", len(A.images())))
+    # v0.635: the stamp with the [TRIG] keys' lights; the boot-screen mod's own is the same but for them
+    assert "leds" in spec and "leds" not in B.SPEC and spec["load"] == B.SPEC["load"]
     assert spec["aniz_chunk"] == "ANIZ"
     ext = [e for e in W.extents() if "intro hook" in e.what]
     assert len(ext) == 1 and ext[0].length == 8
@@ -446,3 +450,32 @@ def test_v0632_pings_old_sites_carry_the_effects_and_nothing_else(applied, dn2_1
     assert MC.LOAD <= long_at(main, 0x4004DB2E) < MC.END and MC.LOAD <= long_at(main, 0x4004DB38) < MC.END
     assert at(main, 0x401DDD40, 24) == struct.pack(">6I", 0, 1, 4, 3, 5, 2)   # stock's six filters
     assert "ping_chunk" not in waverider.SPEC and not any(k.startswith("ping_") for k in waverider.SPEC["layout"])
+
+
+def test_v0635_the_lights_stamp_is_the_generators_and_the_boot_screen_mods_is_unchanged():
+    """v0.635: the waverider mod's boot stamp (bootscreen_leds_code.json) is
+    scripts/gen_bootscreen_code.py's generate(leds=True), byte for byte; the boot-screen mod's
+    (bootscreen_code.json, and the site's copy) its generate(), without the lights. The two differ
+    only by the lights' call at aniz_drawn and their code after it (the decoder's state, zst, after
+    them): the same load address, stamp entry, aniz_show and aniz_drawn; the lights' constants
+    stock's (docs/leds.md)"""
+    import importlib.util
+    import json
+    import pathlib
+    from dnfw.mods import bootscreen as B
+    root = pathlib.Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("gen_bootscreen_code", root / "scripts/gen_bootscreen_code.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    assert gen.generate() == B.SPEC
+    assert gen.generate(leds=True) == B.LEDS_SPEC
+    site = (root / "site/js/mods/bootscreen-code.js").read_text()
+    assert json.loads(site[site.index("{"):site.rindex("}") + 1]) == B.SPEC
+    L = B.LEDS_SPEC["leds"]
+    assert (L["driver"], L["palette_set"], L["first_id"], L["white0"]) == (0x40132148, 0x4013201C, 26, 98)
+    assert L["whites"] == [2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 63]
+    for k in ("load", "stamp", "aniz_show", "aniz_drawn", "intro_va", "source_data_ptr"):
+        assert B.LEDS_SPEC[k] == B.SPEC[k], k
+    a, b = bytes.fromhex(B.SPEC["code"]), bytes.fromhex(B.LEDS_SPEC["code"])
+    grew = B.LEDS_SPEC["zst"] - B.SPEC["zst"]
+    assert 0 < grew < 256 and len(b) - len(a) == grew

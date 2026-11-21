@@ -65,6 +65,9 @@ IMAGE_BYTES = 1024
 STOCK_TUNNEL = (128.0, 64.0)
 
 SPEC = json.loads((pathlib.Path(__file__).with_name("bootscreen_code.json")).read_text())
+# v0.635: the same stamp with the [TRIG] keys' lights following an ANIZ animation (the waverider
+# mod's; scripts/gen_bootscreen_code.py LEDS_SOURCE). This mod and the site use SPEC.
+LEDS_SPEC = json.loads((pathlib.Path(__file__).with_name("bootscreen_leds_code.json")).read_text())
 BASE = 0x40000400
 
 

@@ -511,7 +511,7 @@ def main(argv=None):
     p.add_argument("--frame-be", help="a frame as the ColdFire holds it at 0x80005e60 (16-bit BE)")
     p.add_argument("--frames", help="a glob of per-block frames (DSP order), sorted")
     p.add_argument("--no-selmap", action="store_true", help="skip selmap (no WSL)")
-    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,link,rec,flexlevel,mainrec,recwhole,pvmix,tdm,stock,mfx,mnm,frame")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
+    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mnm,frame")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
     p.add_argument("--tag", default="", help="names this run's frame WAVs and report: m5_frame_TAG_*.wav, m5_report_TAG.json")
     a = p.parse_args(argv)
     if a.seconds < 2:
@@ -656,12 +656,6 @@ def main(argv=None):
             results["3d_rec"] = step_rec(init, sound, machines, a.blocks)
             gc.collect()
             show(results["3d_rec"])
-
-        if "flexlevel" in steps:
-            print("\nstep 3f: a FLEX take's level (v0.50)")
-            results["3f_flexlevel"] = step_flexlevel(init, sound, machines)
-            gc.collect()
-            show(results["3f_flexlevel"])
 
         if "mainrec" in steps:
             print("\nstep 3m: MAIN recorded, previewed and played, in the instrument's order (v0.38)")
@@ -2364,45 +2358,29 @@ def step_rec(init, sound, machines, blocks) -> dict:
     plain_low = arm_run(16383, quiet, 0.2, 14, 3, 0xC000)
     plain = arm_run(16383, quiet, 0.63, 15, 3, 0xC000)
 
-    # run 5, v0.44 BOUNCE: RECORD NOW from IN into a buffer half (dest BUF_SLOT0: the buffer
-    # directory's entry 0, SAMP 129), 4 steps, STOP after n blocks; then track 0 BOUNCE on
-    # SAMP 129 at 120 BPM plays it back (STRETCH, fitted to its steps). The directory entry
-    # is address, frames, steps (no rate, no format: int16 at 1.0), the playback bit-exact
-    BNC = SM.TYPE_OF["BOUNCE"]
-    steps5 = 4
+    # run 5, v0.635 (FLEX out whole, docs/flex-removal.md): v0.44..v0.634 played SAMP 129.. from
+    # FLEX's buffer halves, a directory at 0xE10 of the pool's directory page (address, frames,
+    # steps). An old project's sample machine may still hold such a SAMP: a ONESHOT on SAMP 129
+    # plays nothing now, bit-exact to the model, though a take's plausible entry lies where that
+    # directory was (the slot's bound is the pool's)
+    old_dir = dsp.SMP_POOL_DDR + 0xE10
     state5 = {"b": 0}
 
     def at_dispatch_5(r):
-        b = state5["b"]
-        if b == 0:
-            command(r, 17, SM.CMD_NOW, src=0, dest=SM.BUF_SLOT0 - SM.REC_FIRST, place=0x5000, thres=steps5 << 16)
-        if b == n:
-            command(r, 18, SM.CMD_STOP)
-        for k in range(32):
-            x = bits(sig[32 * b + k] if b < n else 0.0)
-            m2.poke(r.state, SM.IN_BUF + 4 * k, x)
-            m2.poke(r.state, SM.IN_BUF + 0x80 + 4 * k, x)
+        if state5["b"] == 0:
+            for half in range(16):
+                m2.poke(r.state, old_dir + 12 * half, dsp.SMP_POOL_DDR + SM.REC_OFFSET)
+                m2.poke(r.state, old_dir + 12 * half + 4, 32 * n)
+                m2.poke(r.state, old_dir + 12 * half + 8, 4)
         state5["b"] += 1
 
     def frames_5(b):
-        if b < n:
-            f = base_frame(sound, machines, t0=ONE, trigger=False, overrides=smp_words({SM.SAMP_REC: 1}))
-        else:
-            f = base_frame(sound, machines, t0=BNC, trigger=(b == n), overrides=smp_words({SM.SAMP_REC: SM.BUF_SAMP0}))
+        f = base_frame(sound, machines, t0=ONE, trigger=(b == 0), overrides=smp_words({SM.SAMP_REC: 129}))
         f.put(SP.TEMPO_OFFSET, 120 * 120)
         return f.to_bytes()
-    rec5 = run_blocks(init, frames_5, n + play, extra_hooks={m3.DISPATCH: at_dispatch_5})
+    rec5 = run_blocks(init, frames_5, play, extra_hooks={m3.DISPATCH: at_dispatch_5})
     ok5 = rec5["ok"]
-    st5 = rec5["state"].state if ok5 else None
-    bent = dsp.SMP_POOL_DDR + SM.BUF_DIR
-    words5 = [m2.word(st5, bent + 4 * k) or 0 for k in range(3)] if ok5 else [0, 0, 0]
-    got5 = []
-    if ok5:
-        for k in range(words5[1] // 2):
-            w = m2.word(st5, words5[0] + 4 * k) or 0
-            for h in (w & 0xFFFF, w >> 16):
-                got5.append((h - 65536 if h >= 32768 else h) / 32768.0)
-    back5 = smp_series(rec5, 0)[-play * BLOCK:] if ok5 else []
+    back5 = smp_series(rec5, 0) if ok5 else []
     exact5 = smp_exact(rec5) if ok5 else (0, 1, 1)
     rec5.pop("state", None)
 
@@ -2482,12 +2460,9 @@ def step_rec(init, sound, machines, blocks) -> dict:
             and plain is not None and plain[0] == 32 * (n - quiet) and plain[1],
         "every sample track bit-exact to the model, every block of both runs":
             ok1 and ok2 and exact1[1] == exact1[2] == exact2[1] == exact2[2] == 0,
-        "v0.44: RECORD NOW into a buffer half (dest 128): the buffer directory's entry 0 holds its "
-        "address (PLACE), the input's frames and its 4 steps, the frames the model's":
-            ok5 and words5 == [dsp.SMP_POOL_DDR + SM.REC_OFFSET + 0x5000 * 512, 32 * n, steps5] and got5 == want[:len(got5)]
-            and len(got5) == 32 * n,
-        "v0.44: a BOUNCE track on SAMP 129 plays the half back (STRETCH on its steps), bit-exact":
-            ok5 and len(back5) == play * BLOCK and V.peak(back5) > 0.1 and exact5[1] == exact5[2] == 0,
+        "v0.635: a ONESHOT on SAMP 129 (FLEX's old buffer code, past the pool's slots) plays "
+        "nothing, bit-exact, a plausible take's entry where FLEX's buffer directory was":
+            ok5 and len(back5) == play * BLOCK and V.peak(back5) == 0.0 and exact5[1] == exact5[2] == 0,
         "v0.22: the RAM check takes its command and fills 256 words a block of the low area, "
         "no more": first_ok,
         "v0.22: the RAM check's last chunks: phase 3 on to 4, then the verdict 1 (status half 4, "
@@ -2498,124 +2473,13 @@ def step_rec(init, sound, machines, blocks) -> dict:
     return {"ok": all(checks.values()), "checks": checks,
             "numbers": {"entry": [hex(w) for w in words], "entry2": [hex(w) for w in words2],
                         "status1": stat1, "status2": stat2, "exact": (exact1, exact2, exact5),
-                        "entry5": [hex(w) for w in words5], "back5": V.peak(back5) if back5 else None,
+                        "back5": V.peak(back5) if back5 else None,
                         "probe": (seenp.get("after0"), seenp.get("after1"), [h[4] for h in statp],
                                   [h[4] for h in statq], pphp),
                         "halt": (rec.get("halt"), rec2.get("halt"))}}
 
 
-# -- step 3f: a FLEX take's level (v0.50) ----------------------------------------------------------
-
-def step_flexlevel(init, sound, machines) -> dict:
-    """v0.50 (impbox, Error Kit, AnnKorr on v0.49: a FLEX take of a track "very quiet .. max
-    everything to hear it"). Track 0 ONESHOT on SAMP 3 looping (PLAY 80, LOOP 20) at its
-    defaults; RECORD NOW from TRK1 (the engine's own bucket, 0x1c244d's: the runner's all-zero
-    routing sums every track there, and only track 0 sounds) into a slot, with the channel word's
-    GAIN index as FLEX sends it (25: 0 dB); STOP; then track 0 plays the take, same defaults. The
-    take's playback at the amp's output against the source's there, RMS over the same stretch (the
-    take a block late: the bucket is the last block's): within 0.5 dB. Negative control: the same
-    with index 0 (the RECORDER's command, v0.49's scaling): 6 dB under, and
-    must fail the 0.5 dB test. v0.63: that unity is GAIN -24 now (index 1); GAIN 0 is 24 dB over
-    it (TRK_HW_DB, the owner's number from his unit), frame for frame where it does not clip.
-    Measured 2026-11-12 (v0.50's first take on it): v0.49's scaling 0.4991 of the source; a
-    x 12.44 first guess clipped (+9.4 dB); x 2.0 (the output's ratio) came out -1.8 dB (the
-    chain compresses a little); TRK_UNITY is the render's ratio, 2.339."""
-    import math as _m
-    ONE = SM.TYPE_OF["ONESHOT"]
-    cmd_at = dsp.SMP_POOL_DDR + SM.CMD_OFFSET
-    n, gap, w = 24, 3, 12                           # recording blocks; then STOP, the playback's trigger; the window
-    # the windows sit past the amp envelope's attack (about 5 blocks) in both: the source's blocks
-    # n - w .. n, and the same stretch of the take as it plays (its frame k is the source's block
-    # k / 32 - 1: the bucket is the last block's), n + gap + (n - w) + 1 on
-    loop = {SM.SAMP_REC: 3, SM.PLAY_REC: 80, SM.LOOP_REC: 20}
-
-    def command(r, seq, cmd, src=0, chan=0, dest=0, frames=SM.REC_FRAMES, place=0, thres=0):
-        for k, word in enumerate((seq, cmd, src, chan | place << 8, thres, (SM.REC_FIRST + dest) << 24 | frames)):
-            m2.poke(r.state, cmd_at + 4 * k, word)
-
-    def rms(x):
-        return _m.sqrt(sum(v * v for v in x) / max(1, len(x)))
-
-    def run(gidx):
-        state = {"b": 0}
-
-        def at_dispatch(r):
-            b = state["b"]
-            if b == 0:
-                command(r, 1, SM.CMD_NOW, src=2, chan=gidx << 24, dest=0)
-            if b == n:
-                command(r, 2, SM.CMD_STOP)
-            state["b"] += 1
-
-        def fb(b):
-            if b < n + gap:
-                f = base_frame(sound, machines, t0=ONE, trigger=b == 1, overrides=smp_words(loop))
-            else:
-                take = {**loop, SM.SAMP_REC: SM.REC_FIRST + 1}
-                f = base_frame(sound, machines, t0=ONE, trigger=b == n + gap, overrides=smp_words(take))
-            for t in range(16):                         # each track to its own slot of 0x1c244d's buffer
-                f.put(0xA5A + 2 * t, t)                 # (docs/link-research.md; all zero sums every
-            return f.to_bytes()                         # track, unset buffers too, into TRK1: NaN)
-        r = run_blocks(init, fb, n + gap + n + 2, extra_hooks={m3.DISPATCH: at_dispatch})
-        if not r["ok"]:
-            return None
-        flat, per = r["amp_out"], BLOCK                   # track 0 at the amp's output, BLOCK a block
-        ren = smp_series(r, 0)                            # track 0's voice, before the stock chain
-        p0 = n + gap + (n - w) + 1
-        st = r["state"].state
-        ent = [m2.word(st, dsp.SMP_POOL_DDR + 8 + 16 * SM.REC_FIRST + 4 * k) or 0 for k in range(4)]
-        take = []
-        for k in range(ent[1] // 2):
-            word = m2.word(st, ent[0] + 4 * k) or 0
-            take += [((h ^ 0x8000) - 0x8000) / 32768.0 for h in (word & 0xFFFF, word >> 16)]
-        r.pop("state", None)
-
-        def db(x, y):
-            return 20 * _m.log10((rms(y) or 1e-30) / (rms(x) or 1e-30))
-        return {"out_db": db(flat[per * (n - w): per * n], flat[per * p0: per * (p0 + w)]),
-                "render_db": db(ren[per * (n - w): per * n], ren[per * p0: per * (p0 + w)]),
-                "take_rms": rms(take[per * (n - w): per * n]), "take_frames": ent[1],
-                "take_peak": max((abs(v) for v in take), default=0.0), "take": take[: per * n]}
-    # v0.63: GAIN 0 is TRK_HW_DB (24 dB) over v0.50's unity, the owner's number from his unit, where
-    # the stages the runner lacks take those 24 dB. On the runner v0.50's unity is GAIN -TRK_HW_DB
-    # (index GAIN_ZERO - 24 = 1); GAIN 0's take is the same recording 24 dB up, clipping this loud a
-    # source, so it is compared sample by sample where it does not clip
-    low = SM.GAIN_ZERO - SM.TRK_HW_DB
-    unity, recorder, zero = run(low), run(0), run(SM.GAIN_ZERO)
-    want = 10.0 ** (SM.TRK_HW_DB / 20.0)
-
-    def ratio_ok(a, b, k):
-        """b's unclipped frames are a's x k within 1 % (at least 200 of them, a's at 0.01 or more:
-        an int16 frame's step, 1 / 32768, is 0.3 % of that)"""
-        if a is None or b is None:
-            return False
-        pairs = [(x, y) for x, y in zip(a["take"], b["take"]) if abs(y) < 0.99 and abs(x) >= 0.01]
-        return len(pairs) >= 200 and all(abs(y / x - k) <= 0.01 * k for x, y in pairs)
-    checks = {
-        "v0.50: a FLEX take of a track at v0.50's unity (GAIN -24 since v0.63) reaches its track's chain "
-        "at its source's level: the take's render against the source's, within 0.5 dB (RMS)":
-            unity is not None and abs(unity["render_db"]) <= 0.5,
-        "v0.50: .. and comes out of the amp within 1 dB of its source (the chain compresses a little)":
-            unity is not None and abs(unity["out_db"]) <= 1.0,
-        "v0.50 negative control: the RECORDER's command (no GAIN: v0.49's scaling) renders the same take "
-        "over 4 dB under its source":
-            recorder is not None and recorder["render_db"] < -4.0,
-        "v0.63: GAIN 0 records the same take 24 dB over GAIN -24, frame for frame where unclipped "
-        "(within 1 %), and clipped at full scale, never past it":
-            ratio_ok(unity, zero, want) and zero["take_peak"] <= 1.0,
-        "v0.63 (TRK_HW_DB, the owner's number): GAIN 0's take plays far over its source on the runner "
-        "(over 12 dB, the 24 dB the unit loses after the per-track buffer; clipped here) -- the check "
-        "above at GAIN -24 holds only because TRK_HW_DB is applied":
-            zero is not None and zero["render_db"] > 12.0,
-        "v0.63 negative control: the frame-for-frame comparison at 0 dB is refused":
-            not ratio_ok(unity, zero, 1.0),
-    }
-    for r in (unity, recorder, zero):
-        if r:
-            r.pop("take", None)
-    return {"ok": all(checks.values()), "checks": checks,
-            "numbers": {"unity": unity, "recorder": recorder, "zero": zero}}
-
+# (v0.50..v0.634: step 3f, flexlevel, a FLEX take's level: gone with FLEX, docs/flex-removal.md)
 
 # -- step 3e: the fast link (v0.16, docs/sampler.md) -------------------------------------------------
 

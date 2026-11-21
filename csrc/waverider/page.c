@@ -594,7 +594,7 @@ void wr_page_draw(void *view, void *canvas)
     int kind = wr_active();
     int mi = mnm_index(kind);                   /* v0.26: a Monomachine machine's: one page */
     int mnm = mi >= 0;
-    int smp = SMP_IDX(kind) >= 0;   /* a sample machine's (v0.44: BOUNCE's kind 13 too) */
+    int smp = SMP_IDX(kind) >= 0;   /* a sample machine's */
     if (page < 0 || page >= (smp ? 2 : mnm ? 1 : WR_PAGES))
         page = 0;
     if (kind == 1) {                            /* PERC: the names TYPE has now */

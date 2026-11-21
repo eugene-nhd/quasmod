@@ -13,9 +13,9 @@ build's edits put back to stock first), the UI running, the panel driven as a pe
   5. [TRK]+[TRIG 1]: WaveTone active again. Every byte of the records and the entries back
      to the baseline; track 1's STRT unchanged. A turn of WAV1 there: whole steps only.
   6. [TRK]+[TRIG 2]: fine again, track 1's STRT still the same word.
-  7. Track 1 to GRID, STRETCH, SLICE, REPITCH, BOUNCE, WERP and back to ONESHOT, then
+  7. Track 1 to GRID, STRETCH, SLICE, REPITCH, WERP and back to ONESHOT, then
      WaveTone, each while it is the active track: each machine's mask (ONESHOT 3 fine,
-     STRETCH/REPITCH/BOUNCE STRT and LEN, the rest none) and, for every record not fine,
+     STRETCH/REPITCH STRT and LEN, the rest none; v0.48..v0.634 BOUNCE/FLEX's too) and, for every record not fine,
      its baseline bytes but for the names and formatter (wr_names' and smp_formats' own).
 
 Every check prints PASS or FAIL with what it saw; the exit code is the number failed.
@@ -42,8 +42,8 @@ ENT = lambda i: 0x4243325C + 68 * i            # noqa: E731
 IDS = (239, 258, 257)                           # STRT, LEN, LOOP
 SLOTS = {239: 26, 258: 45, 257: 44}
 FREQ = 36
-ONESHOT, WERP, STRETCH, REPITCH, GRID, SLICE, BOUNCE = 8, 9, 10, 11, 12, 13, 17
-MASK = {ONESHOT: 7, STRETCH: 3, REPITCH: 3, BOUNCE: 3}
+ONESHOT, WERP, STRETCH, REPITCH, GRID, SLICE = 8, 9, 10, 11, 12, 13
+MASK = {ONESHOT: 7, STRETCH: 3, REPITCH: 3}
 
 
 def main() -> int:
@@ -184,7 +184,7 @@ def main() -> int:
     select(1)
     check("6. fine again on track 1", all(is_fine(i) for i in IDS))
     check("6. STRT kept its fine word", val(1, 239) == v1, f"{val(1, 239):#06x}")
-    for ty in (GRID, STRETCH, SLICE, REPITCH, BOUNCE, WERP, ONESHOT, t0):
+    for ty in (GRID, STRETCH, SLICE, REPITCH, WERP, ONESHOT, t0):
         commit(1, ty)
         mk = MASK.get(ty, 0)
         got = [is_fine(i) for i in IDS]
