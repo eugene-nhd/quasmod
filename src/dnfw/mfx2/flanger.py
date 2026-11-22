@@ -17,8 +17,8 @@ from .chorus import LEVEL, MNM_RATE, KSMOOTH, _floor, _sincos
 N = 8192                    # the ring a channel (4458 words of history at 48 kHz); + 3 guard words
 S = {"kind": 0, "wp": 1, "c": 2, "s": 3, "x1": 4, "base": 5, "dep": 6, "depth": 7, "wid": 8, "A": 9,
      "B": 10, "count": 13}
-C_NAMES = ["w", "A", "dA", "B", "dB", "dn", "ddn", "pos", "step", "gfb", "M", "dryg", "fz", "bi", "bf",
-           "wp0", "wpn", "lineL", "lineR", "t1", "lfoL", "lfoR", "P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"]
+C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"] + ["w", "A", "dA", "B", "dB", "dn", "ddn", "pos", "step", "gfb", "M", "dryg", "fz", "bi", "bf",
+           "wp0", "wpn", "lineL", "lineR", "t1", "lfoL", "lfoR"])
 
 
 class Layout:

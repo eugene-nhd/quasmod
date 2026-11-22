@@ -26,9 +26,9 @@ S = {"kind": 0, "wp": 1, "c": 2, "s": 3, "x1": 4, "base": 5, "dep": 6, "depth": 
      "B": 10, "lpL": 11, "lpR": 12, "count": 13}
 STATE_WORDS = 16
 # scratch words (absolute): the block's constants and running values
-C_NAMES = ["w", "A", "dA", "B", "dB", "dn", "ddn", "pos", "step", "kk", "gfb", "gin", "M", "dryg",
+C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"] + ["w", "A", "dA", "B", "dB", "dn", "ddn", "pos", "step", "kk", "gfb", "gin", "M", "dryg",
            "fade3", "sumL", "sumR", "wp0", "v0", "v1", "v2", "v3", "v4", "v5", "lineL", "lineR", "wpn", "lpo",
-           "P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "t0", "t1"]
+           "t0", "t1"])
 
 
 class Layout:

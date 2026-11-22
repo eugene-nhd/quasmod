@@ -229,3 +229,15 @@ Read this first after a context reset. Branch `v0636` from tag v0.635 (44bc13d).
   6, 7's NaN/growing words come from elsewhere: read 0x1c244d's zeroing (0x1c24b5) -- does it clear
   every slot, or only some? -- and what else writes 0x259f68.. (sends? the A buffer 0x258f68?).
   Meanwhile the assembled code == model holds bit for bit, NaNs included.
+- 2026-11-21 evening, WRAP-UP: found and fixed a real bug: the four effects' scratch maps put P0..P7 at
+  different offsets, so params() (written once, CHORUS's map) fed FLANGER/PHASER/REVERB garbage
+  (they ran with MIX ~0: no change). P0..P7 are now words 0..7 of every effect's scratch. The runner step
+  `mfx2` was reworked (track 0 hosts CHORUS, FLANGER, PHASER, REVERB in turn, 8 blocks each; voices
+  routed to their own slots; finiteness judged where the input is finite -- the emulator's idle voices
+  feed some slots NaN) and PASSES on all five checks, bit for bit, 32 blocks (189 s).
+  Unit tests re-run unchanged (PHASER 62..93 dB, FLANGER 55 dB vs the chip model).
+- STOPPED HERE at the owner's "continue and wrap up". Open, in order: the gate's old `mfx` step and
+  test_mfx.py still expect the v0.632 effects (rewrite or retire); cost (~11k steps a DN2 block a
+  CHORUS track, ~22k REVERB); ColdFire pages/defaults (no TYPE, TRIG on, WDTH 127); RING MOD port;
+  OTT; MnM AMP/FILT/EFX chain; BBOX (pool + WAV pack); stereo samples; DDRW TIME; handoff UI; overrun
+  click and LFO stress; then the full gate, video, zip. No build is cleared to flash.

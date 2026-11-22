@@ -32,9 +32,9 @@ for _i in range(NAP):
 for _i in range(NL):
     S[f"l{_i}r"], S[f"l{_i}w"], S[f"l{_i}a"] = 40 + 3 * _i, 41 + 3 * _i, 42 + 3 * _i
 STATE_WORDS = 52
-C_NAMES = (["room", "t0", "t2", "gx", "fade", "g", "gt", "off_i", "off_f", "kh", "gh", "kl", "M", "y", "t1", "wl", "wr", "rise", "bmax",
+C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"] + ["room", "t0", "t2", "gx", "fade", "g", "gt", "off_i", "off_f", "kh", "gh", "kl", "M", "y", "t1", "wl", "wr", "rise", "bmax",
             "open", "gg"] + [f"g{i}" for i in range(NAP)] + [f"k{i}" for i in range(5)] + [f"c{i}" for i in range(6)]
-           + [f"o{i}" for i in range(NL)] + [f"P{i}" for i in range(8)] + ["arr"])
+           + [f"o{i}" for i in range(NL)] + ["arr"])
 ARR_WORDS = 48                              # y, wl, wr for 16 samples (C arr onwards)
 
 

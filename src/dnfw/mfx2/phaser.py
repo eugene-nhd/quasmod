@@ -20,8 +20,7 @@ from .chorus import LEVEL, MNM_RATE, KSMOOTH, _floor, _sincos
 
 S = {"kind": 0, "c": 2, "s": 3, "x1": 4, "cntr": 5, "dep": 6, "depth": 7, "wid": 8, "A": 9, "B": 10,
      "fb": 11, "stL": 16, "stR": 24}          # each channel's 7 words: in_1[n-1], out_1..6[n-1]
-C_NAMES = ["w", "A", "dA", "B", "dB", "cx", "dn", "ddn", "fbn", "dfb", "M", "dryg", "t1", "lfoL", "lfoR",
-           "P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"]
+C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"] + ["w", "A", "dA", "B", "dB", "cx", "dn", "ddn", "fbn", "dfb", "M", "dryg", "t1", "lfoL", "lfoR"])
 
 
 # a -> a' at 48 kHz (research/mnmfx/warpfit2.py): each all-pass's phase curve held to the chip's in Hz

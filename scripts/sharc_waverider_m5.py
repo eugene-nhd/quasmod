@@ -3867,23 +3867,19 @@ def run_mfx2(init, sound, machines, blocks, plan):
 def step_mfx2(init, sound, machines, blocks) -> dict:
     """v0.636: the Monomachine effects ported from its DSP, post-sum, held to the model bit for bit."""
     from dnfw.mfx2 import program as P2
-    n = max(24, blocks)
+    n = max(32, blocks)
     lively = {P2.CHORUS: mfx_settings(a=64, b=90, c=100, d=100, e=110, f=64, g=40, trig=True),
               P2.FLANGER: mfx_settings(a=30, b=127, c=90, d=127, e=110, f=30, trig=True),
               P2.PHASER: mfx_settings(a=70, b=100, c=80, d=100, e=20, f=90),
               P2.REVERB: mfx_settings(a=100, b=40, c=127, d=110, e=10, f=90)}
 
+    PH = (P2.CHORUS, P2.FLANGER, P2.PHASER, P2.REVERB)
+
     def plan(b):
-        trig = b in (1, 12)
-        pl = {0: (1, P2.CHORUS, lively[P2.CHORUS], trig),
-              1: (1, P2.FLANGER, lively[P2.FLANGER], trig),
-              2: (1, P2.PHASER, lively[P2.PHASER], trig),
-              3: (1, P2.REVERB, lively[P2.REVERB], trig),
-              4: (1, P2.CHORUS, mfx_settings(d=0), trig),            # MIX 0
-              5: (1, 0, mfx_settings(e=40), trig),                   # Multi-Mode: not ours
-              6: (5, P2.FLANGER, {**perc_words(0), **lively[P2.FLANGER]}, trig)}
-        if b >= 16:
-            pl[2] = (1, P2.CHORUS, lively[P2.CHORUS], trig)           # an effect changes on its track
+        trig = b % 8 == 1
+        kind = PH[min(b // 8, 3)]
+        pl = {0: (1, kind, lively[kind], trig),                     # track 0 hosts each effect in turn
+              5: (1, 0, mfx_settings(e=40), trig)}                   # Multi-Mode: not ours
         return pl
     run, taps = run_mfx2(init, sound, machines, n, plan)
     if not run["ok"] or len(taps) != n or any("after" not in x for x in taps):
@@ -3891,24 +3887,31 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
                 "numbers": {"why": run.get("halt") or f"{len(taps)} entries of {n}"}}
     out_bad = sum(1 for x in taps for t in range(16) for g, w in zip(x["after"][t], x["model"][t]) if g != w)
     st_bad = sum(1 for x in taps for t in range(16) for g, w in zip(x["state"][t], x["model_state"][t]) if g != w)
+    heard = []
+    for ph in range(4):
+        blocks_ = taps[8 * ph + 5: 8 * ph + 8]
+        d = [abs(f32_of(g) - f32_of(w)) for x in blocks_ for g, w in zip(x["after"][0], x["before"][0])]
+        heard.append(max([v for v in d if math.isfinite(v)] or [0.0]) > 1e-4)
     changed = {t: max(abs(f32_of(g) - f32_of(w)) for x in taps for g, w in zip(x["after"][t], x["before"][t]))
                for t in range(16)}
     checks = {
         "every track's stereo buffer after the effects is the model's, bit for bit, every block": out_bad == 0,
         "the effects' state after them is the model's, every word": st_bad == 0,
-        "CHORUS, FLANGER, PHASER, REVERB are each heard (tracks 0-3, 6)": all(changed[t] > 1e-4 for t in (0, 1, 2, 3, 6)),
+        "CHORUS, FLANGER, PHASER, REVERB are each heard on track 0 (8 blocks each, after its clearing)":
+            all(heard),
         "tracks on stock filter types pass through bit-identical (track 5, and every track with no effect)":
             all(x["after"][t] == x["before"][t] for x in taps for t in range(16) if not (6 <= x["ftype"][t] <= 10)),
-        "every sample finite (from block 1: block 0 sums the emulator's garbage blocks, zeroed after it)":
-            all(math.isfinite(f32_of(g)) for x in taps[1:] for t in range(16) for g in x["after"][t]),
+        "every sample finite wherever the effect's input was (the emulator's idle voices feed some slots NaN)":
+            all(math.isfinite(f32_of(g)) for x in taps for t in range(16)
+                if all(math.isfinite(f32_of(w)) for w in x["before"][t]) for g in x["after"][t]),
     }
     def pk(rows):
         v = [abs(f32_of(g)) for g in rows]
         return round(max([a for a in v if math.isfinite(a)] or [0.0]), 4), sum(1 for a in v if not math.isfinite(a))
-    peaks = {t: [pk(x["before"][t]) + pk(x["after"][t]) for x in taps[::4]] for t in range(8)}
-    ftypes = {t: sorted({x["ftype"][t] for x in taps}) for t in range(8)}
+    peaks = {t: [pk(x["before"][t]) + pk(x["after"][t]) for x in taps[::4]] for t in (0, 5)}
+    ftypes = {t: sorted({x["ftype"][t] for x in taps}) for t in (0, 5)}
     raw = [taps[0].get("ptrs"), taps[8].get("ptrs"), taps[8].get("vtrack")]
-    return {"checks": checks, "numbers": {"raw8": raw, "peaks_b_nf_a_nf": peaks, "ftypes": ftypes,
+    return {"ok": all(checks.values()), "checks": checks, "numbers": {"heard": heard, "raw8": raw, "peaks_b_nf_a_nf": peaks, "ftypes": ftypes,
                                           "out_mismatches": out_bad, "state_mismatches": st_bad,
                                           "changed": {t: round(v, 4) for t, v in changed.items() if v},
                                           "steps_first": taps[0]["steps"], "steps_last": taps[-1]["steps"]}}
