@@ -76,3 +76,22 @@ $38A 2-tap pairs; $397 fractional delay read (8 x 2 samples, macr).
 - RTRG/RTIM: retrigger count (r6+$19) and interval (y:(r6+$9)*6 + $c00 counting down in (r6+$1a)).
 - Harness note word = (note<<11)/12 (monomodule pitchWord); decimal in the spec.
 - Data is incompressible (aPLib 189,599 > 189,147): cannot go in the firmware (88 KB room). Plan: pool-backed.
+
+## v0.637 notes (2026-11-23): the owner narrowed the port
+
+Owner, 2026-11-23 16:18: 1x is fine (no 2x oversampling); no separate amp envelope or bit crush; keep the
+**filter** (HP + LP with its envelope, BOFS/WOFS, HPQ/LPQ) and the **delay** (DTIM DSND DFB DBAS DWID) as
+close as possible; the chorus is done (mfx2). Plan: a FLTR-slot machine ("MNM FILT": page 1 BASE WDTH
+HPQ LPQ / ATK DEC BOFS WOFS, page 2 the delay), post-sum per track like mfx2 (the MnM is monophonic a
+track, so a per-track envelope on the track's notes is the MnM's), its cutoffs kept in Hz at 48 kHz 1x by
+shifting the cutoff index (the tables are by index), the coupled 2-pole ($350) and HP ($365) per sample.
+
+Tables (P/unified memory, mem.pkl area 0, signed 24-bit / 2^23), by the cutoff index i (0..$63F):
+- x:$141A98 + i and x:$142158 + i: a sine/cosine pair (s^2 + c^2 = 1): s ~ 1, c ~ 2.6e-4 at i = 0; c doubles
+  every $80 (c ~ 2^(i/128)); s = 0.076, c = 0.997 at $63F. Interpolated on the index's fraction (macsu).
+- x:$142F06 + i: the resonance/damping curve, 0.99976 at 0 falling to 0.257 at $63F; clamped to $7FFFA4.
+- y:$141800 + (ATK >> 16): the filter envelope's attack increments; y:$141A00 + round((DEC + $7FFF) >> 16):
+  its decay decrements (B above).
+The harness's chain output (x:$260.. after mnm_chain) does NOT follow the input of a THRU machine in this
+harness (kit level words 24..31 and routing 37 not set): fix the harness before using it as the filter's
+oracle (dump the filter's own buffers x:$74/$B4 after jsr $350 instead).
