@@ -1443,6 +1443,11 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         *h = down ? *h | bit : *h & ~bit;
         if (down && code >= 25 && code <= 40)   /* v0.33: when each [TRIG] went down */
             smp_trig_at[code - 25] = *(volatile u32 *)0x4058E8D4u;
+        /* v0.637: a trig let go while the sample list is up as its lock's (smp_page.c sample_list):
+         * the page is drawn again now, so the list goes with the release, not at the next redraw */
+        extern int smp_lst_lock, smp_overlay_dirty;
+        if (!down && code >= 25 && code <= 40 && smp_lst_lock)
+            smp_overlay_dirty = 1;
     }
     if (it[0] == IT_KEY && code == K_SRC) {     /* v0.35: SYN held: the pages' values (O14) */
         if (down && (flags & F_REPEAT))

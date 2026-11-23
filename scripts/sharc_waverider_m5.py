@@ -3971,6 +3971,10 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     early = okf and all(ftaps[b]["after"][2] == ftaps[b]["model"][2] for b in range(FORCE))
     fchg = {t: max((abs(f32_of(g) - f32_of(w)) for x in ftaps[:FORCE] for g, w in zip(x["after"][t], x["before"][t])
                     if math.isfinite(f32_of(g)) and math.isfinite(f32_of(w))), default=0.0) for t in (0, 2, 3, 4)} if okf else {}
+    def inpk(rows):                      # a block's input peak (the emulator's idle voices feed garbage)
+        return max((abs(f32_of(w)) if math.isfinite(f32_of(w)) else math.inf for w in rows), default=0.0)
+    fpk = {t: [round(inpk(x["before"][t]), 3) for x in ftaps] + [round(inpk(x["after"][t]), 3) for x in ftaps]
+           for t in (2, 3, 4)} if okf else {}
     fed = [t for t in (2, 3, 4) if okf and max((abs(f32_of(w)) for x in ftaps for w in x["before"][t]
                                                  if math.isfinite(f32_of(w))), default=0.0) > 1e-3]
     checks.update({
@@ -3979,8 +3983,8 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
         "sounds is heard (two at least), none above 8.0 (a voice's full scale is 11.6266 in TRACK_BUF: 93.0 "
         "here), every track the model's (above)":
             okf and len(fed) >= 2 and all(fchg.get(t, 0) > 1e-4 for t in fed)
-            and all(abs(f32_of(g)) <= 8.0 * 11.6266 for x in ftaps for t in (2, 3, 4) for g in x["after"][t]
-                    if math.isfinite(f32_of(g))),
+            and all(abs(f32_of(g)) <= 8.0 * 11.6266 for x in ftaps for t in (2, 3, 4)
+                    if inpk(x["before"][t]) <= 8.0 * 11.6266 for g in x["after"][t] if math.isfinite(f32_of(g))),
         "v0.637: the deadline reads the clock once an effect track (four kinds)": len(at) == 4,
         "v0.637: fed past the deadline from block 12, track 2 (REVERB) is left dry, its effect's state kept, "
         "the skips counted (4); before it, and every other track throughout, the model's bit for bit":
@@ -3997,7 +4001,7 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
                                           "changed": {t: round(v, 4) for t, v in changed.items() if v},
                                           "steps_first": taps[0]["steps"], "steps_last": taps[-1]["steps"],
                                           "steps_max": max(x["steps"] for x in taps),
-                                          "forced": {"skips": skips, "others_bad": others_bad, "dry": dry, "fed": fed,
+                                          "forced": {"skips": skips, "others_bad": others_bad, "dry": dry, "fed": fed, "peaks_in_out": fpk,
                                                      "changed": {t: round(v, 4) for t, v in fchg.items()},
                                                      "early": early, "emuclk_reads": [hex(x) for x in at]}}}
 
