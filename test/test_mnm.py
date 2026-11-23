@@ -129,6 +129,23 @@ def test_vo6_tables_where_the_layout_says():
     assert sum(n for _, n in C.VO_TABLES) == len(rom.vo6_words())
 
 
+def test_ddrw_reciprocal_after_vo6():
+    import hashlib
+    import struct
+    L = bench.layout()
+    words = rom.table_words()
+    at = (L.TIME_RECIP - L.tables) // 4
+    original = words[at:at + C.TIME_WORDS]
+    # The independently emulated original X:$144C49..$144CC8 table.
+    assert len(original) == 128
+    assert hashlib.sha256(struct.pack("<128I", *original)).hexdigest() == (
+        "df0c13bd6aad7cba68f9eb6b999ce008b6eb05006434912d4a26b953cdb08f1d"
+    )
+    # v0.637: after FM+'s (v0.59), which follow VO-6's
+    assert at == (L.FM["sine"] - L.tables) // 4 + len(rom.fm_words())
+    assert L.TIME_RECIP + 4 * C.TIME_WORDS <= L.DIGI
+
+
 def test_digibank_room():
     """DPRO's stand-in (built by the DSP, 256 KB at the Monomachine tables + DIGI_OFF) lies past
     the Machinedrum/Monomachine tables' end and below the Machinedrum voices (1 MB on)."""
@@ -138,61 +155,148 @@ def test_digibank_room():
     assert lo >= K.TABLE_LAYOUT["_end"][0] and hi <= 0x100000, (hex(lo), hex(hi))
 
 
-# v0.56 (owner: "time in ddrw is not working ... BR1 and BR2 controls are 99% inaudible";
-# docs/ddrw-fix.md): the DN2's host maps DDRW's BR and TIME; the Monomachine's model and its
-# references (above) are untouched (gl 0 there: g = 1.0)
-def _ddrw_host(inputs):
-    import struct
+# The BR mapping is retained; TIME now uses original packet42 tempo, not the
+# former custom quadratic host curve. The original golden fixtures stay intact.
+def _ddrw_host(inputs, tempo_word=None):
     from dnfw.md import core as K
     from dnfw.mnm import machines as MM
-    b = bench.Bench(ddrw)                                   # its memory and tables
-    L = b.L.md                                              # the layout the DSP's host is given
+    from dnfw.perc import machines as PM
+    from dnfw.perc.dsl import flt
+    b = bench.Bench(ddrw)
+    L = b.L.md
     p = b._prog()
     for k, x in enumerate(inputs):
         p.iconst(0, x)
         p.sti(K.INP0 + k, 3, 0)
     MM._host_ddrw(p, L)
-    f = lambda a: struct.unpack("<f", struct.pack("<I", b.mem.get(a) & 0xFFFFFFFF))[0]   # noqa: E731
-    knobs = [round(f(L.state + 4 * (K.W0 + C.P0 + k)) * 128) for k in range(8)]
-    return knobs, f(L.mnm.W["gl"])
+    if tempo_word is not None:
+        b.mem.put(PM.FRAME + 216, tempo_word)
+        MM._tempo_ddrw(p, L)
+    knobs = [round(flt(b.mem.get(L.state + 4 * (K.W0 + C.P0 + k))) * 128) for k in range(8)]
+    return knobs, flt(b.mem.get(L.state + 4 * (K.W0 + ddrw.HOST_GLIDE)))
 
 
 @pytest.mark.parametrize("br,want", [(0, 0), (1, 64), (64, 95), (127, 127)])
 def test_ddrw_br_mapped(br, want):
     knobs, _ = _ddrw_host([5 << 7, 64 << 7, 9 << 7, 0, br << 7, 3 << 7, br << 7, 64 << 7])
-    assert knobs == [5, 64, 9, 0, want, 3, want, 64]       # BR1, BR2 mapped; the rest as sent
+    assert knobs == [5, 64, 9, 0, want, 3, want, 64]
 
 
-@pytest.mark.parametrize("t", [0, 16, 64, 127])
-def test_ddrw_time_glide(t):
-    from dnfw.mnm import machines as MM
-    _, g = _ddrw_host([0, 0, 0, t << 7, 0, 0, 0, 64 << 7])
-    want = 0.0 if t == 0 else (t + 1) / (MM.DDRW_RATE * (1 + MM.DDRW_FADE * t * t))
-    assert g == pytest.approx(want, rel=1e-4)
+@pytest.mark.parametrize("raw,original_word", [(0, 2880), (7200, 1440), (14400, 2880),
+                                               (14460, 2892), (14461, 2892.2),
+                                               (21600, 4320), (36000, 7200)])
+def test_ddrw_tempo_multiplier(raw, original_word):
+    _, g = _ddrw_host([0, 0, 0, 16 << 7, 0, 0, 0, 64 << 7], raw)
+    assert g == pytest.approx(original_word * C.Q23, rel=1e-7)
 
 
-def test_ddrw_time_fades_for_its_time():
-    """a WAV1 change mid-note at TIME 16 (g as the host gives it) differs from the instant change
-    for about 30 ms (1 + c 16^2 half-renders); the model's own (no host: gl 0) is instant"""
+# Actual original OS1.32B HI08/DMA -> DDRW render observations, not values
+# generated from this implementation. Original SysEx SHA256:
+# fe13c09f661cdba5fe57813240fa1574de1ee0a3ddd7047fc39d0318cba1a710.
+# (integer BPM, TIME, retained Q23 increment, 16-sample halves to saturation)
+_DDRW_ORIGINAL_TIMING = [
+    (60, 0, 8388607, 1), (60, 16, 2864, 2929),
+    (60, 64, 749, 11200), (60, 127, 380, 22076),
+    (120, 0, 8388607, 1), (120, 16, 5728, 1465),
+    (120, 64, 1498, 5600), (120, 127, 760, 11038),
+    (180, 0, 8388607, 1), (180, 16, 8593, 977),
+    (180, 64, 2247, 3734), (180, 127, 1141, 7352),
+    (300, 0, 8388607, 1), (300, 16, 14322, 586),
+    (300, 64, 3745, 2240), (300, 127, 1902, 4411),
+]
+
+
+@pytest.mark.parametrize("bpm,time,step,halves", _DDRW_ORIGINAL_TIMING)
+@pytest.mark.parametrize("mask", [1, 2, 3])
+def test_ddrw_retains_original_fade_step(bpm, time, step, halves, mask):
     import math
-    import struct
-    from dnfw.mnm import machines as MM
+    from dnfw.md import core as K
+    from dnfw.perc.dsl import bits, flt
     c = bench.golden("DDRW")["cases"][0]
+    b = bench.Bench(ddrw)
+    A, F = c["A"][0], c["F"][0]
+    b.block(A, F, [0, 64, 0, 0, 0, 0, 0, 64], True)
+    b.mem.put(b.L.md.state + 4 * (K.W0 + ddrw.HOST_GLIDE), bits(bpm * 24 * C.Q23))
+    knobs = [40 if mask & 1 else 0, 64, 40 if mask & 2 else 0, time, 0, 0, 0, 64]
+    for n in range(1, 4):
+        b.block(A, F, knobs if n == 1 else None)
+        for oscillator in range(2):
+            address = b.L.md.state + 4 * (K.S0 + 4 * oscillator + ddrw.S_FD)
+            expected = min(8388607, n * step) if mask & (1 << oscillator) else 8388607
+            assert flt(b.mem.get(address)) == expected * C.Q23
+    # Full interpolation slope is preserved; only the retained increment loses
+    # its fractional part. Testing this prevents quantization in the wrong place.
+    rate = flt(b.mem.get(b.L.W["rate"])) * 2 ** 23
+    assert step <= rate < step + 1
+    assert math.ceil(8388607 / step) == halves
 
-    def render(t, glide, n=160):
+
+# Original HI08/DMA rate observations near an integer carry. A direct float
+# product using even the exact reciprocal table produces the wrong high word
+# in the first three cases. The previous continuous reciprocal misses the last.
+@pytest.mark.parametrize("bpm,time,hi,lo", [
+    (187, 1, 75883, 16734208),
+    (209, 8, 18846, 16762880),
+    (275, 20, 10627, 16766976),
+    (300, 66, 3633, 16756736),
+])
+def test_ddrw_fixed_point_rate_preserves_the_original_words(bpm, time, hi, lo):
+    from dnfw.md import core as K
+    from dnfw.perc.dsl import bits, f32, flt
+    b = bench.Bench(ddrw)
+    p = b._prog()
+    b.mem.put(p.i[3] + 4 * (K.W0 + C.P0 + 3), bits(time / 128.0))
+    b.mem.put(p.i[3] + 4 * (K.W0 + ddrw.HOST_GLIDE), bits(bpm * 24 * C.Q23))
+    ddrw._rates(p, b.L)
+    assert flt(p.r[2]) == f32((hi * 2 ** 24 + lo) / 2 ** 47)
+    assert flt(p.r[3]) == hi * C.Q23
+
+
+def test_ddrw_original_fixture_zero_multiplier_is_separate():
+    from dnfw.md import core as K
+    from dnfw.perc.dsl import bits
+    c = bench.golden("DDRW")["cases"][0]
+    def render(explicit):
         b = bench.Bench(ddrw)
+        b.mem.put(b.L.md.state + 4 * (K.W0 + ddrw.HOST_GLIDE), bits(explicit))
         out = []
-        for blk in range(n):
-            if glide:
-                g = (t + 1) / (MM.DDRW_RATE * (1 + MM.DDRW_FADE * t * t))
-                b.mem.put(b.L.W["gl"], struct.unpack("<I", struct.pack("<f", g))[0])
-            A, F = c["A"][min(blk, 31)], c["F"][min(blk, 31)]
-            knobs = [40 if blk >= 10 else 0, 0, 0, t, 0, 0, 0, 64]
-            out += b.block(A, F, knobs, blk == 0) if blk in (0, 10) else b.block(A, F)
+        for n in range(4):
+            out += b.block(c["A"][n], c["F"][n],
+                           [0 if n == 0 else 40, 64, 0, 127, 0, 0, 0, 64], n == 0)
         return out
-    inst, slow, model = render(0, False), render(16, True), render(16, False)
-    d = [math.sqrt(sum((x - y) ** 2 for x, y in zip(slow[16 * k:16 * k + 16], inst[16 * k:16 * k + 16])) / 16)
-         for k in range(160)]
-    last = max(k for k in range(160) if d[k] > 1e-3)
-    assert 60 <= last - 10 <= 120                           # 1 + 0.372 x 256 = 96 half-renders
-    assert model == inst                                    # the Monomachine's own: TIME inaudible
+    assert render(0.0) == render(C.TOP)
+
+
+def test_ddrw_complete_perc_voice_uses_source_clock(monkeypatch):
+    """1465 original source halves must span ~0.5315 seconds at the DN2 output.
+    A half-render per48kHz frame or the old quadratic curve cannot pass this.
+    """
+    from dnfw.md import core as K
+    from dnfw.mnm import dpro, machines as MM
+    from dnfw.perc import live as PL
+    from dnfw.perc.dsl import flt
+    h = PL.Harness()
+    h.words.update(dpro.bench_words(h.L.md.mnm))
+    h.mem.put(PL.M.FRAME + 216, 14400)
+    typ = MM.TYPES[MM.NAMES.index(ddrw.NAME)]
+    h.set_mnm(typ, [0, 64, 0, 0, 0, 0, 0, 64])
+    h.block(60.0, True)
+    for _ in range(3):
+        h.block()
+    count, completed = 0, None
+    original = ddrw.half
+    def observed(p, L):
+        nonlocal count, completed
+        original(p, L)
+        count += 1
+        fade = flt(p.mem.get(p.i[3] + 4 * (K.S0 + ddrw.S_FD)))
+        if completed is None and fade >= C.TOP:
+            completed = count
+    monkeypatch.setattr(ddrw, "half", observed)
+    h.set_mnm(typ, [40, 64, 0, 16, 0, 0, 0, 64])
+    for n in range(900):
+        h.block()
+        if completed is not None:
+            break
+    assert completed == 1465, completed
+    assert abs((n + 1) * 32 / 48000 - 1465 * 16 / 44100) < 32 / 48000

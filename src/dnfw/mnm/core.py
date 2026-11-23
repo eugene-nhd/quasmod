@@ -109,6 +109,11 @@ class Layout:
         for name, n in FM_TABLES:
             self.FM[name] = t
             t += 4 * n
+        # v0.637 (the handoff's private 0.60, owner 2026-11-21: "DDRW's TIME knob must work and
+        # interpolate between the two wavetables"): DDRW's TIME reciprocal words, the Monomachine's own
+        # (rom.TIME, read by its P:0x147B9A), after FM+'s; every earlier table stays where it was
+        self.TIME_RECIP = t
+        assert t + 4 * TIME_WORDS <= self.DIGI
 
 
 # v0.43: the bytes of the render scratch Layout lays out (IN .. DG), what dsp.MNM_RENDER_BYTES holds
@@ -125,6 +130,7 @@ VO_TABLES = (("c1", 4 * 0x620), ("cos", 0x614), ("blit", 0x333 - 0x131 + 1), ("l
 # v0.59, FM+'s after VO-6's (dnfw.mnm.rom.fm_words): its sine (8192 words and the first again),
 # the listed ratios, TONE's coefficients, DYN's envelope multipliers
 FM_TABLES = (("sine", 8193), ("flist", 24), ("tone", 128), ("envt", 129))
+TIME_WORDS = 128
 DIGI_WORDS = 32 * 2048
 DIGI_OFF = 0x46000
 """The stand-in's 256 KB (32 x 2048 words, built by the DSP: dnfw.mnm.dpro.build), from the
@@ -139,4 +145,4 @@ SC_WORDS = ("n4", "n5", "half", "inner", "shift", "tmp", "tmp2", "ph", "inc", "l
             "j", "t", "st", "P", "osc", "bit", "cb", "fb", "w", "y1", "n2", "x1", "fd", "rate", "x48",
             "x49", "wb", "sb", "b2", "y2",
             "i4s",              # the render's caller's I4 (dnfw.mnm.machines._render keeps it)
-            "gl")               # v0.56: DDRW's glide word from the DN2's host (0: the Monomachine's 1.0)
+            "rate_q23")         # v0.637: DDRW's retained increment for the current half-block (was v0.56's "gl")

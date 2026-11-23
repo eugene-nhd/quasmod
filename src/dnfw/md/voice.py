@@ -54,8 +54,11 @@ def _same_code(step: str) -> dict[int, int]:
         return q.text()
     out, seen = {}, {}
     for k, M in enumerate(ALL):
-        if hasattr(M, "MNM"):                 # their own code each, but one host (the same)
-            out[k] = seen.setdefault("mnm_host", k) if step == "host" else k
+        if hasattr(M, "MNM") and step != "host":
+            # The render/init/trig adapters are machine-specific. Hosts may share
+            # code, but DDRW has its own TIME/BR conversion: compare their actual
+            # functions below instead of aliasing every Monomachine host to SID.
+            out[k] = k
             continue
         f = getattr(M, step)
         key = getattr(f, "__func__", f)
@@ -371,3 +374,4 @@ def block(p: Prog, L: K.Layout, knobs: list[int], note: int, want: int, level: f
     p.loop_r(5, 32, one)
     K.vws(p, "pos", 6)
     p.st(L.C["n1"], 5)
+

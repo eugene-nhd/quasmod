@@ -33,20 +33,15 @@ def _host(p: Prog, L: K.Layout) -> None:
         K.ws(p, C.P0 + k, 0)
 
 
-# v0.56 (owner, 2026-11-15: "time in ddrw is not working ... BR1 and BR2 controls are 99%
-# inaudible"; docs/ddrw-fix.md). The Monomachine's DDRW model (ddrw.py) and its references are
-# untouched: the DN2's host maps its knobs on the way in.
+# The retained BR mapping makes the table's audible range available on the DN2.
+# TIME uses the original tempo multiplier at render time (docs/ddrw-fix.md).
 DDRW_BR = (4, 6)                    # BR1, BR2
-DDRW_FADE = 6000.0 / (127 * 127)    # TIME 127: the fade over about 6,000 half-renders (2 s)
-DDRW_RATE = 0x21D10 / 2.0 ** 23 * 2048.0   # ddrw._half's fade rate a half-render at g = 1, x (TIME + 1)
 
 
 def _host_ddrw(p: Prog, L: K.Layout) -> None:
     """BR 1..127 -> the table's 64..127 (9 bits down to 3: the whole turn heard; 0 stays clean,
-    the Monomachine's 15 bits); TIME -> the glide word g = (TIME + 1) / (RATE (1 + c TIME^2)), so
-    the fade lasts 1 + c TIME^2 half-renders (TIME 16: ~30 ms, 64: ~0.5 s, 127: ~2 s), and 0 is
-    the model's own instant change. Clobbers R0-R3, R12-R15, I12."""
-    from ..perc import machines as PM
+    the Monomachine's 15 bits). Other knobs, including TIME, pass through.
+    Clobbers R0, R1, R12."""
     for k in range(8):
         K.inp(p, 0, k)
         p.lsh(0, 0, -7)                         # 0..127
@@ -62,25 +57,21 @@ def _host_ddrw(p: Prog, L: K.Layout) -> None:
         p.iconst(12, -7)
         p.float_(0, 0, 12)
         K.ws(p, C.P0 + k, 0)
-    W = L.mnm.W
-    K.inp(p, 0, 3)
-    p.lsh(0, 0, -7)                             # TIME
+
+
+def _tempo_ddrw(p: Prog, L: K.Layout) -> None:
+    """Global BPM x 120 -> original packet42 BPM x 24, as Q23 in this voice's W9.
+    Refresh every render even if knobs are unchanged. Zero follows the sampler's
+    120 BPM fallback; preserve DN2 fine tempo. Clobbers R0-R2, R10, R12, I1."""
+    from ..perc import program as PP
+    p.iconst(10, 0)                            # global frame word, never 146 x slot
+    PP.half(p, 2, 216, 10)
+    p.ifz(2, "EQ", lambda: p.iconst(2, 14400))
     p.iconst(12, 0)
-    p.float_(1, 0, 12)                          # t
-    p.fop(2, 1, "*", 1)
-    p.fconst(12, DDRW_FADE)
+    p.float_(2, 2, 12)
+    p.fconst(12, C.Q23 / 5.0)
     p.fop(2, 2, "*", 12)
-    p.fconst(12, 1.0)
-    p.fop(2, 2, "+", 12)                        # 1 + c t^2
-    p.fconst(12, DDRW_RATE)
-    p.fop(2, 2, "*", 12)
-    PM.recip(p, 3, 2)
-    p.fconst(12, 1.0)
-    p.fop(1, 1, "+", 12)                        # t + 1
-    p.fop(3, 3, "*", 1)                         # g
-    p.fconst(12, 0.0)
-    p.ifz(0, "EQ", lambda: p.fpass(3, 12))      # TIME 0: the model's own (g unused there)
-    p.st(W["gl"], 3)
+    K.ws(p, ddrw.HOST_GLIDE, 2)
 
 
 # v0.26: semitones added to the DN2's note, so each machine's note 60 is 261.6 Hz as the
@@ -141,6 +132,8 @@ def _render(M):
         if p.run:
             p.r[0] = p.i[4]
         p.st(mL.W["i4s"], 0)
+        if M is ddrw:
+            _tempo_ddrw(p, L)
         _pitch(p, L, TRANSPOSE.get(M.NAME, 0))
         M.pitch(p, mL)
         p.iconst(0, 0)

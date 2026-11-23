@@ -1,14 +1,16 @@
 """DPRO-DDRW (docs/mnm.md; the Monomachine's P:0x147B38/55/56): two Digibank waves (WAV1,
 WAV2: knob >> 1, here n & 31 of the stand-in), each at its own pitch -- WID detunes them apart
 (x:0x101BFB / 0x101CFB, up to -/+ 53 cents), scaled by how mixed they are (1 - |2 MIX - 1|) --
-each crossfading from the previous wave when it changes (TIME: 0x7FFFFF/(TIME + 1), computed; the
-glide word is 1.0 here), bit-reduced (BR1, BR2: x49 down, truncated, x48 up: 15 bits at 0
+each crossfading from the previous wave when it changes (the original TIME reciprocal table
+and the glide word supplied from tempo by the DN2 adapter), bit-reduced (BR1, BR2: x49 down,
+truncated, x48 up: 15 bits at 0
 to 3 at 127), read at 2x at two mip levels (A for b, B for b x 1.12) crossfaded over each
 octave's top 1/16, then MIX (ramped over the block) and the 2:1 decimator (`dpro`).
 
 State: per wave (S0..S3, S4..S7): the phase, the wave, the previous wave, the fade (float);
 S8 the mix; S9..S26 the decimator. VW i1, i2: the waves' increments b (level A), i3, i4: the
-same x 0x1AA17 / 0x17C70 (level B) (`exact.ddrw_incs`).
+same x 0x1AA17 / 0x17C70 (level B) (`exact.ddrw_incs`). The DN2 host's glide multiplier
+is in this voice's host word HOST_GLIDE (zero selects the unchanged golden fixture's 1.0).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ NAME, ID = "DPRO-DDRW", 32
 PNAMES = ("WAV1", "MIX", "WAV2", "TIME", "BR1", "WID", "BR2", "TUNE")
 DEFAULTS = (0, 64, 0, 0, 0, 0, 0, 64)
 S_U, S_NEW, S_OLD, S_FD, S_MIX, S_DEC = 0, 1, 2, 3, 8, 9
+HOST_GLIDE = 9                       # after W1..W8 parameters, before state at W64
 SUB, SUB_B = 0x17C70, 0x1AA17
 
 
@@ -115,28 +118,89 @@ def half(p: Prog, L: C.Layout) -> None:
     D.ready(p, L, lambda: _half(p, L))
 
 
+def _rates(p: Prog, L: C.Layout) -> None:
+    """Compute the full interpolation rate (F2) and retained Q23 increment (F3)."""
+    from ..perc import machines as PM
+    C.knob(p, 1, 3)
+
+    def immediate():
+        p.fconst(2, C.TOP)
+        p.fpass(3, 2)
+
+    def fractional():
+        # F7 is the normalized reciprocal. A fractional DN2 tempo has no
+        # integer packet word, so retain it through the floating calculation.
+        p.fop(2, 2, "*", 7)
+        p.fconst(12, 0x21D10 * C.Q23 * 2048.0)
+        p.fop(2, 2, "*", 12)
+        C.sat(p, 2)
+        p.fconst(12, 2.0 ** 23)
+        p.fop(3, 2, "*", 12)
+        p.trunc(3, 3)
+        p.iconst(12, -23)
+        p.float_(3, 3, 12)
+
+    def fixture():
+        # Keep the original isolated golden harness's inferred g=TOP path.
+        p.iconst(12, 1)
+        p.iop(7, 12, "+", 1)
+        p.iconst(12, 0)
+        p.float_(7, 7, 12)
+        PM.recip(p, 7, 7)
+        fractional()
+
+    def exact():
+        # The original positive-TIME rate retains q = product >> 22.
+        # Its Q23 high word is q >> 13, so derive the retained increment
+        # from the integer before full-rate conversion rounds away low bits.
+        p.iconst(12, 0x21D10)
+        p.mul_ssi(5, 5, 12)                    # R5 = constant * tempo (< 2^31)
+        p.fconst(12, 2.0 ** 23)
+        p.fop(6, 7, "*", 12)
+        p.trunc(12, 6)                         # exact positive ROM reciprocal
+        p.mul_ssf(6, 5, 12)                    # high bits: product >> 31
+        p.mul_ssi(5, 5, 12)                    # low 32 bits of product
+        p.lsh(6, 6, 9)
+        p.lsh(5, 5, -22)
+        p.iconst(12, (1 << 9) - 1)
+        p.iop(5, 5, "AND", 12)
+        p.iop(6, 6, "OR", 5)                   # q = product >> 22
+        p.lsh(3, 6, -13)
+        p.iconst(12, -23)
+        p.float_(3, 3, 12)
+        p.iconst(12, -36)
+        p.float_(2, 6, 12)
+
+    def production():
+        p.lsh(3, 1, 2)
+        p.iconst(12, L.TIME_RECIP)
+        p.iop(3, 12, "+", 3)
+        p.seti(1, 3)
+        p.ldi(7, 0, 1)
+        p.fconst(12, 2.0 ** 23)
+        p.fop(4, 2, "*", 12)
+        p.trunc(5, 4)
+        p.iconst(12, 0)
+        p.float_(6, 5, 12)
+        # W9 normally comes from an unsigned16-bit frame word divided by 5.
+        # All integral production inputs fit both signed products above.
+        p.if_(4, "EQ", 6, exact, fractional, kind="f")
+
+    def timed():
+        K.w(p, 2, HOST_GLIDE)
+        p.ifz(2, "EQ", lambda: p.fconst(2, C.TOP), kind="f")
+        p.fconst(12, C.TOP)
+        p.if_(2, "EQ", 12, fixture, production, kind="f")
+
+    p.ifz(1, "EQ", immediate, timed)
+
+
 def _half(p: Prog, L: C.Layout) -> None:
     from ..perc import machines as PM
     W = L.W
-    # the fade's rate a block: 0x21D10 x g x 0x7FFFFF/(TIME + 1) << 11, at most 1
-    C.knob(p, 1, 3)
-    p.iconst(12, 1)
-    p.iop(3, 12, "+", 1)
-    p.iconst(12, 0)
-    p.float_(3, 3, 12)
-    PM.recip(p, 3, 3)                           # 1 / (TIME + 1)
-    # v0.56 (owner: "time in ddrw is not working"): the glide word g, 1.0 on the Monomachine's
-    # model (its references: W gl reads 0 there), the DN2's host's (machines._host_ddrw) else
-    p.ld(2, W["gl"])
-    p.ifz(2, "EQ", lambda: p.fconst(2, C.TOP), kind="f")
-    C.knob(p, 1, 3)
-    p.iconst(12, 0)
-    p.if_(1, "EQ", 12, lambda: p.fconst(2, 0x7EB852 * C.Q23), kind="i")
-    p.fop(2, 2, "*", 3)
-    p.fconst(12, 0x21D10 * C.Q23 * 2048.0)
-    p.fop(2, 2, "*", 12)
-    C.sat(p, 2)
+    _rates(p, L)
     p.st(W["rate"], 2)
+    p.st(W["rate_q23"], 3)
     p.iconst(0, 0)
     p.st(W["bit"], 0)
 
@@ -317,7 +381,8 @@ def _half(p: Prog, L: C.Layout) -> None:
         p.loop(W["st"], 2, level)
         # the fade and the phase move on
         C.st(p, 1, S_FD)
-        p.ld(2, W["rate"])
+        # Original P:147CB7..147CBC retains only the Q23 high word each half.
+        p.ld(2, W["rate_q23"])
         p.fop(1, 1, "+", 2)
         C.sat(p, 1)
         C.sts(p, S_FD, 1)

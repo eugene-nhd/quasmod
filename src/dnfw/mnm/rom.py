@@ -145,6 +145,7 @@ def wave_samples() -> tuple[int, ...]:
 PCH = (0x101AFB, 128)                         # DENS: PCH ratio, knob -> r x 0x200000
 WID = (0x101BFB, 128), (0x101CFB, 128)        # DDRW: WID detune down / up (0x400000 unison)
 EXP = (0x140000, 2048)                        # the kernels' exp table
+TIME = (0x144C49, 128)                        # v0.637, DDRW: the TIME reciprocal words its P:0x147B9A reads
 
 
 @functools.lru_cache(maxsize=1)
@@ -225,8 +226,8 @@ def table_words() -> tuple[int, ...]:
     (signed words; the DSP holds each as FLOAT w BY -23): DPRO-WAVE's samples, then
     SID's combined waveforms >> 16 (each render scales them back), then DPRO-DENS/DDRW's
     (dpro_words; their Digibank stand-in the DSP builds itself, dnfw.mnm.dpro.build), then
-    VO-6's (vo6_words), then FM+'s (fm_words, v0.59)."""
-    return wave_samples() + comb8() + dpro_words() + vo6_words() + fm_words()
+    VO-6's (vo6_words), then FM+'s (fm_words, v0.59), then DDRW's TIME reciprocals (v0.637)."""
+    return wave_samples() + comb8() + dpro_words() + vo6_words() + fm_words() + tuple(s24(v) for v in words(*TIME))
 
 
 WAVE_WORDS = 33 * 512                         # the samples' words at the tables' start
