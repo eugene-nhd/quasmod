@@ -1,0 +1,93 @@
+# Changelog, v0.63 FLEXLEVEL (the last cleared build) to v0.637 (work in progress)
+
+v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line. Every
+version below it is private and **none has been cleared to flash**. The git log (`git log v0.63..v0637`)
+has every step; this is the summary, newest first.
+
+## v0.637 (2026-11-23, branch v0637; not gated in full)
+
+What changes on the instrument:
+
+- **The Monomachine effects (FLTR column: CHORUS, FLANGER, PHASER, REVERB; RING MOD as v0.632)**
+  - Page 1 is the Monomachine's own FX page: DEL DEP SPD MIX / FB WID LP (CHORUS), no LP on FLANGER
+    and PHASER, DEC DAMP GATE MIX / HP LP on REVERB. **No TYPE knob** anywhere.
+  - Page 2: BASE, WDTH, TRIG.
+  - Choosing an effect sets the Monomachine's start values, with **WID 127** and **TRIG ON**, and the
+    band filter open (BASE 0, WDTH 127). Stock had left FB at 127, WID and LP at 0, TRIG off.
+  - **Chorus feedback** goes the Monomachine's whole way: FB 127 is its gain of about -1.0. v0.632
+    stopped at 0.9.
+  - **CPU:** CHORUS -8 %, REVERB -7 % of their instructions, every output sample the same.
+- **The overrun click:** the post-sum effects ran outside the overrun guard. They now keep a frame
+  deadline: a track that would not fit in time is left dry for that block and counted, and does not
+  overrun the frame.
+- **DDRW TIME works** and glides between the two waves:
+  - DDRW's own parameter code (TIME, BR1, BR2) had been replaced on the DSP by SID's, so TIME and BR
+    never reached it.
+  - TIME now uses the Monomachine's own reciprocal table and its tempo-dependent glide, per voice.
+- **Stereo samples** (the site's "keep stereo"):
+  - Stereo files (int16 L R) load, show ST in the browser, trim, and play everywhere as (L + R) / 2.
+  - FUNC + YES previews them from +DRIVE.
+  - Not yet: true stereo output, and the slice editor's deep zoom and transient finder on a stereo
+    slot (they decline it).
+- **Trig held + D:** the sample list now closes when the trig is let go (it had stayed until the next
+  redraw).
+
+What the gate checks now:
+
+- **New unit tests:**
+  - test_mfx2: each effect held to the Monomachine's DSP models, the 48 kHz build pinned bit for bit,
+    bounded at every knob corner, chorus FB's full range, costs.
+  - test_lfo_stress: an LFO at full depth on every knob of every new machine and effect costs no more
+    than its settings held still.
+  - test_ddrw_dispatch.
+- **New ColdFire steps:**
+  - `lpq`: 40 samples to LOAD TO PROJECT at once.
+  - `trigsamp`.
+  - `stfmt`.
+  - The FLTR sweep's start values and knobs, and MACHINE SEL opening on SYN from the FLTR page.
+- **New SHARC runner part `mfx2`:** bit for bit with four effect tracks at once, and the deadline fed
+  late.
+- **Gate fixes for the owner's bench:**
+  - selmap found off /root.
+  - The FLTR sweep, +DRIVE preview and the old effects' checks follow v0.636's behaviour.
+
+## v0.636 (2026-11-21; never gated)
+
+- **Start-up:** every key's light pulses with the logo, not only the [TRIG] keys.
+- **FUNC + SYN** opens MACHINE SEL on the SYN (instrument) column from any page; RIGHT reaches FLTR.
+- **LOAD TO PROJECT** takes a whole selection (a 256-entry queue; it stopped at 16).
+- **+DRIVE preview** (FUNC + YES) plays on after the keys are let go, as the Digitakt II's; the next
+  key stops it.
+- **A trig held + D (SAMP)** opens the sample list for that trig's lock.
+- **Indicators:**
+  - The track's transpose (`+2`) and keyboard octave (`KB+1`) on the Monomachine, Machinedrum and
+    effect pages.
+  - The page line names the FLTR page (`>FLT1` / `>FLT2`), and stock's page marker is drawn.
+- **The Monomachine effects rebuilt from its own DSP code:**
+  - CHORUS, FLANGER, PHASER and REVERB, each held to models of the Monomachine OS 1.32B DSP running
+    in dsp56kEmu.
+  - Moved after the voices' sum (stereo, per track, before the sends).
+- Upstream v0.65's packer: 88 KB more room in the upgrade file.
+
+## v0.635 (2026-11-20; never gated)
+
+- The owner's Elektron logo start-up animation (60 frames, 30 fps), the [TRIG] keys' lights with it.
+- FLEX removed whole (an old FLEX track loads as ONESHOT).
+
+## v0.634, v0.633, v0.632, v0.631 (2026-11-19..20; private)
+
+- **v0.634:** PERC renamed MACHINEDRUM, with its logo in MACHINE SEL.
+- **v0.633:** the effects' FLTR pages drawn as the Monomachine's screen; MACHINE SEL's Monomachine
+  logos; a slower slice glide.
+- **v0.632:** the Monomachine effects in the filter slot (types 6..10); TRIG; the effects' overload
+  valve.
+- **v0.631:** FLEX out of the ColdFire code; the slice glide halves its distance a step.
+
+## Still open (the owner's lists of 2026-11-21 and 2026-11-23)
+
+1. **The Monomachine's filter and delay**, matched closely at 1x (the owner, 2026-11-23: no separate
+   amp envelope and no bit crush needed; the chorus is done).
+2. **DPRO-BBOX** on +Drive samples, with ONESHOT's sample select and the BBOX's architecture: 24
+   sounds over two octaves, x sqrt(2) every 24 notes, RTRG/RTIM.
+3. The Digitakt II UI items from the handoff zip.
+4. The full gate on the final build; the video; the final package.

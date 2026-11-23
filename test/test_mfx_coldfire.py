@@ -97,11 +97,17 @@ def test_guards_recorded():
 def test_every_effect_names_every_cell_it_uses_and_nothing_else_renames_them():
     assert sorted(PG.SETS) == list(C.NEW_FILTERS)
     for t, names in PG.SETS.items():
-        assert set(names) == set(PG.ids()), X.NAMES[t]   # the same eight records, each effect
+        assert set(names) <= set(PG.ids()), X.NAMES[t]
         for rid, (long_, short) in names.items():
             assert 1 <= len(short) <= 5 and len(long_) <= 15, (t, rid)
         assert names[PG.REL][1] == "MIX" and names[PG.RSET][1] == "TRIG"
-        assert not {PG.FREQ, PG.RESO, PG.TYPE} & set(names)      # the wet filter keeps stock's names
+        # v0.637: no effect shows TYPE (the owner); E..G are the Monomachine's FB WID LP (HP LP on
+        # REVERB); RING MOD (v0.632's, not ported) keeps stock's FREQ RESO for its wet filter
+        assert names[PG.TYPE][1] in ("-", "LP")
+        if t == X.RINGMOD:
+            assert not {PG.FREQ, PG.RESO} & set(names)
+        else:
+            assert {PG.FREQ, PG.RESO} <= set(names)
     # our machines' names (wr_names) are on other records: the two never fight over a pointer
     ours = set(WP.LABELS) if hasattr(WP, "LABELS") else set()
     header = WP.c_header()

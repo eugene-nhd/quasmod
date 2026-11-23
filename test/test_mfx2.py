@@ -196,7 +196,8 @@ def test_chorus_feedback_reaches_the_monomachines_full_range():
         s = slice(110 * 16, 300 * 16)
         tails[fb] = (float(np.sqrt(np.mean(y[s] ** 2))), float(np.sqrt(np.mean(e[s] ** 2))))
     assert abs(tails[127][0] - tails[127][1]) <= 0.05 * tails[127][1], tails
-    assert tails[127][0] > 3.0 * tails[90][0], tails
+    assert abs(tails[90][0] - tails[90][1]) <= 0.05 * tails[90][1], tails
+    assert tails[127][0] > 1.25 * tails[90][0], tails                 # FB 127 rings on longer than FB 90
 
 
 def test_the_track_loop_reads_the_pages_cells_in_the_monomachines_order():
