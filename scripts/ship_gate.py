@@ -214,9 +214,11 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("stockname", "stock NAME screen: NO, and its fallback (ColdFire)"),
        ("slice", "SLICE menus and SLICES keys (ColdFire)"),
        ("samplist", "sample list, browser, playhead (ColdFire)"),
+       ("trigsamp", "trig held + D: the sample list (ColdFire)"),
        ("colsw", "MACHINE SEL columns, SYN held (ColdFire)"),
        ("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)"),
        ("drive", "+DRIVE browser (ColdFire)"),
+       ("lpq", "LOAD TO PROJECT takes a whole selection (ColdFire)"),
        ("drivenav", "+DRIVE keys and long names (ColdFire)"),
        ("jump", "DIRECT JUMP (ColdFire)"),
        ("slides", "parameter slides (ColdFire)"),
@@ -1423,6 +1425,45 @@ def main() -> int:
                               "its SAMPLE ACTION menu deletes; modulation on SAMP steps through the loaded slots" if good else why)
             later("samplist", "sample list, browser, playhead (ColdFire)", "sample list, browser, playhead (ColdFire)", [sl_cmd, ph_cmd, sorted(EMU_ENV.items())], sl_body)
 
+            # 6i1b. v0.637 (the owner's v0.636 ask: holding a trig in the DIGIPRO menu and assigning a
+            # sample to it, "my rotating encoder D is supposed to show a submenu similar to the sample
+            # selection"): on a sample track, [TRIG 1] held and D (SAMP) turned opens the sample list
+            # as a lock's (smp_lst_lock); the trig let go, the list goes. Control: the same change of
+            # SAMP with no trig held and no turn opens nothing. (The emulator's encoders do not move a
+            # stock value and its frame count stands still: the turn is the encoder hook's record, D at
+            # this frame, and the lock's value, as the stock setter writes them)
+            if "smp_lst_lock" in lay and "smp_knob_code" in lay:
+                F0 = "0x4058e8d4"
+                ts = base + ["wait:6", "tap:2", "wait:6", f"poke:{F0}:00200000", "wait:2"]
+                ts += samp_all(5) + [f"poke:{lay['smp_overlay_dirty']:#x}:00000001", "wait:10",
+                                     mem(lay["smp_lst_open"]), "png:t0"]                     # control
+                ts += ["press:25", "wait:4", f"poke:{lay['smp_knob_at']:#x}:00200000",
+                       f"poke:{lay['smp_knob_code']:#x}:00000004"] + samp_all(6) + [
+                    f"poke:{lay['smp_overlay_dirty']:#x}:00000001", "wait:10", "png:t1",
+                    mem(lay["smp_lst_open"]), mem(lay["smp_lst_lock"]),
+                    "release:25", "wait:10", "png:t2", mem(lay["smp_lst_open"]), mem(lay["smp_lst_lock"])]
+                tsjs = work / "trigsamp.json"
+                ts_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
+                          "--snapshot", snap, "--steps", ",".join(ts), "--png-dir", work / "trigsamp", "--json", tsjs]
+
+                def ts_body(tdir):
+                    rc, out = run("trig-held SAMP list", ts_cmd, logs, env=EMU_ENV, trace=tdir)
+                    if rc != 0 or not tsjs.exists():
+                        return False, out[-800:]
+                    r = json.loads(tsjs.read_text())
+                    m = r["memory"]
+                    lo, lk = hex(lay["smp_lst_open"]), hex(lay["smp_lst_lock"])
+                    seq = [int(m[k], 16) for k in (lo, f"{lo}@{1}", f"{lk}", f"{lo}@{3}", f"{lk}@{4}") if k in m]
+                    facts = {"control: no trig, no turn, nothing opens": seq[:1] == [0],
+                             "a trig held and D turned: the list opens, as a lock's": seq[1:3] == [1, 1],
+                             "the trig let go: the list goes": seq[3:5] == [0, 0],
+                             "each drawn": len({pathlib.Path(r["screens"][n]).read_bytes() for n in ("t0", "t1", "t2")}) >= 2}
+                    good = all(facts.values())
+                    return good, ("TRIG 1 held + D: the sample list opens as the trig's lock; let go, it closes; "
+                                  "no trig and no turn: nothing" if good else f"{facts} {seq} {m}")
+                later("trigsamp", "trig held + D: the sample list (ColdFire)", "trig held + D: the sample list (ColdFire)",
+                      [ts_cmd, sorted(EMU_ENV.items())], ts_body)
+
             # 6i. v0.29: multi-select in the browser (a user's report: no way to delete all the
             # samples sent in). At the top, FUNC + YES marks every sample of "drum_loops"
             # (kick); RIGHT on "loops" opens its menu, SELECT ALL marks its sample; RIGHT,
@@ -1633,6 +1674,36 @@ def main() -> int:
                                   if good else why)
                 later("drive", "+DRIVE browser (ColdFire)", "+DRIVE browser (ColdFire)",
                       [d_cmd] + ([dn_cmd] if nest else []) + [sorted(EMU_ENV.items())], d_body)
+
+                # 6l1b. v0.637 (the owner's v0.636 ask: "it only loads 16 at a time. I need it to load
+                # all of the samples at a time"; link.c LPQ): LOAD TO PROJECT's queue takes a whole
+                # selection. The same library; 40 entries asked at once (smp_lib_load, as the
+                # browser's LOAD TO PROJ asks one a marked sample): every one taken (0), 40 queued,
+                # 40 pending at once; then one more than the queue holds is refused (-1), not lost
+                LPQN = 40
+                lq = base + lead + lsteps + ["wait:4"] + [f"call:{lay['smp_lib_load']:#x}:{k % 3}" for k in range(LPQN)] + [
+                    mem(lay["smp_lp_queued"]), f"call:{lay['smp_lib_pending']:#x}", "wait:2"]
+                lqjs = work / "lpq.json"
+                lq_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
+                          "--snapshot", snap, "--steps", ",".join(lq), "--png-dir", work / "lpq", "--json", lqjs]
+
+                def lq_body(tdir):
+                    rc, out = run("+drive load queue", lq_cmd, logs, env=EMU_ENV, trace=tdir)
+                    if rc != 0 or not lqjs.exists():
+                        return False, out[-800:]
+                    r = json.loads(lqjs.read_text())
+                    d0 = [int(str(c.get("d0")), 0) & 0xFFFFFFFF for c in r.get("direct_calls", [])]
+                    asks = d0[-(LPQN + 1):-1]
+                    pend = d0[-1] if d0 else None
+                    q = int(r["memory"][hex(lay["smp_lp_queued"])], 16)
+                    facts = {f"all {LPQN} asks taken": len(asks) == LPQN and all(x == 0 for x in asks),
+                             f"{LPQN} queued": q == LPQN, f"at least {LPQN - 1} pending at once (v0.635: 16)": pend is not None
+                             and LPQN - 1 <= pend <= LPQN}
+                    good = all(facts.values())
+                    return good, (f"LOAD TO PROJECT: {LPQN} asked at once, all queued (the queue holds 256; "
+                                  "v0.635 refused a 17th)" if good else f"{facts} d0 {d0[-45:]} queued {q}")
+                later("lpq", "LOAD TO PROJECT takes a whole selection (ColdFire)",
+                      "LOAD TO PROJECT takes a whole selection (ColdFire)", [lq_cmd, sorted(EMU_ENV.items())], lq_body)
 
                 # 6l2. v0.39 (the owner, v0.38): +DRIVE's keys as Elektron's lists, and long names
                 # as the DT2's. A folder of 17: "SHORT ONE.WAV", then 16 hi-hats whose names are

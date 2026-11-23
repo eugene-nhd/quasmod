@@ -258,6 +258,26 @@ def filters(a, stock, order, named, starts=None) -> dict:
     r.panel.settle(10_000_000)
     stock_names, first = shorts(), filt()
     picks, ok = [], True
+    # v0.637 (the owner's v0.636 ask: "When Func + Syn is pressed, it should default to the instrument
+    # page"): MACHINE SEL opened from the FLTR page shows what it shows from the SYN page (the SYN
+    # column, on the track's machine); stock opened the FLTR column there
+    r.step = "MACHINE SEL from the FLTR page"
+    r.machine_sel()
+    from_fltr = r.frame()
+    r.panel.screen("msel_from_fltr")
+    r.panel.tap(NO)
+    r.panel.settle(10_000_000)
+    r.tap(SRC)
+    r.panel.settle(10_000_000)
+    r.step = "MACHINE SEL from the SYN page"
+    r.machine_sel()
+    from_syn = r.frame()
+    r.panel.screen("msel_from_syn")
+    r.panel.tap(NO)
+    r.panel.settle(10_000_000)
+    r.tap(FLTR)
+    r.panel.settle(10_000_000)
+    syn_first = from_fltr == from_syn
     r.step = "MACHINE SEL"
 
     def fltr_col():
@@ -318,6 +338,7 @@ def filters(a, stock, order, named, starts=None) -> dict:
               f"{'' if row.get('trig_cell', True) else '; FB or page 2s TRIG did not follow its knob'}"
               f"{'' if row.get('start_ok', True) else '; start values ' + str(row.get('start'))}", flush=True)
     facts = {"the track started on a stock filter": 0 <= first <= 5,
+             "v0.637: MACHINE SEL opens on the SYN column from the FLTR page too": syn_first,
              "every row of the FLTR list picked, in its order, and the first again": ok and len(picks) == len(order) + 1,
              "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}
     return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks, "stock_names": stock_names,
