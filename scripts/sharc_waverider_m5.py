@@ -3976,9 +3976,10 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     checks.update({
         "v0.637: four effect tracks at once from the first block (0 CHORUS, 2 REVERB, 3 CHORUS -> FLANGER at "
         "block 9, 4 PHASER, at extreme settings), the clearing one track a block: each of 2-4 whose voice "
-        "sounds is heard (two at least), none above 8.0, every track the model's (above)":
+        "sounds is heard (two at least), none above 8.0 (a voice's full scale is 11.6266 in TRACK_BUF: 93.0 "
+        "here), every track the model's (above)":
             okf and len(fed) >= 2 and all(fchg.get(t, 0) > 1e-4 for t in fed)
-            and all(abs(f32_of(g)) <= 8.0 for x in ftaps for t in (2, 3, 4) for g in x["after"][t]
+            and all(abs(f32_of(g)) <= 8.0 * 11.6266 for x in ftaps for t in (2, 3, 4) for g in x["after"][t]
                     if math.isfinite(f32_of(g))),
         "v0.637: the deadline reads the clock once an effect track (four kinds)": len(at) == 4,
         "v0.637: fed past the deadline from block 12, track 2 (REVERB) is left dry, its effect's state kept, "
