@@ -198,35 +198,31 @@ def prepare(p: Prog, L: Layout) -> None:
     p.st(C["dryg"], 1)
 
 
-def _tap(p: Prog, L: Layout, v: int, line: str, acc: str) -> None:
-    """acc += the line read at (lfo value Fv) x dn + pos, linear. Clobbers F0..F5, R8, R9."""
-    C = L.C
-    p.ld(4, C["dn"])
-    p.fop(2, v, "*", 4)
-    p.ld(4, C["pos"])
-    p.fop(2, 2, "+", 4)
+def _tap(p: Prog, L: Layout, v: int) -> None:
+    """F7 += the line read at (lfo value Fv) x dn + pos, linear (v0.637: dn in F0, pos in F1, the block's
+    first write position in R8 and the line's base in R9, held by the caller across a channel's three
+    taps; the same arithmetic, in the same order, as v0.636's, which loaded them each tap). Clobbers
+    F2..F5, R12, I1."""
+    p.fop(2, v, "*", 0)
+    p.fop(2, 2, "+", 1)
     p.fconst(3, float(N))
     p.fop(2, 2, "+", 3, "made positive")
     p.trunc(3, 2)
     p.iconst(4, 0)
     p.float_(4, 3, 4)
     p.fop(2, 2, "-", 4, "the fraction")
-    p.ld(8, C["wp0"])
     p.iop(3, 8, "+", 3)
-    p.iconst(9, N - 1)
-    p.iop(3, 3, "AND", 9)
+    p.iconst(12, N - 1)
+    p.iop(3, 3, "AND", 12)
     p.lsh(3, 3, 2)
-    p.ld(8, C[line])
-    p.iop(3, 8, "+", 3)
+    p.iop(3, 9, "+", 3)
     p.seti(1, 3)
     p.ldi(4, 0, 1)
     p.ldi(5, 1, 1, "the next word (word N is word 0 again)")
     p.fop(5, 5, "-", 4)
     p.fop(5, 5, "*", 2)
     p.fop(4, 4, "+", 5)
-    p.ld(5, C[acc])
-    p.fop(5, 5, "+", 4)
-    p.st(C[acc], 5)
+    p.fop(7, 7, "+", 4)
 
 
 def sample(p: Prog, L: Layout) -> None:
@@ -274,13 +270,16 @@ def sample(p: Prog, L: Layout) -> None:
         p.st(C[names[1]], 4)
         p.fop(4, 2, "-", 3)
         p.st(C[names[2]], 4)
-    p.fconst(0, 0.0)
-    p.st(C["sumL"], 0)
-    p.st(C["sumR"], 0)
     p.iconst(8, C["v0"])
     p.seti(3, 8, "the voices' LFO values")
     for line, acc in (("lineL", "sumL"), ("lineR", "sumR")):
-        p.loop_r(10, 3, lambda line=line, acc=acc: (p.ldpost(6, 3), _tap(p, L, 6, line, acc)), one=12)
+        p.ld(0, C["dn"])
+        p.ld(1, C["pos"])
+        p.ld(8, C["wp0"])
+        p.ld(9, C[line])
+        p.fconst(7, 0.0)
+        p.loop_r(10, 3, lambda: (p.ldpost(6, 3), _tap(p, L, 6)), one=12)
+        p.st(C[acc], 7)
     # the line's write address (this sample), the guard word kept equal to word 0
     p.ld(8, C["wpn"])
     p.iconst(9, N - 1)

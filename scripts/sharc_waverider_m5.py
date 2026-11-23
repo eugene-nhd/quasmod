@@ -395,6 +395,10 @@ def selmap_text(code: bytes, work: pathlib.Path) -> dict[int, tuple[int, str]]:
     blob = work / "walk.bin"
     blob.write_bytes(code)
     r = m1._wsl(f"{m1.SELMAP} < {m1._wsl_path(blob)}\n", work)
+    if r.returncode or not r.stdout.strip():
+        # v0.637: a missing or failing selmap is a bench fault, said once, not 600 '?' lines
+        raise SystemExit(f"selmap could not run ({m1.SELMAP}, rc {r.returncode}): {r.stderr.strip()[-300:]}\n"
+                         "build it (tools/selmap: cargo build --release) and/or set SELMAP=/path/to/selmap")
     out = {}
     for line in r.stdout.splitlines():
         p = line.split("\t", 2)
@@ -511,7 +515,7 @@ def main(argv=None):
     p.add_argument("--frame-be", help="a frame as the ColdFire holds it at 0x80005e60 (16-bit BE)")
     p.add_argument("--frames", help="a glob of per-block frames (DSP order), sorted")
     p.add_argument("--no-selmap", action="store_true", help="skip selmap (no WSL)")
-    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mnm,frame")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
+    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mfx2,mnm,frame")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
     p.add_argument("--tag", default="", help="names this run's frame WAVs and report: m5_frame_TAG_*.wav, m5_report_TAG.json")
     a = p.parse_args(argv)
     if a.seconds < 2:
@@ -3262,14 +3266,18 @@ def step_mfx(init, sound, machines, blocks) -> dict:
             ok = allowed + [(x["bufs"][t], 4 * BLOCK) for t in range(16)]
             ok += [(L.bufs + MX.BUF_STRIDE * t, 4 * max(MX.CLEAR.values())) for t in range(16)]
             return [a for a in x["writes"] if not any(lo <= a < lo + sz for lo, sz in ok)]
+        handed = (MX.CHORUS, MX.FLANGER, MX.PHASER, MX.REVERB)
         checks = {
             "every track's buffer after the effects' loop is the model's, bit for bit, in every block "
-            "(CHORUS, FLANGER, PHASER, RING MOD, REVERB; a WaveTone and a PERC voice into them; TRIG on and "
-            "off; the settings moving; an effect changing on its track, three at once, away and back)":
+            "(RING MOD; CHORUS, FLANGER, PHASER, REVERB handed on; a WaveTone and a PERC voice into them; TRIG "
+            "on and off; the settings moving; an effect changing on its track, three at once, away and back)":
                 main["out_mismatches"] == 0,
             "the effects' state after it is the model's, every word": main["state_mismatches"] == 0,
-            "each of the five is heard: its track changes (tracks 0-3, 5, 8)":
-                all(changed[t] > 0.001 for t in (0, 1, 2, 3, 5, 8)),
+            "RING MOD is heard: its track changes (track 3)": changed[3] > 0.001,
+            "v0.636/7: a track on CHORUS, FLANGER, PHASER or REVERB leaves this loop as it came (they run "
+            "post-sum, the runner's mfx2 step), its state here idle":
+                all(x["after"][t] == x["before"][t] and x["state"][t][0] == 0
+                    for x in taps for t in range(16) if x["ftype"][t] in handed),
             # (a machine's full scale is 1.0 here; the chain after this loop lowers a track by about
             # 20 dB, docs/waverider-feasibility.md: feedback and resonance may take a wet signal past 1)
             "bounded: no track's peak above 8.0, every sample finite":
@@ -3284,15 +3292,8 @@ def step_mfx(init, sound, machines, blocks) -> dict:
                 all(x["fnum"][t] == 0 for x in taps for t in range(16) if ours(x, t)),
             "the model writes only the effects' state and scratch, the tracks' buffers, their delay lines "
             "and their records' filter numbers": not any(stray(x) for x in taps),
-            "delay lines are cleared a slice a block, one track at a time: of the three changed at block "
-            "20, PHASER (no line) starts at once, one of the other two waits a block, dry; the reverb waits "
-            "its turn a block, is dry through its eight blocks of clearing and starts in the eighth":
-                taps[20]["state"][9][0] == MX.PHASER and taps[20]["state"][1][0] == MX.CHORUS
-                and taps[20]["state"][0][0] == MX.CHORUS and taps[20]["after"][0] == taps[20]["before"][0]
-                and taps[21]["state"][0][0] == MX.FLANGER
-                and [x["state"][8][0] for x in taps[:10]] == [0] * 8 + [MX.REVERB] * 2
-                and all(x["after"][8] == x["before"][8] for x in taps[:8])
-                and all(max(room(x)) <= MX.SLICE + 200 and sum(1 for c in room(x) if c > 200) <= 1 for x in taps),
+            "v0.636/7: nothing is cleared for a track handed on: no delay-line word written in any room":
+                all(max(room(x)) == 0 for x in taps),
         }
     else:
         checks["the effects' run returned every block"] = False
@@ -3316,7 +3317,7 @@ def step_mfx(init, sound, machines, blocks) -> dict:
     # what it costs, in the DSP's own instructions from wr_ping's entry to the chain's (the loop and
     # the tail's 31 restores): no effect anywhere, then all sixteen tracks on effects, four of each,
     # once every one has started (a frame is about 666,667 cycles on the unit, docs/dsp-time.md)
-    kinds4 = (MX.CHORUS, MX.FLANGER, MX.PHASER, MX.RINGMOD)
+    kinds4 = (MX.RINGMOD, MX.RINGMOD, MX.RINGMOD, MX.RINGMOD)       # v0.636/7: the one it keeps
     busy = mfx_settings(a=64, b=127, c=127, d=127, e=100, f=40, g=64, h=127, trig=True)
     rr, tp = run_mfx(init, sound, machines, 2, lambda b: {})
     idle = max((x.get("dsp_instr", 0) for x in tp), default=0) if rr["ok"] else None
@@ -3327,16 +3328,16 @@ def step_mfx(init, sound, machines, blocks) -> dict:
     exact = okc and mfx_compare(rr, tp, 12).get("out_mismatches") == 0
     # one REVERB track, measured once it has cleared its lines (eight blocks) and started
     rr, tp = run_mfx(init, sound, machines, 12, lambda b: {3: (4, MX.REVERB, busy, b == 9)})
-    okr = rr["ok"] and len(tp) == 12 and tp[9]["state"][3][0] == MX.REVERB
+    okr = rr["ok"] and len(tp) == 12 and tp[9]["state"][3][0] == 0              # v0.637: handed on, idle
     rev = max((x.get("dsp_instr", 0) for x in tp[9:]), default=0) if okr else None
     one = rev - idle if okr and idle else None
     exact = exact and okr and mfx_compare(rr, tp, 12).get("out_mismatches") == 0
     numbers["cost"] = {"idle": idle, "sixteen_swept": swept, "while_starting": first, "one_reverb_block": rev,
                        "a_reverb": one}
     checks["what the loop costs a block, in the DSP's instructions: under 800 with no effect anywhere; under "
-           "52,000 with all sixteen tracks on CHORUS, FLANGER, PHASER and RING MOD (7.8 % of a frame); under "
-           "6,600 a REVERB track (sixteen: 15.8 %); under 52,000 in a block that clears a slice"] = bool(
-        idle and swept and first and one and exact and idle < 800 and swept < 52_000 and one < 6_600
+           "52,000 with all sixteen tracks on RING MOD (7.8 % of a frame); v0.637: a REVERB track (post-sum "
+           "now) costs this loop under 100"] = bool(
+        idle and swept and first and exact and idle < 800 and swept < 52_000 and one is not None and one < 100
         and first < 52_000)
 
     # the overload valve (emit only; dnfw.mfx.program): with the clock still, no track was left out
@@ -3358,7 +3359,7 @@ def step_mfx(init, sound, machines, blocks) -> dict:
     def v1_feed(r, b):
         if b >= 3 and (m2.word_reg(r, "R9") or 0) <= 3:
             late(r)
-    v1_kinds = (MX.PHASER, MX.RINGMOD)
+    v1_kinds = (MX.RINGMOD, MX.RINGMOD)
     rr, tp = run_mfx(init, sound, machines, 8,
                      lambda b: {t: (1, v1_kinds[t % 2], lively[v1_kinds[t % 2]], b == 1) for t in range(8)},
                      feed={sites[2]: v1_feed} if len(sites) == 5 else None)
@@ -3376,29 +3377,27 @@ def step_mfx(init, sound, machines, blocks) -> dict:
     checks["the overload valve, the clock fed late for tracks 0-3 from block 3: those tracks left dry, "
            "their state kept, each counted; tracks 4-7 the model's, bit for bit"] = bool(v1)
 
-    # V2: the clock fed late at the clearing check for track 8 (REVERB) from block 2: its clearing
-    # stops where it was (two slices), it stays dry and not started, each block counted, and the
-    # tracks behind it (FLANGER on 5, CHORUS on 4) clear and start in its place
+    # V2 (v0.637): nothing of RING MOD's needs clearing, and the four handed on never reach the clearing
+    # check: with the clock fed late there for every track, CHORUS (4), FLANGER (5) and REVERB (8) leave
+    # the loop as they came, RING MOD (3) still runs (no lines to clear), nothing is counted
     def v2_feed(r, b):
-        if b >= 2 and (m2.word_reg(r, "R9") or 0) == 8:
-            late(r)
-    v2_plan = {8: MX.REVERB, 5: MX.FLANGER, 4: MX.CHORUS}
+        late(r)
+    v2_plan = {8: MX.REVERB, 5: MX.FLANGER, 4: MX.CHORUS, 3: MX.RINGMOD}
     rr, tp = run_mfx(init, sound, machines, 6,
                      lambda b: {t: (1, k, lively[k], False) for t, k in v2_plan.items()},
                      feed={sites[0]: v2_feed} if len(sites) == 5 else None)
     v2 = len(sites) == 5 and rr["ok"] and len(tp) == 6 and all("after" in x for x in tp)
     if v2:
         endst = rr["state"].state
-        w8 = [m2.word(endst, L.state + MX.STATE_STRIDE * 8 + 4 * MX.S[k]) for k in ("kind", "pend", "cpos")]
-        v2_facts = {"track 8 stopped at two slices, not started": w8 == [0, MX.REVERB, 2 * MX.SLICE],
-                    "track 8 dry": all(x["after"][8] == x["before"][8] for x in tp),
-                    "counted": m2.word(endst, L.V["cskips"]) == 4,
-                    "5 and 4 started": [x["state"][t][0] for x in tp[-1:] for t in (5, 4)] == [MX.FLANGER, MX.CHORUS],
-                    "finite": all(math.isfinite(f32_of(w)) for x in tp for t in range(16) for w in x["after"][t])}
+        v2_facts = {"4, 5, 8 as they came": all(x["after"][t] == x["before"][t] for x in tp for t in (4, 5, 8)),
+                    "nothing counted": m2.word(endst, L.V["cskips"]) == 0,
+                    "RING MOD started": tp[-1]["state"][3][0] == MX.RINGMOD,
+                    "finite": all(math.isfinite(f32_of(w)) for x in tp for t in range(16) for w in x["after"][t]
+                                  if math.isfinite(f32_of(w)))}
         numbers["valve_clearing"] = v2_facts
         v2 = all(v2_facts.values())
-    checks["the overload valve at the clearing, the clock fed late for track 8 (REVERB) from block 2: its "
-           "clearing stops, it stays dry, each block counted; FLANGER and CHORUS behind it clear and start"] = bool(v2)
+    checks["v0.637, the overload valve at the clearing, the clock fed late for every track: the tracks handed on "
+           "(CHORUS, FLANGER, REVERB) as they came, RING MOD (no lines) started, nothing counted"] = bool(v2)
 
     # v0.33's rule: the effects' state, scratch and delay lines full of NaN, or of random words
     # (power-on memory): every block returns, the DSP is the model's, and once every track has
@@ -3418,11 +3417,11 @@ def step_mfx(init, sound, machines, blocks) -> dict:
         cmp_ = mfx_compare(rr, tp, 14)
         numbers[f"garbage_{fname}"] = {k: v for k, v in cmp_.items() if k != "steps"}
         checks[f"started on {fname} state, scratch and delay lines: every block returns, the DSP is the "
-               "model's, every track is finite in every block, and all five have started by the twelfth"] = bool(
+               "model's, every track is finite in every block, RING MOD has started by the twelfth, the four "
+               "handed on idle"] = bool(
             cmp_["ok"] and cmp_["out_mismatches"] == 0 and cmp_["state_mismatches"] == 0
             and all(math.isfinite(f32_of(w)) for x in tp for t in (0, 1, 2, 3, 8) for w in x["after"][t])
-            and [tp[11]["state"][t][0] for t in (0, 1, 2, 3, 8)]
-            == [MX.CHORUS, MX.FLANGER, MX.PHASER, MX.RINGMOD, MX.REVERB])
+            and [tp[11]["state"][t][0] for t in (0, 1, 2, 3, 8)] == [0, 0, 0, MX.RINGMOD, 0])
     return {"ok": all(checks.values()), "checks": checks, "numbers": numbers}
 
 
@@ -3797,7 +3796,7 @@ def step_frame(init, frames, blocks) -> dict:
                         "halt": run.get("halt")}}
 
 
-def run_mfx2(init, sound, machines, blocks, plan):
+def run_mfx2(init, sound, machines, blocks, plan, feed=None):
     """v0.636: like run_mfx, for dnfw.mfx2 (post-sum): at our entry (MFX2_SW) every track's stereo
     buffer (TRACK_BUF + 256 t, 64 words) and the model (dnfw.mfx2.program.run_frame on the DSP's
     memory as it is there); where our tail jumps back (SITE + 3): the buffers and the state."""
@@ -3818,8 +3817,10 @@ def run_mfx2(init, sound, machines, blocks, plan):
         mem = _Mem(lambda a, st=st: m2.word(st, a) or 0)
         before = tb(lambda a, st=st: m2.word(st, a) or 0)
         p = P2.run_frame(L, mem)
+        state_in = stw(lambda a, st=st: m2.word(st, a) or 0)
         taps.append({"before": before, "ftype": [frame_word(st, FR.FILTER + 2 * t) for t in range(16)],
-                     "model": tb(mem.get), "model_state": stw(mem.get), "writes": sorted(mem.w), "steps": p.steps})
+                     "model": tb(mem.get), "model_state": stw(mem.get), "writes": sorted(mem.w), "steps": p.steps,
+                     "state_in": state_in})
         # the emulator's never-rendered voice blocks hold garbage (NaN) that the stock sum adds into their
         # slots every block: zero all sixteen now (after the model has read memory), so the next blocks
         # sum only what voices render (a unit's never-rendered blocks are the stock's zeros)
@@ -3860,7 +3861,11 @@ def run_mfx2(init, sound, machines, blocks, plan):
         for v in range(16):                  # each voice into its own track's slot (frame 0xa5a + 2v ->
             f.put(0xA5A + 2 * v, v)          # 0x257898: docs/link-research.md 7); zeros sum all into slot 0
         return f.to_bytes()
-    run = run_blocks(init, frames, blocks, extra_hooks={dsp.MFX2_SW: at_entry, P2.RETURN: at_back})
+    hooks = {dsp.MFX2_SW: at_entry, P2.RETURN: at_back}
+    if feed:                                 # v0.637: {site: fn(runner, block)} after the deadline's clock reads
+        for site, fn in feed.items():
+            hooks[site] = lambda r, fn=fn: fn(r, len(taps) - 1)
+    run = run_blocks(init, frames, blocks, extra_hooks=hooks)
     return run, taps
 
 
@@ -3875,11 +3880,18 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
 
     PH = (P2.CHORUS, P2.FLANGER, P2.PHASER, P2.REVERB)
 
-    def plan(b):
+    def plan(b, late=10 ** 6):
         trig = b % 8 == 1
         kind = PH[min(b // 8, 3)]
+        on = b >= late                                   # v0.637: the other three from block LATE
         pl = {0: (1, kind, lively[kind], trig),                     # track 0 hosts each effect in turn
-              5: (1, 0, mfx_settings(e=40), trig)}                   # Multi-Mode: not ours
+              5: (1, 0, mfx_settings(e=40), trig),                   # Multi-Mode: not ours
+              # v0.637: three more at once, each its own effect, from block 2 (clearing one track a
+              # block), REVERB with its FB/WID/LP cells at the extremes; track 3 changes effect at 20
+              2: (1, P2.REVERB if on else 0, mfx_settings(a=127, b=0, c=0, d=127, e=127, f=127), trig),
+              3: (1, (P2.CHORUS if b < late + 9 else P2.FLANGER) if on else 0,
+                  mfx_settings(a=0, b=127, c=127, d=127, e=127, f=127, g=0, trig=True), b % 4 == 2),
+              4: (1, P2.PHASER if on else 0, mfx_settings(a=127, b=127, c=127, d=64, e=127, f=0), trig)}
         return pl
     run, taps = run_mfx2(init, sound, machines, n, plan)
     if not run["ok"] or len(taps) != n or any("after" not in x for x in taps):
@@ -3905,6 +3917,45 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
             all(math.isfinite(f32_of(g)) for x in taps for t in range(16)
                 if all(math.isfinite(f32_of(w)) for w in x["before"][t]) for g in x["after"][t]),
     }
+    # v0.637, the effects' deadline (dnfw.mfx2.program.deadline): the runner's clock does not move, so
+    # above every effect ran (no skip). Fed as if the frame were spent before track 2's effect from
+    # block FORCE on: track 2 is left dry (its buffer as summed), its state as it entered, the skips
+    # counted; every other track still the model's, bit for bit
+    from dnfw.perc import guard as G
+    FORCE = 12
+    at = _after_emuclk("mfx2")
+
+    def feed(r, b):
+        t = (m2.word(r.state, G2L.W["t"]) or 0) - 1
+        if t == 2 and b >= FORCE:
+            mark0 = m2.word(r.state, G.MARK0) or 0
+            r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((mark0 + 0x10000000) & 0xFFFFFFFF)
+    import gen_mfx2_asm as _G2                 # noqa: PLC0415
+    G2L = _G2.layout()
+    fr, ftaps = run_mfx2(init, sound, machines, 16, lambda b: plan(b, late=0), feed={a: feed for a in at})
+    okf = fr["ok"] and len(ftaps) == 16 and all("after" in x for x in ftaps)
+    skips = m2.word(fr["state"].state, G.MFX_SKIPS) if okf else None
+    others_bad = sum(1 for x in ftaps for t in range(16) if t != 2 for g, w in zip(x["after"][t], x["model"][t])
+                     if g != w) if okf else -1
+    dry = okf and all(ftaps[b]["after"][2] == ftaps[b]["before"][2] and ftaps[b]["state"][2] == ftaps[b]["state_in"][2]
+                      for b in range(FORCE, 16))
+    early = okf and all(ftaps[b]["after"][2] == ftaps[b]["model"][2] for b in range(FORCE))
+    fchg = {t: max((abs(f32_of(g) - f32_of(w)) for x in ftaps[:FORCE] for g, w in zip(x["after"][t], x["before"][t])
+                    if math.isfinite(f32_of(g)) and math.isfinite(f32_of(w))), default=0.0) for t in (0, 2, 3, 4)} if okf else {}
+    fed = [t for t in (2, 3, 4) if okf and max((abs(f32_of(w)) for x in ftaps for w in x["before"][t]
+                                                 if math.isfinite(f32_of(w))), default=0.0) > 1e-3]
+    checks.update({
+        "v0.637: four effect tracks at once from the first block (0 CHORUS, 2 REVERB, 3 CHORUS -> FLANGER at "
+        "block 9, 4 PHASER, at extreme settings), the clearing one track a block: each of 2-4 whose voice "
+        "sounds is heard (two at least), none above 8.0, every track the model's (above)":
+            okf and len(fed) >= 2 and all(fchg.get(t, 0) > 1e-4 for t in fed)
+            and all(abs(f32_of(g)) <= 8.0 for x in ftaps for t in (2, 3, 4) for g in x["after"][t]
+                    if math.isfinite(f32_of(g))),
+        "v0.637: the deadline reads the clock once an effect track (four kinds)": len(at) == 4,
+        "v0.637: fed past the deadline from block 12, track 2 (REVERB) is left dry, its effect's state kept, "
+        "the skips counted (4); before it, and every other track throughout, the model's bit for bit":
+            okf and dry and early and others_bad == 0 and skips == 16 - FORCE,
+    })
     def pk(rows):
         v = [abs(f32_of(g)) for g in rows]
         return round(max([a for a in v if math.isfinite(a)] or [0.0]), 4), sum(1 for a in v if not math.isfinite(a))
@@ -3914,7 +3965,11 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     return {"ok": all(checks.values()), "checks": checks, "numbers": {"heard": heard, "raw8": raw, "peaks_b_nf_a_nf": peaks, "ftypes": ftypes,
                                           "out_mismatches": out_bad, "state_mismatches": st_bad,
                                           "changed": {t: round(v, 4) for t, v in changed.items() if v},
-                                          "steps_first": taps[0]["steps"], "steps_last": taps[-1]["steps"]}}
+                                          "steps_first": taps[0]["steps"], "steps_last": taps[-1]["steps"],
+                                          "steps_max": max(x["steps"] for x in taps),
+                                          "forced": {"skips": skips, "others_bad": others_bad, "dry": dry, "fed": fed,
+                                                     "changed": {t: round(v, 4) for t, v in fchg.items()},
+                                                     "early": early, "emuclk_reads": [hex(x) for x in at]}}}
 
 
 if __name__ == "__main__":

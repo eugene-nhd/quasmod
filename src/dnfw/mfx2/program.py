@@ -11,6 +11,7 @@ not its effect's has its lines cleared first, SLICE words a block, one track at 
 """
 from __future__ import annotations
 
+from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Prog
 from . import chorus as CH, flanger as FL, phaser as PH, reverb as RV
@@ -72,6 +73,102 @@ def params(p: Prog, C: dict) -> None:
 
 
 PEND, CPOS = 63, 62                     # state words: the effect being cleared for, the words done
+
+# v0.637, the effects' deadline (owner: "When overruns happen, it plays an extremely loud, painful
+# click. This needs to never happen"; "eliminate all parts of the machine that may cause overruns").
+# A frame whose work runs past its length stops the audio with a full-scale click. Our voices have
+# had a guard since v0.27 (dnfw.perc.guard); these effects run later, after the voices are summed,
+# in the stock's own tail, and had none: sixteen REVERB tracks alone cost about a third of a frame.
+# Now, before each effect track: if the frame's time so far (EMUCLK - MARK0) and the track's expected
+# cost would pass DL, the track is left dry this block (its buffer as summed, its effect's state and
+# lines kept as they were) and counted. DL = P - P/8 - POST: POST the stock's work after ours, from
+# the end of our effects to the end of the frame's busy stretch (idle_load's AFTER), measured each
+# frame, held at its peak and eased by 1/4096 a frame, at least P/8; DL at least P/4. P the frame's
+# length the voices' guard measured (666,667 until it has). Emit only: the runner's clock does not
+# move, so there every effect runs (the model's); its mfx2 step feeds the clock to make one skip.
+EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000}   # cycles a track, x ~2 the instructions
+P_DEFAULT = 666_667
+
+
+def deadline(p: Prog) -> None:
+    """At the entry: POST from the last frame, then DL. Clobbers R8, R10, R11, R13."""
+    if p.run:
+        return
+    p.comment("v0.637: the effects' deadline (dnfw.mfx2.program.deadline)")
+    no, eased, gotp, floor, low = (p.label(x) for x in ("pno", "peased", "pgot", "pfloor", "plow"))
+    p.ld(13, G.PERIOD)
+    p.e("R13 = PASS R13;")
+    p.jump("NE", gotp)
+    p.iconst(13, P_DEFAULT)
+    p.place(gotp)
+    p.ld(8, G.AFTER)
+    p.ld(10, G.MFX_PAFTER)
+    p.st(G.MFX_PAFTER, 8)
+    p.e("R8 = R8 - R10;", "the last busy stretch, from MARK")
+    p.jump("LE", no)
+    p.ld(10, G.MFX_REL)
+    p.e("R8 = R8 - R10;", "less our effects' end: the stock's work after them")
+    p.jump("LE", no)
+    p.lsh(10, 13, -1)
+    p.e("COMP(R8, R10);", "a reading past P/2 is not taken")
+    p.jump("GE", no)
+    p.ld(10, G.MFX_POST)
+    p.iop(8, 8, "MAX", 10)
+    p.st(G.MFX_POST, 8)
+    p.place(no)
+    p.ld(8, G.MFX_POST)
+    p.lsh(10, 8, -12)
+    p.e("R8 = R8 - R10;", "eased by 1/4096")
+    p.st(G.MFX_POST, 8)
+    p.lsh(10, 13, -3)
+    p.e("COMP(R8, R10);")
+    p.jump("GE", floor)
+    p.e("R8 = PASS R10;", "at least P/8")
+    p.place(floor)
+    p.e("R10 = R13 - R8;", "P - POST")
+    p.lsh(11, 13, -3)
+    p.e("R10 = R10 - R11;", "less P/8")
+    p.lsh(11, 13, -2)
+    p.e("COMP(R10, R11);")
+    p.jump("GE", low)
+    p.e("R10 = PASS R11;", "at least P/4")
+    p.place(low)
+    p.st(G.MFX_DL, 10)
+
+
+def in_time(p: Prog, kind: int, then) -> None:
+    """then() if the frame's time so far and KIND's expected cost fit under DL; else the track stays dry
+    and is counted. Clobbers R8, R10, R11 (R9, the track, kept)."""
+    if p.run:
+        then()
+        return
+    late, done = p.label("late"), p.label("intime")
+    p.e("R8 = EMUCLK;")
+    p.ld(10, G.MARK0)
+    p.e("R8 = R8 - R10;", "the frame's time so far")
+    p.iconst(10, EST[kind])
+    p.iop(8, 8, "+", 10)
+    p.ld(10, G.MFX_DL)
+    p.e("COMP(R8, R10);")
+    p.jump("GT", late)
+    then()
+    p.jump("", done)
+    p.place(late)
+    p.ld(10, G.MFX_SKIPS)
+    p.iconst(11, 1)
+    p.iop(10, 10, "+", 11)
+    p.st(G.MFX_SKIPS, 10)
+    p.place(done)
+
+
+def finish(p: Prog) -> None:
+    """At the exit: our effects' end, from MARK, for the next frame's POST. Clobbers R10, R11."""
+    if p.run:
+        return
+    p.e("R10 = EMUCLK;")
+    p.ld(11, G.MARK)
+    p.e("R10 = R10 - R11;")
+    p.st(G.MFX_REL, 10)
 
 
 def _init(p: Prog, L: Layout, kind: int) -> None:
@@ -184,7 +281,7 @@ def track(p: Prog, L: Layout) -> None:
                     p.fconst(0, -1.0), p.sti(S["c"], 2, 0), p.sti(S["x1"], 2, 0), p.fconst(0, 0.0),
                     p.sti(S["s"], 2, 0))))
             p.ld(13, W["room"])
-            _run(p, L, kind)
+            in_time(p, kind, lambda: (p.ld(13, W["room"]), _run(p, L, kind)))
 
         def start():
             n = CLEAR[kind]
@@ -263,7 +360,9 @@ def program(L: Layout) -> str:
     p.place("wr_m2_entry")
     save(p, L)
     p.e("M6 = 1;")
+    deadline(p)
     frame(p, L)
+    finish(p)
     restore(p, L)
     p.e(SITE_STOCK, "the instruction the JUMP replaced")
     p.jump_abs("", RETURN, "back")

@@ -34,7 +34,7 @@ for _i in range(NL):
 STATE_WORDS = 52
 C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"] + ["room", "t0", "t2", "gx", "fade", "g", "gt", "off_i", "off_f", "kh", "gh", "kl", "M", "y", "t1", "wl", "wr", "rise", "bmax",
             "open", "gg"] + [f"g{i}" for i in range(NAP)] + [f"k{i}" for i in range(5)] + [f"c{i}" for i in range(6)]
-           + [f"o{i}" for i in range(NL)] + ["arr"])
+           + [f"o{i}" for i in range(NL)] + [f"lb{i}" for i in range(NL)] + ["arr"])
 ARR_WORDS = 48                              # y, wl, wr for 16 samples (C arr onwards)
 
 
@@ -213,13 +213,12 @@ def prepare(p: Prog, L: Layout) -> None:
     ap_consts(p, L)
 
 
-def _rw(p: Prog, L: Layout, buf: int, idx: int, d: int, store: bool = False) -> None:
-    """Fd = (or, STORE: := Fd) word Ridx of the buffer at BUF in the track's room (C room, a byte
-    address; L.ap_buf/l_buf are offsets in it when the Layout's BUFS is 0). Clobbers R8, R9, I1."""
+def _rwl(p: Prog, L: Layout, i: int, idx: int, d: int, store: bool = False) -> None:
+    """Fd = (or, STORE: := Fd) word Ridx of line I. v0.637: the line's address in the track's room is
+    C lb{i} (ap_consts, once a block), the same sum v0.636 made each access (room + offset + 4 idx,
+    integers: the same address). Clobbers R8, R9, I1."""
     p.lsh(9, idx, 2)
-    p.iconst(8, buf)
-    p.iop(9, 8, "+", 9)
-    p.ld(8, L.C["room"])
+    p.ld(8, L.C[f"lb{i}"])
     p.iop(9, 8, "+", 9)
     p.seti(1, 9)
     if store:
@@ -229,11 +228,10 @@ def _rw(p: Prog, L: Layout, buf: int, idx: int, d: int, store: bool = False) -> 
 
 
 def _rwr(p: Prog, L: Layout, offr: int, idx: int, d: int, store: bool = False) -> None:
-    """_rw with the buffer's offset in R(offr) (8..15). Clobbers R8, R9, I1."""
+    """Fd = (or, STORE: := Fd) word Ridx of the buffer whose address (v0.637: in the room, ap_consts)
+    is in R(offr) (8..15). Clobbers R9, I1."""
     p.lsh(9, idx, 2)
     p.iop(9, offr, "+", 9)
-    p.ld(8, L.C["room"])
-    p.iop(9, 8, "+", 9)
     p.seti(1, 9)
     if store:
         p.sti(0, 1, d)
@@ -242,12 +240,19 @@ def _rwr(p: Prog, L: Layout, offr: int, idx: int, d: int, store: bool = False) -
 
 
 def ap_consts(p: Prog, L: Layout) -> None:
-    """each all-pass's buffer offset and length into its state words (once a block: cheap)"""
+    """each all-pass's buffer address and length into its state words, each line's address into C
+    lb{i} (once a block: cheap; v0.637: the room added here, not at every access)"""
+    p.ld(8, L.C["room"])
     for i in range(NAP):
         p.iconst(0, L.ap_buf[i])
+        p.iop(0, 8, "+", 0)
         p.sti(S[f"ap{i}o"], 2, 0)
         p.iconst(0, L.ap_len[i])
         p.sti(S[f"ap{i}n"], 2, 0)
+    for i in range(NL):
+        p.iconst(0, L.l_buf[i])
+        p.iop(0, 8, "+", 0)
+        p.st(L.C[f"lb{i}"], 0)
 
 
 def sample(p: Prog, L: Layout) -> None:
@@ -312,7 +317,7 @@ def sample(p: Prog, L: Layout) -> None:
         p.ldi(6, S[f"l{i}a"], 2)
         p.st(C[f"o{i}"], 6)
         if i < 4:
-            _rw(p, L, L.l_buf[i], 10, 2)
+            _rwl(p, L, i, 10, 2)
         else:
             p.ipass(13, 10)
             p.ld(12, C["off_i"])
@@ -320,10 +325,10 @@ def sample(p: Prog, L: Layout) -> None:
             p.ifz(13, "LT", lambda: (p.iconst(12, L.l_len[i]), p.iop(13, 13, "+", 12)))
             p.iconst(12, L.l_len[i])
             p.if_(13, "GE", 12, lambda: p.iop(13, 13, "-", 12), kind="i")
-            _rw(p, L, L.l_buf[i], 13, 2)
+            _rwl(p, L, i, 13, 2)
             p.ipass(14, 13)
             _wrap(p, 14, L.l_len[i])
-            _rw(p, L, L.l_buf[i], 14, 3)
+            _rwl(p, L, i, 14, 3)
             p.fop(3, 3, "-", 2)
             p.ld(4, C["off_f"])
             p.fop(3, 3, "*", 4)
@@ -371,7 +376,7 @@ def sample(p: Prog, L: Layout) -> None:
         p.fop(6, 6, "+", 4)
         _clamp1(p, 6, 1)
         p.ldi(10, S[f"l{i}w"], 2)
-        _rw(p, L, L.l_buf[i], 10, 6, store=True)
+        _rwl(p, L, i, 10, 6, store=True)
         _wrap(p, 10, L.l_len[i])
         p.sti(S[f"l{i}w"], 2, 10)
     p.ld(0, C["y"])

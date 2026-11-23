@@ -59,7 +59,15 @@ RESERVE = GUARD + 0xD4           # the sample voices' expected cost this block (
 LIMIT_PERC = GUARD + 0xD8        # LIMIT less RESERVE: PERC's and the Monomachine's limit
 STRUCK = GUARD + 0xDC            # bit t: sample slot t left out once in its current note
 RES_I = GUARD + 0xE0             # perc_limit's loop counter
-END = GUARD + 0xE4
+# v0.637 (owner: "When overruns happen, it plays an extremely loud, painful click. This needs to never
+# happen"): the post-sum effects (dnfw.mfx2.program) run after our voices, in the stock's tail, where
+# the voices' guard does not reach. They keep their own deadline (dnfw.mfx2.program.deadline)
+MFX_REL = GUARD + 0xE4           # EMUCLK at the effects' end, less MARK (the last frame's)
+MFX_POST = GUARD + 0xE8          # the stock's work after the effects, cycles, held at its peak
+MFX_SKIPS = GUARD + 0xEC         # effect tracks left dry for want of time, cumulative
+MFX_DL = GUARD + 0xF0            # this frame's deadline for the effects, cycles after MARK0
+MFX_PAFTER = GUARD + 0xF4        # idle_load's AFTER at the effects' last entry
+END = GUARD + 0xF8
 WHERE_NONE = 0xFFFF              # the voice's delay lines held nothing non-finite (its state, input or effects did)
 WHERE_DELAY = 0x8000             # | the first non-finite delay-line word's index (0..2047)
 LIMIT_DEFAULT = 400_000          # until a frame has been measured: 0.6 of 666,667 (1 GHz, 1,500 frames a second)

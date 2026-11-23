@@ -2,7 +2,7 @@
 Params p = DEL DEP SPD MIX FB WID LP INP, each 0..127. Input/output: (N, 2) float arrays.
 fs_scale: run the same machine at another rate (48 kHz: blocks of 16 at 48k, times and rates rescaled)."""
 import sys, numpy as np
-sys.path.insert(0, '/home/claude/dn2/v065-wt/src')
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parents[2] / 'src'))   # v0.637: the repo's own
 from dnfw.mnm import rom
 
 SIN = np.array(rom.fm_sine(), float) / 2 ** 23            # 8193 words, a full cycle in 8192

@@ -55,7 +55,7 @@ LINK_ENTRIES = ["smp_rx_hook", "smp_load_type", "kb_rec_hook", "smp_hi", "smp_wa
 SLIDE_ENTRIES = ["sl_ui_table", "sl_cell", "sl_knob", "sl_screen", "sl_page_up", "sl_page_seen", "sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks"]
 # v0.633: the effects' FLTR pages (mfx_hooks.S, page.c, md_page.c)
-MFX_ENTRIES = ["mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture"]
+MFX_ENTRIES = ["mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit"]
 LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES
 
 

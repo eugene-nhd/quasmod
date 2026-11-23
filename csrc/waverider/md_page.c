@@ -682,6 +682,47 @@ int mfx_page_draw(void *view, void *c, int fx, int page)
     return 1;
 }
 
+/* v0.637 (owner, 2026-11-21: "width is not at 100% by default. When an effect machine is selected,
+ * this needs to be at 100% by default. Trig needs to be on for any of the MonoMachine effects ...
+ * on at all times by default"): MACHINE SEL's FLTR commit (0x4005bbe0's jsr 0x40031a56(model,
+ * track, type, 1, 1)) comes here. Stock's commit sets every filter record to its stock default
+ * (Multi-Mode's: FB would start at 127, WID and LP at 0, TRIG OFF); when it has just put one of the
+ * effects on the track, each record of mfx_start_ids takes the Monomachine's start value
+ * (dnfw.mfx.pages START: WID 127, TRIG ON, BASE 0, WDTH 127), 255 leaving the stock value. The
+ * same calls as the Monomachine machines' start values (rec.c smp_machine_commit). */
+#define FILTER_COMMIT ((u32 (*)(u32, u32, u32, u32, u32))0x40031A56u)
+#define MF_UI_OWNER ((u32 (*)(void))0x4018A97Au)
+#define MF_PARAM_SET ((u32 (*)(u32, u32, u32))0x40041A40u)
+#define MF_SET_VALUE ((u32 (*)(u32, u32, u32, u32, u32, u32, u32))0x40037326u)
+#define MF_KIT (*(volatile u32 *)0x800052A0u)
+#define MF_FILTER_OF(t) (*(volatile signed char *)(MF_KIT + 52u + 1163u * (u32)(t) + 0xDFu))
+
+u32 mfx_filter_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
+{
+    int was = track < 16 && MF_KIT ? MF_FILTER_OF(track) : -1;
+    u32 r = FILTER_COMMIT(model, track, type, a, b);
+    if (track >= 16 || !MF_KIT || MF_FILTER_OF(track) != (int)type || was == (int)type)
+        return r;
+    int fx = -1;
+    for (int k = 0; k < MFX_SETS; k++)
+        if (mfx_filters[k] == (int)type)
+            fx = k;
+    if (fx < 0)
+        return r;
+    u32 owner = MF_UI_OWNER();
+    for (int j = 0; owner && j < MFX_START_N; j++) {
+        u32 v = mfx_start[fx][j], id = mfx_start_ids[j];
+        if (v == 255)
+            continue;
+        const int *rec = RECORD(id);
+        u32 w = (u32)rec[2] + (rec[3] <= 0x100 ? (v ? 0x100u : 0u) : v << 8);
+        u32 ps = MF_PARAM_SET(owner, id, track);
+        if (ps)
+            MF_SET_VALUE(ps, id, w, track, 0, 0, 1);
+    }
+    return r;
+}
+
 /* v0.633: MACHINE SEL's picture, the one-bit logo of the machine under the cursor (owner,
  * 2026-11-20: "put it like when you're selecting an instrument"; logos previewed and drawn as
  * shown, msel_logos.h). MACHINE SEL's draw (0x4005b7d4, the view in a2, the canvas in d2) draws its

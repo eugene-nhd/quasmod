@@ -376,6 +376,9 @@ def block(v: Voice, kind: int, buf: list[float], rec: dict[int, float], note: fl
     return list(buf) if mix == 0.0 else out
 
 
+HANDED_ON = (X.CHORUS, X.FLANGER, X.PHASER, X.REVERB)
+
+
 def frame(voices: list[Voice], kinds: list[int], bufs: list[list[float]], recs: list[dict],
           notes: list[float], trigs: int, last: int = X.LAST) -> list[list[float]]:
     """One block of all sixteen tracks, 15 down to 0. A track not on one of the effects goes
@@ -384,8 +387,8 @@ def frame(voices: list[Voice], kinds: list[int], bufs: list[list[float]], recs: 
     out, cleaned = [list(b) for b in bufs], False
     for t in range(15, -1, -1):
         v, kind = voices[t], kinds[t]
-        if not X.FIRST <= kind <= last:
-            v.kind = 0
+        if not X.FIRST <= kind <= last or kind in HANDED_ON:
+            v.kind = 0                   # v0.636: CHORUS .. REVERB run post-sum (dnfw.mfx2): idle here
             continue
         fresh = False
         if v.kind != kind:

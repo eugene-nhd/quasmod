@@ -478,4 +478,6 @@ def test_v0635_the_lights_stamp_is_the_generators_and_the_boot_screen_mods_is_un
         assert B.LEDS_SPEC[k] == B.SPEC[k], k
     a, b = bytes.fromhex(B.SPEC["code"]), bytes.fromhex(B.LEDS_SPEC["code"])
     grew = B.LEDS_SPEC["zst"] - B.SPEC["zst"]
-    assert 0 < grew < 256 and len(b) - len(a) == grew
+    # v0.636 (every key's light pulses with the logo, at the trigs' mean level): 268 bytes, the
+    # lights' loop over the other keys' ids; the gate's aniz step checks every frame on the panel
+    assert 0 < grew < 384 and len(b) - len(a) == grew

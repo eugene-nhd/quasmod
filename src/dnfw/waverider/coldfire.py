@@ -528,6 +528,8 @@ MACHSEL_COLSW_SITE = 0x4005BABE         # v0.35: MACHINE SEL's redraw after LEFT
 MACHSEL_COLSW_STOCK = bytes.fromhex("4eb94011c7ba")
 MACHSEL_COMMIT_SITE = 0x4005BBA0        # v0.30: MACHINE SEL's jsr 0x40031880 (commit(model, track, type, 1, 1))
 MACHSEL_COMMIT_STOCK = bytes.fromhex("4eb940031880")
+MACHSEL_FCOMMIT_SITE = 0x4005BBE0       # v0.637: MACHINE SEL's FLTR commit, jsr 0x40031a56 (commit(model, track, type, 1, 1))
+MACHSEL_FCOMMIT_STOCK = bytes.fromhex("4eb940031a56")
 MODAPPLY_SITE = 0x40027196              # v0.25: the per-frame driver's jsr 0x400db22c (apply modulation)
 MODAPPLY_STOCK = bytes.fromhex("4eb9400db22c")
 POLL_SITE = 0x4002E464                  # jsr 0x4011d2f4 (isDirty), its argument the screen
@@ -892,7 +894,11 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
         edit(va, bytes.fromhex("4eb9") + _long(csyms["msel_pic"]),
              f"MACHINE SEL's {column} picture: a Monomachine machine's logo under the cursor (msel_pic)",
              bytes.fromhex("4eb9401157fc"))
-    for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture"):
+    # v0.637: an effect put on a track by MACHINE SEL starts at the Monomachine's values, WID 127,
+    # TRIG ON, the band filter open (md_page.c mfx_filter_commit)
+    edit(MACHSEL_FCOMMIT_SITE, bytes.fromhex("4eb9") + _long(csyms["mfx_filter_commit"]),
+         "MACHINE SEL's FLTR commit: an effect starts at its own values (mfx_filter_commit)", MACHSEL_FCOMMIT_STOCK)
+    for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit"):
         layout[name] = csyms[name]
     for name in ("sl_ui_table", "sl_page_up", "sl_page_seen", "sl_knob", "sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks", "sl_pasted", "sl_tclip", "sl_paste",

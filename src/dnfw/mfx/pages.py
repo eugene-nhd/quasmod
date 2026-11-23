@@ -1,26 +1,29 @@
 """The Monomachine effects' names on the FLTR page (docs/mfx.md).
 
 An effect's FLTR page is Multi-Mode's page (`dnfw.mfx.coldfire`): the same records, which the
-DSP side reads as that effect's controls (`dnfw.mfx.program`). While the active track's filter
-is one of them, `mfx_names` (csrc/waverider/page.c, from the UI loop's poll, as `wr_names` does
-for our machines) points the records whose meaning changes at that effect's names, so the page,
-the LFO and modulation destination lists and the header's parameter line all say what the knob
-does; the stock pointers go back as soon as it is none of them. This is PING's mechanism
-(v0.4..v0.44, dnfw.ping.pages), with the Monomachine's own parameter names.
+DSP side reads as that effect's controls (`dnfw.mfx2.program` R_CELLS; RING MOD `dnfw.mfx.program`).
+While the active track's filter is one of them, `mfx_names` (csrc/waverider/page.c, from the UI
+loop's poll, as `wr_names` does for our machines) points the records whose meaning changes at that
+effect's names, so the page, the LFO and modulation destination lists and the header's parameter
+line all say what the knob does; the stock pointers go back as soon as it is none of them.
+
+v0.637 (owner, 2026-11-21: "Not sure what the filter type knob is. I don't recall a type knob
+present on the MonoMachine"; the pages as the Monomachine's own): page 1 is the Monomachine's FX
+page, its eight cells in its order (`dnfw.mfx2.program.R_CELLS`: A..D the envelope's ATK DEC SUS
+REL, E..G Multi-Mode's FREQ RESO TYPE, as the DSP reads them); the MnM's eighth, INP, stays at
+unity (64) on the DN2 and is not shown. Page 2: BASE and WDTH (the stock band filter before the
+sum, open at the effect's start) and TRIG. No TYPE anywhere.
 
                  A    B    C    D   /  E    F    G    H
-    CHORUS       DEL  DEP  SPD  MIX /  FREQ RESO TYPE FB
-    FLANGER      DEL  DEP  SPD  MIX /  FREQ RESO TYPE FB
-    PHASER       CNTR DEP  SPD  MIX /  FREQ RESO TYPE FB
-    RING MOD     WAVE PTCH FINE MIX /  FREQ RESO TYPE KTRK
-    REVERB       DEC  DAMP GATE MIX /  FREQ RESO TYPE -
-    page 2       -    .    .    -   /  BASE WDTH BW.RT TRIG
+    CHORUS       DEL  DEP  SPD  MIX /  FB   WID  LP   -
+    FLANGER      DEL  DEP  SPD  MIX /  FB   WID  -    -
+    PHASER       CNTR DEP  SPD  MIX /  FB   WID  -    -
+    RING MOD     WAVE PTCH FINE MIX /  FREQ RESO -    KTRK      (v0.632's, not yet ported)
+    REVERB       DEC  DAMP GATE MIX /  HP   LP   -    -
+    page 2       -    .    .    -   /  BASE WDTH -    TRIG
 
-E F G keep their stock names: they are a filter on the effect's wet signal, Multi-Mode's FREQ, RESO
-and TYPE, and the page's own response curve draws it. TRIG (page 2, H) is the filter envelope's
-RESET, a stock ON/OFF: ON, each of the track's notes restarts the effect's sweep or carrier (the
-reverb: chokes its old tail). BASE and WDTH (the page's second, fixed band filter) still apply
-after the effect.
+TRIG (page 2, H) is the filter envelope's RESET, a stock ON/OFF: ON (the start value, v0.637),
+each of the track's notes restarts the effect's sweep or carrier (the reverb: chokes its old tail).
 """
 
 from __future__ import annotations
@@ -29,18 +32,35 @@ from . import program as X
 
 # record ids (the stock parameter table): Multi-Mode's and the filter envelope's
 FREQ, RESO, TYPE, EDEL, ATK, DEC, SUS, REL, DEPTH, RSET, KEYT = 36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51
-_PAGE2 = {EDEL: ("Unused", "-"), KEYT: ("Unused", "-"), RSET: ("Trig Restart", "TRIG")}
+BWRT = 60
+_PAGE2 = {EDEL: ("Unused", "-"), KEYT: ("Unused", "-"), BWRT: ("Unused", "-"), RSET: ("Trig Restart", "TRIG")}
 _SWEPT = {DEC: ("Sweep Depth", "DEP"), SUS: ("Sweep Speed", "SPD"), REL: ("Dry/Wet Mix", "MIX"),
-          DEPTH: ("Feedback", "FB")}
+          FREQ: ("Feedback", "FB"), RESO: ("Stereo Width", "WID"), DEPTH: ("Unused", "-")}
+_NO_G = {TYPE: ("Unused", "-")}
 SETS = {                  # filter type -> {record id: (long name, short name)}, short <= 5
-    X.CHORUS: {ATK: ("Delay Time", "DEL"), **_SWEPT, **_PAGE2},
-    X.FLANGER: {ATK: ("Delay Time", "DEL"), **_SWEPT, **_PAGE2},
-    X.PHASER: {ATK: ("Sweep Center", "CNTR"), **_SWEPT, **_PAGE2},
+    X.CHORUS: {ATK: ("Delay Time", "DEL"), **_SWEPT, TYPE: ("Lowpass", "LP"), **_PAGE2},
+    X.FLANGER: {ATK: ("Delay Time", "DEL"), **_SWEPT, **_NO_G, **_PAGE2},
+    X.PHASER: {ATK: ("Sweep Center", "CNTR"), **_SWEPT, **_NO_G, **_PAGE2},
     X.RINGMOD: {ATK: ("Carrier Wave", "WAVE"), DEC: ("Carrier Pitch", "PTCH"), SUS: ("Carrier Fine", "FINE"),
-                REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Key Track", "KTRK"), **_PAGE2},
+                REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Key Track", "KTRK"), **_NO_G, **_PAGE2},
     X.REVERB: {ATK: ("Decay Time", "DEC"), DEC: ("Damping", "DAMP"), SUS: ("Gate Time", "GATE"),
-               REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Unused", "-"), **_PAGE2},
+               REL: ("Dry/Wet Mix", "MIX"), FREQ: ("Highpass", "HP"), RESO: ("Lowpass", "LP"),
+               DEPTH: ("Unused", "-"), **_NO_G, **_PAGE2},
 }
+
+# v0.637 (owner: "width is not at 100% by default ... Trig needs to be on ... by default"): the
+# values a track's records take when MACHINE SEL puts an effect on it (rec.c mfx_filter_commit), the
+# Monomachine's own start values (monomodule SpecData) but WID 127; TRIG ON; BASE 0, WDTH 127 (the
+# stock band filter open). None: the record is left at the stock commit's value.
+START = {
+    X.CHORUS: {ATK: 64, DEC: 64, SUS: 64, REL: 127, FREQ: 0, RESO: 127, TYPE: 127},
+    X.FLANGER: {ATK: 64, DEC: 64, SUS: 64, REL: 127, FREQ: 45, RESO: 127},
+    X.PHASER: {ATK: 64, DEC: 64, SUS: 64, REL: 127, FREQ: 45, RESO: 127},
+    X.RINGMOD: {},
+    X.REVERB: {ATK: 64, DEC: 2, SUS: 127, REL: 32, FREQ: 0, RESO: 127},
+}
+BASE_ID, WDTH_ID = 52, 53
+START_ALL = {RSET: 1, BASE_ID: 0, WDTH_ID: 127, DEPTH: 64}
 
 
 def ids() -> list[int]:
@@ -61,4 +81,20 @@ def c_header(last: int = X.LAST) -> str:
             f"static const char *const mfx_named_long[MFX_SETS][MFX_NAMED] = "
             f"{{{', '.join(row(t, 0) for t in filters)}}};\n"
             f"static const char *const mfx_named_short[MFX_SETS][MFX_NAMED] = "
-            f"{{{', '.join(row(t, 1) for t in filters)}}};\n")
+            f"{{{', '.join(row(t, 1) for t in filters)}}};\n"
+            + start_header(last))
+
+
+START_IDS = (ATK, DEC, SUS, REL, FREQ, RESO, TYPE, DEPTH, RSET, BASE_ID, WDTH_ID)
+
+
+def start_header(last: int = X.LAST) -> str:
+    """mfx_start_ids[] and mfx_start[effect][k]: 0..127 (RSET 0/1), 255 left as the commit set it"""
+    filters = sorted(t for t in SETS if t <= last)
+    rows = []
+    for t in filters:
+        v = {**START[t], **START_ALL}
+        rows.append("{" + ", ".join(str(v.get(i, 255)) for i in START_IDS) + "}")
+    return (f"#define MFX_START_N {len(START_IDS)}\n"
+            f"static const unsigned char mfx_start_ids[MFX_START_N] = {{{', '.join(map(str, START_IDS))}}};\n"
+            f"static const unsigned char mfx_start[{len(filters)}][MFX_START_N] = {{{', '.join(rows)}}};\n")

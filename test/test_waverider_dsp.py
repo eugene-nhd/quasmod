@@ -100,7 +100,7 @@ def test_loaded_image_holds_our_bytes(built):
         assert bootstream.read_span(built, at, len(payload)) == payload, what
 
 
-def test_the_six_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
+def test_the_seven_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     entry = bootstream.read_span(built, dsp.sw_to_load(dsp.ENTRY_SW), 8)
     assert entry == bytes.fromhex("3e06160000f60100")          # jump 0x16f600 (the block counter) ; nop
     # v0.13: the stock 8-entry lookup stays stock; its base pointer (sw 0x1c2958) moves to
@@ -154,9 +154,16 @@ def test_the_six_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     assert bootstream.read_span(stock7, pv, 18) == dsp.PVMIX_SITE_STOCK
     assert bootstream.read_span(built, pv, 18) == dsp.objects()["pvmix_jump"] + dsp.PVMIX_SITE_STOCK[6:]
     pv_off = bootstream.spans(stock7, pv, 6)[0][0]
+    # v0.636: after the voices' sum, `I2 = 0x25b768;` (sw 0x1c2557) becomes JUMP wr_m2_entry (the
+    # Monomachine effects, post-sum; mfx2.asm re-does that instruction and jumps back)
+    m2s = dsp.sw_to_load(dsp.MFX2_SITE_SW)
+    assert bootstream.read_span(stock7, m2s, 6) == dsp.objects()["mfx2_site_stock"]
+    assert bootstream.read_span(built, m2s, 6) == dsp.objects()["mfx2_jump"]
+    m2_off = bootstream.spans(stock7, m2s, 6)[0][0]
     allowed = (set(range(entry_off, entry_off + 8)) | set(range(look_off, look_off + 6))
                | set(range(idle_off, idle_off + 6)) | set(range(call_off, call_off + 6))
-               | set(range(pv_off, pv_off + 6)) | set(range(fmap_off, fmap_off + 6)))
+               | set(range(pv_off, pv_off + 6)) | set(range(fmap_off, fmap_off + 6))
+               | set(range(m2_off, m2_off + 6)))
     assert diff and set(diff) <= allowed
 
 
@@ -173,7 +180,10 @@ def test_ddr_spans_are_clear_of_the_stock_image_and_the_engine():
                                       dsp.SMP_TABLES_DDR,                       # v0.18: the DT2 reader's
                                       dsp.MD_TABLES_DDR,
                                       dsp.MD_DELAY_DDR,                         # v0.32: P-I's lines, zeroed
-                                      dsp.SMP_POOL_DDR, dsp.SMP_POOL_DDR + 8]   # v0.17: the MD's
+                                      dsp.SMP_POOL_DDR, dsp.SMP_POOL_DDR + 8,   # v0.17: the MD's
+                                      dsp.MFX2_TABLES_DDR]                      # v0.636: the effects' tables
+    assert ddr[-1][0].startswith("the Monomachine effects' tables") and len(ddr[-1][2]) == 4 * (128 + 64 * 11 + 128)
+    ddr = ddr[:-1]
     assert not any(ddr[-1][2])
     assert not any(ddr[3][2]) and not any(ddr[4][2])      # the MD's tables (the DSP fills them), P-I's lines
     assert dsp.MD_TABLES_DDR + len(ddr[3][2]) <= dsp.MD_DELAY_DDR

@@ -62,8 +62,31 @@ OUT = ROOT / "out" / "waverider"
 
 DN2_111_SECTION7 = "336e340aa0cdcd34e314cfa44849f709a3134f6bd4cd57dfc7e15702c83115e2"
 DIGIKIT_MEASURED_AT = "6f812e9"
-SELAS = "/root/selache-target/release/selas"
-SELMAP = "/root/selmap-target/release/selmap"
+def _tool(name: str, env: str, target: str) -> str:
+    """v0.637: the SHARC tools where they are built, not only /root's (gate9 on the owner's bench,
+    run as a user without /root, read every instruction as '?': selmap was never found). In order:
+    the env variable, then $HOME's and /root's cargo target, the repo's own tools/ tree and the
+    bench's selache-binaries, then PATH. The first that exists; else the old path, so a run without
+    it fails at its first call with that path in the message."""
+    import os
+    import shutil
+    if os.environ.get(env):
+        return os.environ[env]
+    home = pathlib.Path(os.path.expanduser("~"))
+    cands = [home / f"{target}/release/{name}", pathlib.Path(f"/root/{target}/release/{name}"),
+             ROOT / "tools" / name / "target" / "release" / name,
+             ROOT.parent / f"{target}" / "release" / name, ROOT.parent / "selache-binaries" / name]
+    for c in cands:
+        try:
+            if c.is_file() and os.access(c, os.X_OK):
+                return str(c)
+        except OSError:
+            pass
+    return shutil.which(name) or f"/root/{target}/release/{name}"
+
+
+SELAS = _tool("selas", "SELAS", "selache-target")
+SELMAP = _tool("selmap", "SELMAP", "selmap-target")
 
 # Where our blocks go. Every byte must be one the DN2 1.11 stream never loads
 # (checked in `place`): unloaded by the boot stream, NOT proven unused at run time.

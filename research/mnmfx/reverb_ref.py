@@ -10,7 +10,10 @@ import sys, pickle
 import numpy as np
 from chorus_ref import F
 
-_m = pickle.load(open('/home/claude/work/mnmre/mem.pkl', 'rb'))
+import os as _os, pathlib as _pl
+# v0.637: the MnM memory image (the research kit's mnmre/mem.pkl): $MNMRE_MEM, else beside the repo
+_MEM = _os.environ.get('MNMRE_MEM') or str(_pl.Path(__file__).resolve().parents[3] / 'mnm-research' / 'mnmre' / 'mem.pkl')
+_m = pickle.load(open(_MEM, 'rb'))
 def word(a): return _m.get((0, a), 0)
 def s24(v): v &= 0xFFFFFF; return v - (1 << 24) if v & 0x800000 else v
 SINE = [s24(v) for v in __import__('chorus_ref').rom.fm_sine()[:8192]]
