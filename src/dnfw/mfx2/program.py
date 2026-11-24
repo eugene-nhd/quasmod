@@ -30,7 +30,8 @@ STATE_STRIDE = 256
 BUF_STRIDE = 0x20000
 SLICE = 1024                            # v0.637a: a started effect's DDR room cleared 1,024 words a block (was 4,096:
                                         # some 40,000 cycles of DDR writes in the block the effect was picked in)
-SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12", "M14"]
+SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12", "M14",
+                                        "L0", "L1", "L2", "L3", "L4"]
 # v0.637c (the owner's unit, Overbridge on: a beep whenever an effect ran): the effects' subroutines
 # return through I12 (`JUMP (M14, I12)`, dnfw.perc.dsl.call) and the entry never saved it: PERC's does
 # (perc.asm, DM(0x2dde58) = I12), mfx2's did not, so every effect that ran handed stock back a wrong
@@ -105,7 +106,13 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # move, so there every effect runs (the model's); its mfx2 step feeds the clock to make one skip.
 EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000, MFILT: 12_000, MDLY: 16_000}   # cycles a track, x ~2 the instructions
 P_DEFAULT = 666_667
-MODE1_OFF = 0x1000000 | 0x800000 | 0x400000 | 0x200000 | 0x2 | 0x1   # CBUFEN BDCST1 BDCST9 PEYEN BR0 BR8
+# v0.637d (the owner's unit: with Overbridge's USB connected an effect left no sound, back once the USB
+# was unplugged): v0.637b/c cleared CBUFEN, BDCST1/9 and BR0/8 for the effects' whole run. An interrupt
+# that lands in it (Overbridge's USB and TDM ones, only live with the USB connected) runs in the mode it
+# finds, and stock's start-up has CBUFEN on for code that keeps circular buffers: their pointers stopped
+# wrapping. Now only PEYEN is cleared (stock has it off here already: BIT CLR at 0x1c2506, SET at
+# 0x1c255f after the hook); circular buffering stays on, and the effects' own DAGs (I0..I4) get L = 0
+MODE1_OFF = 0x200000                                                  # PEYEN
 
 
 def deadline(p: Prog) -> None:
@@ -434,11 +441,13 @@ def program(L: Layout) -> str:
     # MODE1 = 0 and could not show it. Stock's ASTAT and MODE1 go on the status stack first; ours run
     # with those modes off; POP STS gives stock both back after our registers are restored
     p.e("PUSH STS;", "stock's ASTATx, ASTATy, MODE1")
-    p.e(f"BIT CLR MODE1 {MODE1_OFF:#x};", "PEYEN BDCST1 BDCST9 CBUFEN BR0 BR8 off")
+    p.e(f"BIT CLR MODE1 {MODE1_OFF:#x};", "PEYEN off (stock's own state at this point)")
     p.e("NOP;", "a MODE1 change takes effect a cycle later")
     save(p, L)
     p.e("M6 = 1;")
     p.e("M14 = 1;", "the subroutines' return stride (dnfw.perc.dsl.call); stock's back at the exit")
+    for k in range(5):
+        p.e(f"L{k} = 0;", "no circular wrap on our I0..I4 (CBUFEN stays as stock has it)" if k == 0 else "")
     deadline(p)
     frame(p, L)
     finish(p)

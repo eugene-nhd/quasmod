@@ -41,6 +41,8 @@ def ranges() -> list[tuple[int, int, str]]:
            (dsp.IDLE_SW, dsp.IDLE_SW + len(obj["idle_load"]) // 2, "idle_load.asm"),
            (dsp.COUNT_SW, dsp.COUNT_SW + len(obj["block_count"]) // 2, "block_count.asm"),
            (dsp.EMARK_SW, dsp.EMARK_SW + len(obj["entry_mark"]) // 2, "entry_mark.asm")]
+    if "mfx2" in obj:                    # v0.637d: the post-sum effects (v0.636) were never in the check
+        out.append((dsp.MFX2_SW, dsp.MFX2_SW + len(obj["mfx2"]) // 2, "mfx2.asm"))
     for name, sw in (("the entry JUMP", dsp.ENTRY_SW), ("the machine lookup's base", dsp.LOOKUP_SITE_SW),
                      ("the filter map's base", dsp.FMAP_SITE_SW),          # v0.632
                      ("the idle loop's back edge", dsp.IDLE_SITE_SW), ("the handler's call", dsp.CALL_SITE_SW),
