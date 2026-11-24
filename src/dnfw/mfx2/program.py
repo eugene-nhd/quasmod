@@ -98,61 +98,46 @@ P_DEFAULT = 666_667
 
 
 def deadline(p: Prog) -> None:
-    """At the entry: POST from the last frame, then DL. Clobbers R8, R10, R11, R13."""
+    """At the entry: ENTRY = EMUCLK, and DL = 3/8 of the frame (PERIOD, or P_DEFAULT when PERIOD is
+    0 or out of reason). v0.637, the owner's unit (2026-11-24: every effect silent): the first build
+    counted the effects' time from MARK0 and left a track dry once MARK0 + its cost passed a deadline
+    near the frame's end. On the instrument the effects run where MARK0 is a frame old, so every
+    track was always late, and the emulator (whose clock stands still) never showed it. Now the
+    effects' own time is what is limited: they may take 3/8 of a frame between them, wherever in
+    the frame they run (the voices' guard sees the rest: their TAIL includes the effects).
+    Clobbers R8, R10, R11, R13."""
     if p.run:
         return
-    p.comment("v0.637: the effects' deadline (dnfw.mfx2.program.deadline)")
-    no, eased, gotp, floor, low = (p.label(x) for x in ("pno", "peased", "pgot", "pfloor", "plow"))
+    p.comment("v0.637: the effects' budget (dnfw.mfx2.program.deadline)")
+    gotp, bad, low = (p.label(x) for x in ("pgot", "pbad", "plow"))
+    p.e("R11 = EMUCLK;")
+    p.st(G.MFX_ENTRY, 11)
     p.ld(13, G.PERIOD)
-    p.e("R13 = PASS R13;")
-    p.jump("NE", gotp)
+    p.iconst(10, P_DEFAULT // 8)
+    p.e("COMP(R13, R10);", "a period under P_DEFAULT / 8 is not one")
+    p.jump("LT", bad)
+    p.iconst(10, 4 * P_DEFAULT)
+    p.e("COMP(R13, R10);", "nor one past 4 P_DEFAULT")
+    p.jump("LE", gotp)
+    p.place(bad)
     p.iconst(13, P_DEFAULT)
     p.place(gotp)
-    p.ld(8, G.AFTER)
-    p.ld(10, G.MFX_PAFTER)
-    p.st(G.MFX_PAFTER, 8)
-    p.e("R8 = R8 - R10;", "the last busy stretch, from MARK")
-    p.jump("LE", no)
-    p.ld(10, G.MFX_REL)
-    p.e("R8 = R8 - R10;", "less our effects' end: the stock's work after them")
-    p.jump("LE", no)
-    p.lsh(10, 13, -1)
-    p.e("COMP(R8, R10);", "a reading past P/2 is not taken")
-    p.jump("GE", no)
-    p.ld(10, G.MFX_POST)
-    p.iop(8, 8, "MAX", 10)
-    p.st(G.MFX_POST, 8)
-    p.place(no)
-    p.ld(8, G.MFX_POST)
-    p.lsh(10, 8, -12)
-    p.e("R8 = R8 - R10;", "eased by 1/4096")
-    p.st(G.MFX_POST, 8)
-    p.lsh(10, 13, -3)
-    p.e("COMP(R8, R10);")
-    p.jump("GE", floor)
-    p.e("R8 = PASS R10;", "at least P/8")
-    p.place(floor)
-    p.e("R10 = R13 - R8;", "P - POST")
+    p.lsh(10, 13, -2)
     p.lsh(11, 13, -3)
-    p.e("R10 = R10 - R11;", "less P/8")
-    p.lsh(11, 13, -2)
-    p.e("COMP(R10, R11);")
-    p.jump("GE", low)
-    p.e("R10 = PASS R11;", "at least P/4")
-    p.place(low)
+    p.e("R10 = R10 + R11;", "3/8 of the frame")
     p.st(G.MFX_DL, 10)
 
 
 def in_time(p: Prog, kind: int, then) -> None:
-    """then() if the frame's time so far and KIND's expected cost fit under DL; else the track stays dry
+    """then() if the effects' time so far and KIND's expected cost fit under DL; else the track stays dry
     and is counted. Clobbers R8, R10, R11 (R9, the track, kept)."""
     if p.run:
         then()
         return
     late, done = p.label("late"), p.label("intime")
     p.e("R8 = EMUCLK;")
-    p.ld(10, G.MARK0)
-    p.e("R8 = R8 - R10;", "the frame's time so far")
+    p.ld(10, G.MFX_ENTRY)
+    p.e("R8 = R8 - R10;", "the effects' time so far this frame")
     p.iconst(10, EST[kind])
     p.iop(8, 8, "+", 10)
     p.ld(10, G.MFX_DL)
@@ -245,6 +230,16 @@ def _run_mc(p: Prog, L: Layout, kind: int) -> None:
     """v0.637: MNM FILT / MNM DLY, two 16-sample calls on the track's buffer; R13 the track's room, R9 the
     track. FILT: H (WOFS, cell 0x204) is its eighth knob; each of the track's notes restarts its envelope.
     DLY: the loops in the room, the frame's tempo word."""
+    C = L.mc.C
+    # v0.637: the tables' last word first: not MAGIC, the track stays dry (no table read at all)
+    p.iconst(12, L.mc.magic)
+    p.seti(1, 12)
+    p.ldi(0, 0, 1)
+    p.iconst(1, MC.MAGIC_BITS)
+    p.if_(0, "EQ", 1, lambda: _run_mc_body(p, L, kind), kind="i")
+
+
+def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
     C = L.mc.C
     if kind == MFILT:
         p.ldi(0, R_CELLS[7] // 4, 4, "H: WOFS")

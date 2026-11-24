@@ -78,10 +78,14 @@ def tables(words) -> list[float]:
     hp = [1.0 - math.exp(-2 * math.pi * (20.0 * 2 ** (10.0 * b / 127.0)) / RATE) for b in range(128)]
     lp = [1.0 - math.exp(-2 * math.pi * min(20.0 * 2 ** (10.0 * x / 127.0), 0.45 * RATE) / RATE)
           for x in range(256)]
-    return g + atk + dec + kq + hp + lp
+    return g + atk + dec + kq + hp + lp + [MAGIC]
 
 
-TABLE_WORDS = G_WORDS + 128 * 3 + 128 + 256      # G, ATK, DEC, KQ; DLY's HP; DLY's LP
+# v0.637: the tables' last word, checked before either effect runs: tables that are not there (or
+# not these) leave the track dry rather than run on whatever the memory holds
+MAGIC = 1234.5625                               # exact in float32: 0x449A5200
+MAGIC_BITS = 0x449A5200
+TABLE_WORDS = G_WORDS + 128 * 3 + 128 + 256 + 1  # G, ATK, DEC, KQ; DLY's HP; DLY's LP; MAGIC
 
 
 class Layout:
@@ -93,10 +97,16 @@ class Layout:
         self.kq = self.dec + 4 * 128
         self.dhp = self.kq + 4 * 128
         self.dlp = self.dhp + 4 * 128
+        self.magic = self.dlp + 4 * 256
 
 
-def _tab(p: Prog, d: int, base: int, idx: int) -> None:
-    """Fd = the float at BASE + 4 R(idx) (R(idx) a word index, in range). Clobbers R12, I1."""
+def _tab(p: Prog, d: int, base: int, idx: int, n: int) -> None:
+    """Fd = the float at BASE + 4 R(idx), R(idx) first held to 0..N-1 (v0.637: whatever a knob, a
+    state or a table holds, the read stays inside the table: no wild address). Clobbers R12, I1."""
+    p.iconst(12, n - 1)
+    p.iop(idx, idx, "MIN", 12)
+    p.iconst(12, 0)
+    p.iop(idx, idx, "MAX", 12)
     p.lsh(12, idx, 2)
     p.iconst(13, base)
     p.iop(12, 13, "+", 12)
@@ -159,14 +169,14 @@ def filt_prepare(p: Prog, L: Layout, trig: int) -> None:
 
     def attack():
         _knob(p, 6, C, "P4")
-        _tab(p, 0, L.atk, 6)
+        _tab(p, 0, L.atk, 6, 128)
         p.fop(4, 4, "+", 0)
         p.fconst(0, 1.0)
         p.if_(4, "GE", 0, lambda: (p.fconst(4, 1.0), p.iconst(5, 1), p.sti(S["stage"], 2, 5)), kind="f")
 
     def decay():
         _knob(p, 6, C, "P5")
-        _tab(p, 0, L.dec, 6)
+        _tab(p, 0, L.dec, 6, 128)
         p.fop(4, 4, "-", 0)
         p.fconst(0, 0.0)
         p.fop(4, 4, "MAX", 0)
@@ -197,17 +207,17 @@ def filt_prepare(p: Prog, L: Layout, trig: int) -> None:
     _clamp(p, 7, 0.0, float(IDX_MAX), 0)
     p.trunc(9, 8)
     p.lsh(9, 9, -1)
-    _tab(p, 0, L.g, 9)
+    _tab(p, 0, L.g, 9, G_WORDS)
     p.st(C["gl"], 0)
     p.trunc(9, 7)
     p.lsh(9, 9, -1)
-    _tab(p, 0, L.g, 9)
+    _tab(p, 0, L.g, 9, G_WORDS)
     p.st(C["gh"], 0)
     _knob(p, 9, C, "P3")
-    _tab(p, 0, L.kq, 9)
+    _tab(p, 0, L.kq, 9, 128)
     p.st(C["kl"], 0)
     _knob(p, 9, C, "P2")
-    _tab(p, 0, L.kq, 9)
+    _tab(p, 0, L.kq, 9, 128)
     p.st(C["kh"], 0)
     _svf_coefs(p, L, "gl", "kl", ("a1l", "a2l", "a3l"))
     _svf_coefs(p, L, "gh", "kh", ("a1h", "a2h", "a3h"))
@@ -302,11 +312,11 @@ def dly_prepare(p: Prog, L: Layout) -> None:
     p.fop(0, 0, "*", 1)
     p.st(C["fb"], 0)                           # 64: 1
     _knob(p, 9, C, "P3")
-    _tab(p, 0, L.dhp, 9)
+    _tab(p, 0, L.dhp, 9, 128)
     p.st(C["chb"], 0)
     _knob(p, 10, C, "P4")
     p.iop(9, 9, "+", 10)
-    _tab(p, 0, L.dlp, 9)
+    _tab(p, 0, L.dlp, 9, 256)
     p.st(C["chl"], 0)
 
 

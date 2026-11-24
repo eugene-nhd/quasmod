@@ -4,6 +4,22 @@ v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated 
 version below it is private and **none has been cleared to flash**. The git log (`git log v0.63..v0637`)
 has every step; this is the summary, newest first.
 
+## v0.637a (2026-11-24, 04:50): the effects' timing fix. NOT gated in full (the owner: no SHARC runner this time)
+
+The owner's unit on v0.637: every Monomachine effect (CHORUS .. REVERB, MNM FILT, MNM DLY) played dry.
+The likely cause, and the fix:
+- The effects' overrun deadline counted their time from MARK0, the frame mark the voices use. Where
+  the effects run on the instrument, MARK0 is a frame old, so every effect track looked late and
+  was left dry; the emulator's clock stands still, so the gate never saw it. Now the effects' time
+  is counted from their own start (MFX_ENTRY, guard word 0x2DE0F8) and they may take 3/8 of a
+  frame between them (dnfw.mfx2.program.deadline).
+- MNM FILT and MNM DLY hold every table index inside its table (no wild address whatever a value
+  holds), and check a word at the end of their tables first: tables not there, track dry.
+- Checked: the gate's static steps (preflight, code current, rebuild, DSP identity, DSP hardware
+  rules, symbols, ColdFire instruction set, Overbridge) PASS; test_mfx2, test_mnmchain,
+  test_waverider_dsp, test_mfx 97 passed. The ColdFire code is byte for byte the cleared v0.637's.
+  The SHARC runner was not run (the owner's call for this build).
+
 ## v0.637 (2026-11-24, branch v0637): CLEARED TO FLASH, sha256 3d4fb3c1e23cb7c6db774f18f87b1fdf8f7ae70872e5ae038cd2815ccfb0c45a
 
 The full ship gate (59 checks, PyPy for the SHARC runner) cleared this exact file on 2026-11-24 at

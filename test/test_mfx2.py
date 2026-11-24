@@ -232,14 +232,18 @@ def test_the_deadline_is_in_the_code():
     text = P.program(G2.layout())
     code = [ln.split("//")[0].strip() for ln in text.splitlines()]
     assert code.count("R8 = EMUCLK;") == 6                  # one a kind (v0.637: + MNM FILT, MNM DLY), before it runs
-    assert code.count("R10 = EMUCLK;") == 1                 # the effects' end, for the next frame's POST
+    assert code.count("R10 = EMUCLK;") == 1                 # the effects' end (MFX_REL, for the record)
     from dnfw.perc import guard as G
-    for w in (G.MFX_DL, G.MFX_SKIPS, G.MFX_POST, G.MFX_REL, G.MFX_PAFTER):
+    # v0.637 (the owner's unit: every effect dry): the effects' time is counted from their own entry,
+    # not from MARK0, which is a frame old where they run on the instrument
+    assert code.count("R11 = EMUCLK;") == 1 and f"DM({G.MFX_ENTRY:#x}) = R11;" in text
+    assert "MARK0" not in text and f"{G.MARK0:#x}" not in text.lower()
+    for w in (G.MFX_DL, G.MFX_SKIPS, G.MFX_POST, G.MFX_REL, G.MFX_PAFTER, G.MFX_ENTRY):
         assert G.GUARD <= w < G.END <= 0x2DE100
     assert f"DM({G.MFX_DL:#x}) = R10;" in text
     committed = (ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm").read_text()
     assert [ln.split("//")[0].strip() for ln in committed.splitlines() if "EMUCLK" in ln] == \
-        ["R8 = EMUCLK;"] * 6 + ["R10 = EMUCLK;"]
+        ["R11 = EMUCLK;"] + ["R8 = EMUCLK;"] * 6 + ["R10 = EMUCLK;"]   # v0.637: the entry, then one a kind
 
 
 sys.path.insert(0, str(ROOT / "scripts"))
