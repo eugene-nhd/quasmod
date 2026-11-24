@@ -37,7 +37,7 @@ def _cstr(va: int) -> str:
 
 
 def test_the_effects_are_five_types_after_stocks_six():
-    assert C.NEW_FILTERS == (6, 7, 8, 9, 10, 11, 12) == tuple(range(X.FIRST, X.LAST + 1))   # v0.637: + MNM FILT, MNM DLY
+    assert C.NEW_FILTERS == (6, 7, 8, 9, 10, 11, 12, 13) == tuple(range(X.FIRST, X.LAST + 1))   # v0.637: + MNM FILT, MNM DLY; v0.638: MNM F+D
     assert C.LIST_NEW[:6] == C.LIST_STOCK == (0, 1, 4, 3, 5, 2)      # nothing of stock's moved or removed
     assert C.LIST_NEW[6:] == C.NEW_FILTERS
 
@@ -54,7 +54,7 @@ def test_chunk_place():
 def test_the_list():
     n = len(C.LIST_NEW)
     got = struct.unpack(f">{n}i", _at(LAY["mfx_list"], 4 * n))
-    assert got == (0, 1, 4, 3, 5, 2, 6, 7, 8, 9, 10, 11, 12)
+    assert got == (0, 1, 4, 3, 5, 2, 6, 7, 8, 9, 10, 11, 12, 13)
     assert LAY["mfx_list_end"] == LAY["mfx_list"] + 4 * n
     assert _edit(C.LIST_ALLOC)["new"] == "4878" + f"{4 * n:04x}" and _edit(C.LIST_ALLOC)["stock"] == "48780018"
     assert _edit(C.LIST_CAP)["new"] == "41e8" + f"{4 * n:04x}" and _edit(C.LIST_CAP)["stock"] == "41e80018"
@@ -64,7 +64,7 @@ def test_the_list():
 
 def test_the_names():
     want = {6: ("Chorus", "CHOR"), 7: ("Flanger", "FLNG"), 8: ("Phaser", "PHAS"), 9: ("Ring Mod", "RING"),
-            10: ("Reverb", "REVB"), 11: ("MnM Filter", "MFLT"), 12: ("MnM Delay", "MDLY")}
+            10: ("Reverb", "REVB"), 11: ("MnM Filter", "MFLT"), 12: ("MnM Delay", "MDLY"), 13: ("MnM Flt+Dly", "MF+D")}
     for t, names in want.items():
         lo, sh, third = struct.unpack(">III", _at(LAY["mfx_names"] + 12 * t, 12))
         assert (_cstr(lo), _cstr(sh), third) == (*names, 0)
@@ -73,13 +73,13 @@ def test_the_names():
         at = C.NAMES_STOCK_VA - C.BASE
         assert _at(LAY["mfx_names"], 72) == d[at:at + 72]
     for bound, base, _op, col in C.NAME_SITES:
-        assert _edit(bound)["stock"] == "7205" and _edit(bound)["new"] == "720c"
+        assert _edit(bound)["stock"] == "7205" and _edit(bound)["new"] == "720d"
         assert _edit(base + 2)["new"] == f"{LAY['mfx_names'] + col:08x}"
 
 
 def test_load_keeps_them_and_the_hooks():
     e = _edit(C.LOAD_BOUND)
-    assert (e["stock"], e["new"]) == ("143c0007", "143c000e")          # -1..12: type + 1 < 14
+    assert (e["stock"], e["new"]) == ("143c0007", "143c000f")          # -1..13: type + 1 < 15
     assert _edit(C.SLOT_SITE)["new"] == "4ef9" + f"{LAY['mfx_slot']:08x}"
     assert _edit(C.SLOT_SITE)["stock"] == C.SLOT_STOCK.hex()
     assert _edit(C.OVER_SITE)["new"] == "4eb9" + f"{LAY['mfx_over']:08x}"
@@ -100,10 +100,12 @@ def test_every_effect_names_every_cell_it_uses_and_nothing_else_renames_them():
         assert set(names) <= set(PG.ids()), X.NAMES[t]
         for rid, (long_, short) in names.items():
             assert 1 <= len(short) <= 5 and len(long_) <= 15, (t, rid)
-        if t in (X.MFILT, X.MDLY):
-            # v0.637: the Monomachine's FILTER and DELAY pages, as the MnM names them; the rest hidden
-            want = (("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS") if t == X.MFILT
-                    else ("DTIM", "DSND", "DFB", "DBAS", "DWID"))
+        if t in (X.MFILT, X.MDLY, X.MCHN):
+            # v0.637: the Monomachine's FILTER and DELAY pages, as the MnM names them; the rest hidden;
+            # v0.638: MNM F+D, FILT's page, then its delay's DTIM DFB PING on page 2
+            want = {X.MFILT: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS"),
+                    X.MDLY: ("DTIM", "DSND", "DFB", "DBAS", "DWID"),
+                    X.MCHN: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS", "DTIM", "DFB", "PING")}[t]
             shown = [names[r][1] for r in PG.PAGE_IDS if r in names and names[r][1] != "-"] \
                 if hasattr(PG, "PAGE_IDS") else [s for _, s in names.values() if s != "-"]
             assert tuple(shown) == want, (t, shown)

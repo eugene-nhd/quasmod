@@ -32,11 +32,23 @@ C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"] + ["w", "A", "dA", "
 
 
 class Layout:
-    def __init__(self, scratch: int, lpk: int, rate: float = 48000.0):
+    def __init__(self, scratch: int, lpk: int, rate: float = 48000.0, chans: int = 2, level: float = LEVEL):
         self.C = {n: scratch + 4 * i for i, n in enumerate(C_NAMES)}
         self.lpk = lpk                          # 128 float32: LP's one-pole coefficients at RATE
         self.r = rate / MNM_RATE
         self.k = 1.0 - (1.0 - KSMOOTH) ** (1.0 / self.r)
+        # v0.638: the filter slot runs each effect on one voice's mono block (chans 1: L's code only,
+        # the same instructions in the same order, so L's words are the stereo run's with L = R), at the
+        # voice's own level (1: no scaling instructions at all)
+        self.chans, self.level = chans, level
+
+
+def scale(p: Prog, r: int, k: float, t: int, note: str = "") -> None:
+    """Fr = Fr x K, none when K is 1 (v0.638: the filter slot's level). Clobbers F(t)."""
+    if k == 1.0:
+        return
+    p.fconst(t, k)
+    p.fop(r, r, "*", t, note)
 
 
 def lpk_table(rate: float, words) -> list[float]:
@@ -243,7 +255,10 @@ def sample(p: Prog, L: Layout) -> None:
     p.fconst(2, -1.0)
     p.fop(13, 13, "MAX", 2)
     p.fop(14, 14, "MAX", 2)
-    # R's LFO: rotated by WID's angle (sin A, cos B ramped)
+    # R's LFO: rotated by WID's angle (sin A, cos B ramped); v0.638: none in mono
+    if L.chans == 1:
+        _sample_rest(p, L)
+        return
     p.ld(2, C["A"])
     p.ld(3, C["B"])
     p.fop(8, 3, "*", 6)
@@ -258,9 +273,15 @@ def sample(p: Prog, L: Layout) -> None:
     p.ld(4, C["dB"])
     p.fop(3, 3, "+", 4)
     p.st(C["B"], 3)
+    _sample_rest(p, L)
+
+
+def _sample_rest(p: Prog, L: Layout) -> None:
+    """the voices, the taps, the lines and the outputs, L.chans channels (F6 F7 L's LFO sin cos; F8 F9 R's)"""
+    C = L.C
     # the three voices a channel: 0, +120, -120 degrees
     h = math.sqrt(3) / 2
-    for (sv, cv, names) in ((6, 7, ("v0", "v1", "v2")), (8, 9, ("v3", "v4", "v5"))):
+    for (sv, cv, names) in ((6, 7, ("v0", "v1", "v2")), (8, 9, ("v3", "v4", "v5")))[:L.chans]:
         p.st(C[names[0]], sv)
         p.fconst(2, -0.5)
         p.fop(2, sv, "*", 2)
@@ -272,7 +293,7 @@ def sample(p: Prog, L: Layout) -> None:
         p.st(C[names[2]], 4)
     p.iconst(8, C["v0"])
     p.seti(3, 8, "the voices' LFO values")
-    for line, acc in (("lineL", "sumL"), ("lineR", "sumR")):
+    for line, acc in (("lineL", "sumL"), ("lineR", "sumR"))[:L.chans]:
         p.ld(0, C["dn"])
         p.ld(1, C["pos"])
         p.ld(8, C["wp0"])
@@ -285,7 +306,7 @@ def sample(p: Prog, L: Layout) -> None:
     p.iconst(9, N - 1)
     p.iop(3, 8, "AND", 9)
     p.lsh(10, 3, 2, "byte offset")
-    for ch, (line, acc, lp, off) in enumerate((("lineL", "sumL", "lpL", 0), ("lineR", "sumR", "lpR", 32))):
+    for ch, (line, acc, lp, off) in enumerate((("lineL", "sumL", "lpL", 0), ("lineR", "sumR", "lpR", 32))[:L.chans]):
         p.ld(0, C[acc])
         p.ld(1, C["fade3"])
         p.fop(0, 0, "*", 1, "the wet sample")
@@ -300,8 +321,7 @@ def sample(p: Prog, L: Layout) -> None:
         p.sti(S[lp], 2, 1)
         # the dry sample: TRACK_BUF / LEVEL
         p.ldi(3, off, 0)
-        p.fconst(4, 1.0 / LEVEL)
-        p.fop(3, 3, "*", 4, "dry")
+        scale(p, 3, 1.0 / L.level, 4, "dry")
         p.ld(4, C["gin"])
         p.fop(4, 4, "*", 3)
         p.ld(5, C["lpo"])
@@ -324,8 +344,7 @@ def sample(p: Prog, L: Layout) -> None:
         p.ld(0, C["t0"])
         p.fop(5, 5, "*", 0)
         p.fop(4, 4, "+", 5)
-        p.fconst(5, LEVEL)
-        p.fop(4, 4, "*", 5)
+        scale(p, 4, L.level, 5)
         p.sti(off, 0, 4)
     # on: the next sample
     p.ld(8, C["wpn"])

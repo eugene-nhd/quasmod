@@ -50,7 +50,8 @@ NEW_FILTERS = tuple(range(X.FIRST, X.LAST + 1))    # the Monomachine's effects, 
 CLONE = 0                               # Multi-Mode
 NAMES = {X.CHORUS: ("Chorus", "CHOR"), X.FLANGER: ("Flanger", "FLNG"), X.PHASER: ("Phaser", "PHAS"),
          X.RINGMOD: ("Ring Mod", "RING"), X.REVERB: ("Reverb", "REVB"),
-         X.MFILT: ("MnM Filter", "MFLT"), X.MDLY: ("MnM Delay", "MDLY")}
+         X.MFILT: ("MnM Filter", "MFLT"), X.MDLY: ("MnM Delay", "MDLY"),
+         X.MCHN: ("MnM Flt+Dly", "MF+D")}                                  # v0.638
 
 LOAD = 0x4670F000                       # Waverider's region (pages.LOAD..C_END), its last 4 KB
 END = 0x4670F800                        # the machines chunk (dnfw.waverider.coldfire.MCHUNK) starts here

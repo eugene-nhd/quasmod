@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 
 from ..perc.dsl import Prog
-from .chorus import LEVEL, MNM_RATE, KSMOOTH, _floor, _sincos
+from .chorus import LEVEL, MNM_RATE, KSMOOTH, _floor, _sincos, scale
 
 N = 8192                    # the ring a channel (4458 words of history at 48 kHz); + 3 guard words
 S = {"kind": 0, "wp": 1, "c": 2, "s": 3, "x1": 4, "base": 5, "dep": 6, "depth": 7, "wid": 8, "A": 9,
@@ -22,10 +22,11 @@ C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"] + ["w", "A", "dA", "
 
 
 class Layout:
-    def __init__(self, scratch: int, rate: float = 48000.0):
+    def __init__(self, scratch: int, rate: float = 48000.0, chans: int = 2, level: float = LEVEL):
         self.C = {n: scratch + 4 * i for i, n in enumerate(C_NAMES)}
         self.r = rate / MNM_RATE
         self.k = 1.0 - (1.0 - KSMOOTH) ** (1.0 / self.r)
+        self.chans, self.level = chans, level           # v0.638 (dnfw.mfx2.chorus.Layout)
 
 
 def base_target(r: float):
@@ -165,7 +166,7 @@ def _addr(p: Prog, L: Layout, line: str, d: int, i: int) -> None:
 def write_sample(p: Prog, L: Layout) -> None:
     """The lines' sample n (C wpn = wp + n): dry + gfb x the unswept tap. I0 at the track's L sample."""
     C = L.C
-    for line, off in (("lineL", 0), ("lineR", 32)):
+    for line, off in (("lineL", 0), ("lineR", 32))[:L.chans]:
         p.ld(8, C["wpn"])
         p.ld(3, C["bi"])
         p.iop(3, 8, "+", 3)
@@ -179,8 +180,7 @@ def write_sample(p: Prog, L: Layout) -> None:
         p.ld(2, C["gfb"])
         p.fop(4, 4, "*", 2)
         p.ldi(3, off, 0)
-        p.fconst(2, 1.0 / LEVEL)
-        p.fop(3, 3, "*", 2, "dry")
+        scale(p, 3, 1.0 / L.level, 2, "dry")
         p.fop(4, 4, "+", 3)
         p.fconst(2, 1.0)
         p.fop(4, 4, "MIN", 2)
@@ -222,15 +222,16 @@ def read_sample(p: Prog, L: Layout) -> None:
     p.fop(4, 2, "*", 7)
     p.fop(9, 8, "+", 4)
     p.st(C["lfoL"], 9)
-    p.fop(9, 8, "-", 4)
-    p.st(C["lfoR"], 9)
+    if L.chans == 2:
+        p.fop(9, 8, "-", 4)
+        p.st(C["lfoR"], 9)
     p.ld(4, C["dA"])
     p.fop(2, 2, "+", 4)
     p.st(C["A"], 2)
     p.ld(4, C["dB"])
     p.fop(3, 3, "+", 4)
     p.st(C["B"], 3)
-    for line, lfo, off in (("lineL", "lfoL", 0), ("lineR", "lfoR", 32)):
+    for line, lfo, off in (("lineL", "lfoL", 0), ("lineR", "lfoR", 32))[:L.chans]:
         p.ld(6, C[lfo])
         p.ld(4, C["dn"])
         p.fop(2, 6, "*", 4)
@@ -289,8 +290,7 @@ def read_sample(p: Prog, L: Layout) -> None:
         p.fconst(0, -1.0)
         p.fop(9, 9, "MAX", 0)
         p.ldi(3, off, 0)
-        p.fconst(0, 1.0 / LEVEL)
-        p.fop(3, 3, "*", 0, "dry")
+        scale(p, 3, 1.0 / L.level, 0, "dry")
         p.ld(0, C["fz"])
         p.fop(0, 0, "*", 3)
         p.fop(9, 9, "+", 0)
@@ -305,8 +305,7 @@ def read_sample(p: Prog, L: Layout) -> None:
         p.ld(0, C["dryg"])
         p.fop(3, 3, "*", 0)
         p.fop(9, 9, "+", 3)
-        p.fconst(0, LEVEL)
-        p.fop(9, 9, "*", 0)
+        scale(p, 9, L.level, 0)
         p.sti(off, 0, 9)
     p.ld(0, C["pos"])
     p.ld(1, C["step"])

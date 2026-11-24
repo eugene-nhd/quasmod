@@ -1,8 +1,48 @@
-# Changelog, v0.63 FLEXLEVEL to v0.637
+# Changelog, v0.63 FLEXLEVEL to v0.638
 
-v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line. Every
-version below it is private and **none has been cleared to flash**. The git log (`git log v0.63..v0637`)
-has every step; this is the summary, newest first.
+v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line. The
+builds below are private; of them only v0.637 (3d4fb3c1) and, once its gate has run, v0.638 were
+cleared to flash. The git log (`git log v0.63..v0637`) has every step; this is the summary, newest first.
+
+## v0.638 (2026-11-24): the effects on each voice's stereo lanes; MNM F+D; the runner faster
+
+The owner's unit on v0.637a..c showed three things:
+- the effects were dry on the outputs;
+- with Overbridge's USB connected there was no sound, and it came back once the USB was unplugged;
+- "it sounds like a sample rate mismatch".
+
+Cause, found in the stock code: since v0.636 the effects ran on `TRACK_BUF`, which the stock fills
+*after* the main mix, for Overbridge's per-track streams and the sends' next block. The effects never
+reached the outputs, and they rewrote what Overbridge was sending. `docs/v0638-lanes.md` has the order
+of the per-block function and the emulator fault that hid it.
+
+- **Effects:** CHORUS, FLANGER, PHASER, REVERB, MNM FILT, MNM DLY and the new MNM F+D now run on each
+  voice's two stereo lanes. They hook between the voices and the mixer (sw 0x1C304F), so what they
+  write is what the mixer takes to the main outputs and the sends. WID and ping-pong are stereo.
+  `TRACK_BUF` is untouched, so Overbridge's buffers are the stock's own again.
+- **MNM F+D** (FLTR type 13, after MNM DLY in MACHINE SEL) is the Monomachine filter, then its delay, on
+  the same voice:
+  - Page 1 is MNM FILT's (BASE WDTH HPQ LPQ / ATK DEC BOFS WOFS).
+  - Page 2: DTIM (A), DFB (D, 64 holds the echoes) and PING (G, OFF / ON).
+  - Start values: FILT's, DTIM 64, DFB 28, PING OFF.
+- **The SHARC runner's effects step is rewritten for the lanes** (97 s). It checks:
+  - the scatter's lane table holds our lanes;
+  - every voice's lanes and the effects' state match the model bit for bit, for all seven effect kinds;
+  - each effect is heard, and stock-filter voices pass through bit-identical;
+  - stereo ping-pong: a burst on the left alone comes back on the right one DTIM later (MNM DLY,
+    MNM F+D);
+  - from cold, MNM DLY stays dry while its room is cleared and keeps the image after;
+  - the deadline;
+  - a tone in a lane after the effects reaches the main mix in that block.
+- **The emulator's scatter:** it scaled the lane addresses, so its lanes and main mix were silent. The
+  runner now unscales them (`lane_fix_hooks`).
+- **The runner is faster (the owner: "they take way too long").** Steps that read only the voices
+  (voice, chords, garbage, wipe, smp, stock, mnm, frame, ...) step over the stock mixer, effects and
+  limiter, about 45 % of a block's emulation. The steps that read the mix, the recorder, the link or
+  the lanes, and those that time the frame, still run every instruction.
+- **Code size:** the delay's setup code is shared by MNM DLY and MNM F+D. mfx2.asm is 16.2 KB, in a
+  16.25 KB L2 span; the DSP program is 1,048,472 of 1,048,575 bytes.
+- The mod's version reads 0.638.
 
 ## v0.637c (2026-11-24, 05:40): I12 and M14 kept for stock. NOT gated in full (the owner's call)
 

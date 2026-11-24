@@ -16,7 +16,7 @@ import math
 import numpy as np
 
 from ..perc.dsl import Prog
-from .chorus import LEVEL, MNM_RATE, KSMOOTH, _floor, _sincos
+from .chorus import LEVEL, MNM_RATE, KSMOOTH, _floor, _sincos, scale
 
 S = {"kind": 0, "c": 2, "s": 3, "x1": 4, "cntr": 5, "dep": 6, "depth": 7, "wid": 8, "A": 9, "B": 10,
      "fb": 11, "stL": 16, "stR": 24}          # each channel's 7 words: in_1[n-1], out_1..6[n-1]
@@ -46,11 +46,12 @@ def warp_poly(rate: float, deg: int = 9) -> list[float]:
 
 
 class Layout:
-    def __init__(self, scratch: int, rate: float = 48000.0):
+    def __init__(self, scratch: int, rate: float = 48000.0, chans: int = 2, level: float = LEVEL):
         self.C = {n: scratch + 4 * i for i, n in enumerate(C_NAMES)}
         self.r = rate / MNM_RATE
         self.k = 1.0 - (1.0 - KSMOOTH) ** (1.0 / self.r)
         self.warp = warp_poly(rate)
+        self.chans, self.level = chans, level           # v0.638 (dnfw.mfx2.chorus.Layout)
 
 
 def _smooth(p: Prog, L: Layout, param: str, word: str, d: int) -> None:
@@ -155,15 +156,16 @@ def sample(p: Prog, L: Layout) -> None:
     p.fop(4, 2, "*", 7)
     p.fop(9, 8, "+", 4)
     p.st(C["lfoL"], 9)
-    p.fop(9, 8, "-", 4)
-    p.st(C["lfoR"], 9)
+    if L.chans == 2:
+        p.fop(9, 8, "-", 4)
+        p.st(C["lfoR"], 9)
     p.ld(4, C["dA"])
     p.fop(2, 2, "+", 4)
     p.st(C["A"], 2)
     p.ld(4, C["dB"])
     p.fop(3, 3, "+", 4)
     p.st(C["B"], 3)
-    for lfo, st, off in (("lfoL", "stL", 0), ("lfoR", "stR", 32)):
+    for lfo, st, off in (("lfoL", "stL", 0), ("lfoR", "stR", 32))[:L.chans]:
         # the coefficient
         p.ld(0, C[lfo])
         p.ld(1, C["dn"])
@@ -183,8 +185,7 @@ def sample(p: Prog, L: Layout) -> None:
             p.fpass(0, 1, "warped to keep the Hz")
         # the first stage's input: dry + fb x out_6[n-1], held to +-1
         p.ldi(3, off, 0)
-        p.fconst(1, 1.0 / LEVEL)
-        p.fop(3, 3, "*", 1, "dry")
+        scale(p, 3, 1.0 / L.level, 1, "dry")
         p.ldi(4, S[st] + 6, 2)
         p.ld(1, C["fbn"])
         p.fop(4, 4, "*", 1)
@@ -229,8 +230,7 @@ def sample(p: Prog, L: Layout) -> None:
         p.ld(1, C["dryg"])
         p.fop(3, 3, "*", 1)
         p.fop(4, 4, "+", 3)
-        p.fconst(1, LEVEL)
-        p.fop(4, 4, "*", 1)
+        scale(p, 4, L.level, 1)
         p.sti(off, 0, 4)
     for v, dv in (("dn", "ddn"), ("fbn", "dfb")):
         p.ld(0, C[v])

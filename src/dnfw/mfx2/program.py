@@ -1,13 +1,25 @@
-"""v0.636: the Monomachine effects' track loop, post-sum (docs/v0636-mnm-fx-port.md 2).
+"""The Monomachine effects' loop, on each voice's stereo lanes (v0.638; v0.636 docs/v0636-mnm-fx-port.md 2).
 
-Entered by the JUMP at sw 0x1C2557 (SITE; stock `I2 = 0x25b768;`), after every voice has been summed
-into its track's stereo buffer (TRACK_BUF + 256 t: L 32 floats, R 32) and before the mixer (pan, level,
-sends). For each track whose frame filter type is one of ours, the effect runs in place on the track's
-two halves, two MnM blocks (16 samples each) a DN2 block. The registers the code uses are saved and
+v0.638 (the owner's unit, v0.637a..c: every effect dry on the outputs; with Overbridge's USB connected no
+sound, back once it was unplugged; "it sounds like a sample rate mismatch"): v0.636..v0.637d ran the
+effects on TRACK_BUF (0x259F68) at sw 0x1C2557. That buffer is not on the way to the outputs: the
+per-block function (sw 0x1c2712) calls the voices (0x1c8ef1, whose last loop, sw 0x1c9ae7, scatters
+each voice's mono block with its pan and level gains into its two LANES), then the mixer (0x1c1738,
+which reads the lanes into the main bus and the sends), then the effects and the main mix (0x1c1f1e,
+0x268438), and only then 0x1c244d, which sums the voices' blocks into TRACK_BUF for Overbridge's
+per-track streams and the sends' next block. So the effects were never heard on the outputs, and they
+rewrote the stream Overbridge was sending.
+
+Now: entered by the JUMP at sw 0x1C304F (SITE; stock `R4 = PASS R1, R8 = DM(-31, I6);`), in 0x1c2712
+between its call of the voices and its call of the mixer: every voice's lanes are written and nothing
+has read them. Voice v's lanes: LANES + 256 v, L 32 floats then R 32 (the scatter's table at 0x258EE8
+holds exactly these 32 addresses). For each voice whose frame filter type is one of ours, the effect
+runs in place on its two lanes, in stereo, two MnM blocks (16 samples each) a DN2 block; the mixer then
+takes them to the main bus and the sends as any voice. The registers the code uses are saved and
 restored; the tail re-does the stock instruction the JUMP replaced and goes back to SITE + 3.
 
-State a track: 256 bytes at STATE + 256 t (word 0 the effect it holds, 0 none). A track whose state is
-not its effect's has its lines cleared first, SLICE words a block, one track at a time, dry meanwhile.
+State a voice: 256 bytes at STATE + 256 v (word 0 the effect it holds, 0 none). A voice whose state is
+not its effect's has its lines cleared first, SLICE words a block, one voice at a time, dry meanwhile.
 """
 from __future__ import annotations
 
@@ -16,14 +28,23 @@ from ..perc import program as PP
 from ..perc.dsl import Prog
 from . import chorus as CH, flanger as FL, mnmchain as MC, phaser as PH, reverb as RV
 
-SITE, SITE_STOCK = 0x1C2557, "I2 = 0x25b768;"
+SITE, SITE_STOCK = 0x1C304F, "R4 = PASS R1, R8 = DM(-31, I6);"   # v0.638 (was 0x1C2557, on TRACK_BUF)
 RETURN = SITE + 3
-TRACK_BUF = 0x259F68
+LANES = 0x257EE8                        # v0.638: voice v's L lane at + 256 v, its R lane at + 256 v + 128
+# a voice's +-1 reaches its lanes x 0.1096 at the track's stock level and centre pan (the scatter's
+# gains, read in the runner); the effects work in the Monomachine's own scale through it
+LANE_LEVEL = 0.1096
 FILTER_WORD = 180
 CHORUS, FLANGER, PHASER, RINGMOD, REVERB = 6, 7, 8, 9, 10
 MFILT, MDLY = MC.MFILT, MC.MDLY           # v0.637: the Monomachine's FILT and delay (dnfw.mfx2.mnmchain)
-OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY)
-LAST = MDLY
+MCHN = MC.MCHN                            # v0.638: FILT then the delay, one voice
+OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN)
+LAST = MCHN
+# MCHN's delay knobs, page 2 (the frame's words for the voice, value = word >> 8; dnfw.mfx.pages):
+# A the envelope's delay (record 44, 0..127) DTIM; D key tracking (51, 0..100) DFB; G BW.RT (60, OFF/ON)
+# PING: OFF sends the voice in with its stereo image kept, ON crosses left and right (ping-pong); both
+# send it whole. DBAS 0 and DWID 127: the loop's filters open
+CHAIN_DTIM, CHAIN_DFB, CHAIN_PING = 308, 326, 324
 R_CELLS = (0x1F0, 0x1F4, 0x1F8, 0x1FC, 0x1CC, 0x1D0, 0x1C8, 0x204)     # A..H (dnfw.mfx.program)
 R_TRIG = 0x200
 STATE_STRIDE = 256
@@ -41,7 +62,8 @@ SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12
 # assembler encodes `DM(a) = ASTAT` as MMASK's code (0x73; ASTATx is 0x76, MODE1 0x72; digikit's and
 # selache's own disassembler agree), so v0.636/v0.637 saved MMASK twice and never gave stock its ASTAT back
 # the lines' words to clear, by effect (+ guard words)
-CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, MDLY: 2 * (MC.N + 1)}
+CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, MDLY: 2 * (MC.N + 1),
+         MCHN: 2 * (MC.N + 1)}
 
 
 TABLES_BEFORE_MC = 128 + 64 * 11 + 128      # CHORUS's LP (128), REVERB's (DAMP 320, DEC 384, LP 128)
@@ -49,18 +71,20 @@ TABLES_BEFORE_MC = 128 + 64 * 11 + 128      # CHORUS's LP (128), REVERB's (DAMP 
 
 class Layout:
     def __init__(self, state: int, scratch: int, bufs: int, tables: int, rate: float = 48000.0,
-                 mc_tables: int | None = None):
+                 mc_tables: int | None = None, level: float = LANE_LEVEL):
         self.state, self.scratch, self.bufs, self.tables = state, scratch, bufs, tables
         self.save = scratch                                     # SAVED, then the loop's words
         self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room"])}
         self.mode1 = scratch + 4 * (len(SAVED) + 6)             # v0.637a: stock's MODE1 at the entry
         fx = scratch + 4 * (len(SAVED) + 8)
         self.lpk = tables                                       # CHORUS's LP table (128)
-        self.ch = CH.Layout(fx, self.lpk, rate)
-        self.fl = FL.Layout(fx, rate)
-        self.ph = PH.Layout(fx, rate)
-        self.rv = RV.Layout(fx, tables + 4 * 128, 0, rate)      # bufs per track: set at run time
-        self.mc = MC.Layout(fx, mc_tables if mc_tables is not None else tables + 4 * TABLES_BEFORE_MC)  # v0.637
+        self.level = level                                      # v0.638: the lanes' scale
+        self.ch = CH.Layout(fx, self.lpk, rate, level=level)
+        self.fl = FL.Layout(fx, rate, level=level)
+        self.ph = PH.Layout(fx, rate, level=level)
+        self.rv = RV.Layout(fx, tables + 4 * 128, 0, rate, level=level)      # bufs per voice: set at run time
+        self.mc = MC.Layout(fx, mc_tables if mc_tables is not None else tables + 4 * TABLES_BEFORE_MC,  # v0.637
+                            level=level)
         self.rate = rate
         CLEAR[REVERB] = (self.rv.end - 0) // 4
 
@@ -104,7 +128,8 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # frame, held at its peak and eased by 1/4096 a frame, at least P/8; DL at least P/4. P the frame's
 # length the voices' guard measured (666,667 until it has). Emit only: the runner's clock does not
 # move, so there every effect runs (the model's); its mfx2 step feeds the clock to make one skip.
-EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000, MFILT: 12_000, MDLY: 16_000}   # cycles a track, x ~2 the instructions
+EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000, MFILT: 12_000, MDLY: 16_000,
+       MCHN: 28_000}                                          # cycles a voice, x ~2 the instructions
 P_DEFAULT = 666_667
 # v0.637d (the owner's unit: with Overbridge's USB connected an effect left no sound, back once the USB
 # was unplugged): v0.637b/c cleared CBUFEN, BDCST1/9 and BR0/8 for the effects' whole run. An interrupt
@@ -221,7 +246,7 @@ def _init(p: Prog, L: Layout, kind: int) -> None:
 
 def _run(p: Prog, L: Layout, kind: int) -> None:
     """two MnM blocks on the track's buffer (I0 its L half); C lines/room from R13 (the track's room)"""
-    if kind in (MFILT, MDLY):
+    if kind in (MFILT, MDLY, MCHN):
         _run_mc(p, L, kind)
         return
     mod, lay = {CHORUS: (CH, L.ch), FLANGER: (FL, L.fl), PHASER: (PH, L.ph), REVERB: (RV, L.rv)}[kind]
@@ -257,9 +282,37 @@ def _run_mc(p: Prog, L: Layout, kind: int) -> None:
     p.if_(0, "EQ", 1, lambda: _run_mc_body(p, L, kind), kind="i")
 
 
+def _chain_knobs(p: Prog, L: Layout) -> None:
+    """v0.638, MCHN: its delay's knobs from page 2 into C D0..D4 (floats 0..127, as dly_prepare reads
+    P0..P4): DTIM the envelope's delay, DSND 0 (PING OFF: the image kept, all sent) or 127 (ON:
+    ping-pong, all sent), DFB key tracking, DBAS 0, DWID 127. R9 the voice. Clobbers R0, R1, R10,
+    R11, R12, I1"""
+    C = L.mc.C
+    p.lsh(10, 9, 7)
+    p.lsh(11, 9, 4)
+    p.iop(10, 10, "+", 11)
+    p.lsh(11, 9, 1)
+    p.iop(10, 10, "+", 11, "146 v: the voice's words in the frame")
+    for word, cell in ((CHAIN_DTIM, "D0"), (CHAIN_DFB, "D2"), (CHAIN_PING, "D1")):
+        PP.half(p, 0, word, 10)
+        p.lsh(0, 0, -8)
+        p.iconst(12, 127)
+        p.iop(0, 0, "MIN", 12)
+        if cell == "D1":
+            p.ifz(0, "NE", lambda: p.iconst(0, 127))      # ON: DSND 127 (ping-pong); OFF: 0 (image kept)
+        p.iconst(12, 0)
+        p.float_(0, 0, 12)
+        p.st(C[cell], 0)
+    p.fconst(0, 0.0)
+    p.st(C["D3"], 0)
+    p.fconst(0, 127.0)
+    p.st(C["D4"], 0)
+
+
 def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
     C = L.mc.C
-    if kind == MFILT:
+    filt, dly = kind in (MFILT, MCHN), kind in (MDLY, MCHN)
+    if filt:
         p.ldi(0, R_CELLS[7] // 4, 4, "H: WOFS")
         p.fconst(1, 128.0)
         p.fop(0, 0, "*", 1)
@@ -276,7 +329,7 @@ def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
             p.setR(1, 1 << (p.r[9] & 31))
         p.iop(8, 0, "AND", 1)
         p.st(C["cnt"], 8, "the note's bit: the envelope restarts")
-    else:
+    if dly:
         p.st(C["bufL"], 13)
         p.iconst(12, 4 * (MC.N + 1))
         p.iop(12, 13, "+", 12)
@@ -284,25 +337,29 @@ def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
         p.iconst(10, 0)
         PP.half(p, 0, 216, 10)                   # the frame's tempo word (BPM x 120)
         p.st(C["tempo"], 0)
+    if kind == MCHN:
+        _chain_knobs(p, L)
     for half in (0, 1):
-        p.ld(8, L.W["buf"])
-        if half:
-            p.iconst(12, 64)
-            p.iop(8, 8, "+", 12)
-        p.seti(0, 8)
-        if kind == MFILT:
-            if half:
-                p.iconst(8, 0)                   # (the note restarts it once a block)
-            else:
-                p.ld(8, C["cnt"])
-            p.call("mcfp", lambda: MC.filt_prepare(p, L.mc, 8))
+        def at_half():
             p.ld(8, L.W["buf"])
             if half:
                 p.iconst(12, 64)
                 p.iop(8, 8, "+", 12)
             p.seti(0, 8)
+        at_half()
+        if filt:
+            if half:
+                p.iconst(8, 0)                   # (the note restarts it once a block)
+            else:
+                p.ld(8, C["cnt"])
+            p.call("mcfp", lambda: MC.filt_prepare(p, L.mc, 8))
+            at_half()
             p.call("mcfb", lambda: MC.filt_block(p, L.mc))
-        else:
+        if dly:
+            if kind == MCHN:
+                at_half()
+            p.iconst(12, C[MC.CHAIN_DLY_CELLS[0] if kind == MCHN else MC.DLY_CELLS[0]])
+            p.seti(4, 12, "the delay's five knobs (dly_prepare)")
             p.call("mcdp", lambda: MC.dly_prepare(p, L.mc))
             p.call("mcdb", lambda: MC.dly_block(p, L.mc))
 
@@ -318,9 +375,9 @@ def track(p: Prog, L: Layout) -> None:
     PP.half(p, 8, FILTER_WORD, 10)
     p.st(W["kind"], 8)
     p.lsh(12, 9, 8)
-    p.iconst(11, TRACK_BUF)
+    p.iconst(11, LANES)
     p.iop(12, 11, "+", 12)
-    p.st(W["buf"], 12, "the track's stereo buffer")
+    p.st(W["buf"], 12, "the voice's two lanes (v0.638)")
     p.lsh(12, 9, 17)
     p.iconst(11, L.bufs)
     p.iop(13, 11, "+", 12)

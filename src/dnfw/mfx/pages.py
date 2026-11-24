@@ -58,6 +58,15 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
              REL: ("Delay Base", "DBAS"), FREQ: ("Delay Width", "DWID"), RESO: ("Unused", "-"),
              TYPE: ("Unused", "-"), DEPTH: ("Unused", "-"), **_PAGE2,
              RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
+    # v0.638 (owner, 2026-11-24: "I would like them to be combined together"): MNM F+D, the filter then
+    # the delay on one voice, in stereo. Page 1 is MNM FILT's; page 2 the delay: DTIM on the envelope's
+    # delay (A), DFB on key tracking (D, 0..100: 64 the echoes stay), PING on BW.RT (G, OFF: the voice's
+    # stereo image kept; ON: ping-pong). The send is whole, DBAS 0, DWID 127 (dnfw.mfx2.program)
+    X.MCHN: {ATK: ("Filter Base", "BASE"), DEC: ("Filter Width", "WDTH"), SUS: ("HP Resonance", "HPQ"),
+             REL: ("LP Resonance", "LPQ"), FREQ: ("Env Attack", "ATK"), RESO: ("Env Decay", "DEC"),
+             TYPE: ("Env > Base", "BOFS"), DEPTH: ("Env > Width", "WOFS"), **_PAGE2,
+             EDEL: ("Delay Time", "DTIM"), KEYT: ("Delay Feedback", "DFB"), BWRT: ("Ping-Pong", "PING"),
+             RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
 }
 
 # v0.637 (owner: "width is not at 100% by default ... Trig needs to be on ... by default"): the
@@ -75,6 +84,8 @@ START = {
     # MnM's 64 sends nothing, and a delay machine that sends nothing is silent), DFB 28, DBAS 0, DWID 127
     X.MFILT: {ATK: 0, DEC: 127, SUS: 0, REL: 0, FREQ: 0, RESO: 32, TYPE: 64},
     X.MDLY: {ATK: 64, DEC: 32, SUS: 28, REL: 0, FREQ: 127},
+    # v0.638: FILT's start, then the delay's: DTIM 64 (a beat), DFB 28, PING OFF
+    X.MCHN: {ATK: 0, DEC: 127, SUS: 0, REL: 0, FREQ: 0, RESO: 32, TYPE: 64, EDEL: 64, KEYT: 28, BWRT: 0},
 }
 START_ALL = {RSET: 1, BASE_ID: 0, WDTH_ID: 127, DEPTH: 64}
 
@@ -101,7 +112,7 @@ def c_header(last: int = X.LAST) -> str:
             + start_header(last))
 
 
-START_IDS = (ATK, DEC, SUS, REL, FREQ, RESO, TYPE, DEPTH, RSET, BASE_ID, WDTH_ID)
+START_IDS = (ATK, DEC, SUS, REL, FREQ, RESO, TYPE, DEPTH, RSET, BASE_ID, WDTH_ID, EDEL, KEYT, BWRT)  # v0.638: + page 2's
 
 
 def start_header(last: int = X.LAST) -> str:

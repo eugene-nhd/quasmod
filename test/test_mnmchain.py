@@ -56,6 +56,7 @@ def _run(kind, p8, x, trigs=(0,), tempo=TEMPO_120):
             M.filt_prepare(pr, L, 8)
             M.filt_block(pr, L)
         else:
+            pr.i[4] = L.C["P0"]                  # v0.638: dly_prepare reads its five knobs at I4
             M.dly_prepare(pr, L)
             M.dly_block(pr, L)
         cost = max(cost, pr.steps - s0)
@@ -160,3 +161,131 @@ def test_the_delay_is_bounded_at_its_corners(p, tempo):
     y, cost = _run("dly", p, x, tempo=tempo)
     assert np.all(np.isfinite(y)) and np.max(np.abs(y)) < 8.0 * 4
     assert 2 * cost <= P2.EST[P2.MDLY]
+
+
+# ---- v0.638: the effects on the voices' stereo lanes; MNM F+D ------------------------------------------
+def _frame_mem(L, v, ftype, cells, words, lanes_lr, tempo=300 * 120, trig=False):
+    """a memory for dnfw.mfx2.program.run_frame: voice V on filter type FTYPE, its record's cells CELLS
+    (0..127, A..H), its frame words WORDS {offset: value 0..127}, its lanes LANES_LR (L, R lists)"""
+    from dnfw.perc import machines as PM
+    from dnfw.perc import program as PP
+    mem = Mem()
+    global TABLES
+    if TABLES is None:
+        TABLES = _tables()
+    for i, x in enumerate(TABLES):
+        mem.put(L.mc.g + 4 * i, bits(x))
+    for t in range(16):                                   # every other voice on Multi-Mode
+        _put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * t, ftype if t == v else 0)
+    rec = PP.RECORDS + PP.RECORD_STRIDE * v
+    for off, val in zip(P2.R_CELLS, cells):
+        mem.put(rec + off, bits(val / 128.0))
+    for off, val in words.items():
+        _put16(mem, PM.FRAME + off + 146 * v, val << 8)
+    _put16(mem, PM.FRAME + 216, tempo)
+    mem.put(PP.TRIG_WORD, (1 << (16 + v)) if trig else 0)
+    mem.put(L.state + P2.STATE_STRIDE * v, ftype)       # started: its room is zeros (cleared)
+    for k in range(32):
+        mem.put(P2.LANES + 256 * v + 4 * k, bits(f32(lanes_lr[0][k])))
+        mem.put(P2.LANES + 256 * v + 128 + 4 * k, bits(f32(lanes_lr[1][k])))
+    return mem
+
+
+def _put16(mem, a, v):
+    w = mem.get(a & ~3)
+    sh = 16 if a & 2 else 0
+    mem.put(a & ~3, (w & ~(0xFFFF << sh)) | ((v & 0xFFFF) << sh))
+
+
+def _lanes(mem, v):
+    return ([flt(mem.get(P2.LANES + 256 * v + 4 * k)) for k in range(32)],
+            [flt(mem.get(P2.LANES + 256 * v + 128 + 4 * k)) for k in range(32)])
+
+
+def _layout():
+    import sys, pathlib                                    # noqa: E401
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+    import gen_mfx2_asm as G2                               # noqa: PLC0415
+    return G2.layout()
+
+
+def test_the_effects_run_on_the_voices_lanes_between_the_voices_and_the_mixer():
+    """v0.638: the hook is in the per-block function between the voices' call (whose scatter writes each
+    voice's stereo lanes, 0x257EE8 + 256 v) and the mixer's; the tail re-runs the stock instruction"""
+    from dnfw.waverider import dsp
+    assert (P2.SITE, P2.RETURN, P2.LANES) == (0x1C304F, 0x1C3052, 0x257EE8)
+    assert dsp.MFX2_SITE_SW == P2.SITE and dsp.MFX2_SITE_STOCK_LINE == P2.SITE_STOCK
+    text = P2.program(_layout())
+    code = [ln.split("//")[0].strip() for ln in text.splitlines() if ln.split("//")[0].strip()]
+    i = code.index(P2.SITE_STOCK)
+    assert code[i - 2:i] == ["POP STS;", "NOP;"] and code[i + 1].upper().startswith("JUMP 0X1C3052")
+    assert "0x259f68" not in text.lower()                  # TRACK_BUF: never again
+
+
+def test_the_lane_scale_changes_nothing_but_the_scale():
+    """the effects at the lanes' scale (a voice's +-1 is 0.1096 there) give the TRACK_BUF build's output,
+    scaled: the same signal in the Monomachine's own units"""
+    from dnfw.mfx2 import chorus as CH
+    rng = np.random.default_rng(3)
+    x = np.clip(0.3 * rng.standard_normal((40 * 16, 2)), -0.9, 0.9)
+    outs = {}
+    for lev in (CH.LEVEL, P2.LANE_LEVEL):
+        mem = Mem()
+        Lc = CH.Layout(0x100000, 0x110000, 48000.0, level=lev)
+        for i, v in enumerate(CH.lpk_table(48000.0, rom.words(0x144AC7, 128))):
+            mem.put(0x110000 + 4 * i, bits(v))
+        mem.put(Lc.C["lineL"], 0x200000)
+        mem.put(Lc.C["lineR"], 0x200000 + 4 * (CH.N + 4))
+        for k, pv in enumerate((64, 100, 90, 100, 90, 127, 60, 64)):
+            mem.put(Lc.C[f"P{k}"], bits(float(pv)))
+        mem.put(0x102000 + 4 * CH.S["c"], bits(-1.0))
+        mem.put(0x102000 + 4 * CH.S["x1"], bits(-1.0))
+        mem.put(0x102000 + 4 * CH.S["count"], 200)          # past the start-up fade
+        pr = Prog("run", mem=mem)
+        y = np.zeros_like(x)
+        for b in range(len(x) // 16):
+            for n in range(16):
+                mem.put(0x300000 + 4 * n, bits(f32(x[b * 16 + n, 0] * lev)))
+                mem.put(0x300000 + 4 * (32 + n), bits(f32(x[b * 16 + n, 1] * lev)))
+            pr.i[2], pr.i[0] = 0x102000, 0x300000
+            CH.block(pr, Lc)
+            for n in range(16):
+                y[b * 16 + n] = (flt(mem.get(0x300000 + 4 * n)) / lev, flt(mem.get(0x300000 + 4 * (32 + n))) / lev)
+        outs[lev] = y
+    a, b = outs[CH.LEVEL], outs[P2.LANE_LEVEL]
+    assert np.max(np.abs(a - b)) < 1e-4 * max(1.0, float(np.max(np.abs(a))))
+
+
+def test_mnm_f_d_reads_its_delay_from_page_2_and_runs_the_filter_then_the_delay():
+    """v0.638, MNM F+D (type 13): page 1's cells are FILT's; page 2's envelope delay (frame 308) is
+    DTIM, key tracking (326) DFB, BW.RT (324) PING; a burst on the left alone through an open filter
+    comes back, with PING ON, on the right one DTIM later (150 samples at 300 BPM), then on the left"""
+    L = _layout()
+    v = 3
+    open_filter = (0, 127, 0, 0, 0, 127, 64, 64)          # BASE 0 WDTH 127 HPQ 0 LPQ 0 ATK 0 DEC 127 BOFS/WOFS 64
+    for ping in (1, 0):
+        burst = ([0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)], [0.0] * 32)
+        mem = _frame_mem(L, v, P2.MCHN, open_filter, {P2.CHAIN_DTIM: 1, P2.CHAIN_DFB: 40,
+                                                       P2.CHAIN_PING: ping}, burst)
+        C = L.mc.C
+        got = []
+        for b in range(14):
+            if b:
+                for k in range(32):
+                    mem.put(P2.LANES + 256 * v + 4 * k, 0)
+                    mem.put(P2.LANES + 256 * v + 128 + 4 * k, 0)
+            P2.run_frame(L, mem)
+            got.append(_lanes(mem, v))
+        assert [flt(mem.get(C[f"D{k}"])) for k in range(5)] == [1.0, 127.0 if ping else 0.0, 40.0, 0.0, 127.0]
+        Ls = np.concatenate([np.array(g[0]) for g in got])
+        Rs = np.concatenate([np.array(g[1]) for g in got])
+        first_r = next((i for i in range(len(Rs)) if abs(Rs[i]) > 1e-6), None)
+        late_l = np.max(np.abs(Ls[64:300]))
+        if ping:
+            assert first_r is not None and 140 <= first_r <= 160, first_r      # the right, one DTIM on
+            assert late_l < 1e-4                                              # the left: the filter's own tail only, until the 2nd echo
+        else:
+            assert first_r is None                                            # the image kept: left alone
+            assert np.max(np.abs(Ls[140:200])) > 1e-3
+    # its delay knobs never touch MNM DLY's (P0..P4 stay FILT's knobs)
+    assert flt(mem.get(L.mc.C["P1"])) == 127.0

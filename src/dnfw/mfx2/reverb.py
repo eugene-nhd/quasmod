@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 
 from ..perc.dsl import Prog, f32
-from .chorus import LEVEL, MNM_RATE
+from .chorus import LEVEL, MNM_RATE, scale
 
 AP_LEN = [0x2E + 1, 0x42 + 1, 0x64 + 1, 0x94 + 1, 0xDE + 1]
 AP_K = [0x84B9CB, 0x79512F, 0x89F06F, 0x719C8D, 0x94EBEE]
@@ -43,9 +43,13 @@ def s24(v: int) -> float:
 
 
 class Layout:
-    def __init__(self, scratch: int, tables: int, bufs: int, rate: float = 48000.0):
+    def __init__(self, scratch: int, tables: int, bufs: int, rate: float = 48000.0, chans: int = 2,
+                 level: float = LEVEL):
         """TABLES: DAMP's (64 x 5 floats, rescaled), DEC's (64 x 6), LPK (128, rescaled);
-        BUFS: the track's room (the all-passes', then the lines' words, each length + 1)"""
+        BUFS: the track's room (the all-passes', then the lines' words, each length + 1). v0.638: CHANS 1,
+        the filter slot's mono voice: its input is the one channel (as L = R in stereo, bit for bit), only
+        L's output is formed; LEVEL its scale (dnfw.mfx2.chorus.Layout)"""
+        self.chans, self.level = chans, level
         self.C = {n: scratch + 4 * i for i, n in enumerate(C_NAMES)}
         self.r = r = rate / MNM_RATE
         self.damp, self.dec, self.lpk = tables, tables + 4 * 64 * 5, tables + 4 * (64 * 11)
@@ -259,10 +263,12 @@ def sample(p: Prog, L: Layout) -> None:
     C = L.C
     # the input: (L + R) x 2 INP^2 (INP 64: x 0.5), held to +-1
     p.ldi(0, 0, 0)
-    p.ldi(1, 32, 0)
-    p.fop(0, 0, "+", 1)
-    p.fconst(1, 0.5 / LEVEL)
-    p.fop(0, 0, "*", 1)
+    if L.chans == 2:
+        p.ldi(1, 32, 0)
+        p.fop(0, 0, "+", 1)
+        scale(p, 0, 0.5 / L.level, 1)
+    else:
+        scale(p, 0, 1.0 / L.level, 1)               # (x + x) 0.5 / LEVEL is exactly x / LEVEL
     _clamp1(p, 0, 1)
     # five all-passes: d = line[ptr]; line[ptr] = w; out = d - g w; ptr on; w = in + g line[ptr]
     p.e("R8 = I3;")
@@ -453,7 +459,7 @@ def output(p: Prog, L: Layout) -> None:
     p.ifz(1, "NE", lambda: (p.fconst(1, 0x147AE / 2 ** 23 / L.r), p.fop(0, 0, "+", 1), p.st(C["gg"], 0)),
           lambda: (p.ld(2, C["gx"]), p.fconst(1, 0.99 ** (1.0 / L.r)), p.fop(2, 2, "*", 1), p.st(C["gx"], 0),
                    p.st(C["gg"], 2)))
-    for wn, hp, hx, lp, off in (("wl", "hpL", "hxL", "lpL", 0), ("wr", "hpR", "hxR", "lpR", 32)):
+    for wn, hp, hx, lp, off in (("wl", "hpL", "hxL", "lpL", 0), ("wr", "hpR", "hxR", "lpR", 32))[:L.chans]:
         p.ld(0, C[wn])
         p.ld(1, C["t2"])
         p.fop(0, 0, "*", 1, "gated")
@@ -481,15 +487,13 @@ def output(p: Prog, L: Layout) -> None:
         p.fop(4, 4, "*", 5)
         p.fop(6, 6, "*", 4)
         p.ldi(4, off, 0)
-        p.fconst(5, 1.0 / LEVEL)
-        p.fop(4, 4, "*", 5, "dry")
+        scale(p, 4, 1.0 / L.level, 5, "dry")
         p.ld(5, C["M"])
         p.fconst(1, 1.0)
         p.fop(5, 1, "-", 5)
         p.fop(4, 4, "*", 5)
         p.fop(6, 6, "+", 4)
-        p.fconst(5, LEVEL)
-        p.fop(6, 6, "*", 5)
+        scale(p, 6, L.level, 5)
         p.sti(off, 0, 6)
     p.ld(8, C["t1"])
     p.iconst(12, 4)

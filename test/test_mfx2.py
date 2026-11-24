@@ -224,14 +224,15 @@ def test_an_effect_starts_at_the_monomachines_values_wid_127_trig_on():
     assert PG.START[P.REVERB][PG.ATK] == 64 and PG.START[P.REVERB][PG.DEC] == 2 and PG.START[P.REVERB][PG.REL] == 32
     assert PG.START[P.FLANGER][PG.FREQ] == 45 and PG.START[P.PHASER][PG.FREQ] == 45
     hdr = PG.c_header()
-    assert "mfx_start_ids" in hdr and "#define MFX_START_N 11" in hdr
+    assert "mfx_start_ids" in hdr and "#define MFX_START_N 14" in hdr      # v0.638: + page 2's DEL KEY.T BW.RT (MNM F+D)
+    assert PG.START[P.MCHN] == {**PG.START[P.MFILT], PG.EDEL: 64, PG.KEYT: 28, PG.BWRT: 0}
 
 
 def test_the_deadline_is_in_the_code():
     import gen_mfx2_asm as G2      # noqa: PLC0415
     text = P.program(G2.layout())
     code = [ln.split("//")[0].strip() for ln in text.splitlines()]
-    assert code.count("R8 = EMUCLK;") == 6                  # one a kind (v0.637: + MNM FILT, MNM DLY), before it runs
+    assert code.count("R8 = EMUCLK;") == 7                  # one a kind (v0.637: + MNM FILT, MNM DLY; v0.638 MNM F+D), before it runs
     assert code.count("R10 = EMUCLK;") == 1                 # the effects' end (MFX_REL, for the record)
     from dnfw.perc import guard as G
     # v0.637 (the owner's unit: every effect dry): the effects' time is counted from their own entry,
@@ -243,7 +244,7 @@ def test_the_deadline_is_in_the_code():
     assert f"DM({G.MFX_DL:#x}) = R10;" in text
     committed = (ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm").read_text()
     assert [ln.split("//")[0].strip() for ln in committed.splitlines() if "EMUCLK" in ln] == \
-        ["R11 = EMUCLK;"] + ["R8 = EMUCLK;"] * 6 + ["R10 = EMUCLK;"]   # v0.637: the entry, then one a kind
+        ["R11 = EMUCLK;"] + ["R8 = EMUCLK;"] * 7 + ["R10 = EMUCLK;"]   # v0.637: the entry, then one a kind
 
 
 sys.path.insert(0, str(ROOT / "scripts"))

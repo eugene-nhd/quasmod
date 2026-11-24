@@ -176,9 +176,15 @@ MFX2_STATE_DM = 0x2E2900
 MFX2_TABLES_DDR = PING_TABLES_DDR                            # 0x81210000 (4.6 KB)
 MFX2_BUF_DDR = MFX_BUF_DDR
 MC_TABLES_DDR = GRAN_TABLES_DDR                               # v0.637: MNM FILT / DLY's (7.2 KB; GRAN's old room)
-MFX2_SITE_SW = 0x1C2557                      # after the voices' sum into TRACK_BUF: `I2 = 0x25b768;`
-MFX2_SITE_STOCK_LINE = "I2 = 0x25b768;"
-MFX2_L2_SPAN = 0x3C00                        # 15 KB (v0.637: mfx2.asm with MNM FILT and MNM DLY, ~14.6 KB)
+# v0.638: the site moved from sw 0x1C2557 (on TRACK_BUF, Overbridge's per-track buffer, after the main mix)
+# to sw 0x1C304F, in the per-block function between the voices' call (whose scatter writes each voice's
+# stereo lanes) and the mixer's (dnfw.mfx2.program)
+MFX2_SITE_SW = 0x1C304F                      # `R4 = PASS R1, R8 = DM(-31, I6);` (48 bits)
+MFX2_SITE_STOCK_LINE = "R4 = PASS R1, R8 = DM(-31, I6);"
+MFX2_L2_SPAN = 0x4100                        # 16.25 KB (v0.638: with MNM F+D, ~16.4 KB; 15 KB v0.637; its padding is in
+                                             # the DSP program, which must stay under 1 MiB). Stock's L2 ends at
+                                             # L2_IMAGE_END and it touches nothing above (docs/data/l2-ceiling-2026-10-20.json);
+                                             # PERC's code starts at 0x200C0000
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each
@@ -667,7 +673,7 @@ def section7(stock: bytes) -> bytes:
     if len(obj["fmap_ptr"]) != 6:
         raise DspError("the filter map pointer patch is not one 48-bit instruction")
     if bootstream.read_span(stock, sw_to_load(MFX2_SITE_SW), 6) != obj["mfx2_site_stock"]:
-        raise DspError("sw 0x1c2557 is not the stock `I2 = 0x25b768;` (v0.636: the effects' JUMP site)")
+        raise DspError(f"sw {MFX2_SITE_SW:#x} is not the stock `{MFX2_SITE_STOCK_LINE}` (the effects' JUMP site)")
     if len(obj["mfx2_jump"]) != 6:
         raise DspError("the effects' JUMP is not one 48-bit instruction")
     added = spans()

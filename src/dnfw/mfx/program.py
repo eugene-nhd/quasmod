@@ -36,10 +36,11 @@ from ..perc.dsl import Prog
 
 CHORUS, FLANGER, PHASER, RINGMOD, REVERB = 6, 7, 8, 9, 10
 FIRST = CHORUS
-MFILT, MDLY = 11, 12                    # v0.637: the Monomachine's FILT and its delay (dnfw.mfx2.mnmchain), post-sum
-LAST = MDLY                             # the last effect built
+MFILT, MDLY = 11, 12                    # v0.637: the Monomachine's FILT and its delay (dnfw.mfx2.mnmchain)
+MCHN = 13                               # v0.638: the two in one: FILT, then the delay, on the same voice
+LAST = MCHN                             # the last effect built
 NAMES = {CHORUS: "CHORUS", FLANGER: "FLANGER", PHASER: "PHASER", RINGMOD: "RING MOD", REVERB: "REVERB",
-         MFILT: "MNM FILT", MDLY: "MNM DLY"}
+         MFILT: "MNM FILT", MDLY: "MNM DLY", MCHN: "MNM F+D"}
 
 RATE = 48000.0
 BLOCK = 32
