@@ -17,6 +17,20 @@ What changes on the instrument:
   - **Chorus feedback** goes the Monomachine's whole way: FB 127 is its gain of about -1.0. v0.632
     stopped at 0.9.
   - **CPU:** CHORUS -8 %, REVERB -7 % of their instructions, every output sample the same.
+- **MNM FILT and MNM DLY** (FLTR column, types 11 and 12; MACHINE SEL shows MFLT and MDLY): the
+  Monomachine's FILTER and DELAY pages, run after the voices' sum like the other effects, at 1x.
+  - MNM FILT: BASE WDTH HPQ LPQ / ATK DEC BOFS WOFS, the Monomachine's names and order. A high pass at
+    BASE and a low pass WDTH above it, each 12 dB resonant; the envelope moves the base (BOFS) and the
+    width (WOFS) both ways from the centre, and restarts on each note. The cutoffs come from the
+    Monomachine's own frequency table (its cos/sin pair at 88.2 kHz, 1/128 octave a step, here 1/64)
+    and its envelope's attack and decay steps. The resonance is an approximation (damping
+    2 - 1.85 (Q/127)^0.75), not the Monomachine's own curve (its table at $142F06 is not used yet).
+  - MNM DLY: DTIM DSND DFB DBAS DWID. A tape-style loop whose speed follows the tempo (DTIM 64 = a
+    beat, 256th notes); DSND sends the dry in, negative keeps the stereo image, positive ping-pongs;
+    DFB 64 holds the echoes, above it they grow and are held at the clip; DBAS (high pass) and DWID
+    (low pass above it) sit in the loop. Moving DTIM bends the pitch of what is in the loop, as the
+    Monomachine's does.
+  - Their tables (6.5 KB) sit in DDR where GRAN's were (unused since v0.28).
 - **The overrun click:** the post-sum effects ran outside the overrun guard. They now keep a frame
   deadline: a track that would not fit in time is left dry for that block and counted, and does not
   overrun the frame.
@@ -40,13 +54,20 @@ What the gate checks now:
   - test_lfo_stress: an LFO at full depth on every knob of every new machine and effect costs no more
     than its settings held still.
   - test_ddrw_dispatch.
+  - test_mnmchain: MNM FILT's tables from the Monomachine's; a low band stops a high tone and passes
+    a low one; the envelope opens it; MNM DLY's time in 256th notes at two tempos; ping-pong against
+    stereo; DFB 64 holding; every corner bounded; costs within the deadline's estimate.
 - **New ColdFire steps:**
   - `lpq`: 40 samples to LOAD TO PROJECT at once.
   - `trigsamp`.
   - `stfmt`.
   - The FLTR sweep's start values and knobs, and MACHINE SEL opening on SYN from the FLTR page.
 - **New SHARC runner part `mfx2`:** bit for bit with four effect tracks at once, and the deadline fed
-  late.
+  late; MNM DLY silent until its first echo (block 19, as 375 samples predict) and heard after; MNM
+  FILT changing its track.
+- **PyPy:** the SHARC runner runs under PyPy 3.9 (`ship_gate.py --pypy`); digikit's SHARC tools needed
+  `from __future__ import annotations` and four `X | Y` aliases written with `typing` (the package's
+  `bench/pypy39_compat.py` makes those edits to a digikit tree).
 - **Gate fixes for the owner's bench:**
   - selmap found off /root.
   - The FLTR sweep, +DRIVE preview and the old effects' checks follow v0.636's behaviour.

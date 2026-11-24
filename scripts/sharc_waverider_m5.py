@@ -3915,6 +3915,11 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
         on = b >= late                                   # v0.637: the other three from block LATE
         pl = {0: (1, kind, lively[kind], trig),                     # track 0 hosts each effect in turn
               5: (1, 0, mfx_settings(e=40), trig),                   # Multi-Mode: not ours
+              # v0.637: track 8 (the emulator's other voice with a sane sound): here MNM DLY from block 3
+              # (DTIM 1: 375 samples at 120 BPM, DSND 96 ping-pong, DFB 60); in the forced run below,
+              # MNM FILT from block 0 (BASE 20 WDTH 50 HPQ 30 LPQ 100, ATK 10 DEC 60, BOFS 64 WOFS 110)
+              8: ((1, P2.MDLY if b >= 3 else 0, mfx_settings(a=1, b=96, c=60, d=10, e=110), trig) if late > 1000
+                  else (1, P2.MFILT, mfx_settings(a=20, b=50, c=30, d=100, e=10, f=60, g=64, h=110), trig)),
               # v0.637: three more at once, each its own effect, from block 2 (clearing one track a
               # block), REVERB with its FB/WID/LP cells at the extremes; track 3 changes effect at 20
               2: (1, P2.REVERB if on else 0, mfx_settings(a=127, b=0, c=0, d=127, e=127, f=127), trig),
@@ -3935,13 +3940,23 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
         heard.append(max([v for v in d if math.isfinite(v)] or [0.0]) > 1e-4)
     changed = {t: max(abs(f32_of(g) - f32_of(w)) for x in taps for g, w in zip(x["after"][t], x["before"][t]))
                for t in range(16)}
+    # v0.637: MNM DLY on track 8 from block 3: its room cleared in 5 blocks (3..7), then the dry alone
+    # until the first echo, 375 samples on (block 8 x 32 + 375: block 19 or 20 at 120 BPM)
+    def same8(x):
+        return x["after"][8] == x["before"][8]
+    first8 = next((b for b in range(3, n) if not same8(taps[b])), None)
+    sane8 = all(math.isfinite(f32_of(w)) and abs(f32_of(w)) <= 8 * 11.6266 for x in taps for w in x["before"][8])
     checks = {
+        "v0.637: MNM DLY (track 8, DTIM 1) leaves its track dry until its first echo, 375 samples after its "
+        "room is cleared (block 19 or 20 at 120 BPM), and is heard from there on":
+            sane8 and all(same8(taps[b]) for b in range(3)) and first8 in (19, 20)
+            and max(abs(f32_of(g) - f32_of(w)) for x in taps[first8 or 0:] for g, w in zip(x["after"][8], x["before"][8])) > 1e-3,
         "every track's stereo buffer after the effects is the model's, bit for bit, every block": out_bad == 0,
         "the effects' state after them is the model's, every word": st_bad == 0,
         "CHORUS, FLANGER, PHASER, REVERB are each heard on track 0 (8 blocks each, after its clearing)":
             all(heard),
         "tracks on stock filter types pass through bit-identical (track 5, and every track with no effect)":
-            all(x["after"][t] == x["before"][t] for x in taps for t in range(16) if not (6 <= x["ftype"][t] <= 10)),
+            all(x["after"][t] == x["before"][t] for x in taps for t in range(16) if not (6 <= x["ftype"][t] <= 12)),
         "every sample finite wherever the effect's input was (the emulator's idle voices feed some slots NaN)":
             all(math.isfinite(f32_of(g)) for x in taps for t in range(16)
                 if all(math.isfinite(f32_of(w)) for w in x["before"][t]) for g in x["after"][t]),
@@ -3971,6 +3986,9 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     early = okf and all(ftaps[b]["after"][2] == ftaps[b]["model"][2] for b in range(FORCE))
     fchg = {t: max((abs(f32_of(g) - f32_of(w)) for x in ftaps[:FORCE] for g, w in zip(x["after"][t], x["before"][t])
                     if math.isfinite(f32_of(g)) and math.isfinite(f32_of(w))), default=0.0) for t in (0, 2, 3, 4)} if okf else {}
+    fchg8 = max((abs(f32_of(g) - f32_of(w)) for x in ftaps for g, w in zip(x["after"][8], x["before"][8])
+                 if math.isfinite(f32_of(g)) and math.isfinite(f32_of(w))), default=0.0) if okf else 0.0
+
     def inpk(rows):                      # a block's input peak (the emulator's idle voices feed garbage)
         return max((abs(f32_of(w)) if math.isfinite(f32_of(w)) else math.inf for w in rows), default=0.0)
     fpk = {t: [round(inpk(x["before"][t]), 3) for x in ftaps] + [round(inpk(x["after"][t]), 3) for x in ftaps]
@@ -3985,7 +4003,9 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
             okf and len(fed) >= 2 and all(fchg.get(t, 0) > 1e-4 for t in fed)
             and all(abs(f32_of(g)) <= 8.0 * 11.6266 for x in ftaps for t in (2, 3, 4)
                     if inpk(x["before"][t]) <= 8.0 * 11.6266 for g in x["after"][t] if math.isfinite(f32_of(g))),
-        "v0.637: the deadline reads the clock once an effect track (four kinds)": len(at) == 4,
+        "v0.637: the deadline reads the clock once an effect track (six kinds)": len(at) == 6,
+        "v0.637: MNM FILT on track 8 (the forced run, from block 0) changes its track":
+            okf and fchg8 > 1e-3,
         "v0.637: fed past the deadline from block 12, track 2 (REVERB) is left dry, its effect's state kept, "
         "the skips counted (4); before it, and every other track throughout, the model's bit for bit":
             okf and dry and early and others_bad == 0 and skips == 16 - FORCE,
@@ -3996,7 +4016,9 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     peaks = {t: [pk(x["before"][t]) + pk(x["after"][t]) for x in taps[::4]] for t in (0, 5)}
     ftypes = {t: sorted({x["ftype"][t] for x in taps}) for t in (0, 5)}
     raw = [taps[0].get("ptrs"), taps[8].get("ptrs"), taps[8].get("vtrack")]
+    inpeaks = {t: [round(inpk(x["before"][t]), 3) for x in taps[::2]] for t in range(16)}
     return {"ok": all(checks.values()), "checks": checks, "numbers": {"heard": heard, "raw8": raw, "peaks_b_nf_a_nf": peaks, "ftypes": ftypes,
+                                          "inpeaks": inpeaks, "mdly_first_echo_block": first8, "mfilt_change": fchg8,
                                           "out_mismatches": out_bad, "state_mismatches": st_bad,
                                           "changed": {t: round(v, 4) for t, v in changed.items() if v},
                                           "steps_first": taps[0]["steps"], "steps_last": taps[-1]["steps"],

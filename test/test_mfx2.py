@@ -231,7 +231,7 @@ def test_the_deadline_is_in_the_code():
     import gen_mfx2_asm as G2      # noqa: PLC0415
     text = P.program(G2.layout())
     code = [ln.split("//")[0].strip() for ln in text.splitlines()]
-    assert code.count("R8 = EMUCLK;") == 4                  # one a kind, before its effect runs
+    assert code.count("R8 = EMUCLK;") == 6                  # one a kind (v0.637: + MNM FILT, MNM DLY), before it runs
     assert code.count("R10 = EMUCLK;") == 1                 # the effects' end, for the next frame's POST
     from dnfw.perc import guard as G
     for w in (G.MFX_DL, G.MFX_SKIPS, G.MFX_POST, G.MFX_REL, G.MFX_PAFTER):
@@ -239,7 +239,7 @@ def test_the_deadline_is_in_the_code():
     assert f"DM({G.MFX_DL:#x}) = R10;" in text
     committed = (ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm").read_text()
     assert [ln.split("//")[0].strip() for ln in committed.splitlines() if "EMUCLK" in ln] == \
-        ["R8 = EMUCLK;"] * 4 + ["R10 = EMUCLK;"]
+        ["R8 = EMUCLK;"] * 6 + ["R10 = EMUCLK;"]
 
 
 sys.path.insert(0, str(ROOT / "scripts"))

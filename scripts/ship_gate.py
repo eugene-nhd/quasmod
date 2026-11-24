@@ -178,7 +178,8 @@ TESTS = ["test/test_safety.py", "test/test_mods_list.py", "test/test_mods_platfo
          "test/test_libtree.py", "test/test_web_tool.py",   # v0.40: nested folders (the model, the page's levels)
          "test/test_mfx2.py",                               # v0.637: the effects ported from the MnM's DSP
          "test/test_lfo_stress.py",                         # v0.637: an LFO at full depth on every new machine
-         "test/test_ddrw_dispatch.py"]                      # v0.637: DDRW's own host (TIME, BR)
+         "test/test_ddrw_dispatch.py",
+         "test/test_mnmchain.py"]                           # v0.637: MNM FILT and MNM DLY (dnfw.mfx2.mnmchain)                      # v0.637: DDRW's own host (TIME, BR)
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
 # v0.38 (owner, 2026-11-01): the steps by name, for --only and --list, in the order a full run

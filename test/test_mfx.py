@@ -28,7 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # tests (sweep rate, delay range, the reverb's decay, gate and ceiling ...) went with them.
 KINDS = (X.RINGMOD,)
 SWEPT = (X.RINGMOD,)                                    # TRIG restarts the carrier
-HANDED_ON = (X.CHORUS, X.FLANGER, X.PHASER, X.REVERB)
+HANDED_ON = (X.CHORUS, X.FLANGER, X.PHASER, X.REVERB, X.MFILT, X.MDLY)
 ALL5 = (X.RINGMOD,) + HANDED_ON
 
 

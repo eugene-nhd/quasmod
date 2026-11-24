@@ -609,8 +609,8 @@ int mnm_page_draw(void *view, void *c, int mi)
  * a place stock leaves empty are left out. A knob for a value, a switch with its name for a
  * choice (RSET OFF/ON, BW.RT); the value for the name while the page key is held, a p-locked
  * control lit, as on the Monomachine's pages. The left: the track and the effect, MNM, FX > it. */
-static const char *const mfx_box[] = {"CHORUS", "FLANGER", "PHASER", "RINGMOD", "REVERB"};
-static const char *const mfx_mach[] = {"CHOR", "FLNG", "PHAS", "RING", "REVB"};
+static const char *const mfx_box[] = {"CHORUS", "FLANGER", "PHASER", "RINGMOD", "REVERB", "FILTER", "DELAY"};
+static const char *const mfx_mach[] = {"CHOR", "FLNG", "PHAS", "RING", "REVB", "MFLT", "MDLY"};   /* v0.637 */
 _Static_assert(sizeof mfx_box / sizeof *mfx_box == MFX_SETS, "mfx_box: one an effect");
 _Static_assert(sizeof mfx_mach / sizeof *mfx_mach == MFX_SETS, "mfx_mach: one an effect");
 static const unsigned char mfx_ids[2][8] = {{45, 46, 47, 48, 36, 37, 38, 49},     /* A..D, E..H */
@@ -752,7 +752,7 @@ static const msel_logo_t *msel_logo_of(void *view)
         case 18: case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];   /* FM+ STAT, PAR, DYN */
         default: return 0;
         }
-    if (col == 1 && t >= 6 && t <= 10)                              /* CHORUS .. REVERB */
+    if (col == 1 && t >= 6 && t <= 12)                              /* CHORUS .. REVERB, MNM FILT, MNM DLY */
         return &msel_logos[MSEL_L_MNM];
     return 0;
 }

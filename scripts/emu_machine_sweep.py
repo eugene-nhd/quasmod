@@ -320,6 +320,7 @@ def filters(a, stock, order, named, starts=None) -> dict:
             r.panel.settle(10_000_000)
             p2 = r.frame()
             r.panel.screen(f"filter{i:02d}_{t}_page2")
+            has_trig = named.get(str(t), {}).get("50") == "TRIG"    # (v0.637: MNM FILT / DLY have none)
             r.panel.push_and_turn(ENC_H, -40, times=2)
             off = r.frame()
             r.panel.screen(f"filter{i:02d}_{t}_trig_off")
@@ -327,7 +328,8 @@ def filters(a, stock, order, named, starts=None) -> dict:
             on = r.frame()
             r.tap(FLTR)
             r.panel.settle(10_000_000)
-            row["trig_cell"] = up != page and down != up and p2 != down and off != p2 and on != off
+            row["trig_cell"] = up != page and down != up and p2 != down and (
+                off != p2 and on != off if has_trig else True)
         row["ok"] = got == t and row["menu_closed"] and row["names"] and row.get("trig_cell", True) \
             and row.get("start_ok", True)
         ok = ok and row["ok"]

@@ -21,7 +21,8 @@ OUT = ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm"
 
 
 def layout() -> P.Layout:
-    return P.Layout(dsp.MFX2_STATE_DM, dsp.MFX2_SCRATCH_DM, dsp.MFX2_BUF_DDR, dsp.MFX2_TABLES_DDR)
+    return P.Layout(dsp.MFX2_STATE_DM, dsp.MFX2_SCRATCH_DM, dsp.MFX2_BUF_DDR, dsp.MFX2_TABLES_DDR,
+                    mc_tables=dsp.MC_TABLES_DDR)
 
 
 def main() -> int:

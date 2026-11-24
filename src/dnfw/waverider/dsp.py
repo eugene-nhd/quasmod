@@ -175,9 +175,10 @@ MFX2_SCRATCH_DM = 0x2E2600
 MFX2_STATE_DM = 0x2E2900
 MFX2_TABLES_DDR = PING_TABLES_DDR                            # 0x81210000 (4.6 KB)
 MFX2_BUF_DDR = MFX_BUF_DDR
+MC_TABLES_DDR = GRAN_TABLES_DDR                               # v0.637: MNM FILT / DLY's (7.2 KB; GRAN's old room)
 MFX2_SITE_SW = 0x1C2557                      # after the voices' sum into TRACK_BUF: `I2 = 0x25b768;`
 MFX2_SITE_STOCK_LINE = "I2 = 0x25b768;"
-MFX2_L2_SPAN = 0x3000                        # 12 KB (mfx2.asm is ~11.2 KB)
+MFX2_L2_SPAN = 0x3C00                        # 15 KB (v0.637: mfx2.asm with MNM FILT and MNM DLY, ~14.6 KB)
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each
@@ -392,7 +393,15 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
         ("sample pool: the rest of its directory and names (zeros)", SMP_POOL_DDR + 8,
          bytes(len(_smp_pool()) - 8)),
         ("the Monomachine effects' tables: LP's, REVERB's DAMP, DEC and LP (v0.636)", MFX2_TABLES_DDR,
-         _mfx2_tables())]
+         _mfx2_tables()),
+        ("MNM FILT's and MNM DLY's tables (v0.637, dnfw.mfx2.mnmchain)", MC_TABLES_DDR, _mc_tables())]
+
+
+def _mc_tables() -> bytes:
+    from ..mfx2 import mnmchain as _mc
+    from ..mnm import rom as _rom
+    vals = _mc.tables(_rom.words)
+    return struct.pack(f"<{len(vals)}f", *vals)
 
 
 def _mfx2_tables() -> bytes:
@@ -400,7 +409,9 @@ def _mfx2_tables() -> bytes:
     from the owner's Monomachine OS"""
     from ..mfx2 import chorus as _ch, reverb as _rv
     from ..mnm import rom as _rom
+    from ..mfx2 import mnmchain as _mc, program as _p2
     vals = _ch.lpk_table(48000.0, _rom.words(0x144AC7, 128)) + _rv.tables(lambda a: _rom.words(a, 1)[0], 48000.0)
+    assert len(vals) == _p2.TABLES_BEFORE_MC
     return struct.pack(f"<{len(vals)}f", *vals)
 
 

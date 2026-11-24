@@ -33,6 +33,7 @@ from . import program as X
 # record ids (the stock parameter table): Multi-Mode's and the filter envelope's
 FREQ, RESO, TYPE, EDEL, ATK, DEC, SUS, REL, DEPTH, RSET, KEYT = 36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51
 BWRT = 60
+BASE_ID, WDTH_ID = 52, 53
 _PAGE2 = {EDEL: ("Unused", "-"), KEYT: ("Unused", "-"), BWRT: ("Unused", "-"), RSET: ("Trig Restart", "TRIG")}
 _SWEPT = {DEC: ("Sweep Depth", "DEP"), SUS: ("Sweep Speed", "SPD"), REL: ("Dry/Wet Mix", "MIX"),
           FREQ: ("Feedback", "FB"), RESO: ("Stereo Width", "WID"), DEPTH: ("Unused", "-")}
@@ -46,6 +47,17 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
     X.REVERB: {ATK: ("Decay Time", "DEC"), DEC: ("Damping", "DAMP"), SUS: ("Gate Time", "GATE"),
                REL: ("Dry/Wet Mix", "MIX"), FREQ: ("Highpass", "HP"), RESO: ("Lowpass", "LP"),
                DEPTH: ("Unused", "-"), **_NO_G, **_PAGE2},
+    # v0.637 (owner, 2026-11-23: the Monomachine's filter and delay "quite exactly", 1x; dnfw.mfx2.mnmchain):
+    # MNM FILT, the Monomachine's FILT page; MNM DLY, its EFX page's delay. Page 2's stock band filter
+    # (BASE WDTH) is hidden on both (their own BASE and WDTH are page 1's)
+    X.MFILT: {ATK: ("Filter Base", "BASE"), DEC: ("Filter Width", "WDTH"), SUS: ("HP Resonance", "HPQ"),
+              REL: ("LP Resonance", "LPQ"), FREQ: ("Env Attack", "ATK"), RESO: ("Env Decay", "DEC"),
+              TYPE: ("Env > Base", "BOFS"), DEPTH: ("Env > Width", "WOFS"), **_PAGE2,
+              RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
+    X.MDLY: {ATK: ("Delay Time", "DTIM"), DEC: ("Delay Send", "DSND"), SUS: ("Delay Feedback", "DFB"),
+             REL: ("Delay Base", "DBAS"), FREQ: ("Delay Width", "DWID"), RESO: ("Unused", "-"),
+             TYPE: ("Unused", "-"), DEPTH: ("Unused", "-"), **_PAGE2,
+             RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
 }
 
 # v0.637 (owner: "width is not at 100% by default ... Trig needs to be on ... by default"): the
@@ -58,8 +70,12 @@ START = {
     X.PHASER: {ATK: 64, DEC: 64, SUS: 64, REL: 127, FREQ: 45, RESO: 127},
     X.RINGMOD: {},
     X.REVERB: {ATK: 64, DEC: 2, SUS: 127, REL: 32, FREQ: 0, RESO: 127},
+    # the Monomachine's FILT start (monomodule SpecData kSharedPages): BASE 0 WDTH 127 HPQ 0 LPQ 0 ATK 0
+    # DEC 32 BOFS 64 WOFS 64; its delay's: DTIM 64, DSND -32 (the stereo image kept, half sent: the
+    # MnM's 64 sends nothing, and a delay machine that sends nothing is silent), DFB 28, DBAS 0, DWID 127
+    X.MFILT: {ATK: 0, DEC: 127, SUS: 0, REL: 0, FREQ: 0, RESO: 32, TYPE: 64},
+    X.MDLY: {ATK: 64, DEC: 32, SUS: 28, REL: 0, FREQ: 127},
 }
-BASE_ID, WDTH_ID = 52, 53
 START_ALL = {RSET: 1, BASE_ID: 0, WDTH_ID: 127, DEPTH: 64}
 
 

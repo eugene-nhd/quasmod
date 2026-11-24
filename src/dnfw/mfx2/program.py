@@ -14,14 +14,16 @@ from __future__ import annotations
 from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Prog
-from . import chorus as CH, flanger as FL, phaser as PH, reverb as RV
+from . import chorus as CH, flanger as FL, mnmchain as MC, phaser as PH, reverb as RV
 
 SITE, SITE_STOCK = 0x1C2557, "I2 = 0x25b768;"
 RETURN = SITE + 3
 TRACK_BUF = 0x259F68
 FILTER_WORD = 180
 CHORUS, FLANGER, PHASER, RINGMOD, REVERB = 6, 7, 8, 9, 10
-OURS = (CHORUS, FLANGER, PHASER, REVERB)
+MFILT, MDLY = MC.MFILT, MC.MDLY           # v0.637: the Monomachine's FILT and delay (dnfw.mfx2.mnmchain)
+OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY)
+LAST = MDLY
 R_CELLS = (0x1F0, 0x1F4, 0x1F8, 0x1FC, 0x1CC, 0x1D0, 0x1C8, 0x204)     # A..H (dnfw.mfx.program)
 R_TRIG = 0x200
 STATE_STRIDE = 256
@@ -29,11 +31,15 @@ BUF_STRIDE = 0x20000
 SLICE = 4096
 SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "ASTAT"]
 # the lines' words to clear, by effect (+ guard words)
-CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0}
+CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, MDLY: 2 * (MC.N + 1)}
+
+
+TABLES_BEFORE_MC = 128 + 64 * 11 + 128      # CHORUS's LP (128), REVERB's (DAMP 320, DEC 384, LP 128)
 
 
 class Layout:
-    def __init__(self, state: int, scratch: int, bufs: int, tables: int, rate: float = 48000.0):
+    def __init__(self, state: int, scratch: int, bufs: int, tables: int, rate: float = 48000.0,
+                 mc_tables: int | None = None):
         self.state, self.scratch, self.bufs, self.tables = state, scratch, bufs, tables
         self.save = scratch                                     # SAVED, then the loop's words
         self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room"])}
@@ -43,6 +49,7 @@ class Layout:
         self.fl = FL.Layout(fx, rate)
         self.ph = PH.Layout(fx, rate)
         self.rv = RV.Layout(fx, tables + 4 * 128, 0, rate)      # bufs per track: set at run time
+        self.mc = MC.Layout(fx, mc_tables if mc_tables is not None else tables + 4 * TABLES_BEFORE_MC)  # v0.637
         self.rate = rate
         CLEAR[REVERB] = (self.rv.end - 0) // 4
 
@@ -86,7 +93,7 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # frame, held at its peak and eased by 1/4096 a frame, at least P/8; DL at least P/4. P the frame's
 # length the voices' guard measured (666,667 until it has). Emit only: the runner's clock does not
 # move, so there every effect runs (the model's); its mfx2 step feeds the clock to make one skip.
-EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000}   # cycles a track, x ~2 the instructions
+EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000, MFILT: 12_000, MDLY: 16_000}   # cycles a track, x ~2 the instructions
 P_DEFAULT = 666_667
 
 
@@ -211,6 +218,9 @@ def _init(p: Prog, L: Layout, kind: int) -> None:
 
 def _run(p: Prog, L: Layout, kind: int) -> None:
     """two MnM blocks on the track's buffer (I0 its L half); C lines/room from R13 (the track's room)"""
+    if kind in (MFILT, MDLY):
+        _run_mc(p, L, kind)
+        return
     mod, lay = {CHORUS: (CH, L.ch), FLANGER: (FL, L.fl), PHASER: (PH, L.ph), REVERB: (RV, L.rv)}[kind]
     C = lay.C
     if kind in (CHORUS, FLANGER):
@@ -229,6 +239,59 @@ def _run(p: Prog, L: Layout, kind: int) -> None:
     p.iop(8, 8, "+", 12)
     p.seti(0, 8)
     p.call(f"blk{kind}", lambda: mod.block(p, lay))
+
+
+def _run_mc(p: Prog, L: Layout, kind: int) -> None:
+    """v0.637: MNM FILT / MNM DLY, two 16-sample calls on the track's buffer; R13 the track's room, R9 the
+    track. FILT: H (WOFS, cell 0x204) is its eighth knob; each of the track's notes restarts its envelope.
+    DLY: the loops in the room, the frame's tempo word."""
+    C = L.mc.C
+    if kind == MFILT:
+        p.ldi(0, R_CELLS[7] // 4, 4, "H: WOFS")
+        p.fconst(1, 128.0)
+        p.fop(0, 0, "*", 1)
+        p.fconst(1, 0.0)
+        p.fop(0, 0, "MAX", 1)
+        p.fconst(1, 127.0)
+        p.fop(0, 0, "MIN", 1)
+        p.st(C["P7"], 0)
+        p.ld(0, PP.TRIG_WORD)
+        p.lsh(0, 0, -16)
+        p.iconst(1, 1)
+        p.e("R1 = LSHIFT R1 BY R9;")
+        if p.run:
+            p.setR(1, 1 << (p.r[9] & 31))
+        p.iop(8, 0, "AND", 1)
+        p.st(C["cnt"], 8, "the note's bit: the envelope restarts")
+    else:
+        p.st(C["bufL"], 13)
+        p.iconst(12, 4 * (MC.N + 1))
+        p.iop(12, 13, "+", 12)
+        p.st(C["bufR"], 12)
+        p.iconst(10, 0)
+        PP.half(p, 0, 216, 10)                   # the frame's tempo word (BPM x 120)
+        p.st(C["tempo"], 0)
+    for half in (0, 1):
+        p.ld(8, L.W["buf"])
+        if half:
+            p.iconst(12, 64)
+            p.iop(8, 8, "+", 12)
+        p.seti(0, 8)
+        if kind == MFILT:
+            if half:
+                p.iconst(8, 0)                   # (the note restarts it once a block)
+            else:
+                p.ld(8, C["cnt"])
+            p.call("mcfp", lambda: MC.filt_prepare(p, L.mc, 8))
+            p.ld(8, L.W["buf"])
+            if half:
+                p.iconst(12, 64)
+                p.iop(8, 8, "+", 12)
+            p.seti(0, 8)
+            p.call("mcfb", lambda: MC.filt_block(p, L.mc))
+        else:
+            p.call("mcdp", lambda: MC.dly_prepare(p, L.mc))
+            p.call("mcdb", lambda: MC.dly_block(p, L.mc))
 
 
 def track(p: Prog, L: Layout) -> None:
@@ -328,7 +391,7 @@ def track(p: Prog, L: Layout) -> None:
         if i == 0:
             p.ld(8, W["kind"])
             p.iconst(12, CHORUS)
-            p.iconst(13, REVERB)
+            p.iconst(13, LAST)
 
             def maybe():
                 record()

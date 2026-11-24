@@ -122,8 +122,8 @@ def test_the_seven_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     assert struct.unpack("<17I", bootstream.read_span(built, dsp.dm_to_load(dsp.FMAP_DM - 4), 68)) == dsp.FMAP_STOCK16
     fmap = struct.unpack("<17I", bootstream.read_span(built, dsp.dm_to_load(dsp.FMAP16_DM - 4), 68))
     assert fmap[:7] == dsp.FMAP_STOCK16[:7] == (2, 1, 3, 2, 4, 5, 6)              # [-1], stock's six
-    assert fmap[7:12] == (0, 0, 0, 0, 0)                                          # the effects: no filter
-    assert fmap[12:] == dsp.FMAP_STOCK16[12:]                                      # the rest as stock reads them
+    assert fmap[7:14] == (0,) * 7                                                 # the effects (v0.637: 6..12): no filter
+    assert fmap[14:] == dsp.FMAP_STOCK16[14:]                                      # the rest as stock reads them
     assert bootstream.read_span(stock7, dsp.sw_to_load(dsp.FMAP_SITE_SW), 6) == sharc_object.load_bytes(dsp.FMAP_SITE_STOCK)
     assert bootstream.read_span(built, dsp.sw_to_load(dsp.FMAP_SITE_SW), 6) == dsp.objects()["fmap_ptr"]
     # the idle loop's back edge, jump (pc,-0x10) at sw 0xb88abb in L2, becomes JUMP 0x16f500
@@ -181,9 +181,12 @@ def test_ddr_spans_are_clear_of_the_stock_image_and_the_engine():
                                       dsp.MD_TABLES_DDR,
                                       dsp.MD_DELAY_DDR,                         # v0.32: P-I's lines, zeroed
                                       dsp.SMP_POOL_DDR, dsp.SMP_POOL_DDR + 8,   # v0.17: the MD's
-                                      dsp.MFX2_TABLES_DDR]                      # v0.636: the effects' tables
-    assert ddr[-1][0].startswith("the Monomachine effects' tables") and len(ddr[-1][2]) == 4 * (128 + 64 * 11 + 128)
-    ddr = ddr[:-1]
+                                      dsp.MFX2_TABLES_DDR,                      # v0.636: the effects' tables
+                                      dsp.MC_TABLES_DDR]                        # v0.637: MNM FILT / DLY's
+    from dnfw.mfx2 import mnmchain as MC
+    assert ddr[-2][0].startswith("the Monomachine effects' tables") and len(ddr[-2][2]) == 4 * (128 + 64 * 11 + 128)
+    assert len(ddr[-1][2]) == 4 * MC.TABLE_WORDS and dsp.MC_TABLES_DDR + 4 * MC.TABLE_WORDS <= dsp.PERC_TABLES_DDR
+    ddr = ddr[:-2]
     assert not any(ddr[-1][2])
     assert not any(ddr[3][2]) and not any(ddr[4][2])      # the MD's tables (the DSP fills them), P-I's lines
     assert dsp.MD_TABLES_DDR + len(ddr[3][2]) <= dsp.MD_DELAY_DDR
