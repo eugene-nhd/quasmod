@@ -311,7 +311,7 @@ LIVE: list[subprocess.Popen] = []            # steps running (the SHARC runner b
 
 def sharc_jobs_auto() -> int:
     """v0.637: SHARC runner parts at once: a core each, keeping one for the ColdFire steps, and
-    2.5 GB of available memory each (a part under PyPy peaks near 1.8 GB); at most 4"""
+    2.5 GB of available memory each (a part under PyPy peaks near 1.8 GB); at most 8"""
     cores = os.cpu_count() or 1
     mem_gb = 0.0
     try:
@@ -320,7 +320,7 @@ def sharc_jobs_auto() -> int:
                 mem_gb = int(ln.split()[1]) / 1e6
     except OSError:
         mem_gb = 8.0
-    return max(1, min(4, cores - 1, int(mem_gb // 2.5)))
+    return max(1, min(8, cores - 1, int(mem_gb // 2.5)))
 
 
 def run(name, cmd, log_dir, env=None, cwd=ROOT, trace=None):
@@ -383,7 +383,7 @@ def main() -> int:
     # them under CPython and compares every report. "" (or no such file) runs them under CPython.
     p.add_argument("--sharc-jobs", type=int, default=0,
                    help="v0.637: SHARC runner parts at once (0: by the machine, cores - 1 and 2.5 GB "
-                        "of free memory a part, at most 4; 1: one after another as before)")
+                        "of free memory a part, at most 8; 1: one after another as before)")
     p.add_argument("--pypy", default=str(ROOT.parent / "pypy-venv/bin/python"),
                    help="PyPy with numpy and the patched unicorn, for the SHARC emulator's steps")
     p.add_argument("--digikit-sharc", default=os.environ.get(

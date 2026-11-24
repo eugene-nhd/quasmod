@@ -1,10 +1,14 @@
-# Changelog, v0.63 FLEXLEVEL (the last cleared build) to v0.637 (work in progress)
+# Changelog, v0.63 FLEXLEVEL to v0.637
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line. Every
 version below it is private and **none has been cleared to flash**. The git log (`git log v0.63..v0637`)
 has every step; this is the summary, newest first.
 
-## v0.637 (2026-11-23, branch v0637; not gated in full)
+## v0.637 (2026-11-24, branch v0637): CLEARED TO FLASH, sha256 3d4fb3c1e23cb7c6db774f18f87b1fdf8f7ae70872e5ae038cd2815ccfb0c45a
+
+The full ship gate (59 checks, PyPy for the SHARC runner) cleared this exact file on 2026-11-24 at
+04:10 MST (`ship-gate-v0637.log`). After it, only `ship_gate.py`'s default for `--sharc-jobs`
+changed (cap 4 -> 8); the build does not read that file.
 
 What changes on the instrument:
 
@@ -75,7 +79,7 @@ What the gate checks now:
   late; MNM DLY silent until its first echo (block 19, as 375 samples predict) and heard after; MNM
   FILT changing its track.
 - **SHARC parts at once:** `ship_gate.py --sharc-jobs N` runs N parts of the SHARC runner side by side
-  (default: the cores less one, 2.5 GB of free memory a part, at most 4; `1` is the old one-by-one).
+  (default: the cores less one, 2.5 GB of free memory a part, at most 8; `1` is the old one-by-one).
 - **PyPy:** the SHARC runner runs under PyPy 3.9 (`ship_gate.py --pypy`); digikit's SHARC tools needed
   `from __future__ import annotations` and four `X | Y` aliases written with `typing` (the package's
   `bench/pypy39_compat.py` makes those edits to a digikit tree).
