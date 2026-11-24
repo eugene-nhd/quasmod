@@ -17,6 +17,7 @@
  * labels at y 27 and 0.
  */
 #include "wr_gen.h"
+#include "slice_view.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -24,6 +25,7 @@ typedef unsigned short u16;
 
 #define GET_VALUE ((int (*)(void *, u32, u8 *))0x4006538E)
 #define SET_PIXEL ((void (*)(void *, int, int, int))0x40113B90)
+#define BLIT      ((void (*)(void *, u32, int, int, int))0x401157FC)
 #define TEXT      ((void (*)(void *, u32, int, int, int, const char *, ...))0x4011545C)
 #define FONT      0x44507ED8u
 #define RECORD_FMT(id) (*(void **)(0x401F7F94u + 60u * (id) + 0x34u))   /* v0.35: its value text */
@@ -36,6 +38,13 @@ typedef unsigned short u16;
 #define RECORD(id) ((const int *)(0x401F7F94u + 60u * (id)))
 extern int smp_values_held(void);                /* v0.35: SYN held long: the pages show their values (rec.c) */
 #define NAME_SHORT(id) (*(const char **)(0x401F7F94u + 60u * (id) + 0x30u))
+#define SMP_MAIN_VIEW (*(volatile u32 *)0x44647980u)
+#define SMP_UI_TRACK ((u32 (*)(u32))0x4003EFDEu)
+#define SMP_UI_TRANSPOSE ((int (*)(u32))0x40050A1Eu)
+#define SMP_UI_KEY_HELD ((int (*)(u32))0x4011F7E4u)
+#define SMP_UI_WORD(a) (*(volatile u32 *)(a))
+#define SMP_UI_BYTE(a) (*(volatile u8 *)(a))
+#define SMP_UI_RECT ((void (*)(void *, int, int, int, int, int))0x40114842u)
 
 #define CELL_X(k) (21 + 26 * (k))         /* v0.20: the DT2's centres, 33 + 26 k (its own screen, measured) */
 #define TOP_Y 34
@@ -563,16 +572,24 @@ void smp_knob_page(void *view, void *c, const unsigned short *ids, const char *c
     }
 }
 
-/* the waveform strip: the slot's sound, peak per column, from X0 across SMP_WAVE_W at
+/* the waveform strip: the slot's sound, peak per column, from X0 across SRC_WAVE_COLUMNS at
  * CY; 0 drawn if the slot is off or empty (a flat dotted line) */
+#define SRC_WAVE_COLUMNS 96
+extern const signed char *smp_src_contours(int);
+extern void smp_src_mono(void *, const signed char *);
 static void waveform(void *c, int slot, int x0, int cy)
 {
     /* v0.20: no test sounds any more (gone from the DSP since v0.17): a slot with nothing
      * loaded says so, rather than showing a wave that does not play */
+    const signed char *contours = slot >= 1 ? smp_src_contours(slot - 1) : 0;
+    if (contours) {
+        smp_src_mono(c, contours);
+        return;
+    }
     const u8 *ov = slot >= 1 ? smp_overview(slot - 1) : 0;
     if (!ov) {
-        hline(c, x0, x0 + SMP_WAVE_W - 1, cy, 1);
-        int bx = x0 + SMP_WAVE_W / 2;
+        hline(c, x0, x0 + SRC_WAVE_COLUMNS - 1, cy, 1);
+        int bx = x0 + SRC_WAVE_COLUMNS / 2;
         for (int y = cy - 4; y <= cy + 4; y++)
             for (int x = bx - 24; x <= bx + 24; x++)
                 SET_PIXEL(c, x, y, 0);
@@ -598,8 +615,8 @@ static void waveform(void *c, int slot, int x0, int cy)
              : loading ? (smp_walk_total ? pc : "LOADING") : "EMPTY");
         return;
     }
-    for (int k = 0; k < SMP_WAVE_W; k++) {
-        int h = ov[k * 100 / SMP_WAVE_W] * SMP_WAVE_AMP / 255;
+    for (int k = 0; k < SRC_WAVE_COLUMNS; k++) {
+        int h = ov[k * 100 / SRC_WAVE_COLUMNS] * SMP_WAVE_AMP / 255;
         vline(c, x0 + k, cy - h, cy + h, 0);
     }
 }
@@ -681,7 +698,40 @@ __attribute__((noipa)) static int pixel(void *c, int x, int y)   /* the canvas's
     return (bits[x * cv[3] + (y >> 5)] >> (31 - (y & 31))) & 1;
 }
 
-static void smp_box(void *c)
+static int smp_box_ram(u32 a, u32 bytes)
+{
+    return a >= 0x40000000u && a <= 0x48000000u - bytes && !(a & 3u);
+}
+
+/* The preview is a signed semitone count in MainScreenView. For a saved value,
+ * query the currently bound track just as MainScreenView does. Stock takes over
+ * the SMP label area throughout the preview and for any nonzero saved value. */
+static int smp_read_transpose(int *value, int *stock_owned)
+{
+    extern void *wr_screen_obj;
+    u32 main = SMP_MAIN_VIEW;
+    if (!smp_box_ram(main, 552u) || !wr_screen_obj
+        || SMP_UI_WORD(main) != 0x401E02E0u  /* MainScreenView, constructor 0x40060f78 */
+        || SMP_UI_WORD(main + 44u) != (u32)wr_screen_obj)
+        return 0;
+    if (SMP_UI_BYTE(main + 545u)) {
+        *value = (int)SMP_UI_WORD(main + 536u);
+        *stock_owned = 1;
+        return 1;
+    }
+    u32 context = SMP_UI_WORD(main + 152u);
+    if (!smp_box_ram(context, 64u))
+        return 0;
+    u32 track = SMP_UI_TRACK(context);
+    if (!smp_box_ram(track, 44u))
+        return 0;
+    /* The stock getter returns a byte in d0; its upper bits are unspecified. */
+    *value = (signed char)SMP_UI_TRANSPOSE(track);
+    *stock_owned = *value != 0;
+    return 1;
+}
+
+static void smp_box_draw(void *c, int filled)
 {
     static const char *g[3][6] = {
         {".##", "#..", "##.", ".##", "..#", "##."},             /* S */
@@ -692,11 +742,46 @@ static void smp_box(void *c)
      * inverted"): with TRK held stock draws the box filled and SYN cut out of it. Stock's S is
      * ours, so its first pixel (a gap in S's top row) is the box's ground: lit, the box is
      * filled and SMP is cut out of it as SYN was */
-    int filled = pixel(c, 2, 48);
     for (int k = 0; k < 3; k++)
         for (int r = 0; r < 6; r++)
             for (int b = 0; b < 3; b++)
                 SET_PIXEL(c, 2 + 4 * k + b, 48 - r, (g[k][r][b] == '#') != filled);
+}
+
+static u32 smp_transpose_frame __attribute__((section(".data"))) = 0xFFFFFFFFu;
+static int smp_transpose_value __attribute__((section(".data"))) = 0;
+
+/* Restore the machine label now and remember the transpose for this draw.
+ * MainScreenView paints the white title bar after drawing the SRC widgets. */
+static void smp_transpose_prepare(void *c)
+{
+    int transpose, stock_owned;
+    if (!smp_read_transpose(&transpose, &stock_owned)) {
+        smp_box_draw(c, pixel(c, 2, 48));
+        return;
+    }
+
+    int filled = pixel(c, 2, 48);
+    if (stock_owned) {
+        /* The held TRK state supplies the background when stock text covers
+         * the normal background probe at (2,48). */
+        filled = SMP_UI_KEY_HELD(16u) != 0;
+        SMP_UI_RECT(c, 1, 43, 13, 49, filled);
+    }
+    smp_box_draw(c, filled);
+    smp_transpose_value = transpose;
+    smp_transpose_frame = wr_draws;
+}
+
+/* Draw only over an SRC page composed this frame. Reading the value directly
+ * keeps it legible through preview blinking and displays zero at rest. */
+void smp_transpose_overlay(void *c)
+{
+    if (smp_transpose_frame != wr_draws)
+        return;
+    SMP_UI_RECT(c, 106, 55, 126, 62, 0);
+    TEXT(c, 0x44507EB8u, 126, 56, 4, "%+d", smp_transpose_value);   /* right aligned */
+    SMP_UI_RECT(c, 106, 55, 126, 62, -1);
 }
 
 /* a small icon for WERP's waveform page, as the DT2 draws its bottom row there */
@@ -962,8 +1047,7 @@ int smp_list_elsewhere(void)
     return smp_lst_open && list_trk >= 0 && UI_TRACK != list_trk;
 }
 
-/* the list over the screen (page.c's wr_screen, after the page and its title bar): the
- * DT2's header in the title bar, the bank, five slots around SAMP's, the scroll bar */
+/* The picker is drawn over the right side of SRC, below its title bar. */
 int smp_list_visible(void)
 {
     u32 now = *(volatile u32 *)0x4058E8D4u;
@@ -971,25 +1055,27 @@ int smp_list_visible(void)
 }
 
 #define LIST_W 14                               /* v0.39: the list's characters a name (x 49..123) */
+#define PICKER_LEFT 20
 _Static_assert(LIST_W < 19, "the list's name buffer");
+
+static void picker_pane(void *c)
+{
+    for (int y = 0; y <= 53; y++)
+        for (int x = PICKER_LEFT; x <= 127; x++)
+            SET_PIXEL(c, x, y, 0);
+    vline(c, PICKER_LEFT, 0, 53, 0);
+}
+
 void smp_list_draw(void *c)
 {
     int slot = list_slot < 0 ? 0 : list_slot;
     int x0 = 26, x1 = 127;
-    for (int y = 0; y <= 63; y++)
-        for (int x = x0; x <= x1; x++)
-            SET_PIXEL(c, x, y, 0);
-    vline(c, x0, 0, 54, 0);
-    for (int y = 55; y <= 63; y++)              /* the title bar's name: the header goes there */
-        for (int x = 15; x < x0; x++)
-            SET_PIXEL(c, x, y, 0);
-    /* the title bar: what YES, NO and FUNC + YES do, as the DT2 writes it there */
-    LABEL(c, x0 + 51, 57, "%s", "YES:OK NO:X FN+YES:D");
-    hline(c, x0 + 1, x1, 55, 0);
-    /* the bank: the DN2 has the one bank of 128 */
-    LABEL(c, x0 + 51, 47, "%s", "A");
-    box(c, x0 + 45, 45, x0 + 57, 53, 0);
-    /* five slots around the chosen one, it outlined */
+    picker_pane(c);
+    LABEL(c, x0 + 9, 47, "%s", "A");
+    LABEL(c, x0 + 34, 47, "%s", "YES SET");
+    LABEL(c, x0 + 76, 47, "%s", "F+YES FILES");
+    hline(c, x0 + 3, x1 - 3, 44, 0);
+    /* Five slots around the selected row. */
     for (int r = 0; r < 5; r++) {
         int k = slot - 2 + r, y = 36 - 9 * r;
         if (k < 0 || k > 127)
@@ -1040,6 +1126,10 @@ int smp_fb_last_store __attribute__((section(".data"))) = 0;   /* where the top'
 #define SMP_LIB_FOLDERS 128
 #define LB_CAP 16384                            /* v0.45: the library's 16,384 (lib.c) */
 static u32 lb_marks[LB_CAP / 32] __attribute__((section(".data")));
+/* A LOAD can fill link.c's bounded queue before all selected samples fit. Keep
+ * those samples selected and say that another LOAD is needed, rather than silently
+ * dropping them. This is a queue retry, not a promise that the pool has room. */
+static int fb_load_retry __attribute__((section(".data"))) = 0;
 extern int smp_lib_used(int k), smp_lib_folder_of(int k), smp_lib_slot_of(int k);
 extern const char *smp_lib_name(int k), *smp_lib_folder_name(int f);
 extern int smp_lib_fmt(int k), smp_slot_fmt(int k);
@@ -1103,6 +1193,7 @@ int smp_fb_marked(int k)
 
 void smp_fb_mark(int k, int on)
 {
+    fb_load_retry = 0;                          /* a manual selection starts a new action */
     if (smp_fb_store == 1) {
         lb_mark(k, on);
         return;
@@ -1119,6 +1210,7 @@ void smp_fb_mark(int k, int on)
 extern int smp_fb_moving;
 void smp_fb_unmark_all(void)
 {
+    fb_load_retry = 0;
     smp_fb_moving = 0;
     for (int i = 0; i < 4; i++)
         fb_marks[i] = 0;
@@ -1381,19 +1473,29 @@ int smp_fb_load_project(int slot, int folder)
     int n = 0;
     if (smp_fb_store != 1)
         return 0;
-    if (smp_fb_mark_count()) {
-        for (int k = 0; k < LB_CAP; k++)
-            if (!lb_marks[k >> 5])
-                k |= 31;                        /* v0.45: a word with nothing ticked, skipped */
-            else if (lb_marked(k) && smp_lib_used(k))
-                n += smp_lib_load(k) == 0;
-    } else if (slot >= 0)
-        n += smp_lib_load(slot) == 0;
-    else if (folder != -1)
-        for (int k = 0; k < LB_CAP; k++)
-            if (lb_under(k, folder))            /* v0.40: and its folders' */
-                n += smp_lib_load(k) == 0;
-    smp_fb_unmark_all();
+    /* Turn an implicit single sample/folder into the same explicit selection, so
+     * an unsuccessful queue submission remains visible in every entry path. */
+    if (!smp_fb_mark_count()) {
+        if (slot >= 0 && smp_lib_used(slot))
+            lb_mark(slot, 1);
+        else if (folder != -1)
+            for (int k = 0; k < LB_CAP; k++)
+                if (lb_under(k, folder))        /* and the folder's descendants */
+                    lb_mark(k, 1);
+    }
+    smp_fb_moving = 0;
+    for (int k = 0; k < LB_CAP; k++)
+        if (!lb_marks[k >> 5])
+            k |= 31;                            /* a word with nothing ticked, skipped */
+        else if (lb_marked(k)) {
+            if (!smp_lib_used(k))
+                lb_mark(k, 0);                  /* deleted since the selection was made */
+            else if (smp_lib_load(k) == 0) {
+                lb_mark(k, 0);                  /* accepted: never queue it twice on retry */
+                n++;
+            }
+        }
+    fb_load_retry = smp_fb_mark_count() > 0;
     return n;
 }
 
@@ -1535,9 +1637,11 @@ static const char *fb_folder_name(int f)
 
 static void folder_icon(void *c, int x, int y)
 {
-    box(c, x, y, x + 8, y + 5, 0);
-    hline(c, x + 1, x + 3, y + 6, 0);
-    fill(c, x + 1, y + 1, x + 7, y + 4);
+    /* DN2 OS 1.11's 7 x 5 folder bitmap (initialized at 0x401520c4),
+     * byte-identical to DT2 OS 1.17's browser-row bitmap 0x44f36ec0
+     * (blitted at 0x400257ce). Reuse its data and mask, including the
+     * square corners and four-pixel tab, instead of a 9 x 7 rounded box. */
+    BLIT(c, 0x446476F0u, x, y, 0);
 }
 
 int smp_fb_visible(void)
@@ -1717,7 +1821,11 @@ void smp_fb_draw(void *c, int samp)
     char num[4];
     num3(num, samp);
     int marks = smp_fb_mark_count(), pend = smp_lib_pending();
-    if (pend)                                   /* v0.31: LOAD TO PROJECT under way */
+    if (fb_load_retry && marks && smp_fb_store == 1 && pend)
+        LABEL(c, 64, 57, "LOADING %d  RETRY %d", pend, marks);
+    else if (fb_load_retry && marks && smp_fb_store == 1)
+        LABEL(c, 64, 57, "LOAD AGAIN: %d LEFT", marks);
+    else if (pend)                              /* v0.31: LOAD TO PROJECT under way */
         LABEL(c, 64, 57, "LOADING TO PROJECT %d", pend);
     else if (marks)
         LABEL(c, 64, 57, "%d SELECTED", marks);
@@ -1882,7 +1990,7 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
     slc_seen_draw = wr_draws;                   /* v0.42: drawn in this screen (slice.c's page_up) */
     for (int i = 0; i < 8; i++)
         ids[i] = smp_ids[SMP_IDX(kind)][i];
-    smp_box(c);
+    smp_transpose_prepare(c);
     if (!wave) {                                /* page 1: the widgets and their labels */
         for (int i = 0; i < 8; i++) {
             cell_i = i;
@@ -1896,9 +2004,9 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
     for (int i = 0; i < 4; i++)
         cell(c, view, kind, ids[i], CELL_X(i), TOP_Y + 3, 0, 0);
     int slot = value(view, SMP_SAMP_ID, 0);
-    int x0 = CELL_X(0) - 1, cy = 21;
+    int x0 = 25, cy = 24;                /* DT2 4001762c: 96 x 32 at (25,8) */
     waveform(c, slot, x0, cy);
-    int w = SMP_WAVE_W;
+    int w = SRC_WAVE_COLUMNS;
     if (kind == SMP_GRID_KIND || kind == SMP_SLICE_KIND) {
         /* v0.22, as the DT2: every slice's start marked down the strip, and the slices
          * that play (SLCE, then LEN of them) shaded with a dot matrix; NOTE shades none */
@@ -2102,108 +2210,108 @@ static void wave(void *c, int slot, int x0, int x1, int yc, int h, u32 s, u32 e,
     fill(c, ex - 2, yc + h + 1, ex, yc + h + 2);
 }
 
-/* v0.25: the DT2's trim screen after a recording (its manual's 13.2 step 9; the owner's
- * photos): the keys across the top, the waveform with START and END, |<TRIM on E and
- * TRIM>| on H across the bottom */
-/* v0.33: TRIM zoomed (F: 2, 4, 8 times; G moves along): the window [pos, pos + n >> zoom)
- * from the slot's fine waveform (link.c's analysis, 1,024 columns over the whole sample) */
-extern int trim_zoom;
-extern u32 trim_pos;
-extern const u8 *smp_hires(void);
-extern int smp_analysis(int *pct);
+/* Digitakt II 1.17 RECORDER TRIM (40022ad8): selected rectangle, border,
+ * signed min/max waveform, then the preview cursor. Slice and TRIM have
+ * equivalent native mono rasters for the signed extrema in the sample cache. */
+extern int trim_gain;
+extern u32 trim_pos, trim_span;
+extern int smp_wave_view(int, u32, u32, const signed char **, const signed char **,
+                         u32 *, u32 *, u32 *);
+extern void slc_dt2_wave_mono(void *, void *, const int [126][2], int, int, int, int);
+extern int rec_pv_frame(void);
+#define TRIM_RECT ((void (*)(void *, int, int, int, int, int))0x40114954u)
+#define TRIM_BORDER ((void (*)(void *, int, int, int, int, int))0x40114626u)
+#define TRIM_LINE ((void (*)(void *, int, int, int, int))0x40113edcu)
+int trim_head_x __attribute__((section(".data"))) = -1;
 
-static void wave_zoom(void *c, int x0, int x1, int yc, int h, u32 s, u32 e, u32 n)
+static int trim_bins[126][2] __attribute__((section(".data")));
+static int trim_cached_slot __attribute__((section(".data"))) = -1;
+static int trim_peak __attribute__((section(".data"))) = 1;
+static u32 trim_cached_start __attribute__((section(".data")));
+static u32 trim_cached_span __attribute__((section(".data")));
+
+/* A loader can replace and analyse a slot entirely between two redraws. */
+void smp_trim_view_replaced(int slot)
 {
-    const u8 *hr = smp_hires();
-    u32 span = n >> trim_zoom, a = trim_pos;
-    if (!span)
-        span = 1;
-    int w = x1 - x0 + 1;
-    hline(c, x0, x1, yc, 1);
-    for (int x = x0; x <= x1; x++) {
-        u32 f0 = a + (u32)(x - x0) * (span / (u32)w), f1 = f0 + span / (u32)w;
-        u32 c0 = f0 / ((n >> 10) + 1u), c1 = f1 / ((n >> 10) + 1u);   /* (1,024 columns) */
-        int pk = 0;
-        for (u32 k = c0; k <= c1 && k < 1024u; k++)
-            if (hr[k] > pk)
-                pk = hr[k];
-        int amp = pk * h / 255, inside = f0 >= s && f0 < e;
-        for (int y = yc - amp; y <= yc + amp; y++)
-            if (inside || ((x + y) & 1) == 0)
-                on(c, x, y);
-    }
-    if (s >= a && s < a + span) {               /* the ends, where they are in view */
-        int sx = x0 + (int)((s - a) / ((span / (u32)w) + 1u));
-        vline(c, sx, yc - h - 2, yc + h + 2, 0);
-        fill(c, sx, yc + h + 1, sx + 2, yc + h + 2);
-    }
-    if (e > a && e <= a + span) {
-        int ex = x0 + (int)((e - a) / ((span / (u32)w) + 1u));
-        if (ex > x1) ex = x1;
-        vline(c, ex, yc - h - 2, yc + h + 2, 0);
-        fill(c, ex - 2, yc + h + 1, ex, yc + h + 2);
-    }
-    int bw = w >> trim_zoom;                    /* where the window is, along the top */
-    int bx = x0 + (int)(a / ((n / (u32)w) + 1u));
-    hline(c, bx, bx + (bw < 2 ? 2 : bw), yc - h - 3, 0);
+    if (slot < 0 || trim_cached_slot == slot)
+        trim_cached_slot = -1;
 }
 
-/* v0.40: the TRIM preview's playhead (rec.c's rec_pv_frame), a column across the waveform
- * at the frame playing, cleared either side so it reads over the wave; the column drawn
- * kept for the checks (-1: none) */
-int trim_head_x __attribute__((section(".data"))) = -1;
-extern int rec_pv_frame(void);
-
-static void trim_head(void *c, int x0, int x1, int yc, int h, int zoomed)
+static int trim_marker_x(u32 frame, u32 first, u32 span)
 {
-    int f = rec_pv_frame(), x = -1;
-    u32 n = trim_n ? trim_n : 1u, w = (u32)(x1 - x0 + 1);
-    if (f >= 0 && (u32)f < n) {
-        if (!zoomed)
-            x = x0 + (int)(((u32)f >> 4) * w / ((n >> 4) + 1u));
-        else {
-            u32 span = n >> trim_zoom, a = trim_pos;
-            if (!span)
-                span = 1;
-            if ((u32)f >= a && (u32)f < a + span)
-                x = x0 + (int)(((u32)f - a) / ((span / w) + 1u));
-        }
+    if (frame <= first) return 1;
+    u32 distance = frame - first;
+    if (distance >= span)
+        return distance - span > (span - 1u) / 126u ? 127 : 126;
+    int x = (int)slc_ratio(frame - first, span, 126);
+    return x > 0 ? x : 1;
+}
+
+static int trim_signed_view(void)
+{
+    const signed char *low, *high;
+    u32 cache_start, frames, columns;
+    u32 span = trim_span ? trim_span : trim_n;
+    if (!span) span = 1;
+    if (!smp_wave_view(trim_slot, trim_pos, span, &low, &high,
+                       &cache_start, &frames, &columns)) {
+        trim_cached_slot = -1;
+        return 0;
     }
-    if (x > x1)
-        x = x1;
-    trim_head_x = x;
-    if (x < x0)
-        return;
-    for (int y = yc - h - 1; y <= yc + h + 1; y++) {
-        if (x > x0)
-            SET_PIXEL(c, x - 1, y, 0);
-        on(c, x, y);
-        if (x < x1)
-            SET_PIXEL(c, x + 1, y, 0);
+    /* The reader publishes a complete viewport atomically. Keep the last
+     * presentation while it reads, including its cursor and trim geometry. */
+    if (trim_cached_slot == trim_slot && columns != SLC_WAVE_COLUMNS &&
+        span >= SLC_WAVE_COLUMNS)
+        return 1;
+    if (trim_pos < cache_start || trim_pos - cache_start >= frames) return 0;
+    trim_peak = 1;
+    for (u32 x = 0; x < SLC_WAVE_COLUMNS; x++) {
+        int lo, hi;
+        slc_cache_bounds(low, high, frames, columns, trim_pos - cache_start,
+                         span, x, &lo, &hi);
+        trim_bins[x][0] = hi;
+        trim_bins[x][1] = lo;
+        if (hi > trim_peak) trim_peak = hi;
+        if (-lo > trim_peak) trim_peak = -lo;
     }
+    trim_cached_slot = trim_slot;
+    trim_cached_start = trim_pos;
+    trim_cached_span = span;
+    return 1;
 }
 
 static void trim_draw(void *c)
 {
     box(c, 2, 55, 125, 63, 0);
     LABEL(c, 64, 57, "%s", "Y:SAVE FN+N:DEL FN+Y:PLAY");
-    box(c, 2, 11, 125, 53, 0);
-    extern int smp_analysis_slot(void);
-    trim_head_x = -1;
-    if (trim_zoom > 0 && smp_analysis(0) == 2 && smp_analysis_slot() == trim_slot) {
-        wave_zoom(c, 4, 123, 32, 17, trim_s, trim_e, trim_n ? trim_n : 1);
-        trim_head(c, 4, 123, 32, 17, 1);
+    u32 first = 0, span = trim_n;
+    if (trim_signed_view()) {
+        first = trim_cached_start;
+        span = trim_cached_span;
+        int left = trim_marker_x(trim_s, first, span);
+        int right = trim_marker_x(trim_e, first, span);
+        TRIM_RECT(c, left, 8, right < left ? left : right, 52, -1);
+        TRIM_BORDER(c, 0, 9, 127, 51, 1);
+        slc_dt2_wave_mono(0, c, trim_bins, 1, 30, trim_gain * 2, trim_peak);
     } else if (smp_overview(trim_slot)) {
-        wave(c, trim_slot, 4, 123, 32, 18, trim_s, trim_e, trim_n ? trim_n : 1);
-        trim_head(c, 4, 123, 32, 18, 0);
+        /* An immediate overview remains available during the initial analysis. */
+        TRIM_BORDER(c, 0, 9, 127, 51, 1);
+        wave(c, trim_slot, 1, 126, 30, 18, trim_s, trim_e, trim_n ? trim_n : 1);
     } else {
+        TRIM_BORDER(c, 0, 9, 127, 51, 1);
         LABEL(c, 64, 30, "%s", "NO WAVEFORM");
-        trim_head(c, 4, 123, 32, 18, 0);
     }
+    int f = rec_pv_frame();
+    trim_head_x = f >= 0 && (u32)f >= first && (u32)f - first < span
+                ? slc_frame_x((u32)f, first, span) : -1;
+    if (trim_head_x >= 1)
+        TRIM_LINE(c, trim_head_x, 9, 51, -1);
     LABEL(c, 16, 2, "%s", "|<TRIM");
-    if (trim_zoom > 0)
-        LABEL(c, 46, 2, "%s", trim_zoom == 1 ? "2X" : trim_zoom == 2 ? "4X" : "8X");
-    LABEL(c, 72, 2, "%d.%d S", (int)((trim_e - trim_s) / 48000u), (int)((trim_e - trim_s) / 4800u % 10u));
+    /* Original TRIM uses the small stock font, left aligned at these positions. */
+    ((void (*)(void *, u32, int, int, int, const char *, ...))0x40115418u)
+        (c, LABEL_FONT, 38, 0, -1, "ZOOM");
+    ((void (*)(void *, u32, int, int, int, const char *, ...))0x40115418u)
+        (c, LABEL_FONT, 73, 0, -1, "POS");
     LABEL(c, 112, 2, "%s", "TRIM>|");
 }
 

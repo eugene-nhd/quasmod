@@ -166,3 +166,119 @@ kb_rec_hook:
         addq.l  #8, %sp
         moveq   #0, %d0                         | stock's answer: off
 1:      rts
+
+| Digitakt II 1.17 mono WAVE layer (0x4001a456..0x4001a4d9). The absolute
+| line-drawer address is bound to its byte-identical Digitone II 1.11 routine.
+| Arguments retain the donor ABI: owner, canvas, signed high/low word pairs,
+| starting x, centre y, twice the UI gain, sample peak (nonzero).
+        .text
+        .balign 2
+        .globl slc_dt2_wave_mono
+        .type slc_dt2_wave_mono,@function
+slc_dt2_wave_mono:
+        lea -32(%sp),%sp
+        movem.l %d2-%d6/%a2-%a4,(%sp)
+        move.l 56(%sp),%d4
+        suba.l %a2,%a2
+        move.l 60(%sp),%d2
+        movea.l 44(%sp),%a3
+        move.l 52(%sp),%d3
+        move.l %d3,%d5
+        move.l %d3,%d6
+        addi.l #-19,%d5
+        addi.l #19,%d6
+        lea 0x40113edc,%a4
+.Lslc_column:
+        pea -1.w
+        move.l %d4,%d0
+        muls.l (%a3),%d0
+        divs.l %d2,%d0
+        add.l %d3,%d0
+        cmp.l %d0,%d6
+        bge.s .Lslc_high
+        move.l %d6,%d0
+.Lslc_high:
+        move.l %d0,-(%sp)
+        move.l 4(%a3),%d0
+        muls.l %d4,%d0
+        divs.l %d2,%d0
+        add.l %d3,%d0
+        cmp.l %d0,%d5
+        ble.s .Lslc_low
+        move.l %d5,%d0
+.Lslc_low:
+        move.l %d0,-(%sp)
+        move.l 60(%sp),%d0
+        addq.l #8,%a3
+        pea (%a2,%d0.l)
+        move.l 56(%sp),-(%sp)
+        jsr (%a4)
+        addq.l #1,%a2
+        lea 20(%sp),%sp
+        moveq #126,%d0
+        cmp.l %a2,%d0
+        bne.s .Lslc_column
+        movem.l (%sp),%d2-%d6/%a2-%a4
+        lea 32(%sp),%sp
+        rts
+        .size slc_dt2_wave_mono,.-slc_dt2_wave_mono
+
+| Digitakt II 1.17 SourcePageView mono columns 4010efb0..4010f005, also
+| present at Digitone II 1.11 40110644. The adapter supplies its bitmap,
+| stock SRC geometry and contiguous pair of signed 96-byte contours.
+        .text
+        .balign 2
+        .globl smp_src_mono
+        .type smp_src_mono,@function
+smp_src_mono:
+        lea -40(%sp),%sp
+        movem.l %d2-%d7/%a2/%a4-%a6,(%sp)
+        move.l 44(%sp),%d2
+        movea.l 48(%sp),%a6
+        lea -16(%a6),%a6
+        lea .Lsrc_geometry,%a2
+        lea 0x4017cea4,%a4
+        lea 0x40113edc,%a5
+        moveq #24,%d3
+        clr.l %d5
+.Lsrc_column:
+        mvs.b 16(%a6),%d4
+        move.l 40(%a2),%d1
+        subq.l #2,%d1
+        move.l #254,%d6
+        move.l %d3,%d7
+        muls.l %d1,%d4
+        divs.l %d6,%d4
+        mvs.b 112(%a6),%d0
+        muls.l %d1,%d0
+        divs.l %d6,%d0
+        move.l %d3,%d6
+        move.l %d0,-(%sp)
+        jsr (%a4)
+        move.l %d4,-(%sp)
+        add.l %d0,%d6
+        jsr (%a4)
+        pea 1.w
+        move.l %d6,-(%sp)
+        sub.l %d0,%d7
+        move.l %d7,-(%sp)
+        move.l %d5,%d0
+        addq.l #1,%d5
+        add.l 28(%a2),%d0
+        move.l %d0,-(%sp)
+        move.l %d2,-(%sp)
+        jsr (%a5)
+        addq.l #1,%a6
+        lea 28(%sp),%sp
+        moveq #96,%d1
+        cmp.l %d5,%d1
+        bne.s .Lsrc_column
+        movem.l (%sp),%d2-%d7/%a2/%a4-%a6
+        lea 40(%sp),%sp
+        rts
+        .size smp_src_mono,.-smp_src_mono
+        .section .rodata
+        .balign 4
+.Lsrc_geometry:
+        .zero 28
+        .long 25,8,96,32

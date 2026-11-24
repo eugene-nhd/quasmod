@@ -56,6 +56,8 @@
  * above. It never writes the frame (CTL_FRAME): test_sources checks the C for it.
  */
 
+#include "slice_view.h"
+
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
@@ -136,8 +138,21 @@ _Static_assert(0x1000u + POOL_SLOTS * OVERVIEW_W <= 0x5000u && 0x5000u + POOL_SL
 #define ENV ((u32 *)(SMP_MIRROR + 0x68000u))
 #define HIRES_W 1024u
 #define HIRES ((u8 *)(SMP_MIRROR + 0x78000u))
+#define WINDOW_LOW ((signed char *)(SMP_MIRROR + 0x78400u))
+#define WINDOW_HIGH ((signed char *)(SMP_MIRROR + 0x79400u))
+#define SLICE_LOW ((signed char *)(SMP_MIRROR + 0x7A400u))
+#define SLICE_HIGH ((signed char *)(SMP_MIRROR + 0x7C400u))
+#define FULL_LOW ((signed char *)(SMP_MIRROR + 0x7E400u))
+#define FULL_HIGH ((signed char *)(SMP_MIRROR + 0x7E480u))
 _Static_assert(0x50000u + SLAREA_BYTES <= 0x68000u && 0x68000u + 4u * ENV_MAX <= 0x78000u
-               && 0x78000u + HIRES_W <= SMP_MIRROR_BYTES, "the slice editor's RAM fits");
+               && 0x78000u + HIRES_W <= 0x78400u
+               && 0x78400u + SLC_WINDOW_COLUMNS <= 0x79400u
+               && 0x79400u + SLC_WINDOW_COLUMNS <= 0x7A400u
+               && 0x7A400u + SLC_PEAK_COLUMNS <= 0x7C400u
+               && 0x7C400u + SLC_PEAK_COLUMNS <= 0x7E400u
+               && 0x7E400u + SLC_WINDOW_COLUMNS <= 0x7E480u
+               && 0x7E480u + SLC_WINDOW_COLUMNS <= 0x80000u
+               && 0x80000u <= SMP_MIRROR_BYTES, "the slice editor's RAM fits before metadata");
 _Static_assert(SLICE_AREA + SLAREA_BYTES <= REC_END && SLICE_AREA % 512u == 0, "the slice area");
 
 static u8 rq[RQ_MAX] __attribute__((section(".data")));
@@ -197,6 +212,9 @@ static u32 cmd_seq __attribute__((section(".data"))) = 0;
 /* the DSP's next command (dnfw.sampler.program.recorder); -> its sequence number, which
  * the DSP acts on once. A full queue drops the oldest. */
 static void span_drop(u32 lo, u32 hi);
+static void analyse_drop(int slot);
+static void analyse_drop_range(u32 lo, u32 hi);
+static u32 up_bytes __attribute__((section(".data"))) = 0;       /* BEGIN's size; 0: none */
 /* (v0.41..v0.634 kept bit 15 of the sequence numbers' low half clear, set on FLEX's buffer takes,
  * which also had their own unqueued command words: gone with FLEX, docs/flex-removal.md. The DSP
  * echoes the low half; rec.c compares it with the one it sent) */
@@ -511,7 +529,9 @@ static int image_write(u32 off, u32 bytes, const void *buf)
     if (smp_er_lock || !store_ok() || off + bytes > POOL_BYTES || (off | bytes) & 511u)
         return -1;
     span_drop(off, off + bytes);                /* v0.38: the DSP's copy there is the old one */
-    return BLK_WRITE(STORE_SECTOR + 1u + off / 512u, bytes, buf);
+    int result = BLK_WRITE(STORE_SECTOR + 1u + off / 512u, bytes, buf);
+    if (!result && bytes) analyse_drop_range(off, off + bytes);
+    return result;
 }
 
 static int header_write(u32 bytes)              /* 0 marks the image empty */
@@ -1084,6 +1104,7 @@ int smp_folder_of(int k)                        /* -1: in no folder */
 
 void smp_load(void)                             /* load (again) whatever the image holds */
 {
+    analyse_drop(-1);
     smp_hi = header_read();
     dir_ok = smp_hi != 0;
     meta_read();
@@ -1406,6 +1427,7 @@ void smp_save_recording(int slot, u32 off, u32 frames)
         put_le32(DIR, POOL_MAGIC);
         dir_ok = 1;
     }
+    analyse_drop(slot);
     u8 *e = ENTRY(slot);
     if (slot < REC_FIRST)
         put_le32(LIBID(slot), 0);                /* v0.39: a recording: no library sample's */
@@ -1654,6 +1676,7 @@ int smp_trim(int k, u32 s, u32 e)
     if (!n || e > n || s + 64u > e)
         return -1;
     u8 *en = ENTRY(k);
+    analyse_drop(k);
     put_le32(en, le32(en) + FRAME_BYTES(en[12]) * s);   /* stereo: 4 bytes a frame */
     put_le32(en + 4, e - s);
     u8 *o = OVERVIEW + OVERVIEW_W * (u32)k, t[OVERVIEW_W];
@@ -1674,6 +1697,7 @@ void smp_discard(int k)
 {
     if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok)
         return;
+    analyse_drop(k);
     u8 *en = ENTRY(k);
     for (int j = 0; j < 16; j++)
         en[j] = 0;
@@ -1734,7 +1758,42 @@ static int an_slot __attribute__((section(".data"))) = -1;
 static u32 an_lo D_ = 0, an_hi D_ = 0, an_at D_ = 0;           /* bytes into the image */
 static u32 an_hop D_ = 64, an_n D_ = 0, an_acc D_ = 0, an_cnt D_ = 0;   /* frames a step; steps */
 static int an_tries D_ = 0;                                      /* v0.40: the chunk's refused reads */
+static struct slc_peak_cursor an_fine D_;
+static struct slc_peak_cursor an_pixels D_;
+/* SourcePageView (DT2 4010ee64) consumes two 96-byte signed contours.
+ * Populate these during the same bounded PCM read used by the editor. */
+#define SRC_COLUMNS 96u
+static signed char src_contours[2][SRC_COLUMNS] D_;
+static struct slc_peak_cursor src_cursor D_;
+static int src_wait_slot D_ = -1;
+static int an_peak D_ = 0;                     /* signed 8-bit full-sample peak, for display gain */
+/* Viewport requests use the same bounded, serial +Drive poll as the overview.
+ * A partial or failed request is never published; drawing falls back to the
+ * complete full-sample signed cache until the requested window is complete. */
+static int wave_state D_ = 0, wave_slot D_ = -1, wave_tries D_ = 0;
+static u32 wave_start D_ = 0, wave_span D_ = 0, wave_lo D_ = 0, wave_hi D_ = 0, wave_at D_ = 0;
+static struct slc_peak_cursor wave_cursor D_;
 #define AN_TRIES 8
+
+/* Reloads and replacement writes can leave identical directory descriptors.
+ * Invalidate both completed and in-flight readers before reusing their bytes. */
+static void analyse_drop(int slot)
+{
+    extern void slc_sample_replaced(int k);
+    extern void smp_trim_view_replaced(int k);
+    slc_sample_replaced(slot);
+    smp_trim_view_replaced(slot);
+    if (slot >= 0 && slot != an_slot) return;
+    extern int smp_overlay_dirty;
+    if (an_state || wave_state || src_wait_slot >= 0) smp_overlay_dirty = 1;
+    an_state = wave_state = 0;
+    an_slot = wave_slot = src_wait_slot = -1;
+}
+
+static void analyse_drop_range(u32 lo, u32 hi)
+{
+    if (an_state && lo < an_hi && hi > an_lo) analyse_drop(an_slot);
+}
 
 /* slot K's frames and whether its frames are int16 (all that dn2samples and the recorder make) */
 u32 smp_slot_frames(int k, int *i16)
@@ -1775,9 +1834,11 @@ int smp_analyse(int k)
 {
     int i16;
     u32 n = smp_slot_frames(k, &i16);
-    if (!n || !i16 || an_state == 1 || !store_ok())
+    if (!n || !i16 || up_bytes || an_state == 1 || !store_ok())
         return -1;
     an_slot = k;
+    wave_state = 0;
+    wave_slot = -1;
     an_lo = le32(ENTRY(k)) - SMP_POOL_DDR;
     an_hi = an_lo + 2u * n;
     an_at = an_lo & ~511u;
@@ -1788,8 +1849,22 @@ int smp_analyse(int k)
     an_acc = 0;
     an_cnt = 0;
     an_tries = 0;
+    an_peak = 0;
+    slc_peak_cursor_width(&src_cursor, n, SRC_COLUMNS);
+    for (u32 j = 0; j < SRC_COLUMNS; j++)
+        src_contours[0][j] = src_contours[1][j] = 0;
     for (u32 j = 0; j < HIRES_W; j++)
         HIRES[j] = 0;
+    for (u32 j = 0; j < SLC_PEAK_COLUMNS; j++) {
+        SLICE_LOW[j] = 127;
+        SLICE_HIGH[j] = -128;
+    }
+    slc_peak_cursor_reset(&an_fine, n);
+    for (u32 j = 0; j < SLC_WINDOW_COLUMNS; j++) {
+        FULL_LOW[j] = 127;
+        FULL_HIGH[j] = -128;
+    }
+    slc_pixel_cursor_reset(&an_pixels, n);
     an_state = 1;
     return 0;
 }
@@ -1807,7 +1882,7 @@ int smp_analyse(int k)
 static int lp_into(int k);
 int smp_analyse_ui(int k)
 {
-    if (smp_pl_busy() || !BLK_READY)
+    if (up_bytes || smp_pl_busy() || !BLK_READY)
         return 1;
     if (k < 0 || k >= POOL_SLOTS)
         return -1;
@@ -1821,6 +1896,21 @@ int smp_analyse_ui(int k)
     if (an_state == 1)
         an_state = 0;
     return smp_analyse(k) == 0 ? 0 : -1;
+}
+
+/* Request only an idle reader. A foreground edit or recording owns its
+ * current request until it completes. Disk I/O occurs in analyse_poll. */
+const signed char *smp_src_contours(int k)
+{
+    extern int slc_state, rec_overlay;
+    if (k < 0 || k >= POOL_SLOTS || !dir_ok || up_bytes) return 0;
+    if (an_slot == k && an_state == 2 && le32(ENTRY(k)) - SMP_POOL_DDR == an_lo
+        && le32(ENTRY(k) + 4) == (an_hi - an_lo) / 2u)
+        return src_contours[0];
+    if (slc_state || rec_overlay || (an_state == -1 && an_slot == k)) return 0;
+    if (an_state != 1 && smp_analyse_ui(k) != 0) return 0;
+    src_wait_slot = k;
+    return 0;
 }
 
 int smp_analysis(int *pct)
@@ -1838,10 +1928,93 @@ const u8 *smp_hires(void)
     return HIRES;
 }
 
+const signed char *smp_hires_low(void) { return SLICE_LOW; }
+const signed char *smp_hires_high(void) { return SLICE_HIGH; }
+int smp_wave_scale(void) { return an_peak ? an_peak : 127; }
+
+/* Return complete cache metadata and schedule a finer view when necessary.
+ * This runs on the UI thread, as does analyse_poll: requests cannot race reads.
+ * Replacing a pending request discards its partial data and retries counter. */
+int smp_wave_view(int k, u32 start, u32 span, const signed char **low,
+                  const signed char **high, u32 *cache_start, u32 *cache_frames, u32 *columns)
+{
+    if (an_state != 2 || an_slot != k || !span) return 0;
+    u32 frames = (an_hi - an_lo) / 2u;
+    if (start >= frames) return 0;
+    if (span > frames - start) span = frames - start;
+    *low = SLICE_LOW; *high = SLICE_HIGH;
+    *cache_start = 0; *cache_frames = frames; *columns = SLC_PEAK_COLUMNS;
+    /* Whole view already has more than enough columns; retain the analysed
+     * overview and avoid a redundant whole-file read. */
+    if (!start && span == frames) {
+        wave_state = 0;
+        if (frames >= SLC_WINDOW_COLUMNS) {
+            *low = FULL_LOW; *high = FULL_HIGH;
+            *columns = SLC_WINDOW_COLUMNS;
+        }
+        return 1;
+    }
+    if (span < SLC_WINDOW_COLUMNS) return 1;   /* shorter-than-screen views reuse exact frame bins */
+    if (wave_slot != k || wave_start != start || wave_span != span || !wave_state) {
+        wave_slot = k; wave_start = start; wave_span = span;
+        wave_lo = an_lo + 2u * start;
+        wave_hi = wave_lo + 2u * span;
+        wave_at = wave_lo & ~511u;
+        wave_tries = 0;
+        for (u32 i = 0; i < SLC_WINDOW_COLUMNS; i++) {
+            WINDOW_LOW[i] = 127;
+            WINDOW_HIGH[i] = -128;
+        }
+        slc_pixel_cursor_reset(&wave_cursor, span);
+        wave_state = 1;
+    }
+    if (wave_state == 2) {
+        *low = WINDOW_LOW; *high = WINDOW_HIGH;
+        *cache_start = start; *cache_frames = span; *columns = SLC_WINDOW_COLUMNS;
+    }
+    return 1;
+}
+
+int smp_wave_view_failed(int k, u32 start, u32 span)
+{
+    return wave_state == -1 && wave_slot == k && wave_start == start && wave_span == span;
+}
+
+void smp_wave_view_cancel(void)
+{
+    /* A complete read remains reusable until another viewport is requested. */
+    if (wave_state != 2)
+        wave_state = 0;
+}
+
+static void wave_poll(void)
+{
+    if (wave_state != 1) return;
+    if (an_state != 2 || an_slot != wave_slot) { wave_state = 0; return; }
+    u32 n = wave_hi - wave_at;
+    if (n > CHUNK) n = CHUNK;
+    n = (n + 511u) & ~511u;
+    if (image_read(wave_at, n, STAGE(3)) != 0) {
+        if (++wave_tries >= AN_TRIES) wave_state = -1;
+        return;
+    }
+    wave_tries = 0;
+    for (u32 x = wave_at; x < wave_at + n; x += 2u) {
+        if (x < wave_lo || x + 1u >= wave_hi) continue;
+        int v = (short)(STAGE(3)[x - wave_at] | STAGE(3)[x - wave_at + 1u] << 8);
+        slc_bounds_add(wave_cursor.bin, WINDOW_LOW, WINDOW_HIGH, v);
+        slc_peak_cursor_next(&wave_cursor);
+    }
+    wave_at += n;
+    if (wave_at >= wave_hi) wave_state = 2;
+}
+
 static void analyse_poll(void)
 {
-    if (an_state != 1)
+    if (an_state != 1) {
+        wave_poll();
         return;
+    }
     u32 n = an_hi - an_at;
     if (n > CHUNK)
         n = CHUNK;
@@ -1850,6 +2023,11 @@ static void analyse_poll(void)
         if (++an_tries < AN_TRIES)              /* v0.40: a refused read is tried again, the */
             return;                             /* next passes; AN_TRIES refusals in a row: failed */
         an_state = -1;
+        if (src_wait_slot >= 0) {
+            extern int smp_overlay_dirty;
+            smp_overlay_dirty = 1;
+            src_wait_slot = -1;
+        }
         return;
     }
     an_tries = 0;
@@ -1861,7 +2039,20 @@ static void analyse_poll(void)
         int v = (short)(STAGE(3)[x - an_at] | STAGE(3)[x - an_at + 1] << 8);
         int a = v < 0 ? -v : v;
         u32 col = (i >> 6) * HIRES_W / ((frames >> 6) + 1u);
-        u8 pk = (u8)(a >> 7);
+        /* abs(-32768) is 32768: truncating 256 to u8 erased a full-scale peak. */
+        u8 pk = (u8)slc_pcm_peak(v);
+        int signed_peak = a >> 8;            /* stock takes magnitude BEFORE quantising */
+        if (signed_peak > an_peak) an_peak = signed_peak;
+        int signed_sample = slc_pcm_signed(v);
+        if (signed_sample < src_contours[0][src_cursor.bin])
+            src_contours[0][src_cursor.bin] = (signed char)signed_sample;
+        if (signed_sample > src_contours[1][src_cursor.bin])
+            src_contours[1][src_cursor.bin] = (signed char)signed_sample;
+        slc_peak_cursor_next(&src_cursor);
+        slc_bounds_add(an_fine.bin, SLICE_LOW, SLICE_HIGH, v);
+        slc_peak_cursor_next(&an_fine);
+        slc_bounds_add(an_pixels.bin, FULL_LOW, FULL_HIGH, v);
+        slc_peak_cursor_next(&an_pixels);
         if (col < HIRES_W && pk > HIRES[col])
             HIRES[col] = pk;
         u32 q = (u32)(a >> 6);
@@ -1874,8 +2065,14 @@ static void analyse_poll(void)
         }
     }
     an_at += n;
-    if (an_at >= an_hi)
+    if (an_at >= an_hi) {
         an_state = 2;
+        if (src_wait_slot >= 0) {
+            extern int smp_overlay_dirty;
+            smp_overlay_dirty = 1;
+            src_wait_slot = -1;
+        }
+    }
 }
 
 /* the transients of the analysed slot, as the host tool finds them (dn2samples.onsets):
@@ -2505,6 +2702,7 @@ int smp_pl_image_write(u32 off, u32 bytes, const void *buf) { return image_write
 
 void smp_pl_read_image(void)                    /* the image's directory and meta block, as they are */
 {
+    analyse_drop(-1);
     smp_hi = header_read();
     dir_ok = smp_hi != 0;
     meta_read();
@@ -2524,13 +2722,14 @@ int smp_pl_dir_commit(u32 bytes)                /* DIR as the image's directory 
 void smp_pl_quiesce(void)
 {
     extern void rec_halt(void);
+    extern void slc_pool_quiesce(void);
     rec_halt();
     smp_lib_preview_stop();
+    slc_pool_quiesce();                        /* save old slices before changing pool identity */
     lp_head = lp_tail;
     lp_k = -1;
     one_due = -1;
-    if (an_state == 1)
-        an_state = 0;
+    analyse_drop(-1);
     push_slot = -1;
     for (int k = 0; k < 4; k++)
         push_more[k] = 0;
@@ -2600,7 +2799,6 @@ void smp_pl_bad_fix(void)
 
 /* -- USB ------------------------------------------------------------------------------------ */
 
-static u32 up_bytes __attribute__((section(".data"))) = 0;       /* BEGIN's size; 0: none */
 static u32 up_block __attribute__((section(".data"))) = 0xFFFFFFFFu;   /* STAGE(2)'s offset */
 static u32 up_fill __attribute__((section(".data"))) = 0;
 
@@ -2782,6 +2980,7 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
             smp_lstate = L_IDLE;                    /* no load runs while the image changes */
             job_data = 0;
             rec_keep = dir_ok;                  /* DIR holds the old image's directory: */
+            analyse_drop(-1);
             up_bytes = bytes;                   /* its recordings are merged into the new */
             up_block = 0xFFFFFFFFu;
             up_fill = 0;

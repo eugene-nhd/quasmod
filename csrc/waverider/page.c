@@ -263,6 +263,7 @@ void wr_screen(void *screen, void *canvas)
     extern int smp_samp_of(int track);
     extern int smp_list_visible(void);
     extern void smp_list_draw(void *canvas);
+    extern void smp_transpose_overlay(void *canvas);
     extern void sl_screen(int phase, int covered);      /* parameter slides (csrc/slides) */
     sl_screen(0, 0);
     SCREEN_DRAW(screen, canvas);
@@ -274,6 +275,7 @@ void wr_screen(void *screen, void *canvas)
     extern int tn_visible(void);                /* v0.61: TUNING (csrc/sampler/tune.c) */
     extern void tn_draw(void *canvas);
     extern void tn_kb_draw(void *canvas);
+    smp_transpose_overlay(canvas);
     sl_screen(1, rec_visible() || slc_visible() || smp_fb_visible() || smp_list_visible() || tn_visible());
     if (tn_visible())
         tn_draw(canvas);

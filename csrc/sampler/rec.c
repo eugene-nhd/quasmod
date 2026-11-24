@@ -127,8 +127,12 @@ int rec_thres __attribute__((section(".data"))) = 0;        /* 0..120 */
 int rec_dest __attribute__((section(".data"))) = -1;        /* slot 0..126 (SAMP 1..127); -1 not chosen */
 static u32 work_at __attribute__((section(".data"))) = 0;   /* v0.33: when the save last moved */
 static u32 work_mark __attribute__((section(".data"))) = 0;
-int trim_zoom __attribute__((section(".data"))) = 0;      /* v0.33: TRIM's zoom, 0..3: 1x..8x */
-u32 trim_pos __attribute__((section(".data"))) = 0;       /* v0.33: its window's first frame */
+int trim_zoom __attribute__((section(".data"))) = 0;       /* change from the initial full radius */
+u32 trim_pos __attribute__((section(".data"))) = 0;
+u32 trim_span __attribute__((section(".data"))) = 0;
+int trim_gain __attribute__((section(".data"))) = 9;
+static u32 trim_radius __attribute__((section(".data"))) = 0;
+static u32 trim_anchor __attribute__((section(".data"))) = 0;
 int rec_rlen __attribute__((section(".data"))) = 0;         /* 0 MAX, else steps */
 int rec_rstrt __attribute__((section(".data"))) = 0;        /* 0 THRES, 1 PLAY */
 /* v0.59 MON (the RECORDER's C, owner 2026-11-17): hear SRC IN through the main out while armed or
@@ -450,8 +454,10 @@ void rec_poll(void)
             trim_e = n;
         }
         rec_phase = PH_TRIM;
-        trim_zoom = 0;                          /* v0.33: whole, and its fine waveform read */
-        trim_pos = 0;
+        trim_zoom = 0;
+        trim_pos = trim_anchor = 0;
+        trim_span = trim_radius = trim_n;       /* DT2 40020f10: full initial radius */
+        trim_gain = 9;
         extern int smp_analyse(int k);
         smp_analyse(trim_slot);
         smp_overlay_dirty = 1;
@@ -1023,16 +1029,15 @@ static void preview(int on)
 
 /* a TRIM knob: E START, H END. A detent moves a 1000th of the recording, more the faster
  * the knob turns (as a sample machine's start moves), a 10,000th with FUNC held */
-/* v0.33: TRIM's zoom (F: 1, 2, 4, 8 times, as the DT2's) and the window's place (G); the
- * window follows the end last moved. smp_page.c draws it from the slot's fine waveform. */
-
-static void trim_follow(u32 at)                 /* keep AT inside the window */
+/* Digitakt II 1.17, 40020520: the view follows the anchor between the
+ * trim markers. At either file boundary the original clips the visible span. */
+static void trim_follow(u32 anchor)
 {
-    u32 span = trim_n >> trim_zoom;
-    if (at < trim_pos || at >= trim_pos + span)
-        trim_pos = at > span / 2u ? at - span / 2u : 0u;
-    if (trim_pos + span > trim_n)
-        trim_pos = trim_n > span ? trim_n - span : 0u;
+    trim_anchor = anchor < trim_s ? trim_s : anchor > trim_e ? trim_e : anchor;
+    u32 radius = trim_radius < trim_n ? trim_radius : trim_n;
+    trim_pos = trim_anchor > radius ? trim_anchor - radius : 0;
+    u32 remaining = trim_n - trim_pos;
+    trim_span = radius > remaining / 2u ? remaining : 2u * radius;
 }
 
 static void trim_knob(int index, int delta, int fine)
@@ -1040,24 +1045,34 @@ static void trim_knob(int index, int delta, int fine)
     u32 now = FRAMES, dt = now - knob_at;
     knob_at = now;
     int ad = delta < 0 ? -delta : delta;
-    if (index == 6) {                           /* F: zoom */
-        int z = trim_zoom + (delta > 0 ? 1 : -1);
-        trim_zoom = z < 0 ? 0 : z > 3 ? 3 : z;
-        trim_follow(trim_s);
-        smp_overlay_dirty = 1;
-        return;
-    }
-    if (index == 7) {                           /* G: the window along the sample */
-        u32 span = trim_n >> trim_zoom, mv = span / 8u * (u32)ad;
-        if (delta < 0)
-            trim_pos = trim_pos > mv ? trim_pos - mv : 0u;
-        else
-            trim_pos = trim_pos + mv + span > trim_n ? (trim_n > span ? trim_n - span : 0u) : trim_pos + mv;
+    if (!trim_radius) trim_radius = trim_n;
+    if (index == 6 || index == 7) {
+        extern u32 smp_held_hi;
+        int pressed = (smp_held_hi >> (index + 8)) & 1u;
+        if (index == 6) {                       /* F, DT2 40020c6c */
+            int d = delta * (pressed ? 10 : 1);
+            if (fine) {
+                trim_gain = clamp(trim_gain + d, 1, 100);
+            } else {
+                /* Signed 32-bit MULS then DIVS on the original ColdFire. */
+                int radius = (int)((u32)(100 - d) * trim_radius) / 100;
+                if (radius > (int)trim_n) radius = (int)trim_n;
+                trim_radius = radius < 126 ? 126u : (u32)radius;
+                trim_zoom = (int)trim_n - (int)trim_radius;
+            }
+            trim_follow(trim_anchor);
+        } else {                                /* G, DT2 40020d20 */
+            u32 step = pressed ? trim_n / 128u : trim_radius / 30u;
+            u32 distance = step * (u32)ad;
+            u32 next = delta < 0 ? (distance < trim_anchor ? trim_anchor - distance : 0u)
+                                 : (distance < trim_n - trim_anchor ? trim_anchor + distance : trim_n);
+            trim_follow(next);
+        }
         smp_overlay_dirty = 1;
         return;
     }
     u32 mul = fine ? 1u : dt < 12u ? 12u : dt < 30u ? 5u : dt < 60u ? 2u : 1u;
-    u32 step = (trim_n >> trim_zoom) / (fine ? 10000u : 1000u) * mul * (u32)ad;   /* finer when zoomed */
+    u32 step = (trim_span ? trim_span : trim_n) / (fine ? 10000u : 1000u) * mul * (u32)ad;   /* finer when zoomed */
     if (step < 2u)
         step = 2u;
     int sgn = delta < 0 ? -1 : 1;
@@ -1072,7 +1087,7 @@ static void trim_knob(int index, int delta, int fine)
         if ((u32)(v < 0 ? 0 : v) < trim_s + 64u) v = (int)trim_s + 64;
         if ((u32)v > trim_n) v = (int)trim_n;
         trim_e = (u32)v;
-        trim_follow(trim_e > 0u ? trim_e - 1u : 0u);
+        trim_follow(trim_e);
     }
     smp_overlay_dirty = 1;                      /* drawn at once, not at the next tick */
 }

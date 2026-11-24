@@ -1255,3 +1255,8 @@ u32 slc_keynotes(u32 kbd, u32 *vec, u32 k)
     slc_kb_c = k;
     return KEYNOTES(kbd, vec, k);
 }
+
+/* TRIAL (v0.633 port, not final): the handoff's link.c calls these; their real bodies come with
+ * the slice editor's port (docs: dn2mod-v0633-plan.md 1a) */
+void slc_pool_quiesce(void) { }
+void slc_sample_replaced(int k) { (void)k; }
