@@ -25,6 +25,7 @@ No firmware bytes live in this repository: the records are read from the user's
 own local image at run time.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 import argparse
 import pathlib
 import struct

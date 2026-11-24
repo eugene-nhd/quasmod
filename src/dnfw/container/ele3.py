@@ -30,6 +30,7 @@ the header and table. Everything past the last section belongs to the trailer,
 which is `integrity.digest`'s business, not this module's.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 from dataclasses import dataclass
 
 from .section import Section

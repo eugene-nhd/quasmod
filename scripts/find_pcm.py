@@ -46,6 +46,7 @@ No firmware bytes are written into this repository; `out/` is gitignored, and
 the carved audio is a derivative of copyrighted firmware — it stays local.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 import argparse
 import math
 import pathlib

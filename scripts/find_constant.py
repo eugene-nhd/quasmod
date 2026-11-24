@@ -18,6 +18,7 @@ what you want to know when hunting for who owns a buffer.
     python scripts/find_constant.py <image.syx> 0x80005e60 [more...]
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 import argparse
 import pathlib
 import struct

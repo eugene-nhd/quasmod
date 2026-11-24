@@ -15,6 +15,7 @@ the tool lives on. When it is reached through WSL the temporary file is handed
 over as a `/mnt/<drive>/...` path.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 import shutil
 import re
 import subprocess

@@ -4,6 +4,7 @@ facts a faithful rebuild needs to reproduce.
 No parsing and no I/O here -- see `firmware.load` and `firmware.build`.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 from dataclasses import dataclass
 
 from ..container.ele3 import Container

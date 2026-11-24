@@ -21,6 +21,7 @@ module if it is ever wanted; what a disassembler needs is the address and the
 string.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 import re
 from dataclasses import dataclass
 

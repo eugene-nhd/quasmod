@@ -18,6 +18,7 @@ built without it boot through the normal update path and stall in recovery,
 so it is written here rather than left to chance. See `docs/flashing.md`.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 from dataclasses import dataclass
 
 from ..codec import aplib, aplibopt, aplibpack

@@ -9,6 +9,7 @@ declared container, then the transport wraps it. Each integrity field covers
 everything decided before it, so computing one early silently invalidates it.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 from ..container import ele3
 from ..container.section import Section, compress, store_raw
 from ..integrity import checksum, digest

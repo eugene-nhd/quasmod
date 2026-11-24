@@ -5,6 +5,7 @@ to a copy -- so a run either produces a fully patched image or changes nothing.
 A partially patched firmware is the one outcome worth engineering against.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 from dataclasses import dataclass
 
 from ..firmware.model import Firmware

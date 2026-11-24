@@ -10,6 +10,7 @@ are deliberately reachable through `words` rather than given speculative names,
 because a wrong name is worse than no name for the next reader.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 from dataclasses import dataclass
 
 WORD = 4

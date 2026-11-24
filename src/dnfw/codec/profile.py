@@ -10,6 +10,7 @@ The tokens come from `aplib.tokens`, the same reading the depacker uses, so a
 profile and a decode cannot disagree about what a stream contains.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 from dataclasses import dataclass
 
 from . import limits

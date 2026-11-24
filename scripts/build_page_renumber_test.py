@@ -95,6 +95,7 @@ own local image at build time and written back. Output is a .syx under
 00_Resources/02_Builds/, which is gitignored.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 import hashlib
 import pathlib
 import struct

@@ -17,6 +17,7 @@ the string "Multiplier" in its bootstrap section and verifies. Digitone 1.42A ha
 32-zero-byte trailer -- it is unsigned, and `find` correctly returns None.
 """
 
+from __future__ import annotations  # (v0.637: PyPy 3.9 runs the gate's SHARC parts)
 import hashlib
 import hmac
 from dataclasses import dataclass
