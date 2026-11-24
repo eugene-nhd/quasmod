@@ -75,3 +75,11 @@ for byte, and the build refuses a stock that differs.
 - The cost on the unit (the model counts instructions): about 10,000 an effect voice and DN2 block for
   CHORUS, 24,000 for REVERB, 14,000 for MNM F+D. The deadline (3/16 of a frame for all the effects
   together) leaves a voice dry rather than let a block overrun.
+
+## v0.639: ping-pong from a centred voice
+
+The ported delay swapped left and right into its loop for ping-pong. From a centred voice, both lanes
+are the same, so the echoes came out mono. Ping-pong now feeds the voice's (L + R) / 2 into the left
+loop alone and crosses the echoes in the feedback: left, right, left, whatever the voice's pan
+(`dnfw.mfx2.mnmchain.dly_block`, `test_ping_pong_bounces_a_centred_voice`, and the runner's centred
+burst).

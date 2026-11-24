@@ -4095,10 +4095,11 @@ wr_m2_loop_184.:
       F7 = F7 * F5;
       R3 = 0x0;                         // 0.0
       COMP(F1, F3);
-      IF LE JUMP 0xbd6ecc;                   // -> wr_m2_else_185.
-      F3 = PASS F0;
-      F0 = PASS F2;
-      F2 = PASS F3;
+      IF LE JUMP 0xbd6ecf;                   // -> wr_m2_else_185.
+      F3 = F0 + F2;
+      R4 = 0x3f000000;                  // 0.5
+      F0 = F3 * F4;
+      R2 = 0x0;                         // 0.0
       F3 = PASS F6;
       F6 = PASS F7;
       F7 = PASS F3;
@@ -4122,7 +4123,7 @@ wr_m2_else_185.:
       R12 = 0x40;
       R11 = MIN(R11, R12);
       R11 = PASS R11;
-      IF LE JUMP 0xbd6f75;                   // -> wr_m2_else_186.
+      IF LE JUMP 0xbd6f78;                   // -> wr_m2_else_186.
       R12 = 0x7ef311c7;
       R1 = R12 - R3;
       F13 = F3 * F1;
@@ -4166,9 +4167,9 @@ wr_m2_loop_187.:
       DM(I4, M6) = F2;
       R12 = 0x1;
       R13 = R13 - R12;
-      IF NE JUMP 0xbd6f38;                   // -> wr_m2_loop_187.
+      IF NE JUMP 0xbd6f3b;                   // -> wr_m2_loop_187.
       R11 = PASS R11;
-      IF LE JUMP 0xbd6f56;                   // -> wr_m2_else_188.
+      IF LE JUMP 0xbd6f59;                   // -> wr_m2_else_188.
       R14 = DM(0x2e2700);
       I1 = R14;
       R14 = DM(0x2e2704);
@@ -4179,7 +4180,7 @@ wr_m2_loop_189.:
       DM(I4, M6) = F2;
       R12 = 0x1;
       R11 = R11 - R12;
-      IF NE JUMP 0xbd6f4e;                   // -> wr_m2_loop_189.
+      IF NE JUMP 0xbd6f51;                   // -> wr_m2_loop_189.
 .GLOBAL wr_m2_else_188.;
 wr_m2_else_188.:
       R14 = DM(0x2e2700);
@@ -4194,7 +4195,7 @@ wr_m2_else_188.:
       DM(18, I2) = R0;
       DM(19, I2) = R0;
       DM(20, I2) = R0;
-      JUMP 0xbd6f7b;                         // -> wr_m2_fi_190.
+      JUMP 0xbd6f7e;                         // -> wr_m2_fi_190.
 .GLOBAL wr_m2_else_186.;
 wr_m2_else_186.:
       DM(18, I2) = R0;
@@ -4204,7 +4205,7 @@ wr_m2_else_186.:
 wr_m2_fi_190.:
       R6 = 0x46000000;                  // 8192.0
       COMP(F5, F6);
-      IF LT JUMP 0xbd6f83;                   // -> wr_m2_else_191.
+      IF LT JUMP 0xbd6f86;                   // -> wr_m2_else_191.
       F5 = F5 - F6;
 .GLOBAL wr_m2_else_191.;
 wr_m2_else_191.:

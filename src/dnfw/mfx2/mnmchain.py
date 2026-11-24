@@ -24,7 +24,10 @@ the Monomachine's kernel A chain, P:$4F5..$56C and $5FF..$6CD (research/mnmfx/ch
 pp. 41-42): a single tap, always at the tempo: DTIM in 256th notes (64 a beat); changing DTIM or the
 tempo speeds the loop up or slows it down (no gap, no click: a tape's loop, the chip's own way: its loop
 is a fixed memory read at a varying speed); DSND the send, bipolar (below 64: the stereo image kept;
-above: left and right swapped into the loop and in its feedback: ping-pong); DFB the feedback (64: the
+above: ping-pong, v0.639: the voice's (L + R) / 2 into the left loop alone and the echoes crossing in the
+feedback, so they go left, right, left ... whatever the voice's pan; v0.637/v0.638 swapped left and right
+into the loop, which a centred voice, the same on both sides, never heard: the owner, 2026-11-24,
+"Width and ping pong need to be stereo, no exceptions"); DFB the feedback (64: the
 echoes stay; above, they grow until they distort); DBAS a high pass and DWID a low pass above it, in the
 loop. Here: a loop of N words a channel read at the speed N / (the delay in samples), linear between
 words; the words passed are written with the loop's input (CCD-like at long delays, as the chip).
@@ -391,8 +394,8 @@ def dly_block(p: Prog, L: Layout) -> None:
             p.fop(1, 2, "+", 7)
             _clamp(p, 1, -8.0 * L.level, 8.0 * L.level, 3)
             p.sti(32, 3, 1)
-        # the loops' inputs: |snd| x the dry, the feedback x the echoes; ping-pong (snd > 0) crosses both
-        # (v0.638, mono: one loop, nothing to cross; with L = R the cross changes nothing anyway)
+        # the loops' inputs: |snd| x the dry, the feedback x the echoes; ping-pong (snd > 0): the dry's
+        # (L + R) / 2 into L's loop alone, the echoes crossed (v0.639; mono: one loop, nothing to cross)
         p.ld(1, C["snd"])
         p.fconst(3, 0.0)
         p.fop(4, 3, "-", 1)
@@ -405,15 +408,16 @@ def dly_block(p: Prog, L: Layout) -> None:
         if stereo:
             p.fop(7, 7, "*", 5)
 
-            def cross():
-                p.fpass(3, 0)
-                p.fpass(0, 2)
-                p.fpass(2, 3)
+            def pingpong():
+                p.fop(3, 0, "+", 2)
+                p.fconst(4, 0.5)
+                p.fop(0, 3, "*", 4)            # L's loop: the voice's (L + R) / 2
+                p.fconst(2, 0.0)               # R's: none of the dry
                 p.fpass(3, 6)
                 p.fpass(6, 7)
-                p.fpass(7, 3)
+                p.fpass(7, 3)                  # the echoes cross: L's into R's loop, R's into L's
             p.fconst(3, 0.0)
-            p.if_(1, "GT", 3, cross, kind="f")
+            p.if_(1, "GT", 3, pingpong, kind="f")
         p.fop(0, 0, "+", 6)                    # into L's loop
         if stereo:
             p.fop(2, 2, "+", 7)                # into R's

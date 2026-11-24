@@ -4013,9 +4013,15 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
 
     def inject(b):
         out = {v: _tone(b, v, 0.3 * P2.LANE_LEVEL) for v in (0, 1, 2, 3, 4, 5, 9)}
-        # the delays: a burst on the left alone (blocks 0..1; voice 8 at its first two blocks with the effect)
+        # the delays: a burst, blocks 0..1: centred into the ping-pongs (6, 7: v0.639, the owner's "ping
+        # pong need[s] to be stereo, no exceptions"), on the left alone into voice 8 at its first two
+        # blocks with the effect
         for v, at in ((6, 0), (7, 0), (8, run8)):
-            out[v] = _tone(b, v, 0.5 * P2.LANE_LEVEL, left_only=True) if at <= b < at + 2 else ([0.0] * BLOCK, [0.0] * BLOCK)
+            if at <= b < at + 2:
+                lv, _ = _tone(b, v, 0.5 * P2.LANE_LEVEL, left_only=True)
+                out[v] = (lv, list(lv) if v in (6, 7) else [0.0] * BLOCK)
+            else:
+                out[v] = ([0.0] * BLOCK, [0.0] * BLOCK)
         return out
     run, taps = run_mfx2(init, sound, machines, n, plan, inject=inject, warm=warm, tempo=TEMPO)
     if not run["ok"] or len(taps) != n or any("after" not in x for x in taps):
@@ -4035,8 +4041,17 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
             if max(abs(x) for x in (Lb if side == 0 else Rb)) > 1e-6:
                 return b
         return None
-    r6, r7 = first_on(6, 1, 0), first_on(7, 1, 0)
-    l6_quiet = all(max(abs(x) for x in _lr(taps[b]["after"][6])[0]) < 1e-6 for b in range(2, (2 * echo) // BLOCK))
+    def first_above(v, side, start, thr):
+        for b in range(start, n):
+            if max(abs(x) for x in _lr(taps[b]["after"][v])[side]) > thr:
+                return b
+        return None
+
+    def quiet(v, side, b0, b1, thr):
+        return all(max(abs(x) for x in _lr(taps[b]["after"][v])[side]) < thr for b in range(b0, b1))
+    thr = 0.05 * 0.5 * P2.LANE_LEVEL                         # a twentieth of the burst
+    pp = {v: (first_above(v, 0, 2, thr), first_above(v, 1, 2, thr),
+              quiet(v, 1, 2, (2 * echo) // BLOCK, thr)) for v in (6, 7)}
     l8 = first_on(8, 0, run8 + 2)
     r8 = first_on(8, 1, 0)
     dry8 = all(taps[b]["after"][8] == taps[b]["before"][8] for b in range(run8))
@@ -4052,9 +4067,10 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
             all(v > 1e-5 for v in heard.values()),
         "voices on stock filter types pass through bit-identical (5, 9..15)":
             all(x["after"][v] == x["before"][v] for x in taps for v in (5, *range(9, 16))),
-        "stereo ping-pong: MNM DLY (DSND 96) and MNM F+D (PING ON) answer a burst on the left alone on the "
-        "right, one DTIM later (150 samples at 300 BPM), and MNM DLY's left stays quiet until the second echo":
-            r6 == want_echo(0) and r7 == want_echo(0) and l6_quiet,
+        "v0.639, stereo ping-pong from a centred voice: MNM DLY (DSND 96) and MNM F+D (PING ON) answer a "
+        "centred burst on the left alone one DTIM later (150 samples at 300 BPM), the right quiet, then on "
+        "the right at the second DTIM":
+            all(pp[v][0] == want_echo(0) and pp[v][2] and pp[v][1] == (2 * echo) // BLOCK for v in (6, 7)),
         f"MNM DLY from cold (voice 8, block {start8}): dry while its room is cleared ({clear_blocks} blocks of "
         f"{P2.SLICE} words), then with the image kept (DSND 32) a burst on the left comes back on the left "
         "alone, one DTIM later": dry8 and l8 == want_echo(run8) and r8 is None,
@@ -4113,7 +4129,7 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     checks["the lanes are what the main mix hears: a tone in voice 0's left lane after the effects changes the "
            "main mix's left in that block"] = dl > 1e-3
     return {"ok": all(checks.values()), "checks": checks,
-            "numbers": {"heard": heard, "pingpong_first_right": [r6, r7], "want_echo_block": want_echo(0),
+            "numbers": {"heard": heard, "pingpong_left_right_quiet": pp, "want_echo_block": want_echo(0),
                         "cold": {"start": start8, "first_effect_block": run8, "first_left_echo": l8, "right": r8},
                         "out_mismatches": out_bad, "state_mismatches": st_bad, "main_mix_left_change": round(dl, 4),
                         "steps_first": taps[0]["steps"], "steps_max": max(x["steps"] for x in taps),

@@ -144,6 +144,22 @@ def test_positive_send_ping_pongs_and_negative_keeps_the_image():
     assert abs(st[1500, 0]) > 0.02 and abs(st[1500, 1]) < 1e-3 and abs(st[3000, 1]) < 1e-3
 
 
+def test_ping_pong_bounces_a_centred_voice():
+    """v0.639 (the owner: "Width and ping pong need to be stereo, no exceptions"): a voice the same on
+    both sides comes back on the left alone, then on the right alone, then left again; the stereo send
+    keeps it centred"""
+    x = np.zeros((6400, 2))
+    x[0] = [0.5, 0.5]                                                      # centred
+    pp, _ = _run("dly", [4, 127, 64, 0, 127, 0, 0, 0], x)
+    st, _ = _run("dly", [4, 0, 64, 0, 127, 0, 0, 0], x)
+    e = [(abs(pp[k * 1500, 0]), abs(pp[k * 1500, 1])) for k in (1, 2, 3)]
+    # (the other side's 1e-3 is the loop's own read between words, as test_positive_send_... allows)
+    assert e[0][0] > 0.02 and e[0][1] < 1e-3                              # left
+    assert e[1][1] > 0.02 and e[1][0] < 1e-3                              # right
+    assert e[2][0] > 0.02 and e[2][1] < 1e-3                              # left
+    assert np.max(np.abs(st[:, 0] - st[:, 1])) == 0.0 and abs(st[1500, 0]) > 0.02
+
+
 def test_feedback_64_holds_the_echoes():
     x = np.zeros((6400, 2))
     x[0] = [0.5, 0.5]
@@ -258,13 +274,15 @@ def test_the_lane_scale_changes_nothing_but_the_scale():
 
 def test_mnm_f_d_reads_its_delay_from_page_2_and_runs_the_filter_then_the_delay():
     """v0.638, MNM F+D (type 13): page 1's cells are FILT's; page 2's envelope delay (frame 308) is
-    DTIM, key tracking (326) DFB, BW.RT (324) PING; a burst on the left alone through an open filter
-    comes back, with PING ON, on the right one DTIM later (150 samples at 300 BPM), then on the left"""
+    DTIM, key tracking (326) DFB, BW.RT (324) PING; a centred burst through an open filter comes back,
+    with PING ON, on the left alone one DTIM later (150 samples at 300 BPM), then on the right alone
+    (v0.639); with PING OFF centred, on both sides alike"""
     L = _layout()
     v = 3
     open_filter = (0, 127, 0, 0, 0, 127, 64, 64)          # BASE 0 WDTH 127 HPQ 0 LPQ 0 ATK 0 DEC 127 BOFS/WOFS 64
     for ping in (1, 0):
-        burst = ([0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)], [0.0] * 32)
+        burst = ([0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)],
+                 [0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)])
         mem = _frame_mem(L, v, P2.MCHN, open_filter, {P2.CHAIN_DTIM: 1, P2.CHAIN_DFB: 40,
                                                        P2.CHAIN_PING: ping}, burst)
         C = L.mc.C
@@ -279,13 +297,13 @@ def test_mnm_f_d_reads_its_delay_from_page_2_and_runs_the_filter_then_the_delay(
         assert [flt(mem.get(C[f"D{k}"])) for k in range(5)] == [1.0, 127.0 if ping else 0.0, 40.0, 0.0, 127.0]
         Ls = np.concatenate([np.array(g[0]) for g in got])
         Rs = np.concatenate([np.array(g[1]) for g in got])
-        first_r = next((i for i in range(len(Rs)) if abs(Rs[i]) > 1e-6), None)
-        late_l = np.max(np.abs(Ls[64:300]))
         if ping:
-            assert first_r is not None and 140 <= first_r <= 160, first_r      # the right, one DTIM on
-            assert late_l < 1e-4                                              # the left: the filter's own tail only, until the 2nd echo
+            # the left at one DTIM (150), the right silent until the second (300), then the right alone
+            assert np.max(np.abs(Ls[140:200])) > 1e-3
+            assert np.max(np.abs(Rs[64:290])) < 1e-4                         # (the filter's own tail only)
+            assert np.max(np.abs(Rs[290:350])) > 1e-3 and np.max(np.abs(Ls[300:330])) < np.max(np.abs(Rs[300:330]))
         else:
-            assert first_r is None                                            # the image kept: left alone
+            assert np.max(np.abs(Ls - Rs)) == 0.0                             # the image kept: centred
             assert np.max(np.abs(Ls[140:200])) > 1e-3
     # its delay knobs never touch MNM DLY's (P0..P4 stay FILT's knobs)
     assert flt(mem.get(L.mc.C["P1"])) == 127.0

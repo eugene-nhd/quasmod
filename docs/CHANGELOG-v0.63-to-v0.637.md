@@ -5,6 +5,24 @@ v0.637. The builds below are private; of them v0.637 (3d4fb3c1) and v0.638 (6883
 59 steps, CLEARED TO FLASH 2026-11-24) were cleared to flash; v0.637a..c were sent untested at the
 owner's word. The git log (`git log v0.63..v0637`) has every step; this is the summary, newest first.
 
+## v0.639 (2026-11-24): ping-pong bounces a centred voice
+
+The owner had asked that "Width and ping pong need to be stereo, no exceptions". Rendering the
+showcase video's audio through the effects' own code showed that MNM DLY (DSND above 64) and MNM F+D
+(PING ON) gave left and right bit-identical from a centre-panned voice. The ported delay swapped left
+and right on the way into the loop, and swapping two equal sides changes nothing.
+
+Ping-pong now sends the voice's (L + R) / 2 into the left loop alone, and the echoes cross in the
+feedback. They go left, right, left, whatever the voice's pan. The stereo send (DSND below 64, PING
+OFF) is unchanged.
+
+- New unit test: a centred impulse comes back left alone, then right, then left.
+- MNM F+D's test and the SHARC runner's effects step now send a *centred* burst. The left must answer
+  one DTIM later with the right quiet, and the right at the second DTIM.
+
+Only the DSP program changed: the ColdFire code is byte-identical to v0.638's, so the unit's version
+label still reads 0.638.
+
 ## v0.638 (2026-11-24): the effects on each voice's stereo lanes; MNM F+D; the runner faster
 
 CLEARED TO FLASH: `DN2mod-v0638.syx`, sha256 688377697c5ce2fd89f1f419b18c8fb1c0de3b0801472f6943b85f66c5be28fb.
