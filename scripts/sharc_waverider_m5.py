@@ -530,7 +530,7 @@ def main(argv=None):
     sound, machines = m4.init_sound(a.image)
     m5 = Image(dk, dsp.section7(stock))
     stock_img = Image(dk, stock)
-    s7 = OUT / "m5_section7_waverider.bin"
+    s7 = OUT / f"m5_section7_waverider{'_' + a.tag if a.tag else ''}.bin"   # v0.637: one a part (parts run at once)
     s7.write_bytes(m5.stream)
     report = {"digikit": {"path": str(a.digikit), "head": dk.head}, "section7_sha256": m5.sha,
               "section7_bytes": len(m5.stream), "section7_file": str(s7),

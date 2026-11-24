@@ -558,6 +558,11 @@ static int closes(u32 code)
 #define ONESHOT 8                               /* dnfw.sampler.machines.TYPE_OF; the sample machines
                                                  * are 8..13 (14 is a Monomachine machine) */
 #define SAMP_MACHINE(ty) ((ty) >= ONESHOT && (ty) <= 13)
+#define MD_TYPE 5                               /* v0.634: PERC, shown as MACHINEDRUM */
+#define MD_VOICES 2                             /* v0.637: the Machinedrum's start (the owner: 2 or 3) */
+#define VOICE_ALLOC 0x43B8u                     /* v0.637: the voice allocator in the UI root (VOICE SETUP) */
+#define VOICES_SET ((void (*)(u32, u32, u32))0x40029094u)   /* stock: (allocator, track, voices), 0 = DYN */
+u32 smp_voices_set __attribute__((section(".data"))) = 0;  /* v0.637: commits that set VOICES (the gate reads it) */
 
 int smp_assign(int track, int slot)
 {
@@ -634,6 +639,21 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
             u32 ps = PARAM_SET(owner, mnm_rid[j], track);
             if (ps)
                 SET_VALUE(ps, mnm_rid[j], (u32)mnm_default[mi][j], track, 0, 0, 1);
+        }
+    }
+    /* v0.637 (owner, 2026-11-23: "by default, unison should be set to 1 for each brand-new
+     * instrument ... Machinedrum can be set to 3 or 2"): a track given one of our instruments
+     * starts with VOICE SETUP's VOICES at 1 (the Monomachine's and the sample machines, mono as
+     * on theirs) or 2 (the Machinedrum's), not DYN (all 16): fewer voices to render. Through
+     * stock's own setter (0x40029094: the voice allocator at UI root + 0x43B8, the track, the
+     * count; it clamps to the voices free and tells the allocator), as the menu's E knob does */
+    if (track < 16 && KIT && SOUND_TYPE(track) == (int)type && was != (int)type) {
+        int ty = (int)type;
+        int nv = ty == MD_TYPE ? MD_VOICES : (mnm_index(ty - 4) >= 0 || SAMP_MACHINE(ty)) ? 1 : 0;
+        u32 root = nv ? UI_OWNER() : 0;
+        if (root) {
+            VOICES_SET(root + VOICE_ALLOC, track, (u32)nv);
+            smp_voices_set++;
         }
     }
     return r;

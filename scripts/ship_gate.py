@@ -309,6 +309,20 @@ LOWTRAP: dict[int, list[str]] = {}         # v0.46: wild reads seen, per thread 
 LIVE: list[subprocess.Popen] = []            # steps running (the SHARC runner beside the rest)
 
 
+def sharc_jobs_auto() -> int:
+    """v0.637: SHARC runner parts at once: a core each, keeping one for the ColdFire steps, and
+    2.5 GB of available memory each (a part under PyPy peaks near 1.8 GB); at most 4"""
+    cores = os.cpu_count() or 1
+    mem_gb = 0.0
+    try:
+        for ln in pathlib.Path("/proc/meminfo").read_text().splitlines():
+            if ln.startswith("MemAvailable:"):
+                mem_gb = int(ln.split()[1]) / 1e6
+    except OSError:
+        mem_gb = 8.0
+    return max(1, min(4, cores - 1, int(mem_gb // 2.5)))
+
+
 def run(name, cmd, log_dir, env=None, cwd=ROOT, trace=None):
     """Run CMD, log its output to LOG_DIR/NAME.log, -> (rc, output). TRACE: a directory for
     the step's trace (gate_cache: what it read)."""
@@ -367,6 +381,9 @@ def main() -> int:
     # emulator's steps (the SHARC runner, the coupled THRES and FLEX) run under PyPy, 3-4x faster,
     # same checks. Its venv holds the same patched libunicorn. scripts/gate_crosscheck.py reruns
     # them under CPython and compares every report. "" (or no such file) runs them under CPython.
+    p.add_argument("--sharc-jobs", type=int, default=0,
+                   help="v0.637: SHARC runner parts at once (0: by the machine, cores - 1 and 2.5 GB "
+                        "of free memory a part, at most 4; 1: one after another as before)")
     p.add_argument("--pypy", default=str(ROOT.parent / "pypy-venv/bin/python"),
                    help="PyPy with numpy and the patched unicorn, for the SHARC emulator's steps")
     p.add_argument("--digikit-sharc", default=os.environ.get(
@@ -530,20 +547,35 @@ def main() -> int:
 
             def sharc_thread():
                 # v0.28: in parts (gate_sharc.parts: together the runner's default steps), each
-                # cached on its own; the verdict is every part's
-                try:
-                    for steps in sharc_want:
-                        cmd = gate_sharc.command(a.stock, a.digikit_sharc, steps, "part_" + "_".join(steps),
-                                                 python=a.sharc_py)
+                # cached on its own; the verdict is every part's. v0.637 (the owner: "multiple sharc
+                # tests to run simultaneously"): up to --sharc-jobs parts at once, each its own
+                # process (a part's checks do not depend on the order); after a failure no part
+                # not yet started starts
+                import concurrent.futures as _cf  # noqa: PLC0415
+                jobs = a.sharc_jobs or sharc_jobs_auto()
+                print(f"  (SHARC runner: {len(sharc_want)} part(s), {jobs} at once)", flush=True)
+                failed = threading.Event()
 
-                        def body(tdir, cmd=cmd, steps=steps):
-                            rc, out = run(f"sharc_m5_{'_'.join(steps)}", cmd, logs, trace=tdir)
-                            return gate_sharc.verdict(rc, out)
+                def one(steps):
+                    if failed.is_set():
+                        return
+                    cmd = gate_sharc.command(a.stock, a.digikit_sharc, steps, "part_" + "_".join(steps),
+                                             python=a.sharc_py)
+
+                    def body(tdir, cmd=cmd, steps=steps):
+                        rc, out = run(f"sharc_m5_{'_'.join(steps)}", cmd, logs, trace=tdir)
+                        return gate_sharc.verdict(rc, out)
+                    try:
                         ok, detail = cached(f"SHARC runner: {','.join(steps)}", [cmd], body, own=gate_sharc.OWN)
-                        sharc_box.append((ok, f"{','.join(steps)}: {detail}"))
-                        print(f"  (SHARC runner, {','.join(steps)}: {'PASS' if ok else 'FAIL'})", flush=True)
-                        if not ok:
-                            break
+                    except Exception as e:      # noqa: BLE001
+                        ok, detail = False, f"the runner did not run: {e}"
+                    sharc_box.append((ok, f"{','.join(steps)}: {detail}"))
+                    print(f"  (SHARC runner, {','.join(steps)}: {'PASS' if ok else 'FAIL'})", flush=True)
+                    if not ok:
+                        failed.set()
+                try:
+                    with _cf.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+                        list(pool.map(one, sharc_want))
                 except Exception as e:          # noqa: BLE001
                     sharc_box.append((False, f"the runner did not run: {e}"))
         else:

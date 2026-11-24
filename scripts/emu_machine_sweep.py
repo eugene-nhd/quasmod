@@ -53,6 +53,11 @@ ACTIVE = 0x42431A6C                         # the UI's active track (byte)
 REDRAW = 0x4011D32A                         # the UI loop's draw of every view on its screen
 REPORTER = 0x4011EA6A                       # the firmware's EXCEPTION reporter
 LOW_END = 0x3FFFFFFF                        # below DDR: nothing of ours may read here
+# v0.637: VOICE SETUP, 5 bytes a track in the live kit (+1 VOICES, 0 = DYN; +2 unison; +3 spread)
+VOICE_SETUP = 0x5D20
+VOICE = (6, 0)                              # [VOICE], code 49
+VOICES_START = {5: 2, **{t: 1 for t in (6, 7, 14, 15, 16, 18, 19, 20, 8, 9, 10, 11, 12, 13)}}
+VOICE_SHOTS = (5, 6, 8)
 
 
 class Run:
@@ -176,6 +181,7 @@ def sweep(a, stock, order) -> dict:
     r.panel.settle(20_000_000)
     track = r.m.read(ACTIVE, 1)[0]
     picks, ok = [], True
+    prev_voices = r.m.read(r.m.long(KIT) + VOICE_SETUP + 5 * track + 1, 1)[0]
     r.step = "MACHINE SEL"
     r.machine_sel()
     for _ in range(len(order) + 4):           # to the top (dividers are skipped)
@@ -198,13 +204,28 @@ def sweep(a, stock, order) -> dict:
         syn = r.frame()
         row = {"i": i, "want": t, "got": got, "menu_closed": closed != menu,
                "fltr_drawn": fltr != closed, "syn_drawn": syn != fltr, "screen": shot}
-        row["ok"] = got == t and row["menu_closed"] and row["fltr_drawn"] and row["syn_drawn"]
+        # v0.637 (owner): one of our instruments starts with VOICE SETUP's VOICES at 1 (the
+        # Monomachine's, the sample machines) or 2 (the Machinedrum's); a stock pick leaves it
+        voices = r.m.read(r.m.long(KIT) + VOICE_SETUP + 5 * track + 1, 1)[0]
+        want_v = VOICES_START.get(t)
+        row["voices"] = voices
+        row["voices_ok"] = voices == want_v if want_v is not None else voices == prev_voices
+        prev_voices = voices
+        if t in VOICE_SHOTS:
+            r.tap(VOICE)
+            r.panel.screen(f"voice_setup_{t}")
+            r.panel.tap(NO)
+            r.panel.settle(10_000_000)
+        row["ok"] = got == t and row["menu_closed"] and row["fltr_drawn"] and row["syn_drawn"] and row["voices_ok"]
         ok = ok and row["ok"]
         picks.append(row)
         print(f"  {'ok  ' if row['ok'] else 'FAIL'}  pick {i:2d}: type {t:2d} -> track {track + 1} has {got}"
               f"{'' if row['menu_closed'] else '; the menu did not close'}"
-              f"{'' if row['fltr_drawn'] and row['syn_drawn'] else '; a page did not draw'}", flush=True)
+              f"{'' if row['fltr_drawn'] and row['syn_drawn'] else '; a page did not draw'}"
+              f"; VOICES {row['voices'] or 'DYN'}{'' if row['voices_ok'] else ' (WRONG)'}", flush=True)
     facts = {"every row picked, in the list's order": ok and len(picks) == len(order),
+             "v0.637: each of our instruments starts with VOICE SETUP's VOICES at 1 (the Machinedrum's 2); "
+             "a stock pick leaves it": all(p["voices_ok"] for p in picks) and len(picks) == len(order),
              "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}
     return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks,
             "low": r.low, "low_steps": r.low_steps, "faults": r.faults}

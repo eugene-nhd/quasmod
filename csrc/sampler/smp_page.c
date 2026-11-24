@@ -2298,8 +2298,16 @@ static void trim_draw(void *c)
         TRIM_BORDER(c, 0, 9, 127, 51, 1);
         wave(c, trim_slot, 1, 126, 30, 18, trim_s, trim_e, trim_n ? trim_n : 1);
     } else {
+        /* v0.637: no waveform read yet (or none to read): START, END and the zoom window are
+         * still drawn, as the region between the markers in the window F and G set, so E, H
+         * and F show what they do before the analysis has anything to draw */
+        first = trim_pos;
+        span = trim_span ? trim_span : (trim_n ? trim_n : 1u);
         TRIM_BORDER(c, 0, 9, 127, 51, 1);
         LABEL(c, 64, 30, "%s", "NO WAVEFORM");
+        int left = trim_marker_x(trim_s, first, span);
+        int right = trim_marker_x(trim_e, first, span);
+        TRIM_RECT(c, left, 8, right < left ? left : right, 52, -1);
     }
     int f = rec_pv_frame();
     trim_head_x = f >= 0 && (u32)f >= first && (u32)f - first < span
