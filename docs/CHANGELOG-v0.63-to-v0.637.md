@@ -45,6 +45,13 @@ What changes on the instrument:
     slot (they decline it).
 - **Trig held + D:** the sample list now closes when the trig is let go (it had stayed until the next
   redraw).
+- **Voices for new instruments** (the owner, 2026-11-23): picking one of the mod's instruments in
+  MACHINE SEL sets the track's VOICE SETUP → VOICES to **1** (the Monomachine machines and the sample
+  machines, mono as on their own instruments) or **2** (MACHINEDRUM), not DYN (all 16). Done through
+  the firmware's own VOICES setter, as the menu's knob does; a stock machine's pick leaves it alone.
+  Fewer voices to render, so less DSP load.
+- **The recorder's TRIM screen** with no waveform read yet still draws START, END and the zoom window
+  (they had vanished behind NO WAVEFORM since the Digitakt II TRIM view came in).
 
 What the gate checks now:
 
@@ -62,9 +69,13 @@ What the gate checks now:
   - `trigsamp`.
   - `stfmt`.
   - The FLTR sweep's start values and knobs, and MACHINE SEL opening on SYN from the FLTR page.
+  - The machine sweep reads VOICES after every pick (1 for ours, 2 for MACHINEDRUM, untouched by
+    stock's).
 - **New SHARC runner part `mfx2`:** bit for bit with four effect tracks at once, and the deadline fed
   late; MNM DLY silent until its first echo (block 19, as 375 samples predict) and heard after; MNM
   FILT changing its track.
+- **SHARC parts at once:** `ship_gate.py --sharc-jobs N` runs N parts of the SHARC runner side by side
+  (default: the cores less one, 2.5 GB of free memory a part, at most 4; `1` is the old one-by-one).
 - **PyPy:** the SHARC runner runs under PyPy 3.9 (`ship_gate.py --pypy`); digikit's SHARC tools needed
   `from __future__ import annotations` and four `X | Y` aliases written with `typing` (the package's
   `bench/pypy39_compat.py` makes those edits to a digikit tree).
@@ -104,11 +115,14 @@ What the gate checks now:
   valve.
 - **v0.631:** FLEX out of the ColdFire code; the slice glide halves its distance a step.
 
-## Still open (the owner's lists of 2026-11-21 and 2026-11-23)
+## Still open after v0.637
 
-1. **The Monomachine's filter and delay**, matched closely at 1x (the owner, 2026-11-23: no separate
-   amp envelope and no bit crush needed; the chorus is done).
-2. **DPRO-BBOX** on +Drive samples, with ONESHOT's sample select and the BBOX's architecture: 24
-   sounds over two octaves, x sqrt(2) every 24 notes, RTRG/RTIM.
-3. The Digitakt II UI items from the handoff zip.
-4. The full gate on the final build; the video; the final package.
+1. **DPRO-BBOX**: dropped by the owner (2026-11-23, 19:49: "don't even worry about BBox"). Its RTRG and
+   RTIM on ONESHOT, which the owner offered instead, are not in: they need two new sound parameters,
+   and the only free records carry WaveTone's defaults (50), so every ONESHOT saved before would
+   start retriggering. A clean way needs records of their own (default 0); not attempted tonight.
+2. **True stereo output** (stereo samples play as (L + R) / 2); the slice editor's deep zoom and
+   transient finder on a stereo slot.
+3. **MNM FILT's resonance** uses an approximate curve, not the Monomachine's own table ($142F06).
+4. The handoff's other Digitakt II UI items (the preset pool, bank tabs) are not merged; the TRIM
+   view, SRC miniature, octave overlay, picker pane and waveform analysis are.

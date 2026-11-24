@@ -953,13 +953,17 @@ def main() -> int:
                      f"poke:{g['smp_saved']}:00000000,poke:{g['rec_overlay']}:00000001,"
                      f"poke:{g['rec_phase']}:00000004,wait:10,mem:{g['rec_phase']}:4,"
                      f"poke:{g['smp_saved']}:00000001,wait:10,mem:{g['rec_phase']}:4,png:t1,spin:4:5,wait:5,"
-                     f"mem:{g['trim_s']}:4,spin:7:-3,wait:5,mem:{g['trim_e']}:4,png:t2,spin:5:2,wait:5,png:tz,"
+                     f"mem:{g['trim_s']}:4,spin:7:-3,wait:5,mem:{g['trim_e']}:4,png:t2,"
                      f"mem:{g['smp_cmds']}:4,"
                      f"press:17,wait:2,press:10,wait:3,mem:{g['rec_pv_on']}:4,mem:{g['smp_cmds']}:4,"
                      f"mem:{g['trim_head_x']}:4,png:p0,addl:0x4058e8d4:150,wait:3,mem:{g['trim_head_x']}:4,png:p1,"
                      f"addl:0x4058e8d4:150,wait:3,mem:{g['trim_head_x']}:4,png:p2,"
                      f"release:10,wait:3,release:17,wait:3,mem:{g['rec_pv_on']}:4,mem:{g['smp_func_held']}:4,"
-                     f"mem:{g['smp_cmds']}:4,mem:{g['trim_head_x']}:4,png:pr,yes,wait:10,mem:{g['rec_phase']}:4,png:n0,"
+                     f"mem:{g['smp_cmds']}:4,mem:{g['trim_head_x']}:4,png:pr,"
+                     # v0.637: F's zoom last on TRIM (the Digitakt II view: the window narrows round the
+                     # marker last moved, so it would move the preview's playhead out of view above);
+                     # 80 detents, as the first ~70 (1 % each) narrow a view still clipped to the file
+                     f"spin:5:80,wait:5,png:tz,mem:{lay['trim_zoom']:#x}:4,yes,wait:10,mem:{g['rec_phase']}:4,png:n0,"
                      # v0.54: FILE NAME is the DN2's own NAME screen (NameView, docs/name-screen.md),
                      # spelt with its own keys: UP gives A, RIGHT, UP twice gives B
                      f"mem:{g['sn_opens']}:4,up,wait:5,right,wait:5,up,wait:5,up,wait:5,"
@@ -1013,7 +1017,7 @@ def main() -> int:
                              "samp": after[0x6A] == 5,
                              "frames": r["screen_frames"] > 0,
                              "v0.33: F zooms TRIM (drawn)": int(m[f"{lay['trim_zoom']:#x}"], 16) >= 1
-                             and pathlib.Path(r["screens"]["tz"]).read_bytes() != pathlib.Path(r["screens"]["t2"]).read_bytes()}
+                             and pathlib.Path(r["screens"]["tz"]).read_bytes() != pathlib.Path(r["screens"]["pr"]).read_bytes()}
                     good = all(facts.values())
                     why = str(facts) + f" phases {phases} cmds {cmds} name {name} heads {heads}"
                 return good, ("SAVING on to TRIM; TRIM's ends move; FUNC + YES previews while held, its playhead "
