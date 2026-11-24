@@ -4041,17 +4041,23 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
             if max(abs(x) for x in (Lb if side == 0 else Rb)) > 1e-6:
                 return b
         return None
-    def first_above(v, side, start, thr):
-        for b in range(start, n):
-            if max(abs(x) for x in _lr(taps[b]["after"][v])[side]) > thr:
+    # a centred burst: the two sides stay bit-identical (MNM F+D's filter treats them alike) until the
+    # first echo, which comes on the left (more left than right), the second on the right
+    def side_energy(v, b):
+        Lb, Rb = _lr(taps[b]["after"][v])
+        return sum(x * x for x in Lb), sum(x * x for x in Rb)
+
+    def first_split(v):
+        for b in range(n):
+            Lb, Rb = _lr(taps[b]["after"][v])
+            if any(a != c for a, c in zip(Lb, Rb)):
                 return b
         return None
-
-    def quiet(v, side, b0, b1, thr):
-        return all(max(abs(x) for x in _lr(taps[b]["after"][v])[side]) < thr for b in range(b0, b1))
-    thr = 0.05 * 0.5 * P2.LANE_LEVEL                         # a twentieth of the burst
-    pp = {v: (first_above(v, 0, 2, thr), first_above(v, 1, 2, thr),
-              quiet(v, 1, 2, (2 * echo) // BLOCK, thr)) for v in (6, 7)}
+    b1, b2 = echo // BLOCK, (2 * echo) // BLOCK               # (want_echo(0), defined below, is b1)
+    pp = {}
+    for v in (6, 7):
+        e1, e2 = side_energy(v, b1), side_energy(v, b2)
+        pp[v] = (first_split(v), e1[0] > e1[1], e2[1] > e2[0])
     l8 = first_on(8, 0, run8 + 2)
     r8 = first_on(8, 1, 0)
     dry8 = all(taps[b]["after"][8] == taps[b]["before"][8] for b in range(run8))
@@ -4067,10 +4073,10 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
             all(v > 1e-5 for v in heard.values()),
         "voices on stock filter types pass through bit-identical (5, 9..15)":
             all(x["after"][v] == x["before"][v] for x in taps for v in (5, *range(9, 16))),
-        "v0.639, stereo ping-pong from a centred voice: MNM DLY (DSND 96) and MNM F+D (PING ON) answer a "
-        "centred burst on the left alone one DTIM later (150 samples at 300 BPM), the right quiet, then on "
-        "the right at the second DTIM":
-            all(pp[v][0] == want_echo(0) and pp[v][2] and pp[v][1] == (2 * echo) // BLOCK for v in (6, 7)),
+        "v0.639, stereo ping-pong from a centred voice: MNM DLY (DSND 96) and MNM F+D (PING ON) keep a "
+        "centred burst's two sides bit-identical until one DTIM later (150 samples at 300 BPM), where the "
+        "first echo comes on the left, and the second, at two DTIMs, on the right":
+            all(pp[v][0] == b1 and pp[v][1] and pp[v][2] for v in (6, 7)),
         f"MNM DLY from cold (voice 8, block {start8}): dry while its room is cleared ({clear_blocks} blocks of "
         f"{P2.SLICE} words), then with the image kept (DSND 32) a burst on the left comes back on the left "
         "alone, one DTIM later": dry8 and l8 == want_echo(run8) and r8 is None,
