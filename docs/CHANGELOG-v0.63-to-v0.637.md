@@ -1,10 +1,13 @@
 # Changelog, v0.63 FLEXLEVEL to v0.638
 
-v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line. The
-builds below are private; of them only v0.637 (3d4fb3c1) and, once its gate has run, v0.638 were
-cleared to flash. The git log (`git log v0.63..v0637`) has every step; this is the summary, newest first.
+v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
+v0.637. The builds below are private; of them v0.637 (3d4fb3c1) and v0.638 (68837769, the full gate:
+59 steps, CLEARED TO FLASH 2026-11-24) were cleared to flash; v0.637a..c were sent untested at the
+owner's word. The git log (`git log v0.63..v0637`) has every step; this is the summary, newest first.
 
 ## v0.638 (2026-11-24): the effects on each voice's stereo lanes; MNM F+D; the runner faster
+
+CLEARED TO FLASH: `DN2mod-v0638.syx`, sha256 688377697c5ce2fd89f1f419b18c8fb1c0de3b0801472f6943b85f66c5be28fb.
 
 The owner's unit on v0.637a..c showed three things:
 - the effects were dry on the outputs;
