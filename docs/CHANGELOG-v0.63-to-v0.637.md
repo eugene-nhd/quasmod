@@ -4,6 +4,17 @@ v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated 
 version below it is private and **none has been cleared to flash**. The git log (`git log v0.63..v0637`)
 has every step; this is the summary, newest first.
 
+## v0.637c (2026-11-24, 05:40): I12 and M14 kept for stock. NOT gated in full (the owner's call)
+
+The owner's unit on v0.637b (Overbridge on, a blank project, a DDRW track): still a beep as soon as
+an effect ran. The effects' subroutines return through I12 (`JUMP (M14, I12)`), and their entry never
+saved I12: PERC's entry does (`DM(0x2dde58) = I12`), the effects' did not. Every effect that ran
+gave stock back a wrong I12 in the middle of its mix code (v0.637 never showed it: its deadline left
+every effect out, so no subroutine ran). Now I12 and M14 are saved with the other registers, M14 is
+set to 1 for the subroutines (it is the C ABI's 1 only at a C call; this entry is inside stock's
+own code), and both go back at the exit. Every save, restore and status-stack instruction decoded
+back with digikit's SHARC decoder to the register meant. Static gate steps PASS; effect tests 97 passed.
+
 ## v0.637b (2026-11-24, 05:20): the effects give stock its state back. NOT gated in full (the owner's call)
 
 The owner's unit on v0.637a: an effect switched on gave a high, repeating beep (the DSP's output

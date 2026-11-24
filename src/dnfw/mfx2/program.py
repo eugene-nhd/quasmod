@@ -30,7 +30,12 @@ STATE_STRIDE = 256
 BUF_STRIDE = 0x20000
 SLICE = 1024                            # v0.637a: a started effect's DDR room cleared 1,024 words a block (was 4,096:
                                         # some 40,000 cycles of DDR writes in the block the effect was picked in)
-SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6"]
+SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12", "M14"]
+# v0.637c (the owner's unit, Overbridge on: a beep whenever an effect ran): the effects' subroutines
+# return through I12 (`JUMP (M14, I12)`, dnfw.perc.dsl.call) and the entry never saved it: PERC's does
+# (perc.asm, DM(0x2dde58) = I12), mfx2's did not, so every effect that ran handed stock back a wrong
+# I12. And M14 is the C ABI's 1 at PERC's C call, but this entry is inside stock's own mix code: set
+# here, restored at the exit
 # v0.637a: ASTAT (and MODE1) go through the status stack (PUSH STS / POP STS), not through memory: the
 # assembler encodes `DM(a) = ASTAT` as MMASK's code (0x73; ASTATx is 0x76, MODE1 0x72; digikit's and
 # selache's own disassembler agree), so v0.636/v0.637 saved MMASK twice and never gave stock its ASTAT back
@@ -433,6 +438,7 @@ def program(L: Layout) -> str:
     p.e("NOP;", "a MODE1 change takes effect a cycle later")
     save(p, L)
     p.e("M6 = 1;")
+    p.e("M14 = 1;", "the subroutines' return stride (dnfw.perc.dsl.call); stock's back at the exit")
     deadline(p)
     frame(p, L)
     finish(p)
