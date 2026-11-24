@@ -4,6 +4,24 @@ v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated 
 version below it is private and **none has been cleared to flash**. The git log (`git log v0.63..v0637`)
 has every step; this is the summary, newest first.
 
+## v0.637b (2026-11-24, 05:20): the effects give stock its state back. NOT gated in full (the owner's call)
+
+The owner's unit on v0.637a: an effect switched on gave a high, repeating beep (the DSP's output
+replaying), with a DDRW track. Two faults at the effects' entry, both invisible to the emulator:
+- **ASTAT was never restored.** The assembler encodes `DM(a) = ASTAT` / `ASTAT = DM(a)` with MMASK's
+  register code (0x73; ASTATx is 0x76; digikit's decoder and selache's own disassembler agree), so
+  since v0.636 the effects saved and restored MMASK and handed stock back their own flags. Stock's
+  code after the hook ran on the wrong condition flags.
+- **Stock's core modes at the hook.** The effects hook in the middle of stock's mix code, where
+  SIMD (PEYEN), broadcast loads (BDCST1/9), circular buffering (CBUFEN) and bit reversal may be
+  on; the runner enters with MODE1 = 0.
+- Now: `PUSH STS` first (stock's ASTATx, ASTATy, MODE1 onto the status stack), `BIT CLR MODE1`
+  for PEYEN, BDCST1, BDCST9, CBUFEN, BR0, BR8, our registers saved and restored, `POP STS` last.
+  Each of those instructions decoded back with digikit's SHARC decoder to the registers meant.
+- The effects' budget is now 3/16 of a frame (the stock's silent frame alone is 62 %), and a
+  picked effect clears its DDR room 1,024 words a block (was 4,096: ~40,000 cycles in one block).
+- Checked as v0.637a: static gate steps PASS; effect tests 97 passed; ColdFire code unchanged.
+
 ## v0.637a (2026-11-24, 04:50): the effects' timing fix. NOT gated in full (the owner: no SHARC runner this time)
 
 The owner's unit on v0.637: every Monomachine effect (CHORUS .. REVERB, MNM FILT, MNM DLY) played dry.

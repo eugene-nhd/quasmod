@@ -28,8 +28,12 @@ R_CELLS = (0x1F0, 0x1F4, 0x1F8, 0x1FC, 0x1CC, 0x1D0, 0x1C8, 0x204)     # A..H (d
 R_TRIG = 0x200
 STATE_STRIDE = 256
 BUF_STRIDE = 0x20000
-SLICE = 4096
-SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "ASTAT"]
+SLICE = 1024                            # v0.637a: a started effect's DDR room cleared 1,024 words a block (was 4,096:
+                                        # some 40,000 cycles of DDR writes in the block the effect was picked in)
+SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6"]
+# v0.637a: ASTAT (and MODE1) go through the status stack (PUSH STS / POP STS), not through memory: the
+# assembler encodes `DM(a) = ASTAT` as MMASK's code (0x73; ASTATx is 0x76, MODE1 0x72; digikit's and
+# selache's own disassembler agree), so v0.636/v0.637 saved MMASK twice and never gave stock its ASTAT back
 # the lines' words to clear, by effect (+ guard words)
 CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, MDLY: 2 * (MC.N + 1)}
 
@@ -43,6 +47,7 @@ class Layout:
         self.state, self.scratch, self.bufs, self.tables = state, scratch, bufs, tables
         self.save = scratch                                     # SAVED, then the loop's words
         self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room"])}
+        self.mode1 = scratch + 4 * (len(SAVED) + 6)             # v0.637a: stock's MODE1 at the entry
         fx = scratch + 4 * (len(SAVED) + 8)
         self.lpk = tables                                       # CHORUS's LP table (128)
         self.ch = CH.Layout(fx, self.lpk, rate)
@@ -95,15 +100,16 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # move, so there every effect runs (the model's); its mfx2 step feeds the clock to make one skip.
 EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000, MFILT: 12_000, MDLY: 16_000}   # cycles a track, x ~2 the instructions
 P_DEFAULT = 666_667
+MODE1_OFF = 0x1000000 | 0x800000 | 0x400000 | 0x200000 | 0x2 | 0x1   # CBUFEN BDCST1 BDCST9 PEYEN BR0 BR8
 
 
 def deadline(p: Prog) -> None:
-    """At the entry: ENTRY = EMUCLK, and DL = 3/8 of the frame (PERIOD, or P_DEFAULT when PERIOD is
+    """At the entry: ENTRY = EMUCLK, and DL = 3/16 of the frame (PERIOD, or P_DEFAULT when PERIOD is
     0 or out of reason). v0.637, the owner's unit (2026-11-24: every effect silent): the first build
     counted the effects' time from MARK0 and left a track dry once MARK0 + its cost passed a deadline
     near the frame's end. On the instrument the effects run where MARK0 is a frame old, so every
     track was always late, and the emulator (whose clock stands still) never showed it. Now the
-    effects' own time is what is limited: they may take 3/8 of a frame between them, wherever in
+    effects' own time is what is limited: they may take 3/16 of a frame between them, wherever in
     the frame they run (the voices' guard sees the rest: their TAIL includes the effects).
     Clobbers R8, R10, R11, R13."""
     if p.run:
@@ -122,9 +128,9 @@ def deadline(p: Prog) -> None:
     p.place(bad)
     p.iconst(13, P_DEFAULT)
     p.place(gotp)
-    p.lsh(10, 13, -2)
-    p.lsh(11, 13, -3)
-    p.e("R10 = R10 + R11;", "3/8 of the frame")
+    p.lsh(10, 13, -3)
+    p.lsh(11, 13, -4)
+    p.e("R10 = R10 + R11;", "3/16 of the frame (the stock's silent frame alone is 62 % of it)")
     p.st(G.MFX_DL, 10)
 
 
@@ -416,12 +422,23 @@ def program(L: Layout) -> str:
     p.raw("// dnfw.mfx2.program; do not edit.")
     p.raw(".SECTION/PM seg_pmco;")
     p.place("wr_m2_entry")
+    # v0.637a (the owner's unit: a high, repeating beep once an effect ran): this entry is in the middle
+    # of stock's mix code, not at a C call, so the core's modes are stock's there: SIMD (PEYEN), which
+    # stock toggles, the broadcast loads (BDCST1/BDCST9, which write the S registers stock's SIMD code
+    # keeps), circular buffering (CBUFEN, on since start-up) and bit reversal. The runner enters with
+    # MODE1 = 0 and could not show it. Stock's ASTAT and MODE1 go on the status stack first; ours run
+    # with those modes off; POP STS gives stock both back after our registers are restored
+    p.e("PUSH STS;", "stock's ASTATx, ASTATy, MODE1")
+    p.e(f"BIT CLR MODE1 {MODE1_OFF:#x};", "PEYEN BDCST1 BDCST9 CBUFEN BR0 BR8 off")
+    p.e("NOP;", "a MODE1 change takes effect a cycle later")
     save(p, L)
     p.e("M6 = 1;")
     deadline(p)
     frame(p, L)
     finish(p)
     restore(p, L)
+    p.e("POP STS;", "stock's ASTAT and MODE1 back")
+    p.e("NOP;", "its MODE1 in force before stock's own instruction")
     p.e(SITE_STOCK, "the instruction the JUMP replaced")
     p.jump_abs("", RETURN, "back")
     p.emit_subs()
