@@ -1,11 +1,14 @@
-# Changelog, v0.63 FLEXLEVEL to v0.638
+# Changelog, v0.63 FLEXLEVEL to v0.639
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
-v0.637. The builds below are private; of them v0.637 (3d4fb3c1) and v0.638 (68837769, the full gate:
-59 steps, CLEARED TO FLASH 2026-11-24) were cleared to flash; v0.637a..c were sent untested at the
-owner's word. The git log (`git log v0.63..v0637`) has every step; this is the summary, newest first.
+v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
+(e384da67) were cleared to flash, v0.638 and v0.639 each by the full gate's 59 steps on 2026-11-24;
+v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
+step; this is the summary, newest first.
 
 ## v0.639 (2026-11-24): ping-pong bounces a centred voice
+
+CLEARED TO FLASH: `DN2mod-v0639.syx`, sha256 e384da67b99703da4caaf7b84fb9fc2f452e00383ccfbbd72d329e51ced6c639.
 
 The owner had asked that "Width and ping pong need to be stereo, no exceptions". Rendering the
 showcase video's audio through the effects' own code showed that MNM DLY (DSND above 64) and MNM F+D
