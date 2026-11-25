@@ -634,11 +634,15 @@ static int fx_boxes(void *c, int y, u32 mask)
         char b[2] = {(char)('0' + (s + 1) / 10), (char)('0' + (s + 1) % 10)};
         const char *p = s >= 9 ? b : b + 1;
         int k = s >= 9 ? 2 : 1;
-        for (int i = 1; i <= 10; i++) {          /* the box, its corners cut as stock's are */
-            put(c, x + i, y, 1); put(c, x + i, y + 11, 1);
-            put(c, x, y + i, 1); put(c, x + 11, y + i, 1);
+        /* v0.641 (owner, 2026-11-25: "center the numbers of the tracks ins and outs on the FX instrument
+         * to its bounding box"): 11 x 11, so its 9 x 9 inside centres the font's odd-sized numbers
+         * exactly (5 rows high; 3 or 7 columns wide): 2 rows above and below, 3 or 1 columns each side.
+         * 12 x 12 (v0.640) left them half a pixel low and right. Six still fit: x 50..126 */
+        for (int i = 1; i <= 9; i++) {           /* the box, its corners cut as stock's are */
+            put(c, x + i, y, 1); put(c, x + i, y + 10, 1);
+            put(c, x, y + i, 1); put(c, x + 10, y + i, 1);
         }
-        text(c, SMALL, x + (12 - text_w(SMALL, p, k)) / 2 + 1, y + 3, p, k, 1);
+        text(c, SMALL, x + 1 + (9 - (text_w(SMALL, p, k) - 1)) / 2, y + 3, p, k, 1);   /* its ink: no last gap */
         if (++n >= 6)
             break;
     }

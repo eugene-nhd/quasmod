@@ -17,6 +17,7 @@ the one held still in its channel's mask, as two fingers would.
 - the record the DSP gets (rt_words[rt_cur]): its magic, the masks, every source before its
   targets, its sum;
 - NO closes it, YES opens it again with the routes kept;
+- v0.641: track 1's FX machine page shows its OUT box (1 > 2), the number centred in it;
 - no read below 0x40000000 by our code, no EXCEPTION. The screens are kept (--png-dir).
 """
 
@@ -39,6 +40,27 @@ from emulib.panel import DOWN, NO, YES                         # noqa: E402
 OWNER = {0: [1], 3: [4, 5], 10: [9, 11, 12, 15], 12: [14]}     # his example, tracks from 0
 # dnfw.mfx2.program's (this python has no numpy for that module; test_route_layout holds them equal)
 ROUTE_MAGIC, ROUTE_WORDS, ROUTE_MASKS, ROUTE_ORDER = 0x5254, 14, 1, 9
+
+
+def fx_boxes_centred(lit, rows):
+    """the FX page's IN or OUT boxes (md_page.c fx_boxes: 11 x 11 at x 50 + 13 n, screen ROWS top..bottom), LIT
+    the frame's lit (x, y): -> (every box's ink as far from its left side as its right and from its top as its
+    bottom, [margins])"""
+    px = lambda x, y: (x, y) in lit                                     # noqa: E731
+    top, bot = rows
+    out = []
+    for n in range(6):
+        x = 50 + 13 * n
+        if not px(x + 5, top) or not px(x, top + 5):                     # no box drawn here
+            break
+        ink = [(cx, cy) for cx in range(x + 1, x + 10) for cy in range(top + 1, bot) if px(cx, cy)]
+        if not ink:
+            out.append(None)
+            continue
+        xs, ys = [c[0] for c in ink], [c[1] for c in ink]
+        out.append((min(xs) - (x + 1), (x + 9) - max(xs), min(ys) - (top + 1), (bot - 1) - max(ys)))
+    ok = bool(out) and all(m and m[0] == m[1] and m[2] == m[3] for m in out)
+    return ok, out
 
 
 def main() -> int:
@@ -159,6 +181,18 @@ def main() -> int:
     P.tap(YES, after=8_000_000)
     P.screen("route_08_reopened")
     facts["NO closes it, YES opens it again with the routes kept"] = draws[0] > n1 and masks() == five
+
+    # v0.641 (owner, 2026-11-25: "center the numbers of the tracks ins and outs on the FX instrument to its
+    # bounding box"): track 1 is the FX machine on this power-on; 1 > 2 puts one OUT box on its page
+    r.step = "fx page"
+    P.tap(NO, after=8_000_000)
+    P.tap(NO, after=8_000_000)
+    P.tap(S.SRC, after=8_000_000)
+    P.screen("route_09_fx_page")
+    lit = set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
+    centred, boxes = fx_boxes_centred(lit, rows=(47, 57))
+    notes["fx page OUT boxes"] = boxes
+    facts["the FX machine's page: its OUT box (track 2) there, the number centred in it"] = centred and len(boxes) == 1
 
     facts["no read below 0x40000000 by our code"] = not r.low
     facts["no EXCEPTION"] = not r.faults

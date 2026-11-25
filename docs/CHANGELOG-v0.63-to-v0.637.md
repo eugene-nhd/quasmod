@@ -1,4 +1,4 @@
-# Changelog, v0.63 FLEXLEVEL to v0.640
+# Changelog, v0.63 FLEXLEVEL to v0.641
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
 v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
@@ -6,6 +6,20 @@ v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (6883776
 and v0.640 (6a648ede) on 2026-11-25;
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
+
+## v0.641 (2026-11-25): the FX machine's IN and OUT numbers centred
+
+The owner, 2026-11-25: "center the numbers of the tracks ins and outs on the FX instrument to its
+bounding box".
+
+- **The FX machine's page** draws its IN and OUT boxes 11 x 11 (v0.640: 12 x 12). The font's numbers
+  are 5 rows high and 3 or 7 columns wide, so a 9 x 9 inside centres them exactly: 2 rows above and
+  below, 3 columns each side of a one-digit number, 1 each side of two digits. In a 12 x 12 box they
+  sat half a pixel low and right. Six boxes still fit (x 50..126).
+- **The gate's routing check** (`scripts/emu_route_screen.py`) now opens track 1's FX machine page
+  after the routing. It reads the OUT box that 1 > 2 puts there off the screen and requires its
+  number equally far from either side and from the top and bottom.
+- Nothing else changed: the DSP program (section 7) is byte for byte v0.640's.
 
 ## v0.640 (2026-11-25): one effect a track; ROUTE AUDIO TO; the FX machine; the CPU
 
