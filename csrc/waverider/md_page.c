@@ -176,11 +176,30 @@ static void track_marks(void *view, int *tr, int *ko)
  * transposed (v0.636), the transpose at the header's right, as stock's box shows it, and
  * TRK:nn moved left of it; the keyboard's octave, when not the middle one, as "KB+1" just over
  * the box (rows 34..38: the tempo's are 41..48) */
+/* v0.640: the transpose FUNC + [+]/[-] is setting (applied when FUNC lets go), as stock's box shows it:
+ * its main view (mfx_hooks.S tr_view, the one whose +152 is our page's +104) holds it at +540 while
+ * its flag (+544) is up, blinking with +548; -> 1 and *tr when it is, 0 else */
+extern void *tr_view;
+static int pending_trans(void *view, int *tr, int *shown)
+{
+    u32 v = (u32)tr_view, p = *(const u32 *)((const u8 *)view + 104);
+    if (v < 0x40000000u || v >= 0x50000000u || (v & 1u) || *(const u32 *)(v + 152u) != p)
+        return 0;
+    if (!*(const volatile u8 *)(v + 544u))
+        return 0;
+    *tr = *(const volatile int *)(v + 540u);
+    *shown = *(const volatile u32 *)(v + 548u) != 0;
+    return 1;
+}
+
 static void kit_box(void *view, void *c, const char *family, int flen)
 {
-    int t = UI_TRACK, tr, ko;
+    int t = UI_TRACK, tr, ko, shown = 1;
     track_marks(view, &tr, &ko);
+    if (pending_trans(view, &tr, &shown) && !shown)
+        tr = 0;                                 /* the blink's off half */
     fill(c, 2, 18, 45, 31, 1);
+    (void)shown;
     char b[8] = {'T', 'R', 'K', ':', 0, 0, 0, 0};
     b[4] = (char)('0' + (t + 1) / 10);
     b[5] = (char)('0' + (t + 1) % 10);
@@ -600,6 +619,56 @@ int mnm_page_draw(void *view, void *c, int mi)
     return 1;
 }
 
+/* v0.640, the FX machine (dnfw.mfx.fxmachine; owner, 2026-11-24: "doesn't output any sound, but
+ * tracks routed into it would utilize the effects that are assigned onto that track"): its SYN
+ * page has no controls. The right: IN, and a box for each track routed into this one (SETUP >
+ * ROUTE AUDIO TO), NONE when none is; OUT and the tracks it feeds on, if any. The left: the
+ * Monomachine's, FX > THRU. */
+static int fx_boxes(void *c, int y, u32 mask)
+{
+    int n = 0;
+    for (int s = 0; s < 16; s++) {
+        if (!(mask >> s & 1))
+            continue;
+        int x = 50 + 13 * n;
+        char b[2] = {(char)('0' + (s + 1) / 10), (char)('0' + (s + 1) % 10)};
+        const char *p = s >= 9 ? b : b + 1;
+        int k = s >= 9 ? 2 : 1;
+        for (int i = 1; i <= 10; i++) {          /* the box, its corners cut as stock's are */
+            put(c, x + i, y, 1); put(c, x + i, y + 11, 1);
+            put(c, x, y + i, 1); put(c, x + 11, y + i, 1);
+        }
+        text(c, SMALL, x + (12 - text_w(SMALL, p, k)) / 2 + 1, y + 3, p, k, 1);
+        if (++n >= 6)
+            break;
+    }
+    return n;
+}
+
+int fx_page_draw(void *view, void *c)
+{
+    extern u32 rt_targets(int t);
+    if (!ok())
+        return 0;
+    (void)view;
+    int me = UI_TRACK & 15;
+    u32 in = 0;
+    for (int s = 0; s < 16; s++)
+        if (s != me && rt_targets(s) >> me & 1)
+            in |= 1u << s;
+    fill(c, 0, 0, 127, 53, 0);
+    text(c, SMALL, 50, 46, "IN", 2, 1);
+    if (!fx_boxes(c, 32, in))
+        text(c, SMALL, 50, 36, "NONE", 4, 1);
+    u32 out = rt_targets(me) & ~(1u << me);
+    if (out) {
+        text(c, SMALL, 50, 21, "OUT", 3, 1);
+        fx_boxes(c, 6, out);
+    }
+    mnm_left(view, c, "FX", "FX", "THRU", ">FX");
+    return 1;
+}
+
 /* v0.633 (owner, 2026-11-20: "take the UI from the already existing Monomachine instruments ...
  * it does not need to show an ADSR"): an effect's FLTR page (page.c mfx_fltr_draw) as a
  * Monomachine machine's page is drawn, its controls in the same eight cells: page 1 the effect's
@@ -753,6 +822,7 @@ static const msel_logo_t *msel_logo_of(void *view)
         case 7: case 14: case 15: return &msel_logos[MSEL_L_DIGIPRO];   /* DPRO WAVE, DDRW, DENS */
         case 16: return &msel_logos[MSEL_L_VO];                     /* VO-6 */
         case 18: case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];   /* FM+ STAT, PAR, DYN */
+        case 21: return &msel_logos[MSEL_L_MNM];                     /* v0.640: FX (the M logo) */
         default: return 0;
         }
     if (col == 1 && t >= 6 && t <= 13)                              /* CHORUS .. REVERB, MNM FILT, DLY, F+D */

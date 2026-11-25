@@ -10,7 +10,11 @@ The code calls firmware routines by address (`csrc/include/dn2_111.h`) and is
 called by hooks, so it must share the firmware's calling convention. It does:
 the firmware was built by GCC for ColdFire, and `m68k-linux-gnu-gcc` keeps the
 same one -- arguments on the stack, result in `d0`, `d0`/`d1`/`a0`/`a1` scratch,
-`d2`-`d7`/`a2`-`a6` preserved.
+`d2`-`d7`/`a2`-`a6` preserved. One exception: this GCC returns a pointer in `a0`
+(and `d0`) and, as a caller, reads a pointer result from `a0` alone, where the
+firmware leaves garbage. A firmware routine called by address is therefore
+declared as returning `u32` and its result cast; `compile` refuses a cast of a
+firmware address to a pointer-returning function type (`FW_PTR_RETURN`).
 
 Freestanding: no libc, no startup files, no builtins turned into library calls.
 `libgcc` is linked for the few helpers the compiler may still emit. Data and
@@ -42,6 +46,9 @@ OBJDUMP_NAMES = ("m68k-linux-gnu-objdump", "m68k-elf-objdump", "m68k-none-elf-ob
 # with an address error (`lfo4-bridge`, 2026-09-20: V03 M0 P468004FC). So
 # every build is disassembled and checked here, where it cannot be skipped.
 SCALE8 = re.compile(r":[lw]:8\)")
+
+# `(T *(*)(...))0x40......`: a firmware routine typed as returning a pointer.
+FW_PTR_RETURN = re.compile(r"\*\s*\(\s*\*\s*\)\s*\([^()]*\)\s*\)\s*(?:0x4|DN2_)")
 
 CFLAGS = (
     f"-mcpu={CPU}", "-Os", "-std=gnu11", "-ffreestanding", "-fno-builtin", "-nostdlib",
@@ -188,6 +195,13 @@ def build(sources: list[Path], *, base: int, entries: list[str] = (),
     """
     if base % 4:
         raise ValueError(f"base 0x{base:08x} is not longword-aligned")
+    texts = {Path(x) for x in sources if Path(x).suffix == ".c"}
+    texts |= {h for d in {*map(Path, include), *(Path(x).parent for x in sources)} for h in d.glob("*.h")}
+    for t in sorted(texts):
+        for n, line in enumerate(t.read_text(errors="replace").splitlines(), 1):
+            if FW_PTR_RETURN.search(line):
+                raise AssemblyError(f"{t.name}:{n}: a firmware routine typed as returning a pointer: "
+                                    "this GCC reads that from a0, the firmware returns in d0; type it u32")
     tool = toolchain or require_toolchain()
     flags = list(CFLAGS)
     flags += [f"-I{tool.path_for(Path(p))}" for p in include]

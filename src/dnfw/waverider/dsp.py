@@ -173,15 +173,27 @@ MFX2_L2_LOAD = 0x200AA000                                    # after MAIN_TAP_L2
 MFX2_SW = 0xB80000 + (MFX2_L2_LOAD - 0x20000000) // 2        # 0xbd5000
 MFX2_SCRATCH_DM = 0x2E2600
 MFX2_STATE_DM = 0x2E2900
-MFX2_TABLES_DDR = PING_TABLES_DDR                            # 0x81210000 (4.6 KB)
 MFX2_BUF_DDR = MFX_BUF_DDR
-MC_TABLES_DDR = GRAN_TABLES_DDR                               # v0.637: MNM FILT / DLY's (7.2 KB; GRAN's old room)
 # v0.638: the site moved from sw 0x1C2557 (on TRACK_BUF, Overbridge's per-track buffer, after the main mix)
 # to sw 0x1C304F, in the per-block function between the voices' call (whose scatter writes each voice's
 # stereo lanes) and the mixer's (dnfw.mfx2.program)
 MFX2_SITE_SW = 0x1C304F                      # `R4 = PASS R1, R8 = DM(-31, I6);` (48 bits)
 MFX2_SITE_STOCK_LINE = "R4 = PASS R1, R8 = DM(-31, I6);"
-MFX2_L2_SPAN = 0x4100                        # 16.25 KB (v0.638: with MNM F+D, ~16.4 KB; 15 KB v0.637; its padding is in
+# v0.640: the effects' tables leave section 7 (the DSP program was within 95 bytes of the 1 MiB upload
+# buffer; v0.640's per-track loop is 4 KB more): they travel with the Machinedrum's in the table chunk
+# the ColdFire sends at power-on (csrc/sampler/link.c K_TABLES; dnfw.mods.waverider._tables), after
+# its tables in the pool's table area, and the effects run once the chunk's READY word holds TABLE_MAGIC
+from ..md import core as _mdc                                        # noqa: E402
+from ..sampler import machines as _smm                               # noqa: E402
+EFX_TABLES_OFF = (_mdc.TABLE_LAYOUT["_end"][0] - _mdc.TABLE_LAYOUT[_mdc.SHIPPED][0] + 0xFFF) & ~0xFFF
+MFX2_TABLES_DDR = SMP_POOL_DDR + _smm.TABLE_AREA + EFX_TABLES_OFF    # CHORUS's LP, REVERB's (3.75 KB)
+MC_TABLES_DDR = MFX2_TABLES_DDR + 0x1000                             # MNM FILT / DLY's (6.5 KB)
+MFX2_READY_DDR = SMP_POOL_DDR + _smm.TABLE_READY
+MFX2_ROUTES_DDR = SMP_POOL_DDR + 0xF40                               # the route record (dnfw.mfx2.program)
+MFX2_TRACKS_DM = 0x2E3900                    # v0.640: the tracks' words (512 B; zeros: ping.asm's padding)
+MFX2_MISC_DM = 0x2E2780                      # v0.640: the per-block words, after the effects' scratch
+MFX2_L2_SPAN = 0x5800                        # 22 KB (v0.640: tracks, routes, the FX machine, resting, ~21.5 KB; 0x5400 v0.638..v0.639,
+                                             # with MNM F+D, ~16.4 KB; 15 KB v0.637; its padding is in
                                              # the DSP program, which must stay under 1 MiB). Stock's L2 ends at
                                              # L2_IMAGE_END and it touches nothing above (docs/data/l2-ceiling-2026-10-20.json);
                                              # PERC's code starts at 0x200C0000
@@ -219,7 +231,8 @@ LOOKUP_SITE_STOCK = bytes.fromhex("0f150025d748")   # parcels, MSW first
 LOOKUP16_DM = 0x2DEE04                       # 16 words; 0x2dee00 is the [-1] guard (0)
 from ..mnm import machines as _mnm_types    # noqa: E402
 from ..sampler import machines as _smp_types
-MACHINE_TYPES = max(16, max(_mnm_types.TYPES) + 1, max(_smp_types.TYPES) + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
+from ..mfx import fxmachine as _fxm           # noqa: E402
+MACHINE_TYPES = max(16, max(_mnm_types.TYPES) + 1, max(_smp_types.TYPES) + 1, _fxm.FX_TYPE + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
 SMP_ENGINE_SLOT = 5                          # the engine slot the sample machines borrow
 SMP_TYPES = _smp_types.TYPES                 # ONESHOT WERP STRETCH REPITCH GRID SLICE (v0.19); v0.44..v0.634 BOUNCE/FLEX (17)
 ENGINES = {5: "PERC", 8: "ONESHOT", 12: "GRID"}   # types with an engine of ours
@@ -275,7 +288,8 @@ def lookup16() -> bytes:
     the frame's own type word; one whose machine has no renderer yet stays silent on that
     slot. Any other type reads 0 (FM Tone), as stock answers 5-7."""
     table = [t if t < 5 or t in ENGINES and t < 8 else
-             SMP_ENGINE_SLOT if t in SMP_TYPES or t in MNM_TYPES else 0 for t in range(MACHINE_TYPES)]
+             SMP_ENGINE_SLOT if t in SMP_TYPES or t in MNM_TYPES or t == _fxm.FX_TYPE else 0
+             for t in range(MACHINE_TYPES)]   # v0.640: FX on PERC's slot, which renders nothing for it
     return struct.pack(f"<{1 + MACHINE_TYPES}I", 0, *table)
 
 
@@ -398,9 +412,15 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
          SMP_POOL_DDR, _smp_pool()[:8]),
         ("sample pool: the rest of its directory and names (zeros)", SMP_POOL_DDR + 8,
          bytes(len(_smp_pool()) - 8)),
-        ("the Monomachine effects' tables: LP's, REVERB's DAMP, DEC and LP (v0.636)", MFX2_TABLES_DDR,
-         _mfx2_tables()),
-        ("MNM FILT's and MNM DLY's tables (v0.637, dnfw.mfx2.mnmchain)", MC_TABLES_DDR, _mc_tables())]
+]
+
+
+def efx_tables_bytes() -> bytes:
+    """v0.640: the effects' tables as the table chunk carries them, from MFX2_TABLES_DDR on: CHORUS's LP and
+    REVERB's, then (at MC_TABLES_DDR) MNM FILT's and MNM DLY's, the last word MAGIC"""
+    a = _mfx2_tables()
+    assert len(a) <= MC_TABLES_DDR - MFX2_TABLES_DDR
+    return a + bytes(MC_TABLES_DDR - MFX2_TABLES_DDR - len(a)) + _mc_tables()
 
 
 def _mc_tables() -> bytes:

@@ -135,6 +135,11 @@ def init_on(snap, m2mach, image: Image, warm: bool = False):
     shipped = MDK.tables_bytes()
     for k in range(0, len(shipped), 4):
         m2.poke(runner.state, Lm.T[MDK.SHIPPED] + k, struct.unpack_from("<I", shipped, k)[0])
+    # v0.640: the effects' tables come in the same chunk now (dsp.efx_tables_bytes, at MFX2_TABLES_DDR):
+    # the effects run only once its READY word is set
+    efx = dsp.efx_tables_bytes()
+    for k in range(0, len(efx), 4):
+        m2.poke(runner.state, dsp.MFX2_TABLES_DDR + k, struct.unpack_from("<I", efx, k)[0])
     m2.poke(runner.state, Lm.ready, SM.TABLE_MAGIC)
     if warm:
         # v0.17: the Machinedrum's sine and tables as the DSP has them 0.7 s after power-on
@@ -4134,13 +4139,159 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
               if math.isfinite(a) and math.isfinite(b)), default=0.0)
     checks["the lanes are what the main mix hears: a tone in voice 0's left lane after the effects changes the "
            "main mix's left in that block"] = dl > 1e-3
-    return {"ok": all(checks.values()), "checks": checks,
+    tchecks, tnums = _mfx2_tracks(init, sound, machines)
+    checks.update(tchecks)
+    return {"ok": all(checks.values()), "checks": checks, "tracks": tnums,
             "numbers": {"heard": heard, "pingpong_left_right_quiet": pp, "want_echo_block": want_echo(0),
                         "cold": {"start": start8, "first_effect_block": run8, "first_left_echo": l8, "right": r8},
                         "out_mismatches": out_bad, "state_mismatches": st_bad, "main_mix_left_change": round(dl, 4),
                         "steps_first": taps[0]["steps"], "steps_max": max(x["steps"] for x in taps),
                         "forced": {"skips": skips, "others_bad": others_bad, "dry": dry, "early": early,
                                    "emuclk_reads": [hex(x) for x in at]}}}
+
+
+
+def route_words(masks: dict, order=None) -> list:
+    """v0.640: the ColdFire's route record (csrc/waverider/route.c): MASKS {source track: [targets]}"""
+    from dnfw.mfx2 import program as P2
+    m = [0] * 16
+    for s_, ts in masks.items():
+        for t in ts:
+            m[s_] |= 1 << t
+    if order is None:                          # sources first (by depth, as route.c's)
+        order, done = [], set()
+        while len(order) < 16:
+            for t in range(16):
+                if t not in done and all(s_ in done or s_ == t or not m[s_] >> t & 1 for s_ in range(16)):
+                    order.append(t)
+                    done.add(t)
+                    break
+    w = [P2.ROUTE_MAGIC << 16 | 1] + [0] * (P2.ROUTE_WORDS - 1)
+    for t in range(16):
+        w[P2.ROUTE_MASKS + t // 2] |= m[t] << (16 * (t & 1))
+    for i, t in enumerate(order):
+        w[P2.ROUTE_ORDER + i // 4] |= t << (8 * (i & 3))
+    w[-1] = sum(w[:-1]) & 0xFFFFFFFF
+    return w
+
+
+def _mfx2_tracks(init, sound, machines):
+    """v0.640: one effect a TRACK (its voices summed onto one carrier), ROUTE AUDIO TO (a source's audio
+    into its targets', and silent itself), the FX machine (silent of its own), the guard (a NaN into a
+    track's voices: wiped, counted, never on), the READY gate (no tables: no effect). Every block's lanes
+    and state held to the model (dnfw.mfx2.program.run_frame on the DSP's memory there) bit for bit."""
+    from dnfw.mfx2 import program as P2
+    from dnfw.perc.dsl import Mem as _Mem
+    import gen_mfx2_asm as G2                     # noqa: PLC0415
+    from dnfw.mfx import fxmachine as FXM
+    L = G2.layout()
+    X = L.X
+    n = 14
+    # voice -> track: 0..3 track 0 (CHORUS, four voices), 4 track 1 (FLANGER), 5 track 2 (PHASER), 6 track 3
+    # (stock filter: the source), 7 track 4 (the FX machine, REVERB), 8 track 5 (MNM DLY), 9..15 tracks 6..12
+    trk = {0: 0, 1: 0, 2: 0, 3: 0, 4: 1, 5: 2, 6: 3, 7: 4, 8: 5, **{v: v - 3 for v in range(9, 16)}}
+    fxk = {0: P2.CHORUS, 1: P2.FLANGER, 2: P2.PHASER, 4: P2.REVERB, 5: P2.MDLY}
+    sets = {P2.CHORUS: mfx_settings(a=64, b=90, c=100, d=100, e=110, f=64, g=40, h=90),
+            P2.FLANGER: mfx_settings(a=30, b=127, c=0, d=127, e=110, f=30, h=64),
+            P2.PHASER: mfx_settings(a=70, b=100, c=80, d=100, e=20, f=90, h=100),
+            P2.REVERB: mfx_settings(a=100, b=40, c=127, d=110, e=10, f=90, h=64),
+            P2.MDLY: mfx_settings(a=1, b=96, c=60, d=10, e=110)}
+    rec = route_words({3: [2, 4]})
+    NAN_AT, ROUTE_FROM = 6, 2
+    taps = []
+
+    def lanes(read):
+        return [[read(P2.LANES + 256 * v + 4 * k) for k in range(64)] for v in range(16)]
+
+    def stw(read):
+        return [[read(L.state + P2.STATE_STRIDE * t + 4 * k) for k in range(64)] for t in range(16)]
+
+    def xw(read):
+        return {k: read(X[k]) for k in ("nfx", "nrt", "nblown", "ngather")}
+
+    def at_entry(r):
+        st, b = r.state, len(taps)
+        if b == 0:                                 # the effects' rooms cleared: heard from block 0
+            for t in fxk:
+                for k in range(P2.CLEAR.get(fxk[t], 0)):
+                    m2.poke(st, L.bufs + P2.BUF_STRIDE * t + 4 * k, 0)
+        for k, w in enumerate(rec if b >= ROUTE_FROM else [0] * P2.ROUTE_WORDS):
+            m2.poke(st, L.routes + 4 * k, w)
+        for v in range(16):
+            lv, rv = _tone(b, v, 0.3 * P2.LANE_LEVEL)
+            if v == 1 and b == NAN_AT:
+                lv = [float("nan")] * BLOCK
+            for k in range(BLOCK):
+                m2.poke(st, P2.LANES + 256 * v + 4 * k, bits_of(lv[k]))
+                m2.poke(st, P2.LANES + 256 * v + 128 + 4 * k, bits_of(rv[k]))
+        mem = _Mem(lambda a, st=st: m2.word(st, a) or 0)
+        before, x0 = lanes(lambda a, st=st: m2.word(st, a) or 0), xw(lambda a, st=st: m2.word(st, a) or 0)
+        P2.run_frame(L, mem)
+        taps.append({"before": before, "model": lanes(mem.get), "model_state": stw(mem.get), "x0": x0,
+                     "x1": xw(mem.get), "car": [mem.get(L.A["CAR"] + 4 * t) for t in range(16)]})
+
+    def at_back(r):
+        if taps and "after" not in taps[-1]:
+            taps[-1]["after"] = lanes(lambda a: m2.word(r.state, a) or 0)
+            taps[-1]["state"] = stw(lambda a: m2.word(r.state, a) or 0)
+
+    def frames(b):
+        f = base_frame(sound, machines, t0=4)
+        for v in range(16):
+            t = trk[v]
+            kind = fxk.get(t, 0)
+            f.header(FR.MACHINE, v, FXM.FX_TYPE if t == 4 else 4)
+            f.sound(v, sets.get(kind, mfx_settings(e=40)))
+            f.header(FR.FILTER, v, kind)
+            f.put(0xA5A + 2 * v, t)
+        f.trigger(b % 4)                          # track 0's notes go round its four voices
+        if b % 8 == 1:
+            for v in (4, 5, 6, 7, 8):
+                f.trigger(v)
+        return f.to_bytes()
+    run = run_blocks(init, frames, n, extra_hooks={dsp.MFX2_SW: at_entry, P2.RETURN: at_back, **lane_fix_hooks()})
+    good = run["ok"] and len(taps) == n and all("after" in x for x in taps)
+    if not good:
+        return {"v0.640, tracks: the run returned every block": False}, {"why": run.get("halt")}
+    out_bad = sum(1 for x in taps for v in range(16) for g, w in zip(x["after"][v], x["model"][v]) if g != w)
+    st_bad = sum(1 for x in taps for t in range(16) for g, w in zip(x["state"][t], x["model_state"][t]) if g != w)
+    d = [{k: (x["x1"][k] - x["x0"][k]) & 0xFFFFFFFF for k in x["x0"]} for x in taps]
+    fin = all(math.isfinite(f32_of(g)) for x in taps for v in range(16) for g in x["after"][v])
+    car0 = [x["car"][0] for x in taps]
+    others_zero = all(all(g in (0, 0x80000000) for g in x["after"][v]) for x in taps for v in range(4) if v != x["car"][0])
+    src_zero = all(all(g in (0, 0x80000000) for g in x["after"][6]) for x in taps[ROUTE_FROM:])
+    fx_quiet = all(max(abs(f32_of(g)) for g in x["after"][7]) < 1e-6 for x in taps[:ROUTE_FROM])
+    fx_heard = max(abs(f32_of(g)) for x in taps[ROUTE_FROM:] for g in x["after"][7]) > 1e-5
+    checks = {
+        "v0.640, tracks: every voice's lanes and every track's effect state are the model's, bit for bit, every block":
+            out_bad == 0 and st_bad == 0,
+        "v0.640: one effect a track, not a voice: CHORUS's track of four voices runs it once a block (five "
+        "effect tracks, five runs, every block)": all(x["nfx"] == 5 for x in d),
+        "v0.640: the track's other voices are summed onto its carrier (their lanes zero after)": others_zero,
+        "v0.640, ROUTE AUDIO TO: track 4 into 3 and 5 (two routes a block once the record is in), the "
+        "source silent itself": all(x["nrt"] == 0 for x in d[:ROUTE_FROM]) and all(x["nrt"] == 2 for x in d[ROUTE_FROM:])
+            and src_zero,
+        "v0.640, the FX machine: silent of its own (a loud tone in its voice: nothing out before the route), "
+        "its effect heard on what is routed in": fx_quiet and fx_heard,
+        "v0.640, the guard: a NaN into a track's voice is wiped and counted, every sample out finite":
+            fin and d[NAN_AT]["nblown"] >= 1,
+    }
+    nums = {"out_bad": out_bad, "state_bad": st_bad, "deltas": d, "carrier0": car0}
+    # READY not set: no effect runs, every voice's lanes as they came
+    ready = {"n": 0}
+
+    def unready(r):
+        if ready["n"] == 0:
+            m2.poke(r.state, PL.layout().md.ready, 0)
+        ready["n"] += 1
+    taps.clear()
+    run2 = run_blocks(init, frames, 2, extra_hooks={dsp.MFX2_SW: lambda r: (unready(r), at_entry(r)), P2.RETURN: at_back,
+                                                    **lane_fix_hooks()})
+    ok2 = run2["ok"] and len(taps) == 2 and all("after" in x for x in taps)
+    checks["v0.640: before the tables are whole (READY not set) no effect runs, whatever the tracks' filters"] = (
+        ok2 and all(((x["x1"]["nfx"] - x["x0"]["nfx"]) & 0xFFFFFFFF) == 0 for x in taps)
+        and all(x["after"][v] == x["model"][v] for x in taps for v in range(16)))
+    return checks, nums
 
 
 if __name__ == "__main__":

@@ -60,7 +60,8 @@ SOUND_BASE, SOUND_STRIDE, SOUND_TYPE = 52, 1163, 0xDE
 NEW_TYPE, CLONE = 5, 1
 from ..mnm import machines as _mnm_types
 from ..sampler import machines as _smp
-TYPES_LAST = max(13, *_mnm_types.TYPES)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
+from ..mfx import fxmachine as _fxm             # noqa: E402
+TYPES_LAST = max(13, *_mnm_types.TYPES, _fxm.FX_TYPE)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
                                   # SLICE, had been left out here: its track got WaveTone's pages;
                                   # v0.26: the Monomachine's from 14 on)
 GET_SHORT_NAME = 0x400372DA
@@ -404,6 +405,11 @@ def c_header() -> str:
     if retired in by_kind:
         raise ValueError(f"kind {retired} is a machine's again")
     by_kind[retired] = {}
+    # v0.640: the FX machine's kind has no controls: its SYN page is drawn by page.c (fx_page_draw), and
+    # every record is "-" for it (wr_lfo_mask leaves those out of the LFO's destinations)
+    if _fxm.FX_TYPE - 4 in by_kind:
+        raise ValueError(f"kind {_fxm.FX_TYPE - 4} is a machine's already")
+    by_kind[_fxm.FX_TYPE - 4] = {r: ("-", "-") for r in order}   # "-": no LFO destination, nothing to name
     if sorted(by_kind) != list(range(1, len(by_kind) + 1)):
         raise ValueError(f"the kinds are not 1..n: {sorted(by_kind)}")
     kinds = [by_kind[k] for k in sorted(by_kind)]
@@ -415,7 +421,7 @@ def c_header() -> str:
             f"static const char wr_labels[WR_PAGES][8][6] = {{\n{names}\n}};\n"
             f"#define WR_NAMED {len(order)}\n"
             f"static const unsigned short wr_named_ids[WR_NAMED] = {{{', '.join(map(str, order))}}};\n"
-            f"#define WR_KINDS {len(kinds)}\n"
+            f"#define WR_KINDS {len(kinds)}\n#define WR_FX_KIND {_fxm.FX_TYPE - 4}\n"
             f"static const char *const wr_named_long[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 0) for m in kinds)}}};\n"
             f"static const char *const wr_named_short[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 1) for m in kinds)}}};\n"
             + perc_c_header() + smp_c_header() + mnm_c_header())

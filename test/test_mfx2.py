@@ -58,9 +58,10 @@ def _init(mod, mem, L, state, p, rate):
             mem.put(state + 4 * RV.S[f"l{i}w"], L.l_wp[i])
 
 
-def run_dsl(mod, p, rate, x):
+def run_dsl(mod, p, rate, x, knobs=None):
     """the effect's DSL in run mode, one MnM block (16 stereo samples) a call, on X (n x 2, the MnM's
-    +-1); -> (y, steps a block, the outputs' sha256)"""
+    +-1); -> (y, steps a block, the outputs' sha256). KNOBS(b): the eight cells for block b, when they
+    move (an LFO's or a p-lock's), else P throughout"""
     SCR, TAB, STATE, LINES, TB = 0x100000, 0x110000, 0x102000, 0x200000, 0x300000
     mem = Mem()
     if mod is CH:
@@ -93,6 +94,9 @@ def run_dsl(mod, p, rate, x):
         for n in range(16):
             mem.put(TB + 4 * n, bits(f32(x[b * 16 + n, 0] * lev)))
             mem.put(TB + 4 * (32 + n), bits(f32(x[b * 16 + n, 1] * lev)))
+        if knobs is not None:
+            for k, v in enumerate(knobs(b)):
+                mem.put(L.C[f"P{k}"], bits(float(v)))
         pr.i[2], pr.i[0] = STATE, TB
         mod.block(pr, L)
         for n in range(16):
@@ -263,3 +267,43 @@ def test_what_an_mnm_block_costs(name, limit):
     x = sig(40, rate=48000.0)
     _, steps, _ = run_dsl(MODS[name], [64, 127, 127, 127, 127, 127, 64, 64], 48000.0, x)
     assert steps < limit, (name, steps)
+
+
+@pytest.mark.parametrize("name", ["chorus", "flanger", "phaser"])
+def test_speed_zero_holds_the_sweep_still(name):
+    """v0.640 (owner, 2026-11-24: "when it's set to zero ... they kept moving anyway, such as the flanger
+    and the phaser"): SPD 0 is no sweep. One instance a track now (dnfw.mfx2.program), so no voices'
+    instances frozen at different places either; the effect's own output, a steady tone in, is steady"""
+    mod = {"chorus": CH, "flanger": FL, "phaser": PH}[name]
+    p = [64, 127, 0, 127, 64, 127, 127]
+    n = 48000 // 2 // 16 * 16
+    t = np.arange(n) / 48000.0
+    x = np.stack([0.3 * np.sin(2 * np.pi * 300 * t)] * 2, 1)
+    y, _steps, _h = run_dsl(mod, p, 48000.0, x)
+    blk = 16 * 60
+    seg = [float(np.sqrt(np.mean(y[i:i + blk, 0] ** 2))) for i in range(n // 2, n - blk, blk)]
+    assert max(seg) - min(seg) < 1e-3 * max(seg), seg
+
+
+@pytest.mark.parametrize("name", list(MODS))
+def test_knobs_moved_every_block_stay_bounded_and_finite(name):
+    """v0.640 (owner, 2026-11-24: "stress test the filter parameters with LFOs"): every cell, INP too, moved
+    every block at once, as the fastest LFO or a p-lock on every step would -- random values, then a square
+    wave slamming each from 0 to 127 and back, then a slow sine -- on a hot input: finite throughout,
+    bounded (INP up to x4 in), and with the input gone the output no larger than with it."""
+    rng = np.random.default_rng(7)
+    rand = rng.integers(0, 128, size=(80, 8))
+
+    def knobs(b):
+        if b < 80:
+            return [int(v) for v in rand[b]]
+        if b < 160:
+            return [127 * ((b + k) & 1) for k in range(8)]
+        return [int(63.5 + 63.5 * math.sin(2 * math.pi * (b / 40.0 + k / 8.0))) for k in range(8)]
+    x = np.clip(sig(240, seed=5, rate=48000.0) * 2.0, -1.5, 1.5)
+    x[200 * 16:] = 0.0                                  # then silence
+    y, _, _ = run_dsl(MODS[name], [64] * 8, 48000.0, x, knobs=knobs)
+    assert np.all(np.isfinite(y)), name
+    loud = float(np.max(np.abs(y[:200 * 16])))
+    assert loud <= 40.0, (name, loud)
+    assert float(np.max(np.abs(y[215 * 16:]))) <= loud, name

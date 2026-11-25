@@ -55,3 +55,21 @@ msel_pic:
         jsr     msel_picture
         lea     24(%sp), %sp
         rts
+
+| v0.640 (owner, 2026-11-24: "Holding down func + Transpose Up and Down in the filter menu doesn't update
+| the number"): stock keeps the track's pending transpose (FUNC + [+]/[-], applied when FUNC lets go) in
+| its main view at +540, +544 its flag, +548 its blink (0x4005beb6). Our pages draw their own left (md_page.c
+| kit_box), so its key handler's add (0x4005fbb2: add.l %d3,540(%a2) ; moveq #-36,%d1, 6 bytes) becomes a
+| jsr here: the view is kept (tr_view) and the two run as they were
+        .globl  tr_pend_stub
+tr_pend_stub:
+        move.l  %a2, tr_view
+        add.l   %d3, 540(%a2)
+        moveq   #-36, %d1
+        rts
+
+        .data
+        .globl  tr_view
+        .align  2
+tr_view:
+        .long   0

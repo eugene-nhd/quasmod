@@ -1,0 +1,203 @@
+"""v0.640: the effects a TRACK (dnfw.mfx2.program.frame), in the DSL's run mode on a memory as the DSP has it
+(the SHARC runner's mfx2 step holds the assembled code to the same run, bit for bit).
+
+Held here: a track of several voices runs its effect once, on one carrier, the other voices summed onto it;
+ROUTE AUDIO TO's record (csrc/waverider/route.c): a source into each of its targets (up to five), silent
+itself; a record that does not check out, or an order with a target before its source, routes nothing;
+the FX machine's voices are silent of their own; an idle effect rests (and wakes on sound or a note)."""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from dnfw.mfx import fxmachine as FXM
+from dnfw.mfx2 import program as P2
+from dnfw.perc import machines as PM, program as PP
+from dnfw.perc.dsl import bits, f32, flt
+
+import importlib.util
+import pathlib as _pl
+
+_spec = importlib.util.spec_from_file_location("_mnmchain_t", _pl.Path(__file__).with_name("test_mnmchain.py"))
+T = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(T)
+
+L = T._layout()
+
+
+def _mem(voice_track, ftype_of_track, types=None, tone=(), silent=()):
+    """VOICE_TRACK[v] the track voice v plays; FTYPE_OF_TRACK {track: filter type}; TYPES {voice: machine
+    type}; TONE: the voices given a tone, SILENT: those given zeros (the rest a quiet hiss)"""
+    mem = T._frame_mem(L, 0, 0, [64] * 8, {}, ([0.0] * 32, [0.0] * 32))
+    for v in range(16):
+        t = voice_track[v]
+        f = ftype_of_track.get(t, 0)
+        T._put16(mem, P2.ROUTE16 + 2 * v, t)
+        T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * v, f)
+        T._put16(mem, PM.FRAME + 148 + 2 * v, (types or {}).get(v, 4))
+        rec = PP.RECORDS + PP.RECORD_STRIDE * v
+        for off, val in zip(P2.R_CELLS, [64, 90, 60, 100, 64, 64, 40, 64]):
+            mem.put(rec + off, bits(val / 128.0))
+        mem.put(L.state + P2.STATE_STRIDE * t, f)
+        for g in (P2.GAIN_L, P2.GAIN_R):                    # the scatter's lane gains: centred
+            mem.put(g + P2.GAIN_STRIDE * v, bits(0.1096))
+        for k in range(64):
+            x = 0.0 if v in silent else (0.03 * math.sin(0.3 * k + v) if v in tone else 1e-4 * math.sin(k + v))
+            mem.put(P2.LANES + 256 * v + 4 * k, bits(f32(x)))
+    return mem
+
+
+def _routes(mem, masks, order=None, bad_sum=False):
+    import sys, pathlib                                    # noqa: E401
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+    import sharc_waverider_m5 as R                          # noqa: PLC0415
+    w = R.route_words(masks, order)
+    if bad_sum:
+        w[-1] ^= 1
+    for k, x in enumerate(w):
+        mem.put(L.routes + 4 * k, x)
+
+
+def _x(mem, k):
+    return mem.get(L.X[k])
+
+
+def _lanes(mem, v):
+    return [flt(mem.get(P2.LANES + 256 * v + 4 * k)) for k in range(64)]
+
+
+def test_one_effect_a_track_its_voices_on_one_carrier():
+    vt = [0, 0, 0, 0] + list(range(1, 13))
+    mem = _mem(vt, {0: P2.CHORUS}, tone=(0, 1, 2, 3))
+    P2.run_frame(L, mem)
+    assert _x(mem, "nfx") == 1
+    car = mem.get(L.A["CAR"])
+    assert 0 <= car <= 3
+    for v in range(4):
+        if v != car:
+            assert all(x == 0.0 for x in _lanes(mem, v)), v
+    assert any(abs(x) > 1e-3 for x in _lanes(mem, car))
+
+
+def test_a_source_goes_into_each_target_and_is_silent_itself():
+    vt = list(range(16))
+    mem = _mem(vt, {1: P2.CHORUS, 2: P2.PHASER}, tone=(0,))
+    _routes(mem, {0: [1, 2, 5]})
+    before = {t: _lanes(mem, t) for t in (1, 2, 5)}
+    P2.run_frame(L, mem)
+    assert _x(mem, "nrt") == 3
+    assert all(x == 0.0 for x in _lanes(mem, 0))
+    for t in (1, 2, 5):
+        assert _lanes(mem, t) != before[t], t
+
+
+def test_at_most_five_targets_a_track():
+    mem = _mem(list(range(16)), {}, tone=(0,))
+    _routes(mem, {0: [1, 2, 3, 4, 5, 6, 7]})
+    P2.run_frame(L, mem)
+    assert _x(mem, "nrt") == P2.MAX_OUT == 5
+
+
+@pytest.mark.parametrize("how", ["sum", "order"])
+def test_a_record_that_does_not_check_out_routes_nothing(how):
+    mem = _mem(list(range(16)), {}, tone=(0,))
+    if how == "sum":
+        _routes(mem, {0: [1]}, bad_sum=True)
+    else:                                                   # a target before its source in the order
+        _routes(mem, {0: [1]}, order=[1, 0, *range(2, 16)])
+    P2.run_frame(L, mem)
+    assert _x(mem, "nrt") == 0
+    assert any(abs(x) > 1e-3 for x in _lanes(mem, 0))
+
+
+def test_the_fx_machine_is_silent_of_its_own_and_carries_what_is_routed_in():
+    vt = list(range(16))
+    mem = _mem(vt, {4: P2.CHORUS}, types={4: FXM.FX_TYPE}, tone=(4,))
+    P2.run_frame(L, mem)
+    assert max(abs(x) for x in _lanes(mem, 4)) < 1e-9       # its own tone gone; the chorus hears nothing
+    mem = _mem(vt, {4: P2.CHORUS}, types={4: FXM.FX_TYPE}, tone=(3, 4))
+    _routes(mem, {3: [4]})
+    P2.run_frame(L, mem)
+    assert max(abs(x) for x in _lanes(mem, 4)) > 1e-3
+    assert all(x == 0.0 for x in _lanes(mem, 3))
+
+
+# (four cases, each one frame, so they run side by side; the waking ones on a CHORUS, which
+# the model runs in a fraction of a REVERB's time -- resting is the same for every effect)
+_REST = {
+    # QUIET_BLOCKS quiet blocks behind it, silent in: it rests, and writes nothing
+    "rests": (P2.REVERB, {"silent": (2,)}, P2.QUIET_BLOCKS, False, (0, 1, None)),
+    # a note wakes it (its input still silent)
+    "a_note_wakes_it": (P2.CHORUS, {"silent": (2,)}, P2.QUIET_BLOCKS, True, (1, 0, None)),
+    # sound wakes it, and its count starts again
+    "sound_wakes_it": (P2.CHORUS, {"tone": (2,)}, P2.QUIET_BLOCKS, False, (1, 0, 0)),
+    # silent in, quiet out: the count goes on
+    "the_count_goes_on": (P2.CHORUS, {"silent": (2,)}, 7, False, (1, None, 8)),
+}
+
+
+@pytest.mark.parametrize("case", list(_REST))
+def test_an_idle_effect_rests_and_wakes(case):
+    ftype, how, q, trig, (nfx, nskip, q_after) = _REST[case]
+    mem = _mem(list(range(16)), {2: ftype}, **how)
+    mem.put(L.X["q0"] + 4 * 2, q)
+    if trig:
+        mem.put(PP.TRIG_WORD, 1 << (16 + 2))
+    P2.run_frame(L, mem)
+    assert _x(mem, "nfx") == nfx
+    if nskip is not None:
+        assert _x(mem, "nskip") == nskip
+    if q_after is not None:
+        assert mem.get(L.X["q0"] + 8) == q_after
+    if case == "rests":
+        assert all(x == 0.0 for x in _lanes(mem, 2))
+
+
+def test_instruments_and_effects_switched_while_a_sequence_plays():
+    """v0.640 (owner, 2026-11-24: "stress test switching instruments while a sequence plays"): eight tracks,
+    two voices each, notes on random tracks every frame; every few frames a track's filter slot moves to
+    another effect or back to Multi-Mode (each effect starting the way the instrument starts one: its room
+    cleared slice by slice, then its state set up), a voice's machine becomes the FX machine or leaves it,
+    and the routing record changes (fan-outs up to five, chains, none). Every lane finite and bounded in
+    every frame, and a track's effect state is only ever none or the effect its slot shows."""
+    import random
+    rng = random.Random(11)
+    vt = [v // 2 for v in range(16)]
+    mem = _mem(vt, {}, tone=tuple(range(16)))
+    for t in range(16):
+        mem.put(L.state + P2.STATE_STRIDE * t, 0)           # nothing started: each effect starts itself
+    kinds = [0, P2.CHORUS, P2.FLANGER, P2.PHASER, P2.MFILT, P2.MDLY, P2.MCHN, P2.REVERB]
+    ft, mt = [0] * 8, [4] * 16
+    picked, ran = set(), 0
+    for f in range(72):
+        for t in range(8):
+            if rng.random() < 0.3:
+                ft[t] = rng.choice(kinds)
+                picked.add(ft[t])
+                for v in (2 * t, 2 * t + 1):
+                    T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * v, ft[t])
+        for v in range(16):
+            if rng.random() < 0.08:
+                mt[v] = rng.choice([4, 4, P2.FX_TYPE, 0, 2])
+                T._put16(mem, PM.FRAME + 148 + 2 * v, mt[v])
+        if f % 9 == 0:
+            masks = {}
+            for s in rng.sample(range(8), 3):
+                masks[s] = sorted(rng.sample([d for d in range(8) if d != s], rng.randint(1, 5)))
+            ok = {}
+            for s, ds in masks.items():                    # keep it a chain, never a loop
+                ok[s] = [d for d in ds if d > s]
+            _routes(mem, {s: ds for s, ds in ok.items() if ds} if f % 27 else {})
+        mem.put(PP.TRIG_WORD, sum(1 << (16 + 2 * t) for t in range(8) if rng.random() < 0.4))
+        for v in range(16):
+            for k in range(64):
+                mem.put(P2.LANES + 256 * v + 4 * k, bits(f32(0.03 * math.sin(0.3 * (64 * f + k) + v))))
+        P2.run_frame(L, mem)
+        ran += _x(mem, "nfx")
+        for v in range(16):
+            lanes = _lanes(mem, v)
+            assert all(math.isfinite(x) and abs(x) < 1.0 for x in lanes), (f, v, max(map(abs, lanes)))
+        for t in range(8):
+            assert mem.get(L.state + P2.STATE_STRIDE * t) in (0, ft[t]), (f, t)
+    assert len(picked) >= 6 and ran > 0, (picked, ran)

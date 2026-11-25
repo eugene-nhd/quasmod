@@ -201,6 +201,13 @@ def _frame_mem(L, v, ftype, cells, words, lanes_lr, tempo=300 * 120, trig=False)
     _put16(mem, PM.FRAME + 216, tempo)
     mem.put(PP.TRIG_WORD, (1 << (16 + v)) if trig else 0)
     mem.put(L.state + P2.STATE_STRIDE * v, ftype)       # started: its room is zeros (cleared)
+    # v0.640: the effects are a track's: each voice its own track here (voice v is track v's only voice, so
+    # its carrier and its newest), and the table chunk in (its READY word)
+    for t in range(16):
+        _put16(mem, P2.ROUTE16 + 2 * t, t)
+    if L.ready is not None:
+        from dnfw.sampler import machines as SM
+        mem.put(L.ready, SM.TABLE_MAGIC)
     for k in range(32):
         mem.put(P2.LANES + 256 * v + 4 * k, bits(f32(lanes_lr[0][k])))
         mem.put(P2.LANES + 256 * v + 128 + 4 * k, bits(f32(lanes_lr[1][k])))

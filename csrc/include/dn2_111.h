@@ -363,19 +363,22 @@ typedef unsigned char u8;
 #define DN2_SOUND_CONFIG_CHANGED  0x401DDDEC   /* vtable */
 #define DN2_HOLDER_NOTIFY         16           /* holder vtable byte offset */
 
-/* libc as the firmware has it. */
+/* libc as the firmware has it. Its results come back in d0, where this GCC never
+   looks for a pointer (it reads a0), so these return dst themselves. */
 #define DN2_MEMCPY     0x40134490
 #define DN2_MEMSET     0x401344D8
 
 #ifndef __ASSEMBLER__
 static inline void *dn2_memset(void *dst, int c, u32 n)
 {
-    return ((void *(*)(void *, int, u32))DN2_MEMSET)(dst, c, n);
+    ((u32 (*)(void *, int, u32))DN2_MEMSET)(dst, c, n);
+    return dst;
 }
 
 static inline void *dn2_memcpy(void *dst, const void *src, u32 n)
 {
-    return ((void *(*)(void *, const void *, u32))DN2_MEMCPY)(dst, src, n);
+    ((u32 (*)(void *, const void *, u32))DN2_MEMCPY)(dst, src, n);
+    return dst;
 }
 #endif /* __ASSEMBLER__ */
 

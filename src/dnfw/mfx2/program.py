@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from ..perc import guard as G
 from ..perc import program as PP
-from ..perc.dsl import Prog
+from ..perc.dsl import Prog, s32
 from . import chorus as CH, flanger as FL, mnmchain as MC, phaser as PH, reverb as RV
 
 SITE, SITE_STOCK = 0x1C304F, "R4 = PASS R1, R8 = DM(-31, I6);"   # v0.638 (was 0x1C2557, on TRACK_BUF)
@@ -40,6 +40,39 @@ MFILT, MDLY = MC.MFILT, MC.MDLY           # v0.637: the Monomachine's FILT and d
 MCHN = MC.MCHN                            # v0.638: FILT then the delay, one voice
 OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN)
 LAST = MCHN
+# v0.640 (owner, 2026-11-24: "just because Unison is set to 16 means that the Monomachine effects should
+# not have 16 instances of it running. Absolutely not. It should just be one"): one instance a TRACK. The
+# track's voices are summed onto one voice's lanes, its CARRIER, and the effect runs there once; the mixer
+# then takes that voice as any other (its track's sends, its track's per-track sum for Overbridge).
+ROUTE16 = 0x257898                       # s16 a voice: the track it plays (frame 0xa5a + 2v)
+FLAG_A = 0x2578B8                        # u8 a voice: its block fades out (0x1c1f1e's track sums, 0x1c244d's)
+FLAG_S = 0x2578C8                        # u8 a voice: its send gains dip to 0 (the mixer, 0x1c1738)
+VOICE_BLOCKS = 0x257EA8                  # a voice's mono block (pointers: TRACK_BUFFERS, DDR)
+GAIN_L, GAIN_R, GAIN_STRIDE = 0x254DB4, 0x254F74, 0x38   # the scatter's lane gains, a voice (pan, level)
+FADE_A = 0.45565804839134216 / 14.125399589538574          # 0x1c1f1e: 14.1254 - 0.45566 n, a flagged voice
+FADE_B = 0.3750516176223755 / 11.62660026550293            # 0x1c244d: 11.6266 - 0.37505 n, its mono block
+HEAD = 4.0                               # CHORUS..REVERB work at 4 x the lanes' scale: 12 dB over the MnM's
+# v0.640 (owner: the CPU "should not" sit over 80 %; "without sacrificing DSP quality"): a track's effect
+# rests while it has nothing to do: its input silent (every lane word zero), no note, and its own output
+# under QUIET_EXP (2^-23 of full scale, -138 dB under the lanes' 0.1 a voice) for QUIET_BLOCKS blocks in a
+# row, longer than any effect's line (MNM DLY's, the longest, is 17,408 words: 544 blocks), so nothing
+# it holds can still come out. It then costs a scan of its input a block, and the next sound (or note)
+# wakes it with its state as it was
+QUIET_EXP = 0x68
+QUIET_BLOCKS = 1024
+NONE = 16                                # no voice, no track
+# v0.640, ROUTE AUDIO TO (owner: "track 1's audio is routed to track 2 ... assignable in any way"; 2026-11-25:
+# "one track can only realistically be routed to 5 other instruments"): the ColdFire's route record in the
+# pool's directory page (csrc/waverider/route.c, sent by the sample link): magic | generation, 16 target
+# masks (16 bits a track, two to a word, the even track's low), 16 order bytes (sources before their
+# targets, four to a word, little-endian), the sum of the thirteen
+ROUTE_OFFSET = 0xF40
+ROUTE_MAGIC = 0x5254                     # word 0's top half ("RT")
+ROUTE_WORDS = 14
+ROUTE_MASKS, ROUTE_ORDER = 1, 9          # the words the masks and the order start at
+MAX_OUT = 5                              # targets a track at most (more in a record: the lowest five)
+from ..mfx import fxmachine as _fxm      # noqa: E402  v0.640: the FX machine: silent of its own
+FX_TYPE = _fxm.FX_TYPE
 # MCHN's delay knobs, page 2 (the frame's words for the voice, value = word >> 8; dnfw.mfx.pages):
 # A the envelope's delay (record 44, 0..127) DTIM; D key tracking (51, 0..100) DFB; G BW.RT (60, OFF/ON)
 # PING: OFF sends the voice in with its stereo image kept, ON crosses left and right (ping-pong); both
@@ -69,24 +102,41 @@ CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, M
 TABLES_BEFORE_MC = 128 + 64 * 11 + 128      # CHORUS's LP (128), REVERB's (DAMP 320, DEC 384, LP 128)
 
 
+A_NAMES = ("CAR", "ON", "OWN", "NEW", "TGT", "POS", "G0L", "G0R")       # 16 words each
+X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", "c", "u", "pv", "k", "nblown",
+           "g1l", "g1r", "dgl", "dgr", "seen", "full", "nrt", "nfx", "ngather",
+           *(f"w{k}" for k in range(ROUTE_WORDS)), "uc", "ready", "fxm", "isfx", "tm", "tcnt", "j",
+           "qin", "nskip", *(f"q{t}" for t in range(16)))
+
+
 class Layout:
     def __init__(self, state: int, scratch: int, bufs: int, tables: int, rate: float = 48000.0,
-                 mc_tables: int | None = None, level: float = LANE_LEVEL):
+                 mc_tables: int | None = None, level: float = LANE_LEVEL, trk: int | None = None,
+                 misc: int | None = None, routes: int | None = None, ready: int | None = None):
         self.state, self.scratch, self.bufs, self.tables = state, scratch, bufs, tables
         self.save = scratch                                     # SAVED, then the loop's words
-        self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room"])}
+        self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room", "trig"])}
         self.mode1 = scratch + 4 * (len(SAVED) + 6)             # v0.637a: stock's MODE1 at the entry
         fx = scratch + 4 * (len(SAVED) + 8)
         self.lpk = tables                                       # CHORUS's LP table (128)
         self.level = level                                      # v0.638: the lanes' scale
-        self.ch = CH.Layout(fx, self.lpk, rate, level=level)
-        self.fl = FL.Layout(fx, rate, level=level)
-        self.ph = PH.Layout(fx, rate, level=level)
-        self.rv = RV.Layout(fx, tables + 4 * 128, 0, rate, level=level)      # bufs per voice: set at run time
+        lv = level * HEAD                                       # v0.640: the four ported effects' headroom
+        self.ch = CH.Layout(fx, self.lpk, rate, level=lv)
+        self.fl = FL.Layout(fx, rate, level=lv)
+        self.ph = PH.Layout(fx, rate, level=lv)
+        self.rv = RV.Layout(fx, tables + 4 * 128, 0, rate, level=lv)         # bufs per track: set at run time
         self.mc = MC.Layout(fx, mc_tables if mc_tables is not None else tables + 4 * TABLES_BEFORE_MC,  # v0.637
                             level=level)
         self.rate = rate
         CLEAR[REVERB] = (self.rv.end - 0) // 4
+        # v0.640: the tracks' words (L1): the carrier a track, a voice's last note, the voices a track, the
+        # newest voice a track, the route a track, the order's positions, the route's last gains
+        self.trk = trk if trk is not None else state + 16 * STATE_STRIDE
+        self.A = {n: self.trk + 0x40 * i for i, n in enumerate(A_NAMES)}
+        self.misc = misc if misc is not None else self.trk + 0x40 * len(A_NAMES)
+        self.X = {n: self.misc + 4 * i for i, n in enumerate(X_NAMES)}
+        self.routes = routes if routes is not None else self.misc + 4 * len(X_NAMES)
+        self.ready = ready                     # v0.640: the table chunk's READY word (None: the tables are in place)
 
 
 def save(p: Prog, L: Layout) -> None:
@@ -100,8 +150,10 @@ def restore(p: Prog, L: Layout) -> None:
 
 
 def params(p: Prog, C: dict) -> None:
-    """P0..P7 = the record's cells (I4) x 128, held to 0..127 (P7, INP, 64)"""
-    for k, off in enumerate(R_CELLS[:7]):
+    """P0..P7 = the record's cells (I4) x 128, held to 0..127. v0.640: P7 is H's (the owner: "The chorus
+    doesn't have an input volume knob, so it's really quiet"): INP on CHORUS, FLANGER, PHASER and REVERB,
+    the Monomachine's own input gain (INP^2 x 4: 64 is x1, 127 about x4), WOFS on MNM FILT; it was 64"""
+    for k, off in enumerate(R_CELLS):
         p.ldi(0, off // 4, 4)
         p.fconst(1, 128.0)
         p.fop(0, 0, "*", 1)
@@ -110,8 +162,6 @@ def params(p: Prog, C: dict) -> None:
         p.fconst(1, 127.0)
         p.fop(0, 0, "MIN", 1)
         p.st(C[f"P{k}"], 0)
-    p.fconst(0, 64.0)
-    p.st(C["P7"], 0)
 
 
 PEND, CPOS = 63, 62                     # state words: the effect being cleared for, the words done
@@ -313,22 +363,9 @@ def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
     C = L.mc.C
     filt, dly = kind in (MFILT, MCHN), kind in (MDLY, MCHN)
     if filt:
-        p.ldi(0, R_CELLS[7] // 4, 4, "H: WOFS")
-        p.fconst(1, 128.0)
-        p.fop(0, 0, "*", 1)
-        p.fconst(1, 0.0)
-        p.fop(0, 0, "MAX", 1)
-        p.fconst(1, 127.0)
-        p.fop(0, 0, "MIN", 1)
-        p.st(C["P7"], 0)
-        p.ld(0, PP.TRIG_WORD)
-        p.lsh(0, 0, -16)
-        p.iconst(1, 1)
-        p.e("R1 = LSHIFT R1 BY R9;")
-        if p.run:
-            p.setR(1, 1 << (p.r[9] & 31))
-        p.iop(8, 0, "AND", 1)
-        p.st(C["cnt"], 8, "the note's bit: the envelope restarts")
+        # (H, WOFS, is P7: params() reads all eight since v0.640)
+        p.ld(8, L.W["trig"])
+        p.st(C["cnt"], 8, "a note on the track: the envelope restarts (v0.640: the track's, any voice)")
     if dly:
         p.st(C["bufL"], 13)
         p.iconst(12, 4 * (MC.N + 1))
@@ -365,23 +402,22 @@ def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
 
 
 def track(p: Prog, L: Layout) -> None:
-    """track R9 (15..0)"""
-    W = L.W
+    """v0.640: the effect of track X t, once, on its carrier's lanes (W buf, set by the caller); its
+    state and room the track's; its kind, cells and page-2 words the newest voice's (X pv, in R9)"""
+    W, X = L.W, L.X
+    p.ld(9, X["t"])
     p.lsh(12, 9, 8)
     p.iconst(11, L.state)
     p.iop(12, 11, "+", 12)
     p.seti(2, 12, "this track's state")
-    p.iop(10, 9, "+", 9)
-    PP.half(p, 8, FILTER_WORD, 10)
-    p.st(W["kind"], 8)
-    p.lsh(12, 9, 8)
-    p.iconst(11, LANES)
-    p.iop(12, 11, "+", 12)
-    p.st(W["buf"], 12, "the voice's two lanes (v0.638)")
     p.lsh(12, 9, 17)
     p.iconst(11, L.bufs)
     p.iop(13, 11, "+", 12)
     p.st(W["room"], 13, "the track's room in DDR")
+    p.ld(9, X["pv"])
+    p.iop(10, 9, "+", 9)
+    PP.half(p, 8, FILTER_WORD, 10)
+    p.st(W["kind"], 8, "the newest voice's filter type")
 
     def record():
         p.lsh(12, 9, 9)
@@ -393,7 +429,7 @@ def track(p: Prog, L: Layout) -> None:
         p.iop(12, 12, "+", 13)
         p.iconst(11, PP.RECORDS)
         p.iop(12, 11, "+", 12)
-        p.seti(4, 12, "the track's record: 0x2554b8 + 0x234 t")
+        p.seti(4, 12, "the newest voice's record: 0x2554b8 + 0x234 v")
 
     def ours(kind):
         p.ldi(0, 0, 2)
@@ -402,13 +438,7 @@ def track(p: Prog, L: Layout) -> None:
         def started():
             if kind in (CHORUS, FLANGER, PHASER):
                 S = {CHORUS: CH.S, FLANGER: FL.S, PHASER: PH.S}[kind]
-                p.ld(0, PP.TRIG_WORD)
-                p.lsh(0, 0, -16)
-                p.iconst(1, 1)
-                p.e("R1 = LSHIFT R1 BY R9;")
-                if p.run:
-                    p.setR(1, 1 << (p.r[9] & 31))
-                p.iop(0, 0, "AND", 1)
+                p.ld(0, W["trig"], "a note on the track (v0.640)")
                 p.ldi(1, R_TRIG // 4, 4, "TRIG")
                 p.ifz(1, "NE", lambda: p.ifz(0, "NE", lambda: (
                     p.fconst(0, -1.0), p.sti(S["c"], 2, 0), p.sti(S["x1"], 2, 0), p.fconst(0, 0.0),
@@ -421,6 +451,10 @@ def track(p: Prog, L: Layout) -> None:
             if n == 0:
                 _init(p, L, kind)
                 return
+            # v0.640: the track's old effect is forgotten as soon as a new one starts: its room is being
+            # cleared under it, so a slot turned back to it before the new one is up starts it clean too
+            p.iconst(0, 0)
+            p.sti(0, 2, 0)
             p.ldi(0, PEND, 2)
             p.iconst(12, kind)
             p.if_(0, "NE", 12, lambda: (p.sti(PEND, 2, 12), p.iconst(0, 0), p.sti(CPOS, 2, 0)), kind="i")
@@ -473,16 +507,896 @@ def track(p: Prog, L: Layout) -> None:
     dispatch(0)
 
 
-def frame(p: Prog, L: Layout) -> None:
-    p.iconst(0, 0)
-    p.st(L.W["clr"], 0)
+def _sh(p: Prog, d: int, a: int, rn: int) -> None:
+    """Rd = Ra LSHIFT by Rn (signed: a negative count shifts right, as the core does)"""
+    p.e(f"R{d} = LSHIFT R{a} BY R{rn};")
+    if p.run:
+        n = s32(p.r[rn])
+        x = p.r[a]
+        p.setR(d, 0 if abs(n) > 31 else (x << n) if n >= 0 else (x >> -n))
 
-    def body():
-        p.ld(9, L.W["t"])
+
+def _at(p: Prog, i: int, base: int, rx: int, shift: int = 2) -> None:
+    """Ii = BASE + Rx << SHIFT. Clobbers R12, R13"""
+    p.lsh(13, rx, shift)
+    p.iconst(12, base)
+    p.iop(13, 12, "+", 13)
+    p.seti(i, 13)
+
+
+def _byte(p: Prog, d: int, base: int, rx: int) -> None:
+    """Rd = the byte Rx (0..15) of the 16 at BASE (little-endian words). Clobbers R12, R13, R1, I1"""
+    p.lsh(1, rx, -2)
+    _at(p, 1, base, 1)
+    p.ldi(d, 0, 1)
+    p.iconst(12, 3)
+    p.iop(1, rx, "AND", 12)
+    p.lsh(1, 1, 3)
+    p.iconst(12, 0)
+    p.iop(1, 12, "-", 1, "minus 8 (x & 3): a right shift")
+    _sh(p, d, d, 1)
+    p.iconst(12, 0xFF)
+    p.iop(d, d, "AND", 12)
+
+
+def _clear_byte(p: Prog, base: int, rx: int) -> None:
+    """byte Rx of the 16 at BASE = 0. Clobbers R0, R1, R12, R13, I1"""
+    p.lsh(1, rx, -2)
+    _at(p, 1, base, 1)
+    p.iconst(12, 3)
+    p.iop(1, rx, "AND", 12)
+    p.lsh(1, 1, 3)
+    p.iconst(0, 0xFF)
+    _sh(p, 0, 0, 1)
+    p.iconst(12, -1)
+    p.iop(0, 12, "-", 0, "~(0xFF << 8 (x & 3))")
+    p.ldi(1, 0, 1)
+    p.iop(1, 1, "AND", 0)
+    p.sti(0, 1, 1)
+
+
+def _route_of(p: Prog, d: int, rv: int) -> None:
+    """Rd = the track voice Rv plays (the s16 at ROUTE16 + 2v, as 0..0xFFFF). Clobbers R0, R1, R12, R13, I1"""
+    p.lsh(1, rv, -1)
+    _at(p, 1, ROUTE16, 1)
+    p.ldi(d, 0, 1)
+    p.iconst(12, 1)
+    p.iop(1, rv, "AND", 12)
+    p.ifz(1, "NE", lambda: p.lsh(d, d, -16))
+    p.iconst(12, 0xFFFF)
+    p.iop(d, d, "AND", 12)
+
+
+def _half(p: Prog, d: int, base: int, rv: int) -> None:
+    """Rd = the 16-bit field Rv (0..15) of the 16 at BASE (two to a word, the even one low). Clobbers R1,
+    R12, R13, I1"""
+    p.lsh(1, rv, -1)
+    _at(p, 1, base, 1)
+    p.ldi(d, 0, 1)
+    p.iconst(12, 1)
+    p.iop(1, rv, "AND", 12)
+    p.ifz(1, "NE", lambda: p.lsh(d, d, -16))
+    p.iconst(12, 0xFFFF)
+    p.iop(d, d, "AND", 12)
+
+
+def _lanes(p: Prog, i: int, rv: int) -> None:
+    """Ii = voice Rv's L lane (its R lane 32 words on). Clobbers R12, R13"""
+    _at(p, i, LANES, rv, 8)
+
+
+def _fade(p: Prog, i: int, k: float, n: int = 32, stride_r: int | None = 32) -> None:
+    """the N samples at Ii (and at Ii + STRIDE_R words) x (1 - k j), j = 0.. N-1: a flagged voice's
+    block as stock's track sums would have faded it. Clobbers R0, R2, R4, R10, R12, Ii"""
+    p.fconst(2, 1.0)
+    p.fconst(4, k)
+
+    def one():
+        if stride_r is not None:
+            p.ldi(0, stride_r, i)
+            p.fop(0, 0, "*", 2)
+            p.sti(stride_r, i, 0)
+        p.ldi(0, 0, i)
+        p.fop(0, 0, "*", 2)
+        p.stpost(i, 0)
+        p.fop(2, 2, "-", 4)
+    p.loop_r(10, n, one, one=12)
+
+
+def _voices(p: Prog, L: Layout) -> None:
+    """Pass 0. OWN t = the voices track t plays, NEW t its newest note's voice (NONE: none), ON v the
+    block of voice v's last note, trgm the tracks that had a note this block; the carriers kept while
+    they are still their tracks'"""
+    A, X = L.A, L.X
+    p.ld(8, X["cnt"])
+    p.iconst(12, 1)
+    p.iop(8, 8, "+", 12)
+    p.st(X["cnt"], 8, "the blocks")
+    for arr, v in (("OWN", 0), ("NEW", NONE)):
+        p.iconst(12, A[arr])
+        p.seti(1, 12)
+        p.iconst(0, v)
+        p.loop_r(10, 16, lambda: p.stpost(1, 0), one=12)
+    p.ld(0, PP.TRIG_WORD)
+    p.lsh(0, 0, -16)
+    p.st(X["trig16"], 0, "the note-on mask, a bit a voice")
+    p.iconst(0, 0)
+    p.st(X["trgm"], 0)
+    p.st(X["fxm"], 0)
+    p.st(X["v"], 0)
+
+    def voice():
+        p.ld(9, X["v"])
+        _route_of(p, 8, 9)
+        p.iconst(12, 16)
+
+        def owned():
+            p.st(X["t"], 8)
+            _at(p, 3, A["OWN"], 8)
+            p.ldi(0, 0, 3)
+            p.iconst(1, 1)
+            _sh(p, 1, 1, 9)
+            p.iop(0, 0, "OR", 1)
+            p.sti(0, 3, 0)
+            p.ld(2, X["trig16"])
+            p.iop(2, 2, "AND", 1)
+
+            def noted():
+                _at(p, 3, A["ON"], 9)
+                p.ld(0, X["cnt"])
+                p.sti(0, 3, 0)
+                p.ld(8, X["t"])
+                p.iconst(1, 1)
+                _sh(p, 1, 1, 8)
+                p.ld(0, X["trgm"])
+                p.iop(0, 0, "OR", 1)
+                p.st(X["trgm"], 0)
+            p.ifz(2, "NE", noted)
+            # the newest: a later note, or the first voice seen
+            p.ld(8, X["t"])
+            _at(p, 3, A["NEW"], 8)
+            p.ldi(2, 0, 3)
+            p.iconst(12, NONE)
+
+            def take():
+                p.ld(9, X["v"])
+                p.sti(0, 3, 9)
+            p.ld(9, X["v"])
+
+            def cmp_on():
+                _at(p, 1, A["ON"], 9)
+                p.ldi(4, 0, 1)
+                _at(p, 1, A["ON"], 2)
+                p.ldi(5, 0, 1)
+                p.iop(4, 4, "-", 5, "this voice's note less the newest's (signed: blocks wrap)")
+                p.ifz(4, "GT", take)
+            p.if_(2, "EQ", 12, take, cmp_on, kind="i")
+            # v0.640: a voice of the FX machine's: its track's own sound is silence
+            p.ld(9, X["v"])
+            PP.raw_type(p, 2)
+            p.iconst(12, FX_TYPE)
+
+            def fx():
+                p.ld(8, X["t"])
+                p.iconst(1, 1)
+                _sh(p, 1, 1, 8)
+                p.ld(0, X["fxm"])
+                p.iop(0, 0, "OR", 1)
+                p.st(X["fxm"], 0)
+            p.if_(2, "EQ", 12, fx, kind="i")
+        p.if_(8, "LT", 12, owned, kind="i")
+        p.ld(8, X["v"])
         p.iconst(12, 1)
-        p.iop(9, 9, "-", 12, "t")
-        track(p, L)
-    p.loop(L.W["t"], 16, body)
+        p.iop(8, 8, "+", 12)
+        p.st(X["v"], 8)
+    p.loop(X["k"], 16, voice)
+
+    # the carriers: kept while still their track's, else the newest voice (NONE when the track has none)
+    p.iconst(0, 0)
+    p.st(X["t"], 0)
+
+    def carrier():
+        p.ld(8, X["t"])
+        _at(p, 3, A["CAR"], 8)
+        p.ldi(2, 0, 3, "the carrier so far")
+        _at(p, 1, A["OWN"], 8)
+        p.ldi(4, 0, 1, "the track's voices")
+        p.iconst(5, 0)
+
+        def in_range():
+            p.iconst(12, 0)
+            p.iop(6, 12, "-", 2, "minus the carrier")
+            _sh(p, 5, 4, 6)
+            p.iconst(12, 1)
+            p.iop(5, 5, "AND", 12, "still the track's")
+        p.iconst(12, 15)
+        p.if_(2, "LE", 12, lambda: p.ifz(2, "GE", in_range), kind="i")
+
+        def renew():
+            p.ld(8, X["t"])
+            _at(p, 1, A["NEW"], 8)
+            p.ldi(0, 0, 1)
+            _at(p, 3, A["CAR"], 8)
+            p.sti(0, 3, 0, "the newest voice (NONE: the track has none)")
+        p.ifz(5, "EQ", renew)
+        p.ld(8, X["t"])
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(X["t"], 8)
+    p.loop(X["k"], 16, carrier)
+
+
+def _routes(p: Prog, L: Layout) -> None:
+    """rv = the ColdFire's route record checks out (magic, sum, an order with every track once); TGT t =
+    the mask of its targets: each another track that comes later in the order and has a carrier, t having
+    voices, at most MAX_OUT (the lowest). outm / inm: the tracks that route / are routed to"""
+    A, X = L.A, L.X
+    for k in range(ROUTE_WORDS):
+        p.ld(0, L.routes + 4 * k)
+        p.st(X[f"w{k}"], 0)
+    p.iconst(0, 0)
+    p.st(X["rv"], 0)
+    p.st(X["outm"], 0)
+    p.st(X["inm"], 0)
+    p.iconst(12, A["TGT"])
+    p.seti(1, 12)
+    p.loop_r(10, 16, lambda: p.stpost(1, 0), one=12)
+    p.ld(0, X["w0"])
+    p.lsh(0, 0, -16)
+    p.iconst(1, ROUTE_MAGIC)
+
+    def magic_ok():
+        p.ld(8, X["w0"])
+        for k in range(1, ROUTE_WORDS - 1):
+            p.ld(1, X[f"w{k}"])
+            p.iop(8, 8, "+", 1)
+        p.ld(1, X[f"w{ROUTE_WORDS - 1}"])
+
+        def sum_ok():
+            # POS: each track's place in the order, and every track once
+            p.iconst(0, 0)
+            p.st(X["seen"], 0)
+            p.st(X["i"], 0)
+
+            def place():
+                p.ld(9, X["i"])
+                _byte(p, 8, X[f"w{ROUTE_ORDER}"], 9)
+                p.iconst(12, 16)
+
+                def ok():
+                    _at(p, 3, A["POS"], 8)
+                    p.ld(9, X["i"])
+                    p.sti(0, 3, 9)
+                    p.iconst(1, 1)
+                    _sh(p, 1, 1, 8)
+                    p.ld(0, X["seen"])
+                    p.iop(0, 0, "OR", 1)
+                    p.st(X["seen"], 0)
+                p.if_(8, "LT", 12, ok, kind="i")
+                p.ld(8, X["i"])
+                p.iconst(12, 1)
+                p.iop(8, 8, "+", 12)
+                p.st(X["i"], 8)
+            p.loop(X["k"], 16, place)
+            p.ld(0, X["seen"])
+            p.iconst(1, 0xFFFF)
+            p.if_(0, "EQ", 1, lambda: (p.iconst(0, 1), p.st(X["rv"], 0)), kind="i")
+        p.if_(8, "EQ", 1, sum_ok, kind="i")
+    p.if_(0, "EQ", 1, magic_ok, kind="i")
+
+    def targets():
+        p.iconst(0, 0)
+        p.st(X["t"], 0)
+
+        def one():
+            p.ld(9, X["t"])
+            _half(p, 8, X[f"w{ROUTE_MASKS}"], 9)
+            p.iconst(12, 1)
+            _sh(p, 12, 12, 9)
+            p.iconst(13, -1)
+            p.iop(12, 13, "-", 12, "~(1 << t)")
+            p.iop(8, 8, "AND", 12, "not itself")
+            p.st(X["tm"], 8)
+            _at(p, 1, A["OWN"], 9)
+            p.ldi(4, 0, 1)
+
+            def some():                              # its targets, lowest first, while any remain
+                p.iconst(0, 0)
+                p.st(X["tcnt"], 0)
+                p.st(X["u"], 0)
+
+                def target():
+                    p.ld(8, X["u"])
+                    p.ld(4, X["tm"])
+                    p.iconst(12, 0)
+                    p.iop(5, 12, "-", 8)
+                    _sh(p, 4, 4, 5)
+                    p.iconst(12, 1)
+                    p.iop(4, 4, "AND", 12)
+
+                    def bit():
+                        p.ld(8, X["u"])
+                        _at(p, 1, A["POS"], 8)
+                        p.ldi(4, 0, 1)
+                        p.ld(9, X["t"])
+                        _at(p, 1, A["POS"], 9)
+                        p.ldi(5, 0, 1)
+                        p.if_(4, "GT", 5, carried, kind="i")
+
+                    def carried():
+                        p.ld(8, X["u"])
+                        _at(p, 1, A["CAR"], 8)
+                        p.ldi(4, 0, 1)
+                        p.iconst(12, 16)
+                        p.if_(4, "LT", 12, room, kind="i")
+
+                    def room():
+                        p.ld(4, X["tcnt"])
+                        p.iconst(12, MAX_OUT)
+                        p.if_(4, "LT", 12, take, kind="i")
+
+                    def take():
+                        p.ld(4, X["tcnt"])
+                        p.iconst(12, 1)
+                        p.iop(4, 12, "+", 4)
+                        p.st(X["tcnt"], 4)
+                        p.ld(9, X["t"])
+                        p.ld(8, X["u"])
+                        p.iconst(1, 1)
+                        _sh(p, 1, 1, 8)
+                        _at(p, 2, A["TGT"], 9)
+                        p.ldi(0, 0, 2)
+                        p.iop(0, 0, "OR", 1)
+                        p.sti(0, 2, 0)
+                        p.ld(0, X["inm"])
+                        p.iop(0, 0, "OR", 1)
+                        p.st(X["inm"], 0)
+                        p.iconst(1, 1)
+                        _sh(p, 1, 1, 9)
+                        p.ld(0, X["outm"])
+                        p.iop(0, 0, "OR", 1)
+                        p.st(X["outm"], 0)
+                    p.ifz(4, "NE", bit)
+                    p.ld(8, X["u"])
+                    p.iconst(12, 1)
+                    p.iop(8, 8, "+", 12)
+                    p.st(X["u"], 8)
+                p.loop(X["j"], 16, target)
+            p.ld(8, X["tm"])
+            p.ifz(8, "NE", lambda: p.ifz(4, "NE", some))
+            p.ld(8, X["t"])
+            p.iconst(12, 1)
+            p.iop(8, 8, "+", 12)
+            p.st(X["t"], 8)
+        p.loop(X["k"], 16, one)
+    p.ld(0, X["rv"])
+    p.ifz(0, "NE", targets)
+
+
+def _effects_mask(p: Prog, L: Layout) -> None:
+    """effm: the tracks whose newest voice carries one of our effects; none until the table chunk is in
+    (v0.640: the tables come with it, a few seconds after power-on; until then every track is dry and its
+    effect's state forgotten, so each starts clean, lines cleared first, once they are there)"""
+    A, X = L.A, L.X
+    p.iconst(0, 0)
+    p.st(X["effm"], 0)
+    p.st(X["t"], 0)
+    if L.ready is not None:
+        from ..sampler import machines as _SM
+        p.ld(0, L.ready)
+        p.iconst(1, _SM.TABLE_MAGIC)
+        p.if_(0, "EQ", 1, lambda: _effects_scan(p, L), kind="i")
+    else:
+        _effects_scan(p, L)
+
+
+def _effects_scan(p: Prog, L: Layout) -> None:
+    A, X = L.A, L.X
+
+    def one():
+        p.ld(8, X["t"])
+        _at(p, 1, A["NEW"], 8)
+        p.ldi(9, 0, 1)
+        p.iconst(12, 16)
+
+        def voiced():
+            p.iop(10, 9, "+", 9)
+            PP.half(p, 2, FILTER_WORD, 10)
+            for kind in OURS:
+                p.iconst(12, kind)
+
+                def mark():
+                    p.ld(8, X["t"])
+                    p.iconst(1, 1)
+                    _sh(p, 1, 1, 8)
+                    p.ld(0, X["effm"])
+                    p.iop(0, 0, "OR", 1)
+                    p.st(X["effm"], 0)
+                p.if_(2, "EQ", 12, mark, kind="i")
+        p.if_(9, "LT", 12, voiced, kind="i")
+        p.ld(8, X["t"])
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(X["t"], 8)
+    p.loop(X["k"], 16, one)
+
+
+def _gather(p: Prog, L: Layout) -> None:
+    """Pass 1, track X t (involved: an effect, routed, routed to). Its flagged voices' blocks are faded as
+    stock's sums would fade them, the carrier's also in its mono block, and its flags cleared: its lanes
+    are about to hold the whole track, which stock must not fade. X full (an effect or a route out): every
+    other voice of the track summed onto the carrier, and its lanes zeroed"""
+    A, X = L.A, L.X
+    p.ld(8, X["t"])
+    _at(p, 1, A["CAR"], 8)
+    p.ldi(0, 0, 1)
+    p.st(X["c"], 0)
+    _at(p, 1, A["OWN"], 8)
+    p.ldi(0, 0, 1)
+    p.st(X["seen"], 0, "the track's voices")
+    p.ld(0, X["fxm"])
+    p.iconst(12, 0)
+    p.iop(5, 12, "-", 8)
+    _sh(p, 0, 0, 5)
+    p.iconst(12, 1)
+    p.iop(0, 0, "AND", 12)
+    p.st(X["isfx"], 0, "the FX machine's track: its own sound is silence")
+    p.iconst(0, 0)
+    p.st(X["v"], 0)
+
+    def voice():
+        p.ld(9, X["v"])
+        p.ld(4, X["seen"])
+        p.iconst(12, 0)
+        p.iop(5, 12, "-", 9)
+        _sh(p, 4, 4, 5)
+        p.iconst(12, 1)
+        p.iop(4, 4, "AND", 12)
+
+        def mine():
+            p.ld(9, X["v"])
+            p.ld(8, X["c"])
+            p.ld(2, X["full"])
+
+            def faded():
+                p.ld(9, X["v"])
+                _lanes(p, 1, 9)
+                _fade(p, 1, FADE_A)
+
+            def a_flag():
+                p.ld(9, X["v"])
+                _byte(p, 0, FLAG_A, 9)
+                p.ifz(0, "NE", faded)
+
+            def carrier():
+                a_flag()
+                p.ld(9, X["v"])
+                _byte(p, 0, FLAG_A, 9)
+
+                def mono():
+                    p.ld(9, X["v"])
+                    _at(p, 1, VOICE_BLOCKS, 9)
+                    p.ldi(0, 0, 1)
+                    p.seti(1, 0)
+                    _fade(p, 1, FADE_B, stride_r=None)
+                    p.ld(9, X["v"])
+                    _clear_byte(p, FLAG_A, 9)
+                p.ifz(0, "NE", mono)
+                p.ld(9, X["v"])
+                _clear_byte(p, FLAG_S, 9)
+
+            def other():
+                def summed():
+                    a_flag()
+                    p.ld(9, X["v"])
+                    _lanes(p, 1, 9)
+                    p.ld(8, X["c"])
+                    _lanes(p, 3, 8)
+                    p.iconst(5, 0)
+
+                    def add():
+                        p.ldi(0, 0, 3)
+                        p.ldi(2, 0, 1)
+                        p.fop(0, 0, "+", 2)
+                        p.stpost(3, 0)
+                        p.stpost(1, 5)
+                    p.loop_r(10, 64, add, one=12)
+                p.ld(2, X["full"])
+                p.ifz(2, "NE", summed)
+            p.if_(9, "EQ", 8, carrier, other, kind="i")
+
+        def fx_voice():                          # v0.640: zeroed, every block: lanes, the engine's
+            p.ld(9, X["v"])                      # block (nothing renders the FX machine: what a type
+            _lanes(p, 1, 9)                      # before it left there would go round), the carrier's
+            p.iconst(0, 0)                       # mono block and flags
+            p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12)
+            p.ld(9, X["v"])
+            _at(p, 1, PP.BUFFERS, 9)
+            p.ldi(0, 0, 1)
+            p.seti(1, 0)
+            p.iconst(0, 0)
+            p.loop_r(10, 32, lambda: p.stpost(1, 0), one=12)
+
+            def car():
+                p.ld(9, X["v"])
+                _at(p, 1, VOICE_BLOCKS, 9)
+                p.ldi(0, 0, 1)
+                p.seti(1, 0)
+                p.iconst(0, 0)
+                p.loop_r(10, 32, lambda: p.stpost(1, 0), one=12)
+                p.ld(9, X["v"])
+                _clear_byte(p, FLAG_A, 9)
+                p.ld(9, X["v"])
+                _clear_byte(p, FLAG_S, 9)
+            p.ld(9, X["v"])
+            p.ld(8, X["c"])
+            p.if_(9, "EQ", 8, car, kind="i")
+
+        def either():
+            p.ld(0, X["isfx"])
+            p.ifz(0, "NE", fx_voice, mine)
+        p.ifz(4, "NE", either)
+        p.ld(8, X["v"])
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(X["v"], 8)
+    p.loop(X["i"], 16, voice)
+
+
+def _guard(p: Prog, L: Layout, reset: bool) -> None:
+    """the carrier's lanes (X c) once we have written them: any word not finite, or of 16 and more (the
+    lanes carry about 0.1 a voice), and the lanes are zeroed (and with RESET the track's effect starts
+    again, its lines cleared first) and counted: nothing non-finite ever reaches stock's mix and sends"""
+    X = L.X
+    p.ld(8, X["c"])
+    _lanes(p, 1, 8)
+    p.iconst(2, 0)
+    p.iconst(13, 0xFF)
+
+    def one():
+        p.ldpost(0, 1)
+        p.lsh(0, 0, -23)
+        p.iop(0, 0, "AND", 13)
+        p.iop(2, 2, "MAX", 0)
+    p.loop_r(10, 64, one, one=12)
+    p.iconst(12, 0x83)
+
+    def blown():
+        p.ld(8, X["c"])
+        _lanes(p, 1, 8)
+        p.iconst(0, 0)
+        p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12)
+        if reset:
+            p.ld(9, X["t"])
+            _at(p, 2, L.state, 9, 8)
+            p.iconst(0, 0)
+            p.sti(0, 2, 0)
+        p.ld(8, X["nblown"])
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(X["nblown"], 8)
+    p.if_(2, "GE", 12, blown, kind="i")
+
+
+def _scan(p: Prog, L: Layout, d: int) -> None:
+    """Rd = the largest exponent byte over the carrier's (X c) 64 lane words: 0 when every one is zero (or
+    denormal). Clobbers R0, R10, R12, R13, I1"""
+    X = L.X
+    p.ld(8, X["c"])
+    _lanes(p, 1, 8)
+    p.iconst(d, 0)
+    p.iconst(13, 0xFF)
+
+    def one():
+        p.ldpost(0, 1)
+        p.lsh(0, 0, -23)
+        p.iop(0, 0, "AND", 13)
+        p.iop(d, d, "MAX", 0)
+    p.loop_r(10, 64, one, one=12)
+
+
+def _gain(p: Prog, d: int, base: int, rv: int) -> None:
+    """Fd = voice Rv's lane gain at BASE (GAIN_L / GAIN_R) over the lanes' scale. Clobbers R12, R13, R1, I1"""
+    p.lsh(13, rv, 3)
+    p.lsh(12, rv, 4)
+    p.iop(13, 12, "+", 13)
+    p.lsh(12, rv, 5)
+    p.iop(13, 12, "+", 13, "0x38 v")
+    p.iconst(12, base)
+    p.iop(13, 12, "+", 13)
+    p.seti(1, 13)
+    p.ldi(d, 0, 1)
+    p.fconst(1, 1.0 / LANE_LEVEL)
+    p.fop(d, d, "*", 1)
+
+
+def _route_out(p: Prog, L: Layout) -> None:
+    """X t's carrier (X c) into target X u's carrier, x the target's own lane gains (its pan and level,
+    ramped from its last block's G0 to this block's over 32 samples) over the lanes' scale. (The source's
+    lanes are zeroed after its last target, _route_all: it is heard only through its targets)"""
+    A, X = L.A, L.X
+    p.ld(8, X["u"])
+    _at(p, 1, A["CAR"], 8)
+    p.ldi(9, 0, 1)
+    p.st(X["uc"], 9, "the target's carrier")
+    for side in ("l", "r"):
+        p.ld(9, X["uc"])
+        _gain(p, 0, GAIN_L if side == "l" else GAIN_R, 9)
+        p.st(X[f"g1{side}"], 0, f"the target's {side.upper()} gain over the lanes' scale")
+        p.ld(8, X["u"])
+        _at(p, 1, A[f"G0{side.upper()}"], 8)
+        p.ldi(1, 0, 1)
+        p.fop(0, 0, "-", 1)
+        p.fconst(2, 1.0 / 32.0)
+        p.fop(0, 0, "*", 2)
+        p.st(X[f"dg{side}"], 0, "its ramp a sample")
+    p.ld(8, X["c"])
+    _lanes(p, 1, 8)
+    p.ld(9, X["uc"])
+    _lanes(p, 3, 9)
+    for side in ("L", "R"):                     # L 32, then R 32: the pointers run on
+        p.ld(8, X["u"])
+        _at(p, 4, A[f"G0{side}"], 8)
+        p.ldi(4, 0, 4, "the ramp's start")
+        p.ld(5, X[f"dg{side.lower()}"])
+
+        def one():
+            p.ldpost(0, 1)
+            p.fop(2, 0, "*", 4)
+            p.ldi(0, 0, 3)
+            p.fop(0, 0, "+", 2)
+            p.stpost(3, 0)
+            p.fop(4, 4, "+", 5)
+        p.loop_r(10, 32, one, one=12)
+
+
+def _route_all(p: Prog, L: Layout) -> None:
+    """X t's carrier into each of its targets (TGT t), then its lanes zeroed"""
+    A, X = L.A, L.X
+    p.iconst(0, 0)
+    p.st(X["u"], 0)
+
+    def target():
+        p.ld(9, X["t"])
+        _at(p, 1, A["TGT"], 9)
+        p.ldi(4, 0, 1)
+        p.ld(8, X["u"])
+        p.iconst(12, 0)
+        p.iop(5, 12, "-", 8)
+        _sh(p, 4, 4, 5)
+        p.iconst(12, 1)
+        p.iop(4, 4, "AND", 12)
+
+        def out():
+            p.ld(8, X["nrt"])
+            p.iconst(12, 1)
+            p.iop(8, 8, "+", 12)
+            p.st(X["nrt"], 8)
+            _route_out(p, L)
+        p.ifz(4, "NE", out)
+        p.ld(8, X["u"])
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(X["u"], 8)
+    p.loop(X["j"], 16, target)
+    p.ld(8, X["c"])
+    _lanes(p, 1, 8)
+    p.iconst(0, 0)
+    p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12)
+
+
+def _route_gains(p: Prog, L: Layout) -> None:
+    """after track X t's turn: its G0 = this block's gains if it was routed to (the next block's ramp
+    starts there), 0 else (a new route fades in)"""
+    A, X = L.A, L.X
+    p.ld(8, X["t"])
+    p.ld(0, X["inm"])
+    p.iconst(12, 0)
+    p.iop(5, 12, "-", 8)
+    _sh(p, 0, 0, 5)
+    p.iconst(12, 1)
+    p.iop(0, 0, "AND", 12)
+
+    def gains():
+        for side, base in (("L", GAIN_L), ("R", GAIN_R)):
+            p.ld(8, X["t"])
+            _at(p, 1, A["CAR"], 8)
+            p.ldi(9, 0, 1)
+            _gain(p, 0, base, 9)
+            p.ld(8, X["t"])
+            _at(p, 1, A[f"G0{side}"], 8)
+            p.sti(0, 1, 0)
+
+    def zero():
+        for side in ("L", "R"):
+            p.ld(8, X["t"])
+            _at(p, 1, A[f"G0{side}"], 8)
+            p.iconst(0, 0)
+            p.sti(0, 1, 0)
+    p.ifz(0, "NE", gains, zero)
+
+
+def frame(p: Prog, L: Layout) -> None:
+    """v0.640: the voices into tracks (pass 0), the routes, the involved tracks gathered onto their
+    carriers (pass 1), then each in the route order (sources before their targets): its effect once,
+    then into its target (pass 2)"""
+    A, X, W = L.A, L.X, L.W
+    p.iconst(0, 0)
+    p.st(W["clr"], 0)
+    _voices(p, L)
+    _routes(p, L)
+    _effects_mask(p, L)
+    p.iconst(0, 0)
+    p.st(X["t"], 0)
+
+    def gather_one():
+        p.ld(8, X["t"])
+        p.ld(0, X["effm"])
+        p.ld(1, X["outm"])
+        p.iop(0, 0, "OR", 1)
+        p.ld(1, X["fxm"])
+        p.iop(0, 0, "OR", 1)
+        p.st(X["full"], 0)
+        p.ld(1, X["inm"])
+        p.iop(0, 0, "OR", 1)
+        p.iconst(12, 0)
+        p.iop(5, 12, "-", 8)
+        _sh(p, 0, 0, 5)
+        p.iconst(12, 1)
+        p.iop(0, 0, "AND", 12)
+        p.ld(2, X["full"])
+        _sh(p, 2, 2, 5)
+        p.iop(2, 2, "AND", 12)
+        p.st(X["full"], 2)
+
+        def involved():
+            _at(p, 1, A["OWN"], 8)
+            p.ldi(0, 0, 1)
+
+            def go():
+                p.ld(8, X["ngather"])
+                p.iconst(12, 1)
+                p.iop(8, 8, "+", 12)
+                p.st(X["ngather"], 8)
+                _gather(p, L)
+            p.ifz(0, "NE", go)
+        p.ifz(0, "NE", involved)
+        p.ld(8, X["t"])
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(X["t"], 8)
+    p.loop(X["k"], 16, gather_one)
+
+    p.iconst(0, 0)
+    p.st(X["i"], 0)
+
+    def process_one():
+        p.ld(9, X["i"])
+        p.ld(0, X["rv"])
+
+        def ordered():
+            _byte(p, 8, X[f"w{ROUTE_ORDER}"], 9)
+            p.st(X["t"], 8)
+
+        def plain():
+            p.st(X["t"], 9)
+        p.ifz(0, "NE", ordered, plain)
+        p.ld(8, X["t"])
+        _at(p, 1, A["OWN"], 8)
+        p.ldi(0, 0, 1)
+
+        def voiced():
+            p.ld(8, X["t"])
+            _at(p, 1, A["CAR"], 8)
+            p.ldi(0, 0, 1)
+            p.st(X["c"], 0)
+            _at(p, 1, A["NEW"], 8)
+            p.ldi(0, 0, 1)
+            p.st(X["pv"], 0)
+            p.ld(0, X["effm"])
+            p.iconst(12, 0)
+            p.iop(5, 12, "-", 8)
+            _sh(p, 0, 0, 5)
+            p.iconst(12, 1)
+            p.iop(0, 0, "AND", 12)
+
+            def effect():
+                p.ld(0, X["trgm"])
+                p.ld(8, X["t"])
+                p.iconst(12, 0)
+                p.iop(5, 12, "-", 8)
+                _sh(p, 0, 0, 5)
+                p.iconst(12, 1)
+                p.iop(0, 0, "AND", 12)
+                p.st(W["trig"], 0, "a note on the track this block")
+                p.ld(8, X["c"])
+                p.lsh(13, 8, 8)
+                p.iconst(12, LANES)
+                p.iop(13, 12, "+", 13)
+                p.st(W["buf"], 13, "the carrier's lanes")
+                _scan(p, L, 2)
+                p.st(X["qin"], 2, "the input's largest exponent (0: silent)")
+                p.ld(9, X["t"])
+                _at(p, 1, X["q0"], 9)
+                p.ldi(4, 0, 1, "its quiet blocks")
+                p.ld(5, W["trig"])
+                p.iop(2, 2, "OR", 5)
+                p.iconst(12, QUIET_BLOCKS)
+
+                def run():
+                    p.ld(8, X["nfx"])
+                    p.iconst(12, 1)
+                    p.iop(8, 8, "+", 12)
+                    p.st(X["nfx"], 8)
+                    track(p, L)
+                    _guard(p, L, reset=True)
+                    # the quiet count: on while the input is silent and the output under QUIET_EXP
+                    p.iconst(4, 0)
+                    p.ld(0, X["qin"])
+
+                    def silent_in():
+                        _scan(p, L, 2)
+                        p.iconst(12, QUIET_EXP)
+
+                        def quiet_out():
+                            p.ld(9, X["t"])
+                            _at(p, 1, X["q0"], 9)
+                            p.ldi(4, 0, 1)
+                            p.iconst(12, 1)
+                            p.iop(4, 12, "+", 4)
+                        p.if_(2, "LT", 12, quiet_out, kind="i")
+                    p.ifz(0, "EQ", silent_in)
+                    p.ld(9, X["t"])
+                    _at(p, 1, X["q0"], 9)
+                    p.sti(0, 1, 4)
+
+                def rest():
+                    p.ld(8, X["nskip"])
+                    p.iconst(12, 1)
+                    p.iop(8, 8, "+", 12)
+                    p.st(X["nskip"], 8)
+                # resting: silent in, no note, quiet long enough (R0 1), else its block
+                p.iconst(0, 0)
+                p.ifz(2, "EQ", lambda: p.if_(4, "GE", 12, lambda: p.iconst(0, 1), kind="i"))
+                p.ifz(0, "NE", rest, run)
+            def no_effect():                         # its state forgets the effect: a new one starts clean
+                p.ld(9, X["t"])
+                _at(p, 2, L.state, 9, 8)
+                p.iconst(0, 0)
+                p.sti(0, 2, 0)
+                p.ld(9, X["t"])
+                _at(p, 1, X["q0"], 9)
+                p.sti(0, 1, 0)
+            p.ifz(0, "NE", effect, no_effect)
+            p.ld(8, X["t"])
+            _at(p, 1, A["TGT"], 8)
+            p.ldi(0, 0, 1)
+            p.ifz(0, "NE", lambda: _route_all(p, L))
+            p.ld(0, X["inm"])
+            p.ld(8, X["t"])
+            p.iconst(12, 0)
+            p.iop(5, 12, "-", 8)
+            _sh(p, 0, 0, 5)
+            p.iconst(12, 1)
+            p.iop(0, 0, "AND", 12)
+            p.ld(1, X["effm"])
+            _sh(p, 1, 1, 5)
+            p.iop(1, 1, "AND", 12)
+
+            def routed_to():                         # its carrier holds its sources: guarded (an effect's is)
+                p.ld(8, X["t"])
+                _at(p, 1, A["CAR"], 8)
+                p.ldi(0, 0, 1)
+                p.st(X["c"], 0)
+                _guard(p, L, reset=False)
+            p.if_(0, "GT", 1, routed_to, kind="i")
+            _route_gains(p, L)
+        p.ifz(0, "NE", voiced)
+        p.ld(8, X["i"])
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(X["i"], 8)
+    p.loop(X["k"], 16, process_one)
 
 
 def program(L: Layout) -> str:

@@ -179,7 +179,9 @@ TESTS = ["test/test_safety.py", "test/test_mods_list.py", "test/test_mods_platfo
          "test/test_mfx2.py",                               # v0.637: the effects ported from the MnM's DSP
          "test/test_lfo_stress.py",                         # v0.637: an LFO at full depth on every new machine
          "test/test_ddrw_dispatch.py",
-         "test/test_mnmchain.py"]                           # v0.637: MNM FILT and MNM DLY (dnfw.mfx2.mnmchain)                      # v0.637: DDRW's own host (TIME, BR)
+         "test/test_mnmchain.py",
+         "test/test_mfx2_tracks.py",                        # v0.640: one effect a track, ROUTE AUDIO TO, FX machine
+         "test/test_route_layout.py"]                       # v0.640: the routing screen's layout (native build)                           # v0.637: MNM FILT and MNM DLY (dnfw.mfx2.mnmchain)                      # v0.637: DDRW's own host (TIME, BR)
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
 # v0.38 (owner, 2026-11-01): the steps by name, for --only and --list, in the order a full run
@@ -2115,16 +2117,58 @@ def main() -> int:
             rid[play] = SMf.PLAY_REC
             lfo_rec, lfo_slot = 94, 60                # v0.33: an LFO record (stock's, LFO3's first)
 
-            def fcase(ty, slot, old, held, knob, fresh, value):
-                s = [f"poke:{snd0 + 0xDE:#x}:{ty:02x}", f"poke:{snd0 + 20 + 2 * slot:#x}:{old:04x}",
+            def fcase(ty, slot, old, held, knob, fresh, value, filt=0, a_old=None):
+                s = [f"poke:{snd0 + 0xDE:#x}:{ty:02x}", f"poke:{snd0 + 0xDF:#x}:{filt & 0xFF:02x}",
+                     f"poke:{snd0 + 20 + 2 * slot:#x}:{old:04x}"]
+                if a_old is not None:                # v0.640: A's value first (FUNC + A moves it)
+                    s += [f"poke:{snd0 + 20 + 2 * rec_slot(45):#x}:{a_old:04x}"]
+                s += [
                      f"poke:{lay['smp_func_held']:#x}:{held:08x}",
                      f"poke:{lay['smp_knob_d']:#x}:{knob & 0xFFFFFFFF:08x}"]
                 s += [f"call:{memcpy:#x}:{lay['smp_knob_at']:#x}:{clock:#x}:4"] if fresh else \
                      [f"poke:{lay['smp_knob_at']:#x}:80000000"]   # (half the clock away: stale)
                 r = lfo_rec if slot == lfo_slot else rid[slot]       # (the setter passes the record: v0.33 reads it)
-                return s + [f"call:{lay['smp_quant']:#x}:sound0:{slot}:{value:#x}:{r}"]
+                s += [f"call:{lay['smp_quant']:#x}:sound0:{slot}:{value:#x}:{r}"]
+                if a_old is not None:                # A, read back (0x40116018 returns the long at its arg + 12)
+                    a_at = snd0 + 20 + 2 * rec_slot(45)
+                    s += [f"call:0x40116018:{(a_at & ~3) - 12:#x}"]
+                return s
+            # v0.640 (owner, 2026-11-24: FUNC + turn "should snap to 25, 50, 75, 100"): what stayed put goes to
+            # the next quarter of its record's range (fmt.c quarter), and on an effect's FLTR pages every
+            # control does; FUNC + A there (stock: the envelope's delay, record 44) turns A (45) instead
+            def rec_range(rid_):
+                o = 0x401F7F94 + 60 * rid_ - 0x40000400
+                return struct.unpack(">ii", stock3[o + 8:o + 16])
+
+            def quarter(v, rid_, d):
+                lo, hi = (x >> 8 for x in rec_range(rid_))
+                if hi - lo <= 8:
+                    return max(lo, min(hi, (v >> 8) + d)) << 8
+                to = (hi if d > 0 else lo) << 8
+                for k in range(5):
+                    m_ = (lo + ((hi - lo) * k + 2) // 4) << 8
+                    if d > 0 and m_ > v:
+                        to = m_
+                        break
+                    if d < 0 and m_ < v:
+                        to = m_
+                return to
+
+            def rec_slot(rid_):
+                o = 0x401F7F94 + 60 * rid_ - 0x40000400
+                return struct.unpack(">i", stock3[o + 4:o + 8])[0]
+            from dnfw.mfx2 import program as P2f       # noqa: PLC0415
+            for r_ in (44, 45, 46):
+                rid[rec_slot(r_)] = r_
             cases = [("PERC's first control: stock's octave jump kept", (5, ptch, 0x4000, 1, 1, True, 0x4C00), 0x4C00),
-                     ("PERC, another control: it stays put", (5, other, 0x2000, 1, 1, True, 0x7F00), 0x2000),
+                     ("v0.640: PERC, another control: right, the next quarter of its range",
+                      (5, other, 0x2000, 1, 1, True, 0x7F00), quarter(0x2000, rid[other], 1)),
+                     ("v0.640: PERC, another control: left, the quarter below",
+                      (5, other, 0x2000, 1, -1, True, 0x0000), quarter(0x2000, rid[other], -1)),
+                     ("v0.640: CHORUS on a stock machine's track, DEP (record 46): the next quarter",
+                      (1, rec_slot(46), 0x2000, 1, 1, True, 0x2100, P2f.CHORUS), quarter(0x2000, 46, 1)),
+                     ("v0.640: CHORUS, FUNC + A (stock: the envelope's delay, record 44): the delay stays",
+                      (1, rec_slot(44), 0x1000, 1, 1, True, 0x7F00, P2f.CHORUS, 0x1000), 0x1000),
                      ("DPRO WAVE's WPRS, right: the next choice in one click", (dwave, wprs, w_off << 8, 1, 1, True, 0x0000), w_on << 8),
                      ("DPRO WAVE's WPRS, left: back in one click", (dwave, wprs, w_on << 8, 1, -1, True, 0x7F00), w_off << 8),
                      ("ONESHOT's PLAY, right: the next mode in one click", (8, play, p_from << 8, 1, 1, True, 0x0000), p_to << 8),
@@ -2150,10 +2194,16 @@ def main() -> int:
                              if int(str(c.get("fn", "0")), 0) == lay["smp_quant"]]
                     got = [c["d0"] & 0xFFFF for c in calls]
                     facts = {n: (g == w) for (n, _a, w), g in zip(cases, got)}
+                    reads = [c["d0"] & 0xFFFFFFFF for c in json.loads(fjs.read_text())["direct_calls"]
+                             if int(str(c.get("fn", "0")), 0) == 0x40116018]
+                    a_at = snd0 + 20 + 2 * rec_slot(45)
+                    a_got = None if not reads else (reads[0] >> 16 if a_at % 4 == 0 else reads[0]) & 0xFFFF
+                    facts["v0.640: ... and A (record 45) goes to its next quarter instead"] = a_got == quarter(0x1000, 45, 1)
                     good = len(got) == len(cases) and all(facts.values())
                     why = f"{facts} got={[hex(g) for g in got]}"
                 return good, ("FUNC + turn: PERC's first control keeps stock's octave jumps; other controls of ours "
-                              "stay put; choices step one a click either way (WPRS, PLAY); no change without FUNC, "
+                              "go to the next quarter (v0.640), on an effect's pages too, FUNC + A moving A and not "
+                              "the delay; choices step one a click either way (WPRS, PLAY); no change without FUNC, "
                               "with a stale knob, or on a stock machine" if good else why)
             later("functurn", "FUNC + turn (ColdFire)", "FUNC + turn (ColdFire)", [f_cmd, sorted(EMU_ENV.items())], f_body)
 
@@ -2357,6 +2407,13 @@ def main() -> int:
                       "--filters", ",".join(map(str, _mfl.LIST_NEW)), "--filter-names", mf_names,
                       "--filter-start", mf_start, "--png-dir", work / "mfx", "--json", mf_js]
 
+        # v0.640: SETUP > ROUTE AUDIO TO on the same power-on (scripts/emu_route_screen.py): the owner's
+        # mockup entered by his keys, a loop and a sixth target refused, the DSP's record, closed and reopened
+        rt_cmd = None
+        if "rt_mask" in lay:
+            rt_cmd = [a.venv, "-u", "scripts/emu_route_screen.py", "--snapshot", mb_snap, "--stock", stock_sec,
+                      "--png-dir", work / "route", "--json", work / "route.json"]
+
         def mb_body(tdir):
             rc, out = run("machines: power-on", mb_cmd, logs, env=MB_ENV, trace=tdir)
             if rc != 0 or "machine boot: PASS" not in out:
@@ -2369,12 +2426,17 @@ def main() -> int:
             if good and mf_cmd:
                 rc, out = run("machines: the FLTR list", mf_cmd, logs, env=MB_ENV, trace=tdir)
                 good = rc == 0 and "machine sweep: PASS" in out and "FLTR list sweep" in out
-                said += (f"; all {len(_mfl.LIST_NEW)} rows of the FLTR list picked (stock's six, the five "
-                         "effects), each effect's page named as its own, its TRIG cell following its knob, "
+                said += (f"; all {len(_mfl.LIST_NEW)} rows of the FLTR list picked (stock's six, the "
+                         f"{len(_mfl.NEW_FILTERS)} effects), each effect's page named as its own, its TRIG cell following its knob, "
                          "stock's names back after")
+            if good and rt_cmd:
+                rc, out = run("machines: ROUTE AUDIO TO", rt_cmd, logs, env=MB_ENV, trace=tdir)
+                good = rc == 0 and "route screen: PASS" in out
+                said += ("; SETUP > ROUTE AUDIO TO: the owner's example routed by holding and pressing [TRIG]s, a "
+                         "loop and a sixth target refused, the DSP's record checked, kept through NO and YES")
             return good, (said if good else out[-800:])
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
-              "every machine, MACHINE SEL's own list (ColdFire)", [mb_cmd, ms_cmd, mf_cmd, sorted(MB_ENV.items())], mb_body)
+              "every machine, MACHINE SEL's own list (ColdFire)", [mb_cmd, ms_cmd, mf_cmd, rt_cmd, sorted(MB_ENV.items())], mb_body)
 
         # 6q. v0.33: the sample pages driven at random (scripts/emu_fuzz_ui.py: SAMP turns,
         # the list, the browser and its menu, page and [TRIG] keys, MACHINE SEL, the machine

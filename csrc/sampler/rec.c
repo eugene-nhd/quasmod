@@ -559,7 +559,6 @@ static int closes(u32 code)
                                                  * are 8..13 (14 is a Monomachine machine) */
 #define SAMP_MACHINE(ty) ((ty) >= ONESHOT && (ty) <= 13)
 #define MD_TYPE 5                               /* v0.634: PERC, shown as MACHINEDRUM */
-#define MD_VOICES 2                             /* v0.637: the Machinedrum's start (the owner: 2 or 3) */
 #define VOICE_ALLOC 0x43B8u                     /* v0.637: the voice allocator in the UI root (VOICE SETUP) */
 #define VOICES_SET ((void (*)(u32, u32, u32))0x40029094u)   /* stock: (allocator, track, voices), 0 = DYN */
 u32 smp_voices_set __attribute__((section(".data"))) = 0;  /* v0.637: commits that set VOICES (the gate reads it) */
@@ -649,8 +648,11 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
      * count; it clamps to the voices free and tells the allocator), as the menu's E knob does */
     if (track < 16 && KIT && SOUND_TYPE(track) == (int)type && was != (int)type) {
         int ty = (int)type;
-        int nv = ty == MD_TYPE ? MD_VOICES : (mnm_index(ty - 4) >= 0 || SAMP_MACHINE(ty)) ? 1 : 0;
-        u32 root = nv ? UI_OWNER() : 0;
+        /* v0.640 (owner, 2026-11-24: "all instruments added should have unison set to 1"): every
+         * machine picked, stock's and the Machinedrum's included, starts at VOICES 1 */
+        int nv = 1;
+        (void)ty;
+        u32 root = UI_OWNER();
         if (root) {
             VOICES_SET(root + VOICE_ALLOC, track, (u32)nv);
             smp_voices_set++;

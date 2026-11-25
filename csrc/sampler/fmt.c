@@ -156,21 +156,76 @@ static int mnm_quant(int mi, int slot, int old, int value)
  *           control (record 238: by octaves), PERC's TYPE;
  *   CHOICE  a control of choices (waves, modes, voice types, SEG, BARS, PCH): the next
  *           choice the way the knob turned, one a click;
- *   NONE    anything else: it does not move, as a stock control with no jump.
+ *   NONE    anything else: (v0.32..v0.639) it did not move, as a stock control with no jump;
+ *           v0.640: the next quarter of its range (QUARTER, below).
  * The knob comes from the UI item (rec.c smp_ui_pop: smp_knob_d, smp_knob_at). */
 extern int smp_func_held;
 extern int smp_knob_d;
 extern u32 smp_knob_at;
 #define KNOB_FRESH 150u                         /* 100 ms: the turn this write comes from */
-enum { F_OFF, F_KEEP, F_CHOICE, F_NONE, F_TUNE };
+/* v0.640 (owner, 2026-11-24: "holding func and turning an encoder should snap to 25, 50, 75, 100. Kind
+ * of just how it does it for everything else"): what was NONE (it did not move) goes to the next
+ * quarter of the control's range the way the knob turned (QUARTER); a control of two to nine values to
+ * its next value. And on an effect's FLTR pages (the track's filter one of ours) every control does,
+ * stock's jumps or not; FUNC + A there, which stock turns into the envelope's DELAY (record 44, unused
+ * by the effects: the owner's "unused value"), turns A itself (DEL_TO_A) */
+enum { F_OFF, F_KEEP, F_CHOICE, F_NONE, F_TUNE, F_QUARTER, F_DEL_TO_A };
 #define OWN_REC_FIRST 238u                      /* our records (dnfw.perc / dnfw.sampler machines) */
 #define OWN_REC_LAST 260u
+#define SOUND_FILTER 0xDF                       /* the sound's filter type byte (page.c mfx_active) */
+#define MFX_EDEL 44u                            /* the envelope's delay: FUNC + A's on stock's page 1 */
+#define MFX_A 45u                               /* A on the effects' page 1 */
+#define REC(id) ((const int *)(0x401F7F94u + 60u * (id)))
+
+static int mfx_of(const u8 *s)
+{
+    for (int k = 0; k < MFX_SETS; k++)
+        if ((signed char)s[SOUND_FILTER] == mfx_filters[k])
+            return k;
+    return -1;
+}
+
+static int mfx_rec(u32 id)
+{
+    for (int k = 0; k < MFX_NAMED; k++)
+        if (mfx_named_ids[k] == id)
+            return 1;
+    return 0;
+}
+
+/* VALUE (coarse << 8 | fine, as stored) to the next quarter of record ID's range DIR's way (a short
+ * range: its next value) */
+static int quarter(int value, u32 id, int dir)
+{
+    int lo = REC(id)[2] >> 8, hi = REC(id)[3] >> 8, v = value;
+    if (hi <= lo)
+        return value;
+    if (hi - lo <= 8) {
+        int c = (v >> 8) + dir;
+        c = c < lo ? lo : c > hi ? hi : c;
+        return c << 8;
+    }
+    int to = dir > 0 ? hi << 8 : lo << 8;
+    for (int k = 0; k <= 4; k++) {
+        int m = (lo + ((hi - lo) * k + 2) / 4) << 8;
+        if (dir > 0 && m > v) { to = m; break; }
+        if (dir < 0 && m < v) to = m;
+    }
+    return to;
+}
 
 static int func_kind(u8 *s, int slot, u32 id)
 {
     if (!smp_func_held || !smp_knob_d || *(volatile u32 *)0x4058E8D4u - smp_knob_at > KNOB_FRESH)
         return F_OFF;
     int ty = (signed char)s[SOUND_TYPE];
+    int fx = mfx_of(s);
+    if (fx >= 0 && mfx_rec(id)) {               /* v0.640: an effect's FLTR pages */
+        extern int mfx_page_shown;
+        if (id == MFX_EDEL && !mfx_page_shown)
+            return F_DEL_TO_A;
+        return F_QUARTER;
+    }
     /* v0.33: only our machines' own controls, records 238..260 (PERC's, the Monomachine's
      * and the sample machines' pages); LFO, filter, amp and FX keep stock's FUNC jumps (the
      * owner and a tester: LFO DEPTH and SPEED snapped to nothing on our tracks in v0.32) */
@@ -208,8 +263,13 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
 {
     int fk = func_kind(s, slot, id);
     int old0 = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
-    if (fk == F_NONE)
+    if (fk == F_NONE || fk == F_QUARTER)
+        return quarter(old0, id, smp_knob_d > 0 ? 1 : -1);
+    if (fk == F_DEL_TO_A) {                     /* A takes the turn; the delay stays as it was */
+        volatile u16 *a = (volatile u16 *)(s + SOUND_VALUES + 2 * REC(MFX_A)[1]);
+        *a = (u16)quarter(*a, MFX_A, smp_knob_d > 0 ? 1 : -1);
         return old0;
+    }
     if (fk == F_TUNE)
         return mnm_tune_step(old0, smp_knob_d > 0 ? 1 : -1);
     if (fk == F_CHOICE) {                       /* one choice a click, the knob's way: a */

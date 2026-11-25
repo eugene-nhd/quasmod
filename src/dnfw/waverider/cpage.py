@@ -24,6 +24,7 @@ LINK_SOURCES = [SOURCE.parents[1] / "sampler" / "link.c", SOURCE.parents[1] / "s
                 SOURCE.parents[1] / "sampler" / "smp_page.c", SOURCE.parents[1] / "sampler" / "rec.c",
                 SOURCE.parents[1] / "sampler" / "fmt.c", SOURCE.parent / "md_page.c",
                 SOURCE.parent / "mfx_hooks.S",                       # v0.633: the effects' FLTR pages
+                SOURCE.parent / "route.c", SOURCE.parent / "route_hooks.S",   # v0.640: ROUTE AUDIO TO
                 SOURCE.parents[1] / "sampler" / "slice.c",
                 SOURCE.parents[1] / "sampler" / "lib.c",
                 SOURCE.parents[1] / "sampler" / "pools.c",          # v0.38: per-project pools
@@ -58,7 +59,11 @@ SLIDE_ENTRIES = ["sl_ui_table", "sl_cell", "sl_knob", "sl_screen", "sl_page_up",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks"]
 # v0.633: the effects' FLTR pages (mfx_hooks.S, page.c, md_page.c)
 MFX_ENTRIES = ["mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit"]
-LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES
+# v0.640: ROUTE AUDIO TO (route.c, route_hooks.S): the hooks and the state the checks read
+ROUTE_ENTRIES = ["rt_menu_stub", "rt_ctor", "rt_draw", "rt_key", "rt_leds", "rt_leds_thunk", "rt_name_fn", "rt_open",
+                 "rt_menu_add", "rt_mask", "rt_words", "rt_cur", "rt_gen", "rt_view", "rt_held", "rt_refused",
+                 "rt_toggles", "rt_solves", "rt_targets", "rt_load", "fx_page_draw", "tr_pend_stub", "tr_view"]
+LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + ROUTE_ENTRIES
 
 
 def available() -> bool:
@@ -84,6 +89,9 @@ def compile_page(header: str, *, base: int) -> tuple[bytes, dict[str, int], int]
                      "RX_WORDS", "TX_WORDS", "CMD_WORDS",
                      "RETIRED_TYPE", "RETIRED_AS"):    # v0.635: FLEX's old type, LOADed as a ONESHOT (hooks.S)
             defines[name] = int(getattr(SM, name))
+        from ..mfx2 import program as _mfx2       # v0.640: the route record (route.c, link.c)
+        defines.update({"RT_WORDS": _mfx2.ROUTE_WORDS, "RT_MAGIC": hex(_mfx2.ROUTE_MAGIC) + "u",
+                        "RT_OFFSET": hex(_mfx2.ROUTE_OFFSET) + "u"})
         import os
         if os.environ.get("DNFW_SMP_STORE_TEST"):
             # an emulator-only build: the +Drive region inside the emulator's 15 MB device

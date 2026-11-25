@@ -10,16 +10,16 @@ line all say what the knob does; the stock pointers go back as soon as it is non
 v0.637 (owner, 2026-11-21: "Not sure what the filter type knob is. I don't recall a type knob
 present on the MonoMachine"; the pages as the Monomachine's own): page 1 is the Monomachine's FX
 page, its eight cells in its order (`dnfw.mfx2.program.R_CELLS`: A..D the envelope's ATK DEC SUS
-REL, E..G Multi-Mode's FREQ RESO TYPE, as the DSP reads them); the MnM's eighth, INP, stays at
-unity (64) on the DN2 and is not shown. Page 2: BASE and WDTH (the stock band filter before the
-sum, open at the effect's start) and TRIG. No TYPE anywhere.
+REL, E..G Multi-Mode's FREQ RESO TYPE, H the depth, as the DSP reads them); the MnM's eighth, INP, is
+H (v0.640; until then it stayed at unity, 64, and was not shown). Page 2: BASE and WDTH (the stock
+band filter before the sum, open at the effect's start) and TRIG. No TYPE anywhere.
 
                  A    B    C    D   /  E    F    G    H
-    CHORUS       DEL  DEP  SPD  MIX /  FB   WID  LP   -
-    FLANGER      DEL  DEP  SPD  MIX /  FB   WID  -    -
-    PHASER       CNTR DEP  SPD  MIX /  FB   WID  -    -
+    CHORUS       DEL  DEP  SPD  MIX /  FB   WID  LP   INP
+    FLANGER      DEL  DEP  SPD  MIX /  FB   WID  -    INP
+    PHASER       CNTR DEP  SPD  MIX /  FB   WID  -    INP
     RING MOD     WAVE PTCH FINE MIX /  FREQ RESO -    KTRK      (v0.632's, not yet ported)
-    REVERB       DEC  DAMP GATE MIX /  HP   LP   -    -
+    REVERB       DEC  DAMP GATE MIX /  HP   LP   -    INP
     page 2       -    .    .    -   /  BASE WDTH -    TRIG
 
 TRIG (page 2, H) is the filter envelope's RESET, a stock ON/OFF: ON (the start value, v0.637),
@@ -35,8 +35,11 @@ FREQ, RESO, TYPE, EDEL, ATK, DEC, SUS, REL, DEPTH, RSET, KEYT = 36, 37, 38, 44, 
 BWRT = 60
 BASE_ID, WDTH_ID = 52, 53
 _PAGE2 = {EDEL: ("Unused", "-"), KEYT: ("Unused", "-"), BWRT: ("Unused", "-"), RSET: ("Trig Restart", "TRIG")}
+# v0.640 (owner, 2026-11-24: "The chorus doesn't have an input volume knob, so it's really quiet"): H is the
+# Monomachine's own INP on CHORUS, FLANGER, PHASER and REVERB (dnfw.mfx2.program: INP^2 x 4, 64 is x1)
+INP = {DEPTH: ("Input Level", "INP")}
 _SWEPT = {DEC: ("Sweep Depth", "DEP"), SUS: ("Sweep Speed", "SPD"), REL: ("Dry/Wet Mix", "MIX"),
-          FREQ: ("Feedback", "FB"), RESO: ("Stereo Width", "WID"), DEPTH: ("Unused", "-")}
+          FREQ: ("Feedback", "FB"), RESO: ("Stereo Width", "WID"), **INP}
 _NO_G = {TYPE: ("Unused", "-")}
 SETS = {                  # filter type -> {record id: (long name, short name)}, short <= 5
     X.CHORUS: {ATK: ("Delay Time", "DEL"), **_SWEPT, TYPE: ("Lowpass", "LP"), **_PAGE2},
@@ -46,7 +49,7 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
                 REL: ("Dry/Wet Mix", "MIX"), DEPTH: ("Key Track", "KTRK"), **_NO_G, **_PAGE2},
     X.REVERB: {ATK: ("Decay Time", "DEC"), DEC: ("Damping", "DAMP"), SUS: ("Gate Time", "GATE"),
                REL: ("Dry/Wet Mix", "MIX"), FREQ: ("Highpass", "HP"), RESO: ("Lowpass", "LP"),
-               DEPTH: ("Unused", "-"), **_NO_G, **_PAGE2},
+               **INP, **_NO_G, **_PAGE2},
     # v0.637 (owner, 2026-11-23: the Monomachine's filter and delay "quite exactly", 1x; dnfw.mfx2.mnmchain):
     # MNM FILT, the Monomachine's FILT page; MNM DLY, its EFX page's delay. Page 2's stock band filter
     # (BASE WDTH) is hidden on both (their own BASE and WDTH are page 1's)

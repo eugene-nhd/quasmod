@@ -150,8 +150,24 @@ static void changed(void)
     smp_overlay_dirty = 1;
 }
 
+/* v0.640: the project's routes (route.c), kept in its tuning record: 'R' 'T' at RT_AT, then the 16
+ * target masks (big-endian). A record without them (v0.61..v0.639) has none */
+#define RT_AT 256u
+_Static_assert(20u + 2u * 12u * TN_USER <= RT_AT && RT_AT + 34u <= TN_CHECK_AT,
+               "the routes after the user tunings, before the check");
+extern u16 rt_mask[16];
+extern void rt_load(const u16 *m);
+extern int rt_none(void);
+
+void tn_touch(void)                             /* the routes changed: the record is to be written */
+{
+    dirty = 1;
+    dirty_at = NOW;
+}
+
 static void reset(void)                         /* 12-TET, every track off, the user slots blank */
 {
+    rt_load(0);
     for (int u = 0; u < TN_USER; u++)
         for (int k = 0; k < 12; k++)
             tn_user[u][k] = 0;
@@ -261,6 +277,11 @@ static int load(int p, int apply)
             int i = 20 + 2 * (12 * u + k);
             tn_user[u][k] = (short)(rec[i] << 8 | rec[i + 1]);
         }
+    u16 m[16];
+    int has = rec[RT_AT] == 'R' && rec[RT_AT + 1] == 'T';
+    for (int t = 0; t < 16; t++)
+        m[t] = has ? (u16)(rec[RT_AT + 2 + 2 * t] << 8 | rec[RT_AT + 3 + 2 * t]) : 0;
+    rt_load(m);
     tn_publish();
     return 1;
 }
@@ -285,6 +306,12 @@ static int store(int p)                         /* the state as project P's, int
             rec[i] = (u8)((u16)tn_user[u][k] >> 8);
             rec[i + 1] = (u8)tn_user[u][k];
         }
+    rec[RT_AT] = 'R';
+    rec[RT_AT + 1] = 'T';
+    for (int t = 0; t < 16; t++) {
+        rec[RT_AT + 2 + 2 * t] = (u8)(rt_mask[t] >> 8);
+        rec[RT_AT + 3 + 2 * t] = (u8)rt_mask[t];
+    }
     put32(rec + TN_CHECK_AT, csum(rec, TN_CHECK_AT) ^ 0x54554E45u);
     int c = owner_copy ^ 1;
     u32 s = sector_of(p, c);
@@ -298,7 +325,7 @@ static int store(int p)                         /* the state as project P's, int
 
 static int is_default(void)
 {
-    if (tn_cur || tn_root || tn_mask)
+    if (tn_cur || tn_root || tn_mask || !rt_none())
         return 0;
     for (int u = 0; u < TN_USER; u++)
         for (int k = 0; k < 12; k++)

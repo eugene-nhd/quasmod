@@ -389,10 +389,18 @@ u32 smp_blank_sent __attribute__((section(".data"))) = 0;
 /* (v0.631: FLEX is out, and with it v0.41's REC trig and QREC commands, which were sent ahead
  * of the queue: docs/flex-removal.md) */
 
+/* v0.640: the routes' record (route.c), to the pool's RT_OFFSET: when a new one is built (three
+ * times: one may be lost) and every half second, between commands and the pool's own sends */
+extern volatile u32 rt_cur, rt_gen;
+extern u32 rt_words[2][RT_WORDS];
+static u32 rt_sent __attribute__((section(".data"))) = 0, rt_left __attribute__((section(".data"))) = 0,
+           rt_last __attribute__((section(".data"))) = 0;
+u32 smp_rt_sends __attribute__((section(".data"))) = 0;
+
 void smp_tdm(u32 h)
 {
     periods++;
-    u32 cw[CMD_WORDS];
+    u32 cw[CMD_WORDS], rw[RT_WORDS];
     if (smp_blank_req != blank_seen) {
         blank_seen = smp_blank_req;
         blank_left = BLANK_PACKETS;
@@ -400,16 +408,33 @@ void smp_tdm(u32 h)
     }
     int is_cmd = cmd_tail != cmd_head;
     int is_blank = !is_cmd && blank_left;
+    int is_route = 0;
     if (is_cmd)                                 /* a command first: the command block's words */
         for (int j = 0; j < CMD_WORDS; j++)
             cw[j] = cmdq[cmd_tail % CMDQ][j];
-    if (is_cmd || is_blank || (job_data && job_fast_next < job_n)) {
+    else if (!is_blank && rt_gen) {             /* v0.640: the routes' record */
+        if (rt_gen != rt_sent) {
+            rt_sent = rt_gen;
+            rt_left = 3;
+        }
+        if (rt_left || periods - rt_last >= 750u) {
+            const u32 *src = rt_words[rt_cur & 1u];
+            for (int j = 0; j < RT_WORDS; j++)
+                rw[j] = src[j];
+            is_route = 1;
+        }
+    }
+    if (is_cmd || is_blank || is_route || (job_data && job_fast_next < job_n)) {
         volatile u32 *t = TDM_TX(h);
         u32 k = job_fast_next, n = job_n - k, off = job_base + k;
         if (is_cmd) {
             k = 0;
             n = CMD_WORDS;
             off = CMD_OFFSET / 4u;
+        } else if (is_route) {
+            k = 0;
+            n = RT_WORDS;
+            off = RT_OFFSET / 4u;
         } else if (is_blank) {
             u32 at = (BLANK_PACKETS - blank_left) * RX_WORDS;
             k = 0;
@@ -426,7 +451,7 @@ void smp_tdm(u32 h)
         UNIT(2, off);
         UNIT(3, off >> 16);
         for (u32 j = 0; j < RX_WORDS; j++) {
-            u32 w = j >= n || is_blank ? 0 : is_cmd ? cw[j] : le32(job_data + 4u * (k + j));
+            u32 w = j >= n || is_blank ? 0 : is_cmd ? cw[j] : is_route ? rw[j] : le32(job_data + 4u * (k + j));
             UNIT(4 + 2 * j, w);
             UNIT(5 + 2 * j, w >> 16);
         }
@@ -436,7 +461,12 @@ void smp_tdm(u32 h)
         t[16 * 31 + 8 + 7] = TDM_TAG << 16 | (sum & 0xFFFFu);
 #undef UNIT
         seq++;
-        if (is_blank) {
+        if (is_route) {
+            if (rt_left)
+                rt_left--;
+            rt_last = periods;
+            smp_rt_sends++;
+        } else if (is_blank) {
             blank_left--;
             smp_blank_sent++;
         } else if (!is_cmd)

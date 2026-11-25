@@ -114,8 +114,11 @@ def test_the_seven_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     # slot; nothing reads past slot 7
     assert dsp.SMP_ENGINE_SLOT == 5
     assert all(lookup[1 + t] == 5 for t in (*dsp.SMP_TYPES, *dsp.MNM_TYPES))
+    # v0.640: the FX machine on PERC's slot too, where nothing renders it (dnfw.mfx.fxmachine)
+    from dnfw.mfx import fxmachine as FXM
+    assert lookup[1 + FXM.FX_TYPE] == 5
     assert all(v in (0, k) for k, v in enumerate(lookup[1:])
-               if k not in dsp.SMP_TYPES and k not in dsp.MNM_TYPES) and max(lookup) <= 7
+               if k not in dsp.SMP_TYPES and k not in dsp.MNM_TYPES and k != FXM.FX_TYPE) and max(lookup) <= 7
     assert bootstream.read_span(built, dsp.sw_to_load(dsp.LOOKUP_SITE_SW), 6) == dsp.objects()["lookup_ptr"]
     # v0.632: the stock filter map stays stock; its base pointer (sw 0x1c2c37) moves to a 16-entry
     # copy, stock's value for every type but the Monomachine effects' (6..10), which read 0 (no filter)
@@ -180,13 +183,14 @@ def test_ddr_spans_are_clear_of_the_stock_image_and_the_engine():
                                       dsp.SMP_TABLES_DDR,                       # v0.18: the DT2 reader's
                                       dsp.MD_TABLES_DDR,
                                       dsp.MD_DELAY_DDR,                         # v0.32: P-I's lines, zeroed
-                                      dsp.SMP_POOL_DDR, dsp.SMP_POOL_DDR + 8,   # v0.17: the MD's
-                                      dsp.MFX2_TABLES_DDR,                      # v0.636: the effects' tables
-                                      dsp.MC_TABLES_DDR]                        # v0.637: MNM FILT / DLY's
+                                      dsp.SMP_POOL_DDR, dsp.SMP_POOL_DDR + 8]   # v0.17: the MD's
+    # v0.640: the effects' tables (v0.636's MFX2_TABLES_DDR, v0.637's MC_TABLES_DDR spans) are no longer in
+    # the image: they come in the power-on table chunk, at the pool's table area, after the Machinedrum's
     from dnfw.mfx2 import mnmchain as MC
-    assert ddr[-2][0].startswith("the Monomachine effects' tables") and len(ddr[-2][2]) == 4 * (128 + 64 * 11 + 128)
-    assert len(ddr[-1][2]) == 4 * MC.TABLE_WORDS and dsp.MC_TABLES_DDR + 4 * MC.TABLE_WORDS <= dsp.PERC_TABLES_DDR
-    ddr = ddr[:-2]
+    from dnfw.sampler import machines as SMM
+    efx = dsp.efx_tables_bytes()
+    assert len(efx) == 0x1000 + 4 * MC.TABLE_WORDS and efx[:4 * (128 + 64 * 11 + 128)].count(0) < len(efx) // 2
+    assert dsp.MFX2_TABLES_DDR + len(efx) <= dsp.SMP_POOL_DDR + SMM.TABLE_AREA + SMM.TABLE_ROOM
     assert not any(ddr[-1][2])
     assert not any(ddr[3][2]) and not any(ddr[4][2])      # the MD's tables (the DSP fills them), P-I's lines
     assert dsp.MD_TABLES_DDR + len(ddr[3][2]) <= dsp.MD_DELAY_DDR

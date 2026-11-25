@@ -56,7 +56,9 @@ LOW_END = 0x3FFFFFFF                        # below DDR: nothing of ours may rea
 # v0.637: VOICE SETUP, 5 bytes a track in the live kit (+1 VOICES, 0 = DYN; +2 unison; +3 spread)
 VOICE_SETUP = 0x5D20
 VOICE = (6, 0)                              # [VOICE], code 49
-VOICES_START = {5: 2, **{t: 1 for t in (6, 7, 14, 15, 16, 18, 19, 20, 8, 9, 10, 11, 12, 13)}}
+# v0.640 (owner, 2026-11-24: "all instruments added should have unison set to 1"): every machine picked,
+# stock's, the Machinedrum's and the FX machine's (21) included
+VOICES_START = {t: 1 for t in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21)}
 VOICE_SHOTS = (5, 6, 8)
 
 
@@ -224,8 +226,8 @@ def sweep(a, stock, order) -> dict:
               f"{'' if row['fltr_drawn'] and row['syn_drawn'] else '; a page did not draw'}"
               f"; VOICES {row['voices'] or 'DYN'}{'' if row['voices_ok'] else ' (WRONG)'}", flush=True)
     facts = {"every row picked, in the list's order": ok and len(picks) == len(order),
-             "v0.637: each of our instruments starts with VOICE SETUP's VOICES at 1 (the Machinedrum's 2); "
-             "a stock pick leaves it": all(p["voices_ok"] for p in picks) and len(picks) == len(order),
+             "v0.640: every machine picked, stock's and ours, starts with VOICE SETUP's VOICES at 1":
+                 all(p["voices_ok"] for p in picks) and len(picks) == len(order),
              "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}
     return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks,
             "low": r.low, "low_steps": r.low_steps, "faults": r.faults}

@@ -53,13 +53,15 @@ from ..mnm import machines as _mnm           # noqa: E402
 # PERC; the Monomachine's machines (docs/mnm.md: 6, 7, then 14.. after the sample machines);
 # the Digitakt II's sample machines (docs/sampler.md, 8..13): all WaveTone clones
 from ..sampler import machines as _smpm         # noqa: E402
-NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES) + 1))   # v0.59: to 20, FM+
+from ..mfx import fxmachine as _fxm         # noqa: E402
+NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES, _fxm.FX_TYPE) + 1))   # v0.59: to 20, FM+; v0.640: 21, FX
 CLONE = 1                               # WaveTone
 LONG_NAME, SHORT_NAME = "Machinedrum", "MD"     # v0.11: PERC in Waverider's place; v0.634: named MACHINEDRUM (owner)
 MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  8: ("Oneshot", "ONE"), 9: ("Werp", "WRP"), 10: ("Stretch", "STR"),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
-                 **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)}}   # v0.26
+                 **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)},   # v0.26
+                 _fxm.FX_TYPE: (_fxm.LONG_NAME, _fxm.SHORT_NAME)}                       # v0.640: FX
 # v0.635: FLEX's type 17 is no machine (dnfw.sampler.machines.RETIRED_TYPE): LOAD makes it a
 # ONESHOT, so no sound in RAM has it; its row in the type tables is ONESHOT's (the same names)
 ROW_OF = {t: t for t in MACHINE_NAMES} | {_smpm.RETIRED_TYPE: _smpm.RETIRED_AS}
@@ -78,7 +80,8 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, 5, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID, the DT2's order
+LIST_NEW = (0, 2, 1, 3, 5, *_mnm.TYPES, _fxm.FX_TYPE, 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID,
+#   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section)
 LIST_ALLOC = 0x4004D8E0                 # pea 0x14 -- the vector's storage, 5 longs
 LIST_END = 0x4004D900                   # pea 0x401ddd6c -- the copy's end
 LIST_CAP = 0x4004D906                   # lea %a0@(20),%a0 -- the vector's capacity
@@ -122,11 +125,31 @@ LOAD_TYPE_STOCK = bytes.fromhex("102b00f42200")
 # 4 bytes in and left 4 bytes short, as arpmodes does (docs/memory-map.md).
 # (W5 to v0.5: DATA_CAVE 0x4028e958, CODE_CAVE 0x4029037c, NAME_CAVE 0x4028db24; now unused)
 
+# v0.640: ROUTE AUDIO TO's hooks (csrc/waverider/route.c, route_hooks.S)
+ROUTE_SITES = (
+    (0x400B963E, "4cef7cfc0008", "rt_menu_stub", "SETUP's menu builder, at its end: ROUTE AUDIO TO... added (rt_menu_stub)"),
+    (0x400B9C36, "4eb94010f99e", "rt_ctor", "TRACK LAYERING's view made: ours when ROUTE AUDIO TO made it (rt_ctor)"),
+)
+# v0.640: the pending transpose, for our pages' left (mfx_hooks.S tr_pend_stub, md_page.c kit_box)
+TRANS_SITE = (0x4005FBB2, "d7aa021c72dc", "tr_pend_stub",
+              "the track transpose's FUNC + [+]/[-]: its view kept for our pages' left (tr_pend_stub)")
+ROUTE_SLOTS = (
+    (0x40205DC0, 0x401101FC, "rt_key", "TRACK LAYERING's view's keys (vtable +8): route mode's (rt_key)"),
+    (0x40205DC8, 0x4010FB0A, "rt_draw", "TRACK LAYERING's view's draw (vtable +16): route mode's (rt_draw)"),
+    (0x40205E00, 0x4011003A, "rt_leds", "TRACK LAYERING's view's [TRIG] lights (vtable +72): route mode's (rt_leds)"),
+    (0x40205E74, 0x401101F2, "rt_leds_thunk", "... and through its LED interface (+104's vtable +8, rt_leds_thunk)"),
+)
+
 # Read, never written: what the edits rely on.
 GUARDS = (
     (0x4006EABE, "4fefff9048d77cfc246f0074", "the FLTR page 1 draw (page id 12): lea, movem, its view (v0.633: mfx_f1 replays the first two, then on at 0x4006eac6)"),
     (0x4006E7D4, "4fefffac48d77cfc246f0058", "the FLTR page 2 draw (page id 13): the same (mfx_f2, on at 0x4006e7dc)"),
     (0x4011D386, "206800104e90", "the screen's draw loop calls a view's draw (vtable +16) and reads no d0 after"),
+    (0x400B9644, "4fef00c44e75", "v0.640: the SETUP menu builder's epilogue after its movem: lea, rts (rt_menu_stub returns there)"),
+    (0x400B976C, "48780004", "v0.640: ... and its caller reads no d0 after it (a pea)"),
+    (0x401101F2, "7098d1af0004", "v0.640: the LED interface's thunk takes 104 off this (rt_leds_thunk does)"),
+    (0x4005FBB8, "202a021c", "v0.640: after the pending transpose's add, it is read back (tr_pend_stub keeps it)"),
+    (0x4005BEB6, "4a280220", "v0.640: the pending transpose's blink reads its flag at +544 (md_page.c kit_box)"),
     (0x4005B7E0, "246f001c", "MACHINE SEL's draw keeps its view (first argument) in a2 (v0.633: msel_pic passes it on)"),
     (0x4005B162, "2f0a2f02206f000c202801a8", "MACHINE SEL's type under the cursor, in the column at view +424 (v0.633: msel_picture asks it)"),
     (0x4005B8B2, "48794028c200", "after the SYN picture's draw: a pea, d0 not read"),
@@ -899,6 +922,18 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(MACHSEL_FCOMMIT_SITE, bytes.fromhex("4eb9") + _long(csyms["mfx_filter_commit"]),
          "MACHINE SEL's FLTR commit: an effect starts at its own values (mfx_filter_commit)", MACHSEL_FCOMMIT_STOCK)
     for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit"):
+        layout[name] = csyms[name]
+    # v0.640: ROUTE AUDIO TO (owner, 2026-11-24/25; csrc/waverider/route.c): SETUP's TRACK section gets
+    # the item (the menu builder's end), and TRACK LAYERING's view, made by it, is drawn, keyed and lit
+    # by route.c (its vtable's draw, key and LED slots, and the LED interface's thunk)
+    for va, stock_hex, sym, what in ROUTE_SITES:
+        edit(va, bytes.fromhex("4eb9") + _long(csyms[sym]), what, bytes.fromhex(stock_hex))
+    for va, stock, sym, what in ROUTE_SLOTS:
+        edit(va, _long(csyms[sym]), what, _long(stock))
+    edit(TRANS_SITE[0], bytes.fromhex("4eb9") + _long(csyms[TRANS_SITE[2]]), TRANS_SITE[3], bytes.fromhex(TRANS_SITE[1]))
+    layout["tr_view"] = csyms["tr_view"]
+    from . import cpage as _cpage
+    for name in _cpage.ROUTE_ENTRIES:
         layout[name] = csyms[name]
     for name in ("sl_ui_table", "sl_page_up", "sl_page_seen", "sl_knob", "sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks", "sl_pasted", "sl_tclip", "sl_paste",

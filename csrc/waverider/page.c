@@ -229,12 +229,14 @@ static void mfx_names(void)
  * stock draw reads it before the response curve). -> 1 drawn; 0, and the stock draw runs (any
  * other track, any other page, or no Machinedrum graphics in RAM) */
 static void *method(void *obj, int offset);
+int mfx_page_shown __attribute__((section(".data"))) = 0;   /* v0.640: the effect's FLTR page drawn last (fmt.c) */
 int mfx_fltr_draw(void *view, void *canvas, int page)
 {
     if (mfx_active() < 0)
         return 0;
     if (((int (*)(void *))method(view, 136))(view) != (page ? 13 : 12))
         return 0;
+    mfx_page_shown = page;
     mfx_names();                                /* the effect's names, before they are drawn */
     extern int mfx_page_draw(void *view, void *canvas, int fx, int page);
     if (!mfx_page_draw(view, canvas, mfx_active(), page))
@@ -322,6 +324,19 @@ int wr_poll(void *screen)
     extern int smp_overlay_dirty;               /* v0.25: the sample list and the browser */
     extern int slc_state;                       /* v0.25: a SLICE/GRID menu opening or moving */
     static int slc_last __attribute__((section(".data"))) = 0;   /* on is drawn at once, not */
+    {                                           /* v0.640: the pending transpose moved or blinked */
+        extern void *tr_view;
+        static u32 tr_sig __attribute__((section(".data"))) = 0;
+        u32 v = (u32)tr_view, sig = 0;
+        if (v >= 0x40000000u && v < 0x50000000u && !(v & 1u))
+            sig = (u32)*(volatile int *)(v + 540u) << 8 ^ (u32)*(volatile u8 *)(v + 544u) << 1
+                  ^ *(volatile u32 *)(v + 548u) ^ 0x80000000u;
+        if (sig != tr_sig) {
+            tr_sig = sig;
+            if (wr_active() > 0 || mfx_active() >= 0)
+                smp_overlay_dirty = 1;
+        }
+    }
     if (smp_overlay_dirty || slc_state != slc_last) {            /* at the next redraw tick */
         smp_overlay_dirty = 0;
         slc_last = slc_state;
@@ -604,6 +619,13 @@ void wr_page_draw(void *view, void *canvas)
         perc_seen = perc_of(GET_VALUE(view, PERC_TYPE_ID, &flag));
     }
     wr_names();
+    if (kind == WR_FX_KIND) {                   /* v0.640: the FX machine's page (md_page.c) */
+        extern int fx_page_draw(void *view, void *canvas);
+        if (!fx_page_draw(view, canvas))
+            TEXT(canvas, FONT, 64, 30, CENTRED, "FX: ROUTE TRACKS IN (SETUP)");
+        ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
+        return;
+    }
     if (kind == 1) {                            /* v0.20: the Machinedrum's own screen */
         extern int md_page_draw(void *view, void *canvas, int page, int type);
         if (md_page_draw(view, canvas, page, perc_seen))
