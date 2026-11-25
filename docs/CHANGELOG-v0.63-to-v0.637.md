@@ -1,10 +1,100 @@
-# Changelog, v0.63 FLEXLEVEL to v0.639
+# Changelog, v0.63 FLEXLEVEL to v0.640
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
 v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
-(e384da67) were cleared to flash, v0.638 and v0.639 each by the full gate's 59 steps on 2026-11-24;
+(e384da67) were cleared to flash, v0.638 and v0.639 each by the full gate's 59 steps on 2026-11-24,
+and v0.640 (6a648ede) on 2026-11-25;
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
+
+## v0.640 (2026-11-25): one effect a track; ROUTE AUDIO TO; the FX machine; the CPU
+
+CLEARED TO FLASH (2026-11-25 12:15): `DN2mod-v0640.syx`, sha256
+6a648edec5683f105dd6e2fccae940881a96ab561b41bf2ca7e614a644cd17e5. The owner asked for it at 07:53, while the gate was
+still running (as `DN2mod-v0640-pregate.syx`, the same bytes); the full gate passed on it at 12:15.
+
+The owner's v0.640 list (2026-11-24/25), each item as built:
+
+- **CPU.** The load came from the effects running once per *voice*. A track with VOICES above 1
+  (DYN, chords, unison) ran its CHORUS 4, 8 or 16 times. The DSP model's instructions a block,
+  effects only, for one track:
+
+  | effect | voices | v0.639 | v0.640 |
+  |---|---|---|---|
+  | CHORUS | 1 | 10,000 | 11,200 |
+  | CHORUS | 4 | 40,000 | 12,400 |
+  | CHORUS | 16 | 160,000 | 17,200 |
+  | PHASER | 16 | 170,200 | 17,800 |
+  | MNM DLY | 16 | 87,100 | 12,700 |
+
+  The frame is 666,667 cycles, and stock's own silent frame uses about 416,000 of them (62 %).
+  - Each Monomachine voice costs 34,000 to 78,000 cycles. It is the other big share, and VOICES
+    now starts at 1, so a machine no longer takes several voices unless asked.
+  - An effect with silent input, no note, and its own output under -138 dB for 1,024 blocks
+    rests. It then costs a scan of its input until the next sound or note wakes it with its state
+    intact.
+  - The per-track bookkeeping costs about 3,300 instructions a block with no effect anywhere.
+  - Nothing in an effect's arithmetic changed: the GOLD hashes at 48 kHz are unchanged.
+- **One effect a track.** The track's voices are summed onto one voice (its carrier) and the
+  effect runs there once. A track's old effect is forgotten as soon as a new one starts clearing
+  its room, so turning the slot back starts it clean.
+- **SETUP > ROUTE AUDIO TO** (the TRACK section's last row, on TRACK LAYERING's screen):
+  - To route a track, hold its [TRIG] and press its targets' [TRIG]s; press a target again to
+    remove it.
+  - A source goes into each target's effect and is silent itself. Up to five targets a track;
+    a loop is refused ("LOOP"), and so is a sixth target ("MAX 5").
+  - Routes are dotted lines, and the held track's are solid with its box filled. Each starts at
+    a foot under its source and ends at a tip by its target. The layout engine
+    (`csrc/waverider/route_layout.h`) keeps paths from crossing or touching.
+  - The [TRIG] lights show the held track and its targets.
+  - The routes are kept in the project's tuning record and go to the DSP over the sample link,
+    in order: every source before its targets.
+- **The FX machine** (MACHINE SEL, after the Monomachine's; M icon): it makes no sound of its own,
+  has its own trigs and p-locks, and carries what is routed into it through its FLTR effect. Its
+  page shows the tracks routed in.
+- **VOICES 1** for every machine picked.
+- **FUNC + turn** snaps to 0, 25, 50, 75 and 100 % of the parameter's range (a range of 8 steps
+  or fewer moves by one). On an effect's FLTR page, FUNC + A moves A, not the unused envelope
+  delay.
+- **The pattern transpose** pending under FUNC shows its value live, blinking until it applies.
+- **INP** (H) on CHORUS, FLANGER, PHASER and REVERB: the Monomachine's input level (64 unity,
+  127 about x4). The chorus was quiet without it.
+- **SPD 0** holds the sweep still (CHORUS, FLANGER, PHASER), checked by a new test.
+- **Boot:** the effects' tables left section 7 and now travel with the Machinedrum's in the table
+  chunk the ColdFire sends at power-on. No effect runs until that chunk's READY word is set, so an
+  effect saved in the kit cannot run on missing tables at boot.
+- Build fix found on the way: this GCC reads a pointer result from a0, and the firmware returns
+  in d0. `operator new` typed as returning a pointer gave every functor of the SETUP row the same
+  bogus pointer. Freeing it raised the firmware's EXCEPTION screen. Firmware routines are now
+  typed as returning `u32`, and `cbuild` refuses the other typing.
+
+Tests:
+- A new gate check, `scripts/emu_route_screen.py`, in the machines step on the build's own
+  power-on. It enters the owner's mockup with his keys (1>2, 4>5 6, 11>10 12 13 16, 13>15) and
+  checks:
+  - the loop and the sixth target are refused;
+  - the DSP's record is right;
+  - the routes are kept through NO and YES;
+  - there is no EXCEPTION.
+- New unit tests:
+  - every effect's eight knobs moved every block at once (random, 0/127 square, sine) on a hot
+    input: finite and bounded, the LFO stress;
+  - instruments and effects switched while a sequence plays: 8 tracks for 72 frames, every
+    effect kind, the FX machine, the routes changing;
+  - the routing model (carriers, fan-out, cap, bad records, the FX machine, rest and wake);
+  - the layout engine natively (clean cases and 300 random sets).
+
+- **REVERB's output array (found by the SHARC runner's mfx2 step):**
+  - The effects' per-block words sat under REVERB's 48-word output array. Every REVERB block zeroed
+    the track loop's counter, and the loop ran past track 16.
+  - They now sit in PING's old state room (0x2e1d00, zeros at boot, unused since v0.45).
+  - `dnfw.mfx2.program.Layout` refuses any overlap.
+  - The runner's deadline check now keys on the track.
+
+Known:
+- Overbridge's per-track streams stay dry; the main stereo stream carries the effects.
+- Overdrive always comes before the effect (the effect hooks after the voice chain); the DN2's
+  sends come after it.
 
 ## v0.639 (2026-11-24): ping-pong bounces a centred voice
 
