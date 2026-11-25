@@ -126,7 +126,9 @@ def test_the_list_offers_our_machines_then_the_sample_machines_before_midi(appli
     # v0.26: the Monomachine's machines after PERC (6, 7, then 14..)
     from dnfw.mnm import machines as MM
     # v0.19: SLICE before GRID (v0.44..v0.63: BOUNCE/FLEX, 17, after them when listed)
-    assert types == [0, 2, 1, 3, 5, *MM.TYPES, 8, 9, 10, 11, 13, 12, 4]
+    # v0.640: the FX machine (21, silent, its own trigs and p-locks) after the Monomachine's
+    from dnfw.mfx.fxmachine import FX_TYPE
+    assert types == [0, 2, 1, 3, 5, *MM.TYPES, FX_TYPE, 8, 9, 10, 11, 13, 12, 4]
     n = 4 * len(types)
     assert at(main, CF.LIST_ALLOC, 4) == bytes.fromhex("4878") + n.to_bytes(2, "big")   # v0.19: 14 longs
     assert at(main, CF.LIST_CAP, 4) == bytes.fromhex("41e8") + n.to_bytes(2, "big")
