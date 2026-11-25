@@ -137,6 +137,28 @@ class Layout:
         self.X = {n: self.misc + 4 * i for i, n in enumerate(X_NAMES)}
         self.routes = routes if routes is not None else self.misc + 4 * len(X_NAMES)
         self.ready = ready                     # v0.640: the table chunk's READY word (None: the tables are in place)
+        self.fx = fx
+        _check_regions(self)
+
+
+def regions(L: "Layout") -> dict:
+    """{name: (first byte, end)} of the program's L1 words: the saved registers and the loop's words, the
+    effects' shared scratch (to the furthest word any effect touches, REVERB's output array included), the
+    tracks' state, the tracks' words, the per-block words"""
+    fx_end = max(max(lay.C.values()) + 4 for lay in (L.ch, L.fl, L.ph, L.rv, L.mc))
+    fx_end = max(fx_end, L.rv.C["arr"] + 4 * RV.ARR_WORDS)
+    return {"saved and loop words": (L.scratch, L.fx), "effects' scratch": (L.fx, fx_end),
+            "tracks' state": (L.state, L.state + 16 * STATE_STRIDE), "tracks' words": (L.trk, L.trk + 0x40 * len(A_NAMES)),
+            "per-block words": (L.misc, L.misc + 4 * len(X_NAMES))}
+
+
+def _check_regions(L: "Layout") -> None:
+    """v0.640: no two of the program's regions share a word (the per-block words once sat under REVERB's
+    output array, and every REVERB block zeroed the track loop's counter)"""
+    r = sorted(regions(L).items(), key=lambda kv: kv[1][0])
+    for (a, (_a0, a1)), (b, (b0, _b1)) in zip(r, r[1:]):
+        if b0 < a1:
+            raise ValueError(f"dnfw.mfx2.program: {a} (to {a1:#x}) overlaps {b} (from {b0:#x})")
 
 
 def save(p: Prog, L: Layout) -> None:

@@ -201,3 +201,19 @@ def test_instruments_and_effects_switched_while_a_sequence_plays():
         for t in range(8):
             assert mem.get(L.state + P2.STATE_STRIDE * t) in (0, ft[t]), (f, t)
     assert len(picked) >= 6 and ran > 0, (picked, ran)
+
+
+def test_the_programs_regions_never_share_a_word():
+    """v0.640: the per-block words first sat under REVERB's 48-word output array (the SHARC runner's mfx2
+    step: every REVERB block zeroed the track loop's counter). The DSP's own layout keeps them apart, and
+    Layout refuses that placement"""
+    from dnfw.waverider import dsp
+
+    def lay(misc):
+        return P2.Layout(dsp.MFX2_STATE_DM, dsp.MFX2_SCRATCH_DM, dsp.MFX2_BUF_DDR, dsp.MFX2_TABLES_DDR,
+                         mc_tables=dsp.MC_TABLES_DDR, trk=dsp.MFX2_TRACKS_DM, misc=misc,
+                         routes=dsp.MFX2_ROUTES_DDR, ready=dsp.MFX2_READY_DDR)
+    r = sorted(P2.regions(lay(dsp.MFX2_MISC_DM)).values())
+    assert all(a[1] <= b[0] for a, b in zip(r, r[1:])), r
+    with pytest.raises(ValueError, match="overlaps"):
+        lay(0x2E2780)

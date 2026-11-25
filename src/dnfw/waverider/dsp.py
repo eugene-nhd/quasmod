@@ -191,7 +191,11 @@ MC_TABLES_DDR = MFX2_TABLES_DDR + 0x1000                             # MNM FILT 
 MFX2_READY_DDR = SMP_POOL_DDR + _smm.TABLE_READY
 MFX2_ROUTES_DDR = SMP_POOL_DDR + 0xF40                               # the route record (dnfw.mfx2.program)
 MFX2_TRACKS_DM = 0x2E3900                    # v0.640: the tracks' words (512 B; zeros: ping.asm's padding)
-MFX2_MISC_DM = 0x2E2780                      # v0.640: the per-block words, after the effects' scratch
+# v0.640: the per-block words (dnfw.mfx2.program X_NAMES, 63 words) in PING's old state room (2 KB, zeros
+# in ping.asm's padding, read by nothing since v0.45). They first sat at 0x2e2780, under REVERB's 48-word
+# output array (its scratch runs to 0x2e2838): every REVERB block zeroed the track loop's counter and the
+# loop ran on past track 16 (the SHARC runner's mfx2 step, 2026-11-25). Layout now refuses an overlap
+MFX2_MISC_DM = PING_STATE_DM                 # 0x2e1d00
 MFX2_L2_SPAN = 0x5800                        # 22 KB (v0.640: tracks, routes, the FX machine, resting, ~21.5 KB; 0x5400 v0.638..v0.639,
                                              # with MNM F+D, ~16.4 KB; 15 KB v0.637; its padding is in
                                              # the DSP program, which must stay under 1 MiB). Stock's L2 ends at

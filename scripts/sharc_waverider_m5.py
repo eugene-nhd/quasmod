@@ -4095,7 +4095,9 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     at = _after_emuclk("mfx2")
 
     def feed(r, b):
-        t = (m2.word(r.state, G2L.W["t"]) or 0) - 1
+        # v0.640: the track the loop is on (X t; v0.637..v0.639's voice loop kept its count + 1 in W t, which
+        # nothing writes now: fed by that, the check never fed the clock). Voice 2 is track 2's only voice
+        t = m2.word(r.state, G2L.X["t"]) or 0
         if t == 2 and b >= FORCE:
             entry = m2.word(r.state, G.MFX_ENTRY) or 0
             r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((entry + 0x10000000) & 0xFFFFFFFF)
