@@ -4237,6 +4237,16 @@ def _mfx2_tracks(init, sound, machines):
             taps[-1]["after"] = lanes(lambda a: m2.word(r.state, a) or 0)
             taps[-1]["state"] = stw(lambda a: m2.word(r.state, a) or 0)
 
+    def at_zero(r):                               # v0.642: stock's sends have run; the routing is next
+        if taps and "at_zero" not in taps[-1]:
+            taps[-1]["at_zero"] = lanes(lambda a: m2.word(r.state, a) or 0)
+            taps[-1]["zmask"] = m2.word(r.state, X["zmask"]) or 0
+
+    def zero_back(r):
+        if taps and "zeroed" not in taps[-1]:
+            taps[-1]["zeroed"] = lanes(lambda a: m2.word(r.state, a) or 0)
+            taps[-1]["zmask_after"] = m2.word(r.state, X["zmask"]) or 0
+
     def frames(b):
         f = base_frame(sound, machines, t0=4)
         for v in range(16):
@@ -4251,8 +4261,9 @@ def _mfx2_tracks(init, sound, machines):
             for v in (4, 5, 6, 7, 8):
                 f.trigger(v)
         return f.to_bytes()
-    run = run_blocks(init, frames, n, extra_hooks={dsp.MFX2_SW: at_entry, P2.RETURN: at_back, **lane_fix_hooks()})
-    good = run["ok"] and len(taps) == n and all("after" in x for x in taps)
+    run = run_blocks(init, frames, n, extra_hooks={dsp.MFX2_SW: at_entry, P2.RETURN: at_back, dsp.MFX2Z_SW: at_zero,
+                                                   P2.ZERO_RETURN: zero_back, **lane_fix_hooks()})
+    good = run["ok"] and len(taps) == n and all("after" in x and "zeroed" in x for x in taps)
     if not good:
         return {"v0.640, tracks: the run returned every block": False}, {"why": run.get("halt")}
     out_bad = sum(1 for x in taps for v in range(16) for g, w in zip(x["after"][v], x["model"][v]) if g != w)
@@ -4261,7 +4272,14 @@ def _mfx2_tracks(init, sound, machines):
     fin = all(math.isfinite(f32_of(g)) for x in taps for v in range(16) for g in x["after"][v])
     car0 = [x["car"][0] for x in taps]
     others_zero = all(all(g in (0, 0x80000000) for g in x["after"][v]) for x in taps for v in range(4) if v != x["car"][0])
-    src_zero = all(all(g in (0, 0x80000000) for g in x["after"][6]) for x in taps[ROUTE_FROM:])
+    # v0.642: the source keeps its lanes through stock's sends (at the routing's entry they are what our pass
+    # left, every voice's), marked; zero_program zeroes exactly the marked voices there, before the routing
+    src_zero = all(all(g in (0, 0x80000000) for g in x["zeroed"][6]) for x in taps[ROUTE_FROM:])
+    src_kept = all(x["at_zero"] == x["after"] for x in taps) and \
+        any(any(g not in (0, 0x80000000) for g in x["at_zero"][6]) for x in taps[ROUTE_FROM:])
+    marked = all(x["zmask"] == (1 << 6 if b >= ROUTE_FROM else 0) and x["zmask_after"] == 0
+                 for b, x in enumerate(taps))
+    only_marked = all(x["zeroed"][v] == x["at_zero"][v] for x in taps for v in range(16) if not (x["zmask"] >> v) & 1)
     fx_quiet = all(max(abs(f32_of(g)) for g in x["after"][7]) < 1e-6 for x in taps[:ROUTE_FROM])
     fx_heard = max(abs(f32_of(g)) for x in taps[ROUTE_FROM:] for g in x["after"][7]) > 1e-5
     checks = {
@@ -4273,6 +4291,9 @@ def _mfx2_tracks(init, sound, machines):
         "v0.640, ROUTE AUDIO TO: track 4 into 3 and 5 (two routes a block once the record is in), the "
         "source silent itself": all(x["nrt"] == 0 for x in d[:ROUTE_FROM]) and all(x["nrt"] == 2 for x in d[ROUTE_FROM:])
             and src_zero,
+        "v0.642, a routed track keeps its own sends: its lanes reach stock's FX sends as our pass left them "
+        "(every voice's, at the routing's entry), it alone is marked, and the zeroing before the routing "
+        "zeroes it and nothing else": src_kept and marked and only_marked,
         "v0.640, the FX machine: silent of its own (a loud tone in its voice: nothing out before the route), "
         "its effect heard on what is routed in": fx_quiet and fx_heard,
         "v0.640, the guard: a NaN into a track's voice is wiped and counted, every sample out finite":

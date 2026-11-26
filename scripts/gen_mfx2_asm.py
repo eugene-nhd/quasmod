@@ -18,6 +18,7 @@ from dnfw.mfx2 import program as P          # noqa: E402
 from dnfw.waverider import dsp              # noqa: E402
 
 OUT = ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm"
+OUTZ = ROOT / "csrc" / "waverider" / "sharc" / "mfx2z.asm"      # v0.642: the routed sources zeroed after the sends
 
 
 def layout() -> P.Layout:
@@ -31,6 +32,8 @@ def main() -> int:
     text = P.program(layout())
     OUT.write_text(text, encoding="utf-8", newline="\n")
     RJ.main([str(OUT), hex(dsp.MFX2_SW)])
+    OUTZ.write_text(P.zero_program(layout()), encoding="utf-8", newline="\n")
+    RJ.main([str(OUTZ), hex(dsp.MFX2Z_SW)])
     print(f"wrote {OUT.relative_to(ROOT)}: {sum(1 for l in text.splitlines() if l.strip() and not l.strip().startswith(('//', '.GLOBAL')) and not l.strip().endswith(':'))} instructions")
     return 0
 

@@ -179,6 +179,13 @@ MFX2_BUF_DDR = MFX_BUF_DDR
 # stereo lanes) and the mixer's (dnfw.mfx2.program)
 MFX2_SITE_SW = 0x1C304F                      # `R4 = PASS R1, R8 = DM(-31, I6);` (48 bits)
 MFX2_SITE_STOCK_LINE = "R4 = PASS R1, R8 = DM(-31, I6);"
+# v0.642: a routed track keeps its own sends (dnfw.mfx2.program.zero_program): wr_m2_zero, entered by a JUMP
+# that replaces the first instruction of stock's per-track routing (sw 0x1C1F1E, `I7 = modify(I7, -16)` (NW),
+# 48 bits; the routing is called only from 0x1c305d, after the FX sends' call at 0x1c3054), zeroes the routed
+# sources' lanes there, runs that instruction and jumps back to the routing's second. Its code in L2 right
+# after mfx2.asm's span (MFX2Z_L2_LOAD, below)
+MFX2Z_SITE_SW = 0x1C1F1E
+MFX2Z_SITE_STOCK_LINE = "MODIFY(I7, -16) (NW);"
 # v0.640: the effects' tables leave section 7 (the DSP program was within 95 bytes of the 1 MiB upload
 # buffer; v0.640's per-track loop is 4 KB more): they travel with the Machinedrum's in the table chunk
 # the ColdFire sends at power-on (csrc/sampler/link.c K_TABLES; dnfw.mods.waverider._tables), after
@@ -196,11 +203,14 @@ MFX2_TRACKS_DM = 0x2E3900                    # v0.640: the tracks' words (512 B;
 # output array (its scratch runs to 0x2e2838): every REVERB block zeroed the track loop's counter and the
 # loop ran on past track 16 (the SHARC runner's mfx2 step, 2026-11-25). Layout now refuses an overlap
 MFX2_MISC_DM = PING_STATE_DM                 # 0x2e1d00
-MFX2_L2_SPAN = 0x5800                        # 22 KB (v0.640: tracks, routes, the FX machine, resting, ~21.5 KB; 0x5400 v0.638..v0.639,
+MFX2_L2_SPAN = 0x6000                        # 24 KB (v0.642: room for the delay's rework; 22 KB v0.640: tracks, routes, the FX machine, resting, ~21.5 KB; 0x5400 v0.638..v0.639,
                                              # with MNM F+D, ~16.4 KB; 15 KB v0.637; its padding is in
                                              # the DSP program, which must stay under 1 MiB). Stock's L2 ends at
                                              # L2_IMAGE_END and it touches nothing above (docs/data/l2-ceiling-2026-10-20.json);
                                              # PERC's code starts at 0x200C0000
+MFX2Z_L2_LOAD = MFX2_L2_LOAD + MFX2_L2_SPAN   # v0.642: mfx2z.asm (wr_m2_zero), 0x200b0000
+MFX2Z_L2_SPAN = 0x400
+MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each
@@ -321,7 +331,8 @@ def objects() -> dict[str, bytes]:
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "lookup_ptr", "fmap_ptr", "ping",
-                         "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock")}
+                         "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock",
+                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock")}
 
 
 def pvmix_object() -> bytes:
@@ -471,7 +482,8 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
     out = []
     for what, name, at, span in (("perc.asm (wr_perc), in L2", "perc", PERC_L2_LOAD, PERC_L2_SPAN),
                                  ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
-                                 ("mfx2.asm (wr_m2_entry), in L2 (v0.636)", "mfx2", MFX2_L2_LOAD, MFX2_L2_SPAN)):
+                                 ("mfx2.asm (wr_m2_entry), in L2 (v0.636)", "mfx2", MFX2_L2_LOAD, MFX2_L2_SPAN),
+                                 ("mfx2z.asm (wr_m2_zero), in L2 (v0.642)", "mfx2z", MFX2Z_L2_LOAD, MFX2Z_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
             room = PVMIX_L2_LOAD - at
@@ -700,6 +712,11 @@ def section7(stock: bytes) -> bytes:
         raise DspError(f"sw {MFX2_SITE_SW:#x} is not the stock `{MFX2_SITE_STOCK_LINE}` (the effects' JUMP site)")
     if len(obj["mfx2_jump"]) != 6:
         raise DspError("the effects' JUMP is not one 48-bit instruction")
+    if bootstream.read_span(stock, sw_to_load(MFX2Z_SITE_SW), 6) != obj["mfx2z_site_stock"]:
+        raise DspError(f"sw {MFX2Z_SITE_SW:#x} is not the stock `{MFX2Z_SITE_STOCK_LINE}` (the routing's first "
+                       "instruction: the sources' zeroing JUMP site)")
+    if len(obj["mfx2z_jump"]) != 6:
+        raise DspError("the sources' zeroing JUMP is not one 48-bit instruction")
     added = spans()
     _check_free(stock, added)
     ddr = ddr_spans()
@@ -716,6 +733,7 @@ def section7(stock: bytes) -> bytes:
     bootstream.write_span(out, sw_to_load(CALL_SITE_SW), obj["emark_jump"])
     bootstream.write_span(out, sw_to_load(PVMIX_SITE_SW), obj["pvmix_jump"])
     bootstream.write_span(out, sw_to_load(MFX2_SITE_SW), obj["mfx2_jump"])
+    bootstream.write_span(out, sw_to_load(MFX2Z_SITE_SW), obj["mfx2z_jump"])
     result = bytes(out)
     walked = bootstream.walk(result)
     if not walked.complete or walked.stopped_at != len(result):

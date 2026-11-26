@@ -100,7 +100,7 @@ def test_loaded_image_holds_our_bytes(built):
         assert bootstream.read_span(built, at, len(payload)) == payload, what
 
 
-def test_the_seven_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
+def test_the_eight_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     entry = bootstream.read_span(built, dsp.sw_to_load(dsp.ENTRY_SW), 8)
     assert entry == bytes.fromhex("3e06160000f60100")          # jump 0x16f600 (the block counter) ; nop
     # v0.13: the stock 8-entry lookup stays stock; its base pointer (sw 0x1c2958) moves to
@@ -163,10 +163,16 @@ def test_the_seven_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     assert bootstream.read_span(stock7, m2s, 6) == dsp.objects()["mfx2_site_stock"]
     assert bootstream.read_span(built, m2s, 6) == dsp.objects()["mfx2_jump"]
     m2_off = bootstream.spans(stock7, m2s, 6)[0][0]
+    # v0.642: the per-track routing's first instruction (sw 0x1c1f1e, `I7 = modify(I7, -16)` (NW)) becomes
+    # JUMP wr_m2_zero (the routed sources zeroed after stock's sends; mfx2z.asm re-does it and jumps back)
+    mzs = dsp.sw_to_load(dsp.MFX2Z_SITE_SW)
+    assert bootstream.read_span(stock7, mzs, 6) == dsp.objects()["mfx2z_site_stock"] == bytes.fromhex("8715fffff0ff")
+    assert bootstream.read_span(built, mzs, 6) == dsp.objects()["mfx2z_jump"]
+    mz_off = bootstream.spans(stock7, mzs, 6)[0][0]
     allowed = (set(range(entry_off, entry_off + 8)) | set(range(look_off, look_off + 6))
                | set(range(idle_off, idle_off + 6)) | set(range(call_off, call_off + 6))
                | set(range(pv_off, pv_off + 6)) | set(range(fmap_off, fmap_off + 6))
-               | set(range(m2_off, m2_off + 6)))
+               | set(range(m2_off, m2_off + 6)) | set(range(mz_off, mz_off + 6)))
     assert diff and set(diff) <= allowed
 
 

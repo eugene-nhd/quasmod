@@ -81,15 +81,50 @@ def test_one_effect_a_track_its_voices_on_one_carrier():
 
 
 def test_a_source_goes_into_each_target_and_is_silent_itself():
+    """v0.642: and keeps its own sends: after our pass its lanes are as they were (stock's FX sends read them
+    next) and it is marked; zero_program, at the entry of stock's per-track routing, zeroes it there"""
     vt = list(range(16))
     mem = _mem(vt, {1: P2.CHORUS, 2: P2.PHASER}, tone=(0,))
     _routes(mem, {0: [1, 2, 5]})
-    before = {t: _lanes(mem, t) for t in (1, 2, 5)}
+    before = {t: _lanes(mem, t) for t in (0, 1, 2, 5)}
     P2.run_frame(L, mem)
     assert _x(mem, "nrt") == 3
-    assert all(x == 0.0 for x in _lanes(mem, 0))
+    assert _lanes(mem, 0) == before[0], "the source's lanes changed before stock's sends read them"
+    assert _x(mem, "zmask") == 1 << mem.get(L.A["CAR"])
     for t in (1, 2, 5):
         assert _lanes(mem, t) != before[t], t
+    after = {t: _lanes(mem, t) for t in range(16)}
+    P2.run_zero(L, mem)
+    assert all(x == 0.0 for x in _lanes(mem, 0))
+    assert all(_lanes(mem, t) == after[t] for t in range(1, 16))
+    assert _x(mem, "zmask") == 0
+
+
+def test_a_chain_carries_each_tracks_effect_into_the_next():
+    """v0.642 (owner: "the routed track's effects are on top of the initial track's effects"): MD -> 16 (MNM
+    F+D) -> 5 (CHORUS), the owner's chain. What reaches track 5 is track 16's output: F+D's echoes ring on
+    there after the source has stopped; tracks 1 and 16 keep their lanes for the sends, then are zeroed"""
+    vt = list(range(16))
+    mem = _mem(vt, {15: P2.MCHN, 4: P2.CHORUS}, tone=(0,))
+    for t in (15, 4):
+        mem.put(L.state + P2.STATE_STRIDE * t, 0)            # each starts itself: room cleared, then up
+    _routes(mem, {0: [15], 15: [4]}, order=[0, 15, 4, *[t for t in range(16) if t not in (0, 15, 4)]])
+    tail = []
+    for f in range(60):
+        for k in range(64):                                  # the MD's block (its voice renders it each block)
+            x = 0.03 * math.sin(0.3 * (64 * f + k)) if f < 24 else 0.0    # ... until it stops
+            mem.put(P2.LANES + 4 * k, bits(f32(x)))
+        for t in (4,):
+            for k in range(64):                              # track 5's own voice silent: only what's routed in
+                mem.put(P2.LANES + 256 * t + 4 * k, 0)
+        P2.run_frame(L, mem)
+        assert _x(mem, "zmask") == (1 << 0) | (1 << 15), f
+        P2.run_zero(L, mem)
+        assert all(x == 0.0 for x in _lanes(mem, 0)) and all(x == 0.0 for x in _lanes(mem, 15)), f
+        tail.append(max(abs(x) for x in _lanes(mem, 4)))
+    assert mem.get(L.state + P2.STATE_STRIDE * 15) == P2.MCHN and mem.get(L.state + P2.STATE_STRIDE * 4) == P2.CHORUS
+    assert max(tail[18:24]) > 1e-3, tail                    # the chain heard on track 5
+    assert max(tail[30:60]) > 1e-4, tail                    # and F+D's echoes after the source stopped
 
 
 def test_at_most_five_targets_a_track():
@@ -119,6 +154,7 @@ def test_the_fx_machine_is_silent_of_its_own_and_carries_what_is_routed_in():
     mem = _mem(vt, {4: P2.CHORUS}, types={4: FXM.FX_TYPE}, tone=(3, 4))
     _routes(mem, {3: [4]})
     P2.run_frame(L, mem)
+    P2.run_zero(L, mem)
     assert max(abs(x) for x in _lanes(mem, 4)) > 1e-3
     assert all(x == 0.0 for x in _lanes(mem, 3))
 
