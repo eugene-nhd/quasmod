@@ -40,7 +40,22 @@ from ..perc.dsl import Prog
 from .chorus import LEVEL, MNM_RATE
 
 MFILT, MDLY, MCHN = 11, 12, 13           # v0.638: MCHN, FILT then the delay on one voice (dnfw.mfx2.program)
-N = 8192                                    # MNM DLY: a channel's loop, words (+1 guard): two in a track's room
+# v0.642 (owner, 2026-11-25: "The Monomachine's delay does not sound DSP-accurate ... Don't fake it"): the delay
+# is now the Monomachine's own (its kernel A, P:$982..$B4C, research chain.lst; docs/v0642-mnm-delay.md): a
+# line of 16,384 words a channel at 44.1 kHz (LEN here: the same 0.3715 s at 48 kHz), the delay D moved toward
+# the DTIM's target at most 4 samples a 16-sample block, read meanwhile at 0.75 (longer) or 1.25 (shorter)
+# its speed: the glide's fixed intervals, about -5 and +4 semitones (the "oddly chromatic" sound); a target past
+# the line: D at its longest and the line written and read at the rate R = D / target, a one-pole on its input
+# (the chip's table by R); DTIM (n + 1) / 64 of a beat (its table: 0x8000 (n + 1)). Until v0.641 a tape's loop
+# of 8,192 words read at a speed, every word written as a CCD's mean: resampled at every time (the crunch), a
+# p-locked time near zero jumping the speed fifty-fold (the cut-outs)
+RATIO = 48000.0 / 44100.0
+LEN = 17834                                 # a channel's line, words (+ a guard word, word 0's copy)
+THRESH = 16384.0 * RATIO                    # a target at or past this: the long mode (D at DMAX, R < 1)
+DMAX = 16368.0 * RATIO                      # the chip's $3FF0
+STEP = 4.0                                  # D's most a 16-sample block (the chip's, the same in samples)
+KR = 1.0 - 0.9 ** (44100.0 / 48000.0)       # R's one-pole a 16-sample block (the chip's 0.1 at 44.1 kHz)
+N = LEN                                     # (the line, for the program's room: two of N + 2 words)
 IDX_MAX = 0x700
 G_WORDS = (IDX_MAX >> 1) + 2                 # by index / 2 (1/64 of an octave a word)
 RATE = 48000.0
@@ -48,11 +63,16 @@ RATE = 48000.0
 # state words (a track's 256 bytes; word 0 the effect it holds)
 S = {"kind": 0, "env": 2, "stage": 3, "lp1L": 4, "lp2L": 5, "hp1L": 6, "hp2L": 7,
      "lp1R": 8, "lp2R": 9, "hp1R": 10, "hp2R": 11,
-     "ph": 12, "hpL": 13, "lpL": 14, "hpR": 15, "lpR": 16, "dtim": 17, "aL": 18, "aR": 19, "an": 20}
+     "ph": 12, "hpL": 13, "lpL": 14, "hpR": 15, "lpR": 16, "dtim": 17, "aL": 18, "aR": 19, "an": 20,
+     # v0.642, the Monomachine's delay: D, R, the last word written (W), the high pass's last inputs, the
+     # input's one-pole, the last line inputs (the decimation's), a started flag (0: D and R from the target)
+     "D": 21, "R": 22, "W": 23, "ypL": 24, "ypR": 25, "inL": 26, "inR": 27, "liL": 28, "liR": 29, "up": 30}
 C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"]
            + ["gl", "kl", "gh", "kh", "a1l", "a2l", "a3l", "a1h", "a2h", "a3h", "v", "snd", "fb", "chb", "chl",
               "x", "t1", "i", "cnt", "bufL", "bufR", "pp", "tempo"]
-           + ["D0", "D1", "D2", "D3", "D4"])                   # v0.638: MCHN's delay knobs (its page 2)
+           + ["D0", "D1", "D2", "D3", "D4"]                    # v0.638: MCHN's delay knobs (its page 2)
+           + ["T", "RT", "rs", "inc", "ghp", "cin", "snd2", "invR", "Rn", "pos", "wl", "wr", "dl", "dr",
+              "il", "ir", "cur", "pp2"])                         # v0.642: the delay's block words
 DLY_CELLS = ("P0", "P1", "P2", "P3", "P4")                     # MNM DLY's: DTIM DSND DFB DBAS DWID (dly_prepare's I4)
 CHAIN_DLY_CELLS = ("D0", "D1", "D2", "D3", "D4")                # MCHN's
 
@@ -81,17 +101,27 @@ def tables(words) -> list[float]:
     atk = [_w24(v) * s for v in words(0x141800, 128)]
     dec = [_w24(v) * s for v in words(0x141A00, 128)]
     kq = [2.0 - 1.85 * (q / 127.0) ** 0.75 for q in range(128)]
-    hp = [1.0 - math.exp(-2 * math.pi * (20.0 * 2 ** (10.0 * b / 127.0)) / RATE) for b in range(128)]
-    lp = [1.0 - math.exp(-2 * math.pi * min(20.0 * 2 ** (10.0 * x / 127.0), 0.45 * RATE) / RATE)
-          for x in range(256)]
-    return g + atk + dec + kq + hp + lp + [MAGIC]
+    return g + atk + dec + kq + dly_coefs(words) + [MAGIC]
+
+
+def dly_coefs(words) -> list[float]:
+    """v0.642: the delay's one-pole coefficients, the chip's (x:$144AC7, 129 words: DBAS's, then x:$144B48,
+    129: by R), each made 48 kHz's (k' = 1 - (1 - k)^(44.1/48)): DBAS's high pass reads word DBAS, the low
+    pass word DBAS + DWID (0..254: past 128 it reads on into the second table, as the chip's), the input's
+    one-pole word 129 + 128 R"""
+    raw = words(0x144AC7, 129) + words(0x144B48, 129)
+    out = []
+    for v in raw:
+        k = min(max(_w24(v), 0.0), 0.999999)
+        out.append(1.0 - (1.0 - k) ** (44100.0 / 48000.0))
+    return out
 
 
 # v0.637: the tables' last word, checked before either effect runs: tables that are not there (or
 # not these) leave the track dry rather than run on whatever the memory holds
 MAGIC = 1234.5625                               # exact in float32: 0x449A5200
 MAGIC_BITS = 0x449A5200
-TABLE_WORDS = G_WORDS + 128 * 3 + 128 + 256 + 1  # G, ATK, DEC, KQ; DLY's HP; DLY's LP; MAGIC
+TABLE_WORDS = G_WORDS + 128 * 3 + 258 + 1        # G, ATK, DEC, KQ; v0.642 the delay's 258 coefficients; MAGIC
 
 
 class Layout:
@@ -104,9 +134,8 @@ class Layout:
         self.atk = self.g + 4 * G_WORDS
         self.dec = self.atk + 4 * 128
         self.kq = self.dec + 4 * 128
-        self.dhp = self.kq + 4 * 128
-        self.dlp = self.dhp + 4 * 128
-        self.magic = self.dlp + 4 * 256
+        self.dco = self.kq + 4 * 128               # v0.642: the delay's coefficients (dly_coefs)
+        self.magic = self.dco + 4 * 258
 
 
 def _tab(p: Prog, d: int, base: int, idx: int, n: int) -> None:
@@ -290,222 +319,344 @@ def _svf_one(p: Prog, L: Layout, a: str, s1: int, s2: int, hp: bool) -> None:
         p.fpass(0, 5)
 
 
-# ---- MNM DLY --------------------------------------------------------------------------------------
+# ---- MNM DLY ----------------------------------------------------------------------------------------
+def _floor(p: Prog, d: int, s: int) -> None:
+    """Rd = floor(Fs) for Fs >= 0 (TRUNC). """
+    p.trunc(d, s)
+
+
 def dly_prepare(p: Prog, L: Layout) -> None:
-    """the loop's speed v = N / (DTIM/64 beats in samples), the send (bipolar), the feedback, the loop's
-    one-pole coefficients; C tempo holds the frame's tempo word (BPM x 120; 0: 120 BPM). The knobs
-    DTIM DSND DFB DBAS DWID are the five words at I4 (v0.638: MNM DLY's C P0..P4, MNM F+D's D0..D4:
-    one copy of this code for both)"""
+    """v0.642, the Monomachine's delay, once a 16-sample block (its P:$982..$A53): the knobs DTIM DSND DFB DBAS
+    DWID at I4 (MNM DLY's P0..P4, MNM F+D's D0..D4), C tempo the frame's tempo word (BPM x 120; 0: 120);
+    state I2. The target T = (DTIM + 1) / 64 of a beat; past the line: T = DMAX and RT = the chip's rate
+    (Tick x x:$144C49[DTIM] x $21D10: about DMAX / the target), else RT = 1. D moves to T at most STEP, its
+    read 0.75 (up) or 1.25 (down) its speed, only while R is 1 (1023/1024 and up); R moves to RT by KR, only
+    while D is at DMAX. The read starts D behind the first word this block writes; the one-poles' words; the
+    send squared, the feedback; 1 / R for the decimation."""
     C = L.C
     p.ld(0, C["tempo"])
     p.ifz(0, "EQ", lambda: p.iconst(0, 14400))
     p.iconst(12, 0)
-    p.float_(0, 0, 12)                         # BPM x 120
-    p.ldi(1, 0, 4, "DTIM")
-    p.fconst(2, 1.0)
-    p.fop(1, 1, "MAX", 2)                      # DTIM, at least 1
-    # samples = DTIM/64 x 60/BPM x 48000 = DTIM x 5,400,000 / word; v = N / samples
-    p.fconst(2, float(N) / 5_400_000.0)
-    p.fop(0, 0, "*", 2)
+    p.float_(0, 0, 12)                         # F0 the tempo word, BPM x 120
     from ..perc.machines import _recip_inline
-    _recip_inline(p, 2, 1, 13)
-    p.fop(0, 0, "*", 2)
-    _clamp(p, 0, 0.0, 64.0, 2)                 # (at most 64 words a sample: a delay of 5 ms and more)
-    p.st(C["v"], 0)
+    _recip_inline(p, 1, 0, 13)                 # F1 = 1 / the tempo word
+    p.ldi(2, 0, 4, "DTIM")
+    p.fconst(3, 0.5)
+    p.fop(2, 2, "+", 3)
+    p.trunc(9, 2)                              # its index: the knob rounded
+    p.iconst(12, 127)
+    p.iop(9, 9, "MIN", 12)
+    p.iconst(12, 0)
+    p.iop(9, 9, "MAX", 12)
+    p.iconst(12, 1)
+    p.iop(9, 12, "+", 9)                       # n + 1
+    p.iconst(12, 0)
+    p.float_(2, 9, 12)                         # F2 = n + 1
+    p.fconst(3, 5_400_000.0)                   # (n + 1)/64 beat in 48 kHz samples: (n + 1) 45000 / BPM
+    p.fop(3, 3, "*", 2)
+    p.fop(3, 3, "*", 1)                        # F3 = T
+    p.fconst(4, 1.0)                           # F4 = RT
+    p.fconst(5, THRESH)
+
+    def long():
+        # the chip's rate: 4 x $21D10 x Tick x floor($7FFFFF / (n + 1)) / 2^48, Tick = 24 BPM = the word / 5
+        _recip_inline(p, 6, 2, 13)             # F6 = 1 / (n + 1)
+        p.fconst(7, 4.0 * 0x21D10 / 5.0 * (0x7FFFFF / 2.0 ** 48))
+        p.fop(7, 7, "*", 0)
+        p.fop(4, 7, "*", 6)                    # RT
+        p.fconst(7, 1.0)
+        p.fop(4, 4, "MIN", 7)
+        p.fconst(3, DMAX)
+    p.if_(3, "GE", 5, long, kind="f")
+    p.st(C["T"], 3)
+    p.st(C["RT"], 4)
+    # started: D and R from the target at once (no glide in at the start)
+    p.ldi(0, S["up"], 2)
+
+    def first():
+        p.ld(0, C["T"])
+        p.sti(S["D"], 2, 0)
+        p.ld(0, C["RT"])
+        p.sti(S["R"], 2, 0)
+        p.iconst(0, 1)
+        p.sti(S["up"], 2, 0)
+    p.ifz(0, "EQ", first)
+    # D toward T (F5 the new D, F6 its read's speed code)
+    p.ldi(4, S["D"], 2)
+    p.ld(3, C["T"])
+    p.fpass(5, 4)
+    p.fconst(6, 0.5)
+
+    def up():
+        p.fop(7, 3, "-", 4)
+        p.fconst(8, STEP)
+        p.fop(7, 7, "MIN", 8)
+        p.fop(5, 4, "+", 7)
+        p.fconst(6, 0.375)
+
+    def down():
+        p.fop(7, 3, "-", 4)
+        p.fconst(8, -STEP)
+        p.fop(7, 7, "MAX", 8)
+        p.fop(5, 4, "+", 7)
+        p.fconst(6, 0.625)
+    p.if_(4, "LT", 3, up, lambda: p.if_(4, "GT", 3, down, kind="f"), kind="f")
+    p.ldi(7, S["R"], 2)
+    p.fconst(8, 1023.0 / 1024.0)
+
+    def hold():                                # R not yet 1: D and the speed as they were
+        p.fpass(5, 4)
+        p.fconst(6, 0.5)
+    p.if_(7, "LT", 8, hold, kind="f")
+    # R toward RT, while D (as it was) is at its longest
+    p.fconst(8, DMAX - 0.001)
+
+    def rmove():
+        p.ld(9, C["RT"])
+        p.fop(9, 9, "-", 7)
+        p.fconst(10, KR)
+        p.fop(9, 9, "*", 10)
+        p.fop(7, 7, "+", 9)
+    p.if_(4, "GE", 8, rmove, kind="f")
+    p.sti(S["R"], 2, 7)
+    p.sti(S["D"], 2, 5)
+    p.st(C["Rn"], 7)
+    p.fop(6, 6, "+", 6)
+    p.fop(6, 6, "*", 7)
+    p.st(C["inc"], 6, "the read's step: 2 x code x R")
+    # the read's start: the block's first word (W + R) less floor(D), held to 0..LEN
+    p.ldi(0, S["W"], 2)
+    p.fop(0, 0, "+", 7)
+    p.fconst(1, 1.0 / 256.0)                   # (the target's float: 11624.999 is the chip's 11625)
+    p.fop(1, 5, "+", 1)
+    _floor(p, 9, 1)
+    p.iconst(12, 0)
+    p.float_(1, 9, 12)
+    p.fop(0, 0, "-", 1)
+    p.fconst(1, float(LEN))
+    p.fconst(2, 0.0)
+    p.if_(0, "LT", 2, lambda: p.fop(0, 0, "+", 1), kind="f")
+    p.if_(0, "LT", 2, lambda: p.fop(0, 0, "+", 1), kind="f")
+    p.if_(0, "GE", 1, lambda: p.fop(0, 0, "-", 1), kind="f")
+    p.st(C["rs"], 0)
+    p.st(C["pos"], 0)
+    _recip_inline(p, 0, 7, 13)
+    p.st(C["invR"], 0)
+    # the coefficients: DBAS's high pass (c, and its gain 1 - c/2), DBAS + DWID's low pass, the input's by R
+    p.ldi(0, 3, 4, "DBAS")
+    p.trunc(9, 0)
+    p.iconst(12, 127)
+    p.iop(9, 9, "MIN", 12)
+    p.iconst(12, 0)
+    p.iop(9, 9, "MAX", 12)
+    p.st(C["i"], 9)
+    _tab(p, 0, L.dco, 9, 258)
+    p.st(C["chb"], 0)
+    p.fconst(1, -0.5)
+    p.fop(1, 0, "*", 1)
+    p.fconst(2, 1.0)
+    p.fop(1, 1, "+", 2)
+    p.st(C["ghp"], 1)
+    p.ldi(0, 4, 4, "DWID")
+    p.trunc(10, 0)
+    p.iconst(12, 127)
+    p.iop(10, 10, "MIN", 12)
+    p.iconst(12, 0)
+    p.iop(10, 10, "MAX", 12)
+    p.ld(9, C["i"])
+    p.iop(10, 9, "+", 10)
+    p.iconst(12, 254)
+    p.iop(10, 10, "MIN", 12)
+    _tab(p, 0, L.dco, 10, 258)
+    p.st(C["chl"], 0)
+    p.ld(0, C["Rn"])
+    p.fconst(1, 128.0)
+    p.fop(0, 0, "*", 1)
+    p.trunc(9, 0)
+    p.iconst(12, 129)
+    p.iop(9, 12, "+", 9)
+    _tab(p, 0, L.dco, 9, 258)
+    p.st(C["cin"], 0)
+    # the send: (|DSND - 64| / 64)^2, below 1 (the chip's 24 bits); the feedback DFB / 64; ping-pong DSND > 64
     p.ldi(0, 1, 4, "DSND")
     p.fconst(1, 64.0)
     p.fop(0, 0, "-", 1)
+    p.st(C["snd"], 0)
+    p.fconst(1, 0.0)
+    p.fop(1, 1, "-", 0)
+    p.fop(0, 0, "MAX", 1)
     p.fconst(1, 1.0 / 64.0)
     p.fop(0, 0, "*", 1)
-    p.st(C["snd"], 0)                          # -1 .. +0.98
+    p.fconst(1, 1.0 - 2.0 ** -23)
+    p.fop(0, 0, "MIN", 1)
+    p.fop(0, 0, "*", 0)
+    p.st(C["snd2"], 0)
     p.ldi(0, 2, 4, "DFB")
     p.fconst(1, 1.0 / 64.0)
     p.fop(0, 0, "*", 1)
-    p.st(C["fb"], 0)                           # 64: 1
-    p.ldi(9, 3, 4, "DBAS")
-    p.trunc(9, 9)
-    _tab(p, 0, L.dhp, 9, 128)
-    p.st(C["chb"], 0)
-    p.ldi(10, 4, 4, "DWID")
-    p.trunc(10, 10)
-    p.iop(9, 9, "+", 10)
-    _tab(p, 0, L.dlp, 9, 256)
-    p.st(C["chl"], 0)
+    p.st(C["fb"], 0)
+
+
+def _rd(p: Prog, L: Layout, buf: str, d: int) -> None:
+    """Fd = the line BUF read at C pos (0 <= pos < LEN), linear between its words (the guard word past the
+    last is word 0's copy). Clobbers R0, R1, R8, R9, R12, R13, I1"""
+    C = L.C
+    p.ld(0, C["pos"])
+    p.trunc(8, 0)
+    p.iconst(12, 0)
+    p.float_(1, 8, 12)
+    p.fop(0, 0, "-", 1)                        # F0 the fraction
+    p.lsh(8, 8, 2)
+    p.ld(9, C[buf])
+    p.iop(8, 9, "+", 8)
+    p.seti(1, 8)
+    p.ldi(d, 0, 1)
+    p.ldi(1, 1, 1)
+    p.fop(1, 1, "-", d)
+    p.fop(1, 1, "*", 0)
+    p.fop(d, d, "+", 1)
 
 
 def dly_block(p: Prog, L: Layout) -> None:
-    """16 stereo samples at I0; the loops at C bufL, bufR (N + 1 words each); state I2."""
+    """v0.642: 16 stereo samples at I0 (L at +0, R at +32 words); the lines at C bufL, bufR (LEN + 1 words
+    each); state I2. Each sample, each side: the line read at the read's place (linear between words), the
+    chip's high pass (out its state; state (1 - c) state + (1 - c/2)(in - the last in)) then its low pass (out
+    its state; state + c2 (in - state)): the echo; out the dry and the echo; the line's input the feedback x
+    the echo and the send x the dry through its one-pole (out its state), ping-pong (DSND above 64, v0.639:
+    the voice's (L + R) / 2 into L's line alone, the echoes crossed); the line written where the write moves
+    past a word (R a sample: each word R = 1, else the input between two samples, linear)."""
     C = L.C
+    stereo = L.chans == 2
     p.e("R8 = I0;")
     if p.run:
         p.r[8] = p.i[0]
     p.st(C["t1"], 8)
 
     def one():
-        p.ld(8, C["t1"])
-        p.seti(3, 8)
-        # the loop's outputs (read before this sample's writes), each channel
-        p.ldi(0, S["ph"], 2)
-        p.trunc(8, 0)
-        p.iconst(12, 0)
-        p.float_(1, 8, 12)
-        p.fop(1, 0, "-", 1)                    # the fraction
-        p.st(C["x"], 1)
-        p.iconst(12, 1)                        # the word ahead of the write head: written a loop ago
-        p.iop(8, 8, "+", 12)
-        p.iconst(12, N - 1)
-        p.iop(8, 8, "AND", 12)
-        p.st(C["i"], 8)
-        for side, buf, hpw, lpw, outk in (("L", "bufL", S["hpL"], S["lpL"], 6), ("R", "bufR", S["hpR"], S["lpR"], 7))[:L.chans]:
-            p.ld(8, C["i"])
-            p.lsh(8, 8, 2)
-            p.ld(9, C[buf])
-            p.iop(8, 9, "+", 8)
-            p.seti(1, 8)
-            p.ldi(2, 0, 1)
-            p.ldi(3, 1, 1)
-            p.fop(3, 3, "-", 2)
-            p.ld(1, C["x"])
-            p.fop(3, 3, "*", 1)
-            p.fop(2, 2, "+", 3)                # y, the loop's word
-            # the loop's filters: HP (DBAS) then LP (DWID above it), one-pole each
+        echoes = []
+        for side, buf, hpw, lpw, ypw, inw, outk, dk in (("L", "bufL", S["hpL"], S["lpL"], S["ypL"], S["inL"], "wl", "dl"),
+                                                        ("R", "bufR", S["hpR"], S["lpR"], S["ypR"], S["inR"], "wr", "dr"))[:L.chans]:
+            _rd(p, L, buf, 2)                      # F2 the line's word
+            # the high pass: out its state
             p.ldi(4, hpw, 2)
-            p.fop(5, 2, "-", 4)
-            p.ld(1, C["chb"])
-            p.fop(5, 5, "*", 1)
+            p.fpass(3, 4)                          # F3 its output
+            p.ldi(5, ypw, 2)
+            p.sti(ypw, 2, 2)
+            p.fop(5, 2, "-", 5)
+            p.ld(6, C["ghp"])
+            p.fop(5, 5, "*", 6)
+            p.ld(6, C["chb"])
+            p.fop(6, 6, "*", 4)
+            p.fop(4, 4, "-", 6)
             p.fop(4, 4, "+", 5)
             p.sti(hpw, 2, 4)
-            p.fop(2, 2, "-", 4)                # the high pass's output
+            # the low pass: out its state
             p.ldi(4, lpw, 2)
-            p.fop(5, 2, "-", 4)
-            p.ld(1, C["chl"])
-            p.fop(5, 5, "*", 1)
+            p.st(C[outk], 4, f"{side}'s echo")
+            p.fop(5, 3, "-", 4)
+            p.ld(6, C["chl"])
+            p.fop(5, 5, "*", 6)
             p.fop(4, 4, "+", 5)
             p.sti(lpw, 2, 4)
-            p.fpass(outk, 4)                   # F6 L's echo, F7 R's
-        # the dry, the echoes out (the wet always heard; DSND sends)
-        stereo = L.chans == 2
-        p.ldi(0, 0, 3)
-        p.fop(1, 0, "+", 6)
-        _clamp(p, 1, -8.0 * L.level, 8.0 * L.level, 2)
-        p.sti(0, 3, 1)
-        if stereo:
-            p.ldi(2, 32, 3)
-            p.fop(1, 2, "+", 7)
-            _clamp(p, 1, -8.0 * L.level, 8.0 * L.level, 3)
-            p.sti(32, 3, 1)
-        # the loops' inputs: |snd| x the dry, the feedback x the echoes; ping-pong (snd > 0): the dry's
-        # (L + R) / 2 into L's loop alone, the echoes crossed (v0.639; mono: one loop, nothing to cross)
-        p.ld(1, C["snd"])
-        p.fconst(3, 0.0)
-        p.fop(4, 3, "-", 1)
-        p.fop(4, 4, "MAX", 1)                  # |snd|
-        p.fop(0, 0, "*", 4)
-        if stereo:
-            p.fop(2, 2, "*", 4)
+            # out: the dry and the echo
+            p.ld(8, C["t1"])
+            p.seti(3, 8)
+            p.ldi(0, 0 if side == "L" else 32, 3)
+            p.st(C[dk], 0, f"{side}'s dry")
+            p.ld(1, C[outk])
+            p.fop(1, 0, "+", 1)
+            _clamp(p, 1, -8.0 * L.level, 8.0 * L.level, 2)
+            p.sti(0 if side == "L" else 32, 3, 1)
+            # the send's one-pole: out its state
+            p.ldi(4, inw, 2)
+            p.st(C["il" if side == "L" else "ir"], 4)
+            p.fop(5, 0, "-", 4)
+            p.ld(6, C["cin"])
+            p.fop(5, 5, "*", 6)
+            p.fop(4, 4, "+", 5)
+            p.sti(inw, 2, 4)
+        # the lines' inputs
+        p.ld(1, C["snd2"])
         p.ld(5, C["fb"])
+        p.ld(0, C["il"])
+        p.fop(0, 0, "*", 1)
+        p.ld(6, C["wl"])
         p.fop(6, 6, "*", 5)
         if stereo:
+            p.ld(2, C["ir"])
+            p.fop(2, 2, "*", 1)
+            p.ld(7, C["wr"])
             p.fop(7, 7, "*", 5)
 
             def pingpong():
                 p.fop(3, 0, "+", 2)
                 p.fconst(4, 0.5)
-                p.fop(0, 3, "*", 4)            # L's loop: the voice's (L + R) / 2
-                p.fconst(2, 0.0)               # R's: none of the dry
+                p.fop(0, 3, "*", 4)                # L's line: the voice's (L + R) / 2
+                p.fconst(2, 0.0)                   # R's: none of the dry
                 p.fpass(3, 6)
                 p.fpass(6, 7)
-                p.fpass(7, 3)                  # the echoes cross: L's into R's loop, R's into L's
-            p.fconst(3, 0.0)
-            p.if_(1, "GT", 3, pingpong, kind="f")
-        p.fop(0, 0, "+", 6)                    # into L's loop
+                p.fpass(7, 3)                      # the echoes cross: L's into R's line, R's into L's
+            p.ld(3, C["snd"])
+            p.fconst(4, 0.0)
+            p.if_(3, "GT", 4, pingpong, kind="f")
+        p.fop(0, 0, "+", 6)
+        _clamp(p, 0, -1.0 * L.level, 1.0 * L.level, 3)
+        p.st(C["wl"], 0)
         if stereo:
-            p.fop(2, 2, "+", 7)                # into R's
-        # v0.637: the loop's input summed between its writes and written as their mean (a CCD's box
-        # filter: at long delays the loop moves under a word a sample, and nothing is dropped)
-        p.ldi(3, S["aL"], 2)
-        p.fop(0, 0, "+", 3)
-        if stereo:
-            p.ldi(3, S["aR"], 2)
-            p.fop(2, 2, "+", 3)
-        p.ldi(3, S["an"], 2)
-        p.fconst(1, 1.0)
-        p.fop(3, 3, "+", 1)
-        # the phase on: each word passed takes the input (at most 64 a sample)
-        p.ldi(4, S["ph"], 2)
-        p.ld(5, C["v"])
-        p.fop(5, 4, "+", 5)
-        p.trunc(9, 4)
-        p.trunc(10, 5)
-        p.iop(11, 10, "-", 9)                  # words passed
-        p.iconst(12, 64)
-        p.iop(11, 11, "MIN", 12)
+            p.fop(2, 2, "+", 7)
+            _clamp(p, 2, -1.0 * L.level, 1.0 * L.level, 3)
+            p.st(C["wr"], 2)
+        # the write: W moves R; past a word j (W old < j <= W new) j takes the input at its time, linear
+        # between the last sample's and this one's (R = 1: this one's, at W new)
+        p.ldi(4, S["W"], 2)
+        p.ld(5, C["Rn"])
+        p.fop(5, 4, "+", 5)                        # F5 W new (not yet held to the line)
+        p.trunc(9, 5)
+        p.iconst(12, 0)
+        p.float_(6, 9, 12)                         # F6 = j
+        p.st(C["cur"], 9)
 
-        def writes():
-            from ..perc.machines import _recip_inline
-            _recip_inline(p, 1, 3, 13)         # 1 / the samples summed
-            p.fop(0, 0, "*", 1)
-            if stereo:
-                p.fop(2, 2, "*", 1)
-            _clamp(p, 0, -1.0 * L.level, 1.0 * L.level, 3)
-            if stereo:
-                _clamp(p, 2, -1.0 * L.level, 1.0 * L.level, 3)
-            # v0.637: the words passed all take the mean, so each run is a plain fill: from the word after
-            # the old phase to the loop's end (n1), then from its start (n2); the guard word, after them,
-            # is word 0 again (the reads interpolate across the wrap). ~5 cycles a word, not ~17
-            p.iconst(12, 1)
-            p.iop(9, 9, "+", 12)
-            p.iconst(12, N - 1)
-            p.iop(9, 9, "AND", 12)                 # the first word written
-            p.iconst(12, N)
-            p.iop(13, 12, "-", 9)
-            p.iop(13, 13, "MIN", 11)               # n1: up to the loop's end
-            p.iop(11, 11, "-", 13)                 # n2: from its start
-            p.lsh(12, 9, 2)
-
-            def at(off_reg):
-                p.ld(14, C["bufL"])
-                if off_reg is not None:
-                    p.iop(14, 14, "+", off_reg)
-                p.seti(1, 14)
-                if stereo:
-                    p.ld(14, C["bufR"])
-                    if off_reg is not None:
-                        p.iop(14, 14, "+", off_reg)
-                    p.seti(4, 14)
-
-            def fill():
-                p.stpost(1, 0)
-                if stereo:
-                    p.stpost(4, 2)
-            at(12)
-            p.loop_r(13, None, fill, one=12)
-
-            def wrap():
-                at(None)
-                p.loop_r(11, None, fill, one=12)
-            p.ifz(11, "GT", wrap)
-            at(None)
-            p.ldi(3, 0, 1)
-            p.sti(N, 1, 3)
-            if stereo:
-                p.ldi(3, 0, 4)
-                p.sti(N, 4, 3)
-            p.fconst(0, 0.0)
-            p.sti(S["aL"], 2, 0)
-            if stereo:
-                p.sti(S["aR"], 2, 0)
-            p.sti(S["an"], 2, 0)
-
-        def keep():
-            p.sti(S["aL"], 2, 0)
-            if stereo:
-                p.sti(S["aR"], 2, 2)
-            p.sti(S["an"], 2, 3)
-        p.ifz(11, "GT", writes, keep)
-        p.fconst(6, float(N))
+        def write():
+            p.fop(7, 5, "-", 6)
+            p.ld(8, C["invR"])
+            p.fop(7, 7, "*", 8)
+            p.fconst(8, 1.0)
+            p.fop(7, 8, "-", 7)                    # w: its weight from the last input to this one
+            p.ld(9, C["cur"])
+            p.iconst(12, LEN)
+            p.if_(9, "GE", 12, lambda: p.iop(9, 9, "-", 12), kind="i")
+            p.st(C["cur"], 9)
+            for side, buf, liw, wk in (("L", "bufL", S["liL"], "wl"), ("R", "bufR", S["liR"], "wr"))[:L.chans]:
+                p.ldi(0, liw, 2)
+                p.ld(1, C[wk])
+                p.fop(1, 1, "-", 0)
+                p.fop(1, 1, "*", 7)
+                p.fop(0, 0, "+", 1)
+                p.ld(9, C["cur"])
+                p.lsh(9, 9, 2)
+                p.ld(8, C[buf])
+                p.iop(9, 8, "+", 9)
+                p.seti(1, 9)
+                p.sti(0, 1, 0)
+                p.ld(9, C["cur"])
+                p.ifz(9, "EQ", lambda: (p.ld(8, C[buf]), p.iconst(12, 4 * LEN), p.iop(8, 8, "+", 12),
+                                        p.seti(1, 8), p.sti(0, 1, 0)))      # the guard: word 0's copy
+        p.if_(6, "GT", 4, write, kind="f")
+        p.fconst(6, float(LEN))
         p.if_(5, "GE", 6, lambda: p.fop(5, 5, "-", 6), kind="f")
-        p.sti(S["ph"], 2, 5)
+        p.sti(S["W"], 2, 5)
+        p.ld(0, C["wl"])
+        p.sti(S["liL"], 2, 0)
+        if stereo:
+            p.ld(0, C["wr"])
+            p.sti(S["liR"], 2, 0)
+        # the read moves on: its speed, held to the line
+        p.ld(0, C["pos"])
+        p.ld(1, C["inc"])
+        p.fop(0, 0, "+", 1)
+        p.fconst(1, float(LEN))
+        p.if_(0, "GE", 1, lambda: p.fop(0, 0, "-", 1), kind="f")
+        p.st(C["pos"], 0)
         p.ld(8, C["t1"])
         p.iconst(12, 4)
         p.iop(8, 8, "+", 12)

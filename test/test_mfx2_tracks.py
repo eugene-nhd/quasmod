@@ -110,9 +110,9 @@ def test_a_chain_carries_each_tracks_effect_into_the_next():
         mem.put(L.state + P2.STATE_STRIDE * t, 0)            # each starts itself: room cleared, then up
     _routes(mem, {0: [15], 15: [4]}, order=[0, 15, 4, *[t for t in range(16) if t not in (0, 15, 4)]])
     tail = []
-    for f in range(60):
-        for k in range(64):                                  # the MD's block (its voice renders it each block)
-            x = 0.03 * math.sin(0.3 * (64 * f + k)) if f < 24 else 0.0    # ... until it stops
+    for f in range(90):                                      # (v0.642: F+D clears 35,670 words, 1,024 a block,
+        for k in range(64):                                  # then CHORUS: both up by block 46)
+            x = 0.03 * math.sin(0.3 * (64 * f + k)) if f < 60 else 0.0    # the MD's block, until it stops
             mem.put(P2.LANES + 4 * k, bits(f32(x)))
         for t in (4,):
             for k in range(64):                              # track 5's own voice silent: only what's routed in
@@ -123,8 +123,8 @@ def test_a_chain_carries_each_tracks_effect_into_the_next():
         assert all(x == 0.0 for x in _lanes(mem, 0)) and all(x == 0.0 for x in _lanes(mem, 15)), f
         tail.append(max(abs(x) for x in _lanes(mem, 4)))
     assert mem.get(L.state + P2.STATE_STRIDE * 15) == P2.MCHN and mem.get(L.state + P2.STATE_STRIDE * 4) == P2.CHORUS
-    assert max(tail[18:24]) > 1e-3, tail                    # the chain heard on track 5
-    assert max(tail[30:60]) > 1e-4, tail                    # and F+D's echoes after the source stopped
+    assert max(tail[50:60]) > 1e-3, tail                    # the chain heard on track 5
+    assert max(tail[66:90]) > 1e-4, tail                    # and F+D's echoes after the source stopped
 
 
 def test_at_most_five_targets_a_track():

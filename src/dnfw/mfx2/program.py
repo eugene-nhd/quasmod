@@ -90,7 +90,7 @@ CHAIN_DTIM, CHAIN_DFB, CHAIN_PING = 308, 326, 324
 R_CELLS = (0x1F0, 0x1F4, 0x1F8, 0x1FC, 0x1CC, 0x1D0, 0x1C8, 0x204)     # A..H (dnfw.mfx.program)
 R_TRIG = 0x200
 STATE_STRIDE = 256
-BUF_STRIDE = 0x20000
+BUF_STRIDE = 0x40000                    # v0.642: 256 KB a track (0x20000 until v0.641): the MnM delay's two lines
 SLICE = 1024                            # v0.637a: a started effect's DDR room cleared 1,024 words a block (was 4,096:
                                         # some 40,000 cycles of DDR writes in the block the effect was picked in)
 SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12", "M14",
@@ -443,7 +443,7 @@ def track(p: Prog, L: Layout) -> None:
     p.iconst(11, L.state)
     p.iop(12, 11, "+", 12)
     p.seti(2, 12, "this track's state")
-    p.lsh(12, 9, 17)
+    p.lsh(12, 9, 18)                          # v0.642: BUF_STRIDE 0x40000
     p.iconst(11, L.bufs)
     p.iop(13, 11, "+", 12)
     p.st(W["room"], 13, "the track's room in DDR")
@@ -925,7 +925,7 @@ def _hard_stop(p: Prog, L: Layout) -> None:
     """v0.642 (owner, 2026-11-25: "If I press the stop button twice, it cuts off audio to any delay or
     feedback"): a record whose stop count is not the one last seen: every track's effect is forgotten (its
     state's word 0), so each clears its lines again before it runs (start: their tails gone at once, the
-    effect silent until it is up again), and the count is kept. Clobbers R0, R1, R12, I2"""
+    track dry until its effect is up again), and the count is kept. Clobbers R0, R1, R12, I2"""
     X = L.X
     p.ld(0, X[f"w{ROUTE_STOP}"])
     p.ld(1, X["stopseen"])

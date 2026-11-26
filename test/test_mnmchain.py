@@ -121,27 +121,153 @@ def _peaks(a, thr=0.02):
     return [i for i in range(1, len(a) - 1) if a[i] > thr and a[i] >= a[i - 1] and a[i] > a[i + 1]]
 
 
-def test_the_delay_follows_the_tempo_in_256th_notes():
-    x = np.zeros((3200, 2))
+def _echo_at(y, start, thr=0.02):
+    pk = _peaks(np.abs(y[start:, 0]), thr)
+    return start + pk[0] if pk else None
+
+
+def test_the_delay_follows_the_tempo_in_64ths_of_a_beat_as_the_monomachines_table():
+    """v0.642: the target is (DTIM + 1) / 64 of a beat (the chip's x:$144BC9: 0x8000 (n + 1)); the echo
+    comes the delay later, give or take the chip's own one-sample filters (its send's one-pole, the echo's
+    high and low pass: three samples)"""
+    x = np.zeros((3600, 2))
     x[0] = [0.5, 0.5]
-    y, cost = _run("dly", [4, 0, 60, 0, 127, 0, 0, 0], x)                 # DSND 0: full send, stereo
-    pk = _peaks(np.abs(y[:, 0]))
-    assert pk[:2] == [1500, 3000]                                          # DTIM 4 at 120 BPM: 1500 samples
-    y2, _ = _run("dly", [4, 0, 60, 0, 127, 0, 0, 0], x, tempo=TEMPO_120 // 2)
-    assert _peaks(np.abs(y2[:, 0]))[:1] == [3000]                          # at 60 BPM: twice as long
-    assert 2 * cost <= P2.EST[P2.MDLY]
+    y, cost = _run("dly", [3, 0, 60, 0, 127, 0, 0, 0], x)                 # DSND 0: full send, stereo
+    e1 = _echo_at(y, 10)
+    assert e1 is not None and 1500 <= e1 <= 1504, e1                      # DTIM 3 at 120 BPM: 4/64 beat
+    y2, _ = _run("dly", [3, 0, 60, 0, 127, 0, 0, 0], np.zeros((3600, 2)) + np.array([[0.0, 0.0]]) * 0 + x, tempo=TEMPO_120 // 2)
+    e2 = _echo_at(y2, 10)
+    assert e2 is not None and 3000 <= e2 <= 3004, e2                      # at 60 BPM: twice as long
+    y3, _ = _run("dly", [0, 0, 60, 0, 127, 0, 0, 0], x)
+    e3 = _echo_at(y3, 10)
+    assert e3 is not None and 375 <= e3 <= 379, e3                        # DTIM 0: a 64th of a beat, not none
+    assert 2 * cost <= P2.EST[P2.MDLY], cost
+
+
+def test_a_steady_delay_is_clean():
+    """v0.642 (owner: "this bit-crushing artifact that shouldn't exist"): under the line's length the echo is the
+    input itself, later (each word written once, read once, no resampling): a sine's echo is that sine, its
+    spectrum clean of the images the tape's loop left"""
+    n = 6000
+    t = np.arange(n) / M.RATE
+    x = np.stack([0.3 * np.sin(2 * np.pi * 1000.0 * t)] * 2, 1)
+    y, _ = _run("dly", [3, 0, 0, 0, 127, 0, 0, 0], x)                      # DFB 0: one echo
+    wet = (y - x)[2000:6000, 0]
+    win = np.hanning(len(wet))
+    sp = np.abs(np.fft.rfft(wet * win))
+    f = np.fft.rfftfreq(len(wet), 1 / M.RATE)
+    main = sp[(f > 900) & (f < 1100)].max()
+    rest = sp[(f > 1300) | (f < 700)].max()
+    assert 20 * np.log10(main / rest) > 60, 20 * np.log10(main / rest)
+
+
+def _zc_rate(a):
+    s = np.signbit(a)
+    return np.count_nonzero(s[1:] != s[:-1]) / 2.0 / len(a) * M.RATE
+
+
+def _run_knobs(knobs_of_block, x, tempo=TEMPO_120):
+    """_run with the knobs per 16-sample block (a p-lock each block)"""
+    global TABLES
+    if TABLES is None:
+        TABLES = _tables()
+    mem, L = Mem(), M.Layout(SCR, TAB)
+    for i, v in enumerate(TABLES):
+        mem.put(TAB + 4 * i, bits(v))
+    mem.put(L.C["bufL"], BUF)
+    mem.put(L.C["bufR"], BUF + 4 * (M.N + 1))
+    mem.put(L.C["tempo"], tempo)
+    pr = Prog("run", mem=mem)
+    y = np.zeros_like(x)
+    for b in range(len(x) // 16):
+        for k, v in enumerate(knobs_of_block(b)):
+            mem.put(L.C[f"P{k}"], bits(float(v)))
+        for n in range(16):
+            mem.put(TB + 4 * n, bits(f32(x[b * 16 + n, 0] * M.LEVEL)))
+            mem.put(TB + 4 * (32 + n), bits(f32(x[b * 16 + n, 1] * M.LEVEL)))
+        pr.i[2], pr.i[0], pr.i[4] = STATE, TB, L.C["P0"]
+        M.dly_prepare(pr, L)
+        M.dly_block(pr, L)
+        for n in range(16):
+            y[b * 16 + n, 0] = flt(mem.get(TB + 4 * n)) / M.LEVEL
+            y[b * 16 + n, 1] = flt(mem.get(TB + 4 * (32 + n))) / M.LEVEL
+    return y, mem, L
+
+
+@pytest.mark.parametrize("frm,to,ratio", [(10, 30, 0.75), (30, 10, 1.25)])
+def test_a_moved_time_glides_at_the_chips_fixed_speeds(frm, to, ratio):
+    """v0.642 (owner: "The way the Monomachine interpolates the delay time, quickly moving, it sounds almost oddly
+    chromatic ... Don't fake it"): the chip moves D at most 4 samples a 16-sample block toward the new time and
+    reads meanwhile at 0.75 (longer) or 1.25 (shorter) its speed (P:$9BC..$9CB, x:$fe): the echo of a steady
+    tone is that tone 0.75 or 1.25 as high while it glides (about -5 and +4 semitones), and D arrives"""
+    n = 64000
+    t = np.arange(n) / M.RATE
+    x = np.stack([0.3 * np.sin(2 * np.pi * 400.0 * t)] * 2, 1)
+    switch = 1500                                                          # block 1500: t = 0.5 s
+    y, mem, L = _run_knobs(lambda b: [frm if b < switch else to, 0, 0, 0, 127, 0, 0, 0], x)
+    wet = (y - x)[:, 0]
+    d_frm, d_to = (frm + 1) * 375, (to + 1) * 375                          # the targets, samples at 120 BPM
+    glide = abs(d_to - d_frm) / 4 * 16                                     # samples of gliding
+    a = switch * 16 + d_frm + 2000                                         # well inside the glide's echo
+    seg = wet[a:a + 4000]
+    assert glide > 6000
+    got = _zc_rate(seg) / 400.0
+    assert abs(got - ratio) < 0.01, got
+    D = flt(mem.get(STATE + 4 * M.S["D"]))
+    assert abs(D - d_to) < 0.01, (D, d_to)                                 # and it arrives
+
+
+def test_p_locked_times_near_zero_never_cut_out():
+    """v0.642 (owner: "parameter lock the delay time, going just back and forth, really close to almost zero
+    delay time, but the audio just seems to cut out"): DTIM 0 and 5 in turn each sixteenth: the echo glides back
+    and forth and never goes silent (the tape's loop jumped its speed up to fifty-fold there)"""
+    n = 48000
+    t = np.arange(n) / M.RATE
+    x = np.stack([0.3 * np.sin(2 * np.pi * 300.0 * t)] * 2, 1)
+    six = 6000 // 16                                                       # a sixteenth at 120 BPM, blocks
+    y, _, _ = _run_knobs(lambda b: [0 if (b // six) % 2 == 0 else 5, 0, 0, 0, 127, 0, 0, 0], x)
+    wet = (y - x)[4000:, 0]
+    w = 480                                                                # 10 ms windows
+    rms = [np.sqrt(np.mean(wet[k:k + w] ** 2)) for k in range(0, len(wet) - w, w)]
+    assert min(rms) > 0.1, min(rms)
+
+
+def test_past_the_line_the_rate_drops_as_the_chips():
+    """v0.642: DTIM 127 at 120 BPM, two beats (a second): past the line (0.3715 s), D stays at its longest and the
+    line runs at R (the chip's x:$144C49 x Tick x $21D10, about DMAX / the target): the echo a second later
+    (the chip's R: within its 0.1 %)"""
+    n = 64000
+    x = np.zeros((n, 2))
+    x[0:64] = 0.4
+    y, mem, L = _run_knobs(lambda b: [127, 0, 0, 0, 127, 0, 0, 0], x)
+    R = flt(mem.get(STATE + 4 * M.S["R"]))
+    assert 0.36 < R < 0.38, R
+    e = _echo_at(y, 1000, thr=0.05)
+    assert e is not None and abs(e - 48000) < 100, e
+
+
+def test_feedback_64_holds_the_echoes():
+    n = 9000
+    t = np.arange(n) / M.RATE
+    x = np.zeros((n, 2))
+    burst = 0.3 * np.sin(2 * np.pi * 200.0 * t[:600]) * np.hanning(600)
+    x[:600, 0] = x[:600, 1] = burst
+    y, _ = _run("dly", [3, 0, 64, 0, 127, 0, 0, 0], x)
+    e = [np.max(np.abs(y[k * 1500 + 200:k * 1500 + 700, 0])) for k in (1, 2, 3, 4)]
+    assert e[0] > 0.1 and all(0.8 * e[0] < v < 1.25 * e[0] for v in e), e
 
 
 def test_positive_send_ping_pongs_and_negative_keeps_the_image():
     x = np.zeros((4800, 2))
     x[0] = [0.5, 0.0]                                                      # left only
-    pp, _ = _run("dly", [4, 127, 64, 0, 127, 0, 0, 0], x)
-    st, _ = _run("dly", [4, 0, 64, 0, 127, 0, 0, 0], x)
+    pp, _ = _run("dly", [3, 127, 64, 0, 127, 0, 0, 0], x)
+    st, _ = _run("dly", [3, 0, 64, 0, 127, 0, 0, 0], x)
     # ping-pong: the echoes alternate sides; stereo: they stay left
-    l1, r1 = abs(pp[1500, 0]), abs(pp[1500, 1])
-    l2, r2 = abs(pp[3000, 0]), abs(pp[3000, 1])
+    w1, w2 = slice(1495, 1510), slice(2995, 3010)
+    l1, r1 = np.abs(pp[w1, 0]).max(), np.abs(pp[w1, 1]).max()
+    l2, r2 = np.abs(pp[w2, 0]).max(), np.abs(pp[w2, 1]).max()
     assert (l1 > 4 * r1 and r2 > 4 * l2) or (r1 > 4 * l1 and l2 > 4 * r2)
-    assert abs(st[1500, 0]) > 0.02 and abs(st[1500, 1]) < 1e-3 and abs(st[3000, 1]) < 1e-3
+    assert np.abs(st[w1, 0]).max() > 0.02 and np.abs(st[w1, 1]).max() < 1e-3 and np.abs(st[w2, 1]).max() < 1e-3
 
 
 def test_ping_pong_bounces_a_centred_voice():
@@ -150,33 +276,26 @@ def test_ping_pong_bounces_a_centred_voice():
     keeps it centred"""
     x = np.zeros((6400, 2))
     x[0] = [0.5, 0.5]                                                      # centred
-    pp, _ = _run("dly", [4, 127, 64, 0, 127, 0, 0, 0], x)
-    st, _ = _run("dly", [4, 0, 64, 0, 127, 0, 0, 0], x)
-    e = [(abs(pp[k * 1500, 0]), abs(pp[k * 1500, 1])) for k in (1, 2, 3)]
-    # (the other side's 1e-3 is the loop's own read between words, as test_positive_send_... allows)
+    pp, _ = _run("dly", [3, 127, 64, 0, 127, 0, 0, 0], x)
+    st, _ = _run("dly", [3, 0, 64, 0, 127, 0, 0, 0], x)
+    e = [(np.abs(pp[k * 1500 - 5:k * 1500 + 10, 0]).max(), np.abs(pp[k * 1500 - 5:k * 1500 + 10, 1]).max())
+         for k in (1, 2, 3)]
     assert e[0][0] > 0.02 and e[0][1] < 1e-3                              # left
     assert e[1][1] > 0.02 and e[1][0] < 1e-3                              # right
     assert e[2][0] > 0.02 and e[2][1] < 1e-3                              # left
-    assert np.max(np.abs(st[:, 0] - st[:, 1])) == 0.0 and abs(st[1500, 0]) > 0.02
-
-
-def test_feedback_64_holds_the_echoes():
-    x = np.zeros((6400, 2))
-    x[0] = [0.5, 0.5]
-    y, _ = _run("dly", [4, 0, 64, 0, 127, 0, 0, 0], x)
-    e = [abs(y[k * 1500, 0]) for k in (1, 2, 3, 4)]
-    assert e[0] > 0.02 and all(0.8 * e[0] < v < 1.25 * e[0] for v in e)
+    assert np.max(np.abs(st[:, 0] - st[:, 1])) == 0.0 and np.abs(st[1495:1510, 0]).max() > 0.02
 
 
 @pytest.mark.parametrize("p,tempo", [([1, 127, 127, 127, 0, 0, 0, 0], TEMPO_120), ([127, 0, 127, 0, 127, 0, 0, 0], TEMPO_120),
                                      ([0, 64, 127, 64, 64, 0, 0, 0], TEMPO_120),
-                                     ([1, 127, 127, 127, 0, 0, 0, 0], 300 * 120)])    # the fastest: 64 words a sample at most
+                                     ([1, 127, 127, 127, 0, 0, 0, 0], 300 * 120),    # the shortest the chip makes
+                                     ([127, 0, 127, 0, 127, 0, 0, 0], 30 * 120)])    # the longest: R about 0.09
 def test_the_delay_is_bounded_at_its_corners(p, tempo):
     rng = np.random.default_rng(5)
     x = np.clip(rng.standard_normal((3200, 2)) * 0.7, -0.99, 0.99)
     y, cost = _run("dly", p, x, tempo=tempo)
     assert np.all(np.isfinite(y)) and np.max(np.abs(y)) < 8.0 * 4
-    assert 2 * cost <= P2.EST[P2.MDLY]
+    assert 2 * cost <= P2.EST[P2.MDLY], cost
 
 
 # ---- v0.638: the effects on the voices' stereo lanes; MNM F+D ------------------------------------------
@@ -282,7 +401,7 @@ def test_the_lane_scale_changes_nothing_but_the_scale():
 def test_mnm_f_d_reads_its_delay_from_page_2_and_runs_the_filter_then_the_delay():
     """v0.638, MNM F+D (type 13): page 1's cells are FILT's; page 2's envelope delay (frame 308) is
     DTIM, key tracking (326) DFB, BW.RT (324) PING; a centred burst through an open filter comes back,
-    with PING ON, on the left alone one DTIM later (150 samples at 300 BPM), then on the right alone
+    with PING ON, on the left alone one DTIM later (DTIM 0: 1/64 beat, 150 samples at 300 BPM), then on the right alone
     (v0.639); with PING OFF centred, on both sides alike"""
     L = _layout()
     v = 3
@@ -290,8 +409,8 @@ def test_mnm_f_d_reads_its_delay_from_page_2_and_runs_the_filter_then_the_delay(
     for ping in (1, 0):
         burst = ([0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)],
                  [0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)])
-        mem = _frame_mem(L, v, P2.MCHN, open_filter, {P2.CHAIN_DTIM: 1, P2.CHAIN_DFB: 40,
-                                                       P2.CHAIN_PING: ping}, burst)
+        mem = _frame_mem(L, v, P2.MCHN, open_filter, {P2.CHAIN_DTIM: 0, P2.CHAIN_DFB: 40,      # v0.642: DTIM 0,
+                                                       P2.CHAIN_PING: ping}, burst)                   # 1/64 beat
         C = L.mc.C
         got = []
         for b in range(14):
@@ -301,7 +420,7 @@ def test_mnm_f_d_reads_its_delay_from_page_2_and_runs_the_filter_then_the_delay(
                     mem.put(P2.LANES + 256 * v + 128 + 4 * k, 0)
             P2.run_frame(L, mem)
             got.append(_lanes(mem, v))
-        assert [flt(mem.get(C[f"D{k}"])) for k in range(5)] == [1.0, 127.0 if ping else 0.0, 40.0, 0.0, 127.0]
+        assert [flt(mem.get(C[f"D{k}"])) for k in range(5)] == [0.0, 127.0 if ping else 0.0, 40.0, 0.0, 127.0]
         Ls = np.concatenate([np.array(g[0]) for g in got])
         Rs = np.concatenate([np.array(g[1]) for g in got])
         if ping:
