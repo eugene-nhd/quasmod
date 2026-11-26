@@ -35792,8 +35792,8 @@ wr_pk_loop_2118.:
       R14 = DM(0x2e5d4c);
       R12 = 0xa;
       R0 = R12 - R14;
-      R0 = PASS R0;
-      IF EQ JUMP 0xbf1417;                   // -> wr_pk_else_2119.
+      R0 = PASS R0;                     // v0.642: a count of 0 or less skips the loop
+      IF LE JUMP 0xbf1417;                   // -> wr_pk_noloop_2119.
 .GLOBAL wr_pk_loop_2120.;
 wr_pk_loop_2120.:
       F2 = F4 * F3;
@@ -35847,8 +35847,8 @@ wr_pk_loop_2120.:
       R12 = 0x1;
       R0 = R0 - R12;
       IF NE JUMP 0xbf13b7;                   // -> wr_pk_loop_2120.
-.GLOBAL wr_pk_else_2119.;
-wr_pk_else_2119.:
+.GLOBAL wr_pk_noloop_2119.;
+wr_pk_noloop_2119.:
       F2 = F4 * F3;
       R13 = 0x0;                        // 0.0
       F2 = F13 - F2;
