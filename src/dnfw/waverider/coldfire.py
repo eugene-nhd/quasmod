@@ -127,7 +127,10 @@ LOAD_TYPE_STOCK = bytes.fromhex("102b00f42200")
 
 # v0.640: ROUTE AUDIO TO's hooks (csrc/waverider/route.c, route_hooks.S)
 ROUTE_SITES = (
-    (0x400B963E, "4cef7cfc0008", "rt_menu_stub", "SETUP's menu builder, at its end: ROUTE AUDIO TO... added (rt_menu_stub)"),
+    # v0.642 (owner: ROUTE AUDIO TO "should be the first option ... Just move Play Mode and everything below it
+    # down one"): the hook moved from the builder's end (0x400b963e) to just before its first TRACK item (PLAY
+    # MODE): `movea.l (a4),a0 ; movea.l 8(a0),a6`, the append's look-up, becomes a jsr (rt_menu_first)
+    (0x400B8D28, "20542c680008", "rt_menu_first", "SETUP's menu builder, before its first TRACK item: ROUTE AUDIO TO... added first (rt_menu_first)"),
     (0x400B9C36, "4eb94010f99e", "rt_ctor", "TRACK LAYERING's view made: ours when ROUTE AUDIO TO made it (rt_ctor)"),
 )
 # v0.640: the pending transpose, for our pages' left (mfx_hooks.S tr_pend_stub, md_page.c kit_box)
@@ -145,8 +148,9 @@ GUARDS = (
     (0x4006EABE, "4fefff9048d77cfc246f0074", "the FLTR page 1 draw (page id 12): lea, movem, its view (v0.633: mfx_f1 replays the first two, then on at 0x4006eac6)"),
     (0x4006E7D4, "4fefffac48d77cfc246f0058", "the FLTR page 2 draw (page id 13): the same (mfx_f2, on at 0x4006e7dc)"),
     (0x4011D386, "206800104e90", "the screen's draw loop calls a view's draw (vtable +16) and reads no d0 after"),
-    (0x400B9644, "4fef00c44e75", "v0.640: the SETUP menu builder's epilogue after its movem: lea, rts (rt_menu_stub returns there)"),
-    (0x400B976C, "48780004", "v0.640: ... and its caller reads no d0 after it (a pea)"),
+    (0x400B8D18, "2f054e922f044e922f034e922f024e92", "v0.642: the SETUP builder's last PATTERN item done (its four dtors) where rt_menu_first goes"),
+    (0x400B8D2E, "42af008848780001", "v0.642: ... then the first TRACK item begins (clr, pea 1): d0, d1, a0, a1 not live"),
+    (0x400B8D9C, "4878000848780002", "v0.642: ... that item is the TRACK section's (2): ours goes in before it"),
     (0x401101F2, "7098d1af0004", "v0.640: the LED interface's thunk takes 104 off this (rt_leds_thunk does)"),
     (0x4005FBB8, "202a021c", "v0.640: after the pending transpose's add, it is read back (tr_pend_stub keeps it)"),
     (0x4005BEB6, "4a280220", "v0.640: the pending transpose's blink reads its flag at +544 (md_page.c kit_box)"),

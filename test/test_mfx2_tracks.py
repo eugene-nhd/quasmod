@@ -394,3 +394,46 @@ def test_long_holds_voices_moved_tables_flickering_while_a_sequence_plays():
                 up_gone[t] = True
         assert len(D.LOOP_GUARD_HITS) == hits0, (f, D.LOOP_GUARD_HITS[hits0:])
     assert again >= 5, again
+
+
+def test_stop_twice_cuts_every_tail():
+    """v0.642 (owner, 2026-11-25: "Add a hard stop. If I press the stop button twice, it cuts off audio to any
+    delay or feedback"): route.c counts STOP pressed twice into the record's stop word; a count the DSP has
+    not seen forgets every track's effect, so the echoes stop at once, and each effect clears its lines before
+    it runs again. Without the stop the echoes ring on (the control)"""
+    from dnfw.perc import dsl as D
+
+    def run(stop):
+        mem = _mem(list(range(16)), {0: P2.MDLY, 1: P2.CHORUS}, tone=(0, 1))
+        for t in (0, 1):
+            mem.put(L.state + P2.STATE_STRIDE * t, 0)
+        rec = (4, 0x7F, 100, 0x00, 0x7F, 64, 40, 64)              # DTIM 4 (a 64th: 600 samples here), feedback 100
+        for off, val in zip(P2.R_CELLS, rec):
+            mem.put(PP.RECORDS + off, bits(val / 128.0))
+        _routes(mem, {})
+        out = []
+        for f in range(80):
+            for v in (0, 1):
+                for k in range(64):
+                    x = 0.03 * math.sin(0.3 * (64 * f + k) + v) if f < 40 else 0.0
+                    mem.put(P2.LANES + 256 * v + 4 * k, bits(f32(x)))
+            if stop and f == 60:
+                import sys, pathlib                                    # noqa: E401
+                sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+                import sharc_waverider_m5 as R                          # noqa: PLC0415
+                w = R.route_words({})
+                w[P2.ROUTE_STOP] = 1
+                w[-1] = sum(w[:-1]) & 0xFFFFFFFF
+                for k, x in enumerate(w):
+                    mem.put(L.routes + 4 * k, x)
+            P2.run_frame(L, mem)
+            out.append(max(abs(x) for x in _lanes(mem, 0)))
+        return mem, out
+    hits0 = len(D.LOOP_GUARD_HITS)
+    _, ring = run(False)
+    mem, cut = run(True)
+    assert max(ring[61:80]) > 1e-3, ring[55:80]                   # the echoes ring on without the stop
+    assert max(cut[41:60]) > 1e-3, cut[40:60]                     # ... and with it, until the stop
+    assert max(cut[60:80]) == 0.0, cut[58:80]                     # STOP twice: gone, at once
+    assert _x(mem, "nstop") == 1 and _x(mem, "stopseen") == 1
+    assert len(D.LOOP_GUARD_HITS) == hits0

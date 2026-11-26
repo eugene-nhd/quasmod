@@ -1550,6 +1550,10 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
          * does SRC's). v0.25..v0.32 handed this press, and every later one, to stock until
          * a release came through: our menus on that key went dead. It is a new press. */
     }
+    if (it[0] == IT_KEY && code < 64) {         /* v0.642: STOP twice, the hard stop (route.c) */
+        extern void rt_stop_key(u32 code, int down);
+        rt_stop_key(code, down && !(flags & F_REPEAT));
+    }
     if (it[0] == IT_KEY && smp_question_up()) {
         extern int slc_stock_asked;             /* v0.30: a stock question's keys; its */
         slc_stock_asked = 0;                    /* answer is not left for the next YES */
@@ -1574,6 +1578,15 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
     if (!rec_overlay && it[0] == IT_KNOB) {     /* parameter slides: E and F on TRIG page 2 */
         extern int sl_knob(u32 index, int delta);
         if (sl_knob(code, (signed char)it[8])) {
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
+    }
+    if (!rec_overlay && !smp_lst_open && !smp_fb_open && it[0] == IT_KEY && code < 32) {
+        /* v0.642: [FX] again on the FX page opens TRACK ROUTING (route.c); its release goes with it */
+        extern int rt_fx_key(u32 code, int down, int func);
+        if (rt_fx_key(code, down && !(flags & F_REPEAT), smp_func_held)) {
+            eaten |= 1u << code;
             it[0] = IT_DROP;
             return (u32)it;
         }

@@ -80,8 +80,10 @@ def problems(lib, masks):
             ys, xs = np.nonzero(a[n])
             for x, y in zip(xs, ys):
                 c, r = (x - 5) // 15, None
-                if 0 <= x - 5 - 15 * c <= 12 and 0 <= c < 8 and (39 <= y <= 51 or 11 <= y <= 23):
+                if 0 <= x - 5 - 15 * c <= 12 and 0 <= c < 8 and (35 <= y <= 43 or 11 <= y <= 19):
                     out.append(f"bus {n} inside a box at {x},{y}")
+                if y >= 56:                      # v0.642: the title bar (57..63) and the row under it clear
+                    out.append(f"bus {n} in the title bar at {x},{y}")
             dil = a[n].copy()
             for dy in (-1, 0, 1):
                 for dx in (-1, 0, 1):

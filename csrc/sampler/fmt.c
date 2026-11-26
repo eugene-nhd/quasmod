@@ -214,6 +214,61 @@ static int quarter(int value, u32 id, int dir)
     return to;
 }
 
+/* v0.642 (owner, 2026-11-25: "Holding FUNC, it should snap in relation to the length of the encoder.
+ * Right now ... it snaps way too quickly"): v0.640 jumped a whole quarter each detent. Now the knob
+ * keeps its own travel and the value shows it in quarters: a FUNC turn tracks where the knob would be
+ * without FUNC (RAW = the value the turn started from + every detent since, as the knob reports them,
+ * its acceleration with them) and the value is the last quarter RAW has reached the way it turns, never
+ * moving against the turn. A quarter is about a quarter of the knob's full travel (32 detents on 0..127).
+ * A new turn (another control, the other way, a pause of 2 s, or a value that changed under it)
+ * starts from where the value is. Short ranges (nine values or fewer) keep one value a click */
+static int fq_acc __attribute__((section(".data"))) = 0;
+static int fq_anchor __attribute__((section(".data"))) = 0;
+static int fq_last __attribute__((section(".data"))) = -1;
+static u32 fq_rec __attribute__((section(".data"))) = 0xFFFFFFFFu;
+static u8 *fq_snd __attribute__((section(".data"))) = 0;
+static u32 fq_when __attribute__((section(".data"))) = 0;
+
+static int qpoint(int lo, int hi, int k)
+{
+    return lo + ((hi - lo) * k + 2) / 4;
+}
+
+static int travel(u8 *s, int old0, u32 id, int d)
+{
+    int lo = REC(id)[2] >> 8, hi = REC(id)[3] >> 8, c = old0 >> 8;
+    if (hi <= lo || d == 0)
+        return old0;
+    if (hi - lo <= 8)
+        return quarter(old0, id, d > 0 ? 1 : -1);
+    u32 now = *(volatile u32 *)0x4058E8D4u;
+    if (fq_rec != id || fq_snd != s || now - fq_when > 3000u || fq_last != old0
+        || (fq_acc != 0 && (fq_acc > 0) != (d > 0))) {
+        fq_acc = 0;
+        fq_anchor = c;
+    }
+    fq_rec = id;
+    fq_snd = s;
+    fq_when = now;
+    fq_acc += d;
+    int raw = fq_anchor + fq_acc;
+    raw = raw < lo ? lo : raw > hi ? hi : raw;
+    int v = c;
+    for (int k = 0; k <= 4; k++) {
+        int m = qpoint(lo, hi, k);
+        if (d > 0 && m <= raw && m > v)
+            v = m;
+        if (d < 0 && m >= raw && m < c && (v == c || m < v))
+            v = m;
+    }
+    if (v == c) {
+        fq_last = old0;                         /* not there yet: as it is (fine kept) */
+        return old0;
+    }
+    fq_last = v << 8;
+    return v << 8;
+}
+
 static int func_kind(u8 *s, int slot, u32 id)
 {
     if (!smp_func_held || !smp_knob_d || *(volatile u32 *)0x4058E8D4u - smp_knob_at > KNOB_FRESH)
@@ -264,10 +319,10 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
     int fk = func_kind(s, slot, id);
     int old0 = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
     if (fk == F_NONE || fk == F_QUARTER)
-        return quarter(old0, id, smp_knob_d > 0 ? 1 : -1);
+        return travel(s, old0, id, smp_knob_d);
     if (fk == F_DEL_TO_A) {                     /* A takes the turn; the delay stays as it was */
         volatile u16 *a = (volatile u16 *)(s + SOUND_VALUES + 2 * REC(MFX_A)[1]);
-        *a = (u16)quarter(*a, MFX_A, smp_knob_d > 0 ? 1 : -1);
+        *a = (u16)travel(s, *a, MFX_A, smp_knob_d);
         return old0;
     }
     if (fk == F_TUNE)

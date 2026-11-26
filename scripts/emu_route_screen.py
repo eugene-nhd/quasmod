@@ -9,8 +9,8 @@ The owner's mockup (2026-11-25), entered the way he described it: hold a track's
 targets' [TRIG]s ("you hold down Trig 1, you press 2 to route it to 2"). Each [TRIG] goes in with
 the one held still in its channel's mask, as two fingers would.
 
-- SETUP (FUNC + FLTR) opens with no EXCEPTION, ROUTE AUDIO TO is the TRACK section's last row, and
-  YES opens our screen (route.c's draw runs on it);
+- SETUP (FUNC + FLTR) opens with no EXCEPTION, ROUTE AUDIO TO is the TRACK section's first row (v0.642,
+  before PLAY MODE; v0.640..v0.641 its last), and YES opens our screen (route.c's draw runs on it);
 - 1 > 2, 4 > 5 6, 11 > 10 12 13 16, 13 > 15: exactly those targets, the held track held while its
   [TRIG] is down and let go with it;
 - 2 > 1 refused (a loop), 11's sixth target refused (five at most), neither changing anything;
@@ -35,11 +35,12 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "src"))
 
 import emu_machine_sweep as S                                  # noqa: E402
-from emulib.panel import DOWN, NO, YES                         # noqa: E402
+from emulib.panel import DOWN, NO, UP, YES                     # noqa: E402
 
 OWNER = {0: [1], 3: [4, 5], 10: [9, 11, 12, 15], 12: [14]}     # his example, tracks from 0
+PATTERN_ROWS = 5                    # v0.642: stock's SETUP builder makes five section-1 rows before the TRACK section
 # dnfw.mfx2.program's (this python has no numpy for that module; test_route_layout holds them equal)
-ROUTE_MAGIC, ROUTE_WORDS, ROUTE_MASKS, ROUTE_ORDER = 0x5254, 14, 1, 9
+ROUTE_MAGIC, ROUTE_WORDS, ROUTE_MASKS, ROUTE_ORDER = 0x5254, 15, 1, 9
 
 
 def fx_boxes_centred(lit, rows):
@@ -124,13 +125,15 @@ def main() -> int:
     P.tap(S.FLTR, after=3_000_000)
     P.let_go(S.FUNC)
     P.settle(8_000_000)
-    for _ in range(24):                     # past the end: the cursor stays on the last row
+    for _ in range(24):                     # past the top: the cursor stays on the first row
+        P.tap(UP, after=1_500_000)
+    for _ in range(PATTERN_ROWS):           # v0.642: the PATTERN section's rows, then the TRACK section's first
         P.tap(DOWN, after=1_500_000)
-    P.screen("route_00_setup_end")
+    P.screen("route_00_setup_track_first")
     n0 = draws[0]
     P.tap(YES, after=8_000_000)
     P.screen("route_01_open")
-    facts["SETUP opens and ROUTE AUDIO TO, its last row, opens our screen"] = (
+    facts["SETUP opens and ROUTE AUDIO TO, the TRACK section's first row (before PLAY MODE), opens our screen"] = (
         u32(lay["rt_view"]) != 0 and draws[0] > n0 and not r.faults)
     facts["nothing routed at the start"] = masks() == {}
 

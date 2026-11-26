@@ -73,11 +73,12 @@ NONE = 16                                # no voice, no track
 # "one track can only realistically be routed to 5 other instruments"): the ColdFire's route record in the
 # pool's directory page (csrc/waverider/route.c, sent by the sample link): magic | generation, 16 target
 # masks (16 bits a track, two to a word, the even track's low), 16 order bytes (sources before their
-# targets, four to a word, little-endian), the sum of the thirteen
+# targets, four to a word, little-endian), v0.642 the hard stops' count, the sum of the fourteen
 ROUTE_OFFSET = 0xF40
 ROUTE_MAGIC = 0x5254                     # word 0's top half ("RT")
-ROUTE_WORDS = 14
+ROUTE_WORDS = 15                         # v0.642: 14 until then (no stop word)
 ROUTE_MASKS, ROUTE_ORDER = 1, 9          # the words the masks and the order start at
+ROUTE_STOP = 13                          # v0.642: STOP twice (route.c rt_stop_key): a new count forgets every effect
 MAX_OUT = 5                              # targets a track at most (more in a record: the lowest five)
 from ..mfx import fxmachine as _fxm      # noqa: E402  v0.640: the FX machine: silent of its own
 FX_TYPE = _fxm.FX_TYPE
@@ -115,7 +116,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            "g1l", "g1r", "dgl", "dgr", "seen", "full", "nrt", "nfx", "ngather",
            *(f"w{k}" for k in range(ROUTE_WORDS)), "uc", "ready", "fxm", "isfx", "tm", "tcnt", "j",
            "qin", "nskip", *(f"q{t}" for t in range(16)),
-           "zmask", "zk", "zv")                     # v0.642: the voices zero_program zeroes, its loop's words
+           "zmask", "zk", "zv",                     # v0.642: the voices zero_program zeroes, its loop's words
+           "stopseen", "nstop")                     # v0.642: the hard stops' count last seen, the stops done
 
 
 class Layout:
@@ -915,6 +917,32 @@ def _routes(p: Prog, L: Layout) -> None:
         p.loop(X["k"], 16, one)
     p.ld(0, X["rv"])
     p.ifz(0, "NE", targets)
+    p.ld(0, X["rv"])
+    p.ifz(0, "NE", lambda: _hard_stop(p, L))
+
+
+def _hard_stop(p: Prog, L: Layout) -> None:
+    """v0.642 (owner, 2026-11-25: "If I press the stop button twice, it cuts off audio to any delay or
+    feedback"): a record whose stop count is not the one last seen: every track's effect is forgotten (its
+    state's word 0), so each clears its lines again before it runs (start: their tails gone at once, the
+    effect silent until it is up again), and the count is kept. Clobbers R0, R1, R12, I2"""
+    X = L.X
+    p.ld(0, X[f"w{ROUTE_STOP}"])
+    p.ld(1, X["stopseen"])
+
+    def stop():
+        p.ld(0, X[f"w{ROUTE_STOP}"])
+        p.st(X["stopseen"], 0, "the stop count, seen")
+        p.iconst(12, L.state)
+        p.seti(2, 12, "the tracks' state")
+        p.iconst(0, 0)
+        for t in range(16):
+            p.sti(STATE_STRIDE // 4 * t, 2, 0)
+        p.ld(0, X["nstop"])
+        p.iconst(12, 1)
+        p.iop(0, 12, "+", 0)
+        p.st(X["nstop"], 0)
+    p.if_(0, "NE", 1, stop, kind="i")
 
 
 def _effects_mask(p: Prog, L: Layout) -> None:

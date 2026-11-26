@@ -252,10 +252,34 @@ int mfx_fltr_draw(void *view, void *canvas, int page)
 #define SCREEN_DRAW ((void (*)(void *, void *))0x4011D32Au)
 void *wr_screen_obj __attribute__((section(".data"), aligned(4))) = 0;   /* v0.30: its views (rec.c) */
 u32 wr_draws __attribute__((section(".data"), aligned(4))) = 0;   /* v0.40: the screen's draws (smp_page.c) */
+/* v0.642 (owner, 2026-11-25: "when just that FX menu is opened, it's stated just at the top: instead of just FX,
+ * it says Master FX"): the [FX] page's title is its page record's name (page 16 of the 37 at 0x42432c00, 44
+ * bytes each, the name a std::string at +4: the title getters, 0x40063f56 and 0x400177b2, copy it each draw).
+ * Once its text is "FX" it is made "MASTER FX" by stock's std::string constructor, in place (the old one is
+ * left as it was: a few bytes, once) */
+#define PAGE_NAME_FX (0x42432C00u + 44u * 16u + 4u)
+#define STR_CTOR ((void (*)(void *, const char *, void *))0x401CE69Eu)
+int wr_fx_named __attribute__((section(".data"), aligned(4))) = 0;
+static void fx_title(void)
+{
+    const char *t = *(const char *const *)PAGE_NAME_FX;
+    u32 a = (u32)t;
+    if (a < 0x40000000u || a >= 0x48000000u)
+        return;                                 /* not made yet: the next draw */
+    wr_fx_named = 1;
+    if (t[0] == 'F' && t[1] == 'X' && t[2] == 0) {
+        char alloc = 0;
+        STR_CTOR((void *)PAGE_NAME_FX, "MASTER FX", &alloc);
+        wr_fx_named = 2;
+    }
+}
+
 void wr_screen(void *screen, void *canvas)
 {
     wr_screen_obj = screen;
     wr_draws++;
+    if (!wr_fx_named)
+        fx_title();
     extern int rec_visible(void);
     extern void rec_screen_draw(void *canvas);
     extern int slc_visible(void);

@@ -39,13 +39,16 @@
 
 enum { RL_TOP = 0, RL_MID = 1, RL_BOT = 2 };
 
-/* the geometry: box c (0..7) spans x RL_BOX_X(c) .. + 12; the top row (tracks 1..8) y 39..51, the
- * bottom row (9..16) y 11..23; lanes: TOP y 56..62, MID y 28..34, BOT y 6..0 (lane 0 the nearest
- * its boxes; MID's lane 0 the nearest the bottom row) */
+/* the geometry: box c (0..7) spans x RL_BOX_X(c) .. + 12; the top row (tracks 1..8) y 35..43, the
+ * bottom row (9..16) y 11..19; lanes: TOP y 48..54, MID y 24..30, BOT y 6..0 (lane 0 the nearest
+ * its boxes; MID's lane 0 the nearest the bottom row). v0.642: the boxes 9 rows tall (13 until then),
+ * so the screen's title bar (y 57..63, stock's own: route.c) is clear of every lane; each lane is as
+ * far from its boxes as before (a target's tip: gap, pixel, gap, then its stub) */
 #define RL_BOX_X(c) (5 + 15 * (c))
-#define RL_ROW0_Y 39
+#define RL_ROW0_Y 35
 #define RL_ROW1_Y 11
-#define RL_BOX_H 12
+#define RL_BOX_H 8
+#define RL_TITLE_Y 57                     /* v0.642: the title bar's lowest row: nothing of ours at or above it */
 
 #define RL_BIG 100000
 #define RL_CROSS 200
@@ -76,7 +79,8 @@ static int rl_x(int b, int slot) { return RL_BOX_X(b & 7) + 2 + 2 * slot; }
 
 static int rl_lane_y(int ch, int lane)
 {
-    return ch == RL_TOP ? 56 + 2 * lane : ch == RL_BOT ? 6 - 2 * lane : 28 + 2 * lane;
+    return ch == RL_TOP ? RL_ROW0_Y + RL_BOX_H + 5 + 2 * lane : ch == RL_BOT ? RL_ROW1_Y - 5 - 2 * lane
+                        : RL_ROW1_Y + RL_BOX_H + 5 + 2 * lane;
 }
 
 /* the row K pixels off box B's edge toward channel CH */

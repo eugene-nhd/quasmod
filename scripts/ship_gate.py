@@ -2157,18 +2157,38 @@ def main() -> int:
             def rec_slot(rid_):
                 o = 0x401F7F94 + 60 * rid_ - 0x40000400
                 return struct.unpack(">i", stock3[o + 4:o + 8])[0]
+
+            # v0.642 (owner, 2026-11-25: FUNC + turn "should snap in relation to the length of the encoder"):
+            # fmt.c travel: the knob keeps its own travel (RAW = the turn's start + every detent), the value the
+            # last quarter RAW has reached the way it turns; a quarter of the knob's travel to the next quarter
+            def per(rid_):
+                lo, hi = (x >> 8 for x in rec_range(rid_))
+                return max(1, (hi - lo + 2) // 4)
+
+            def travel(c, acc, rid_):
+                lo, hi = (x >> 8 for x in rec_range(rid_))
+                raw = max(lo, min(hi, c + acc))
+                pts = [lo + ((hi - lo) * k + 2) // 4 for k in range(5)]
+                if acc > 0:
+                    up = [m for m in pts if c < m <= raw]
+                    return (max(up) if up else c) << 8
+                down = [m for m in pts if raw <= m < c]
+                return (min(down) if down else c) << 8
             from dnfw.mfx2 import program as P2f       # noqa: PLC0415
             for r_ in (44, 45, 46):
                 rid[rec_slot(r_)] = r_
+            q_o = per(rid[other])
             cases = [("PERC's first control: stock's octave jump kept", (5, ptch, 0x4000, 1, 1, True, 0x4C00), 0x4C00),
-                     ("v0.640: PERC, another control: right, the next quarter of its range",
-                      (5, other, 0x2000, 1, 1, True, 0x7F00), quarter(0x2000, rid[other], 1)),
-                     ("v0.640: PERC, another control: left, the quarter below",
-                      (5, other, 0x2000, 1, -1, True, 0x0000), quarter(0x2000, rid[other], -1)),
-                     ("v0.640: CHORUS on a stock machine's track, DEP (record 46): the next quarter",
-                      (1, rec_slot(46), 0x2000, 1, 1, True, 0x2100, P2f.CHORUS), quarter(0x2000, 46, 1)),
+                     ("v0.642: PERC, another control: one detent right is not a quarter of the knob's travel: as it is",
+                      (5, other, 0x2000, 1, 1, True, 0x7F00), travel(0x20, 1, rid[other])),
+                     ("v0.642: ... a quarter of the knob's travel more, the same turn: the next quarter of its range",
+                      (5, other, 0x2000, 1, q_o, True, 0x7F00), travel(0x20, 1 + q_o, rid[other])),
+                     ("v0.642: PERC, another control: turned back left a quarter's travel: the quarter below",
+                      (5, other, 0x2000, 1, -q_o, True, 0x0000), travel(0x20, -q_o, rid[other])),
+                     ("v0.642: CHORUS on a stock machine's track, DEP (record 46), a quarter's travel: the next quarter",
+                      (1, rec_slot(46), 0x2000, 1, per(46), True, 0x2100, P2f.CHORUS), travel(0x20, per(46), 46)),
                      ("v0.640: CHORUS, FUNC + A (stock: the envelope's delay, record 44): the delay stays",
-                      (1, rec_slot(44), 0x1000, 1, 1, True, 0x7F00, P2f.CHORUS, 0x1000), 0x1000),
+                      (1, rec_slot(44), 0x1000, 1, per(45), True, 0x7F00, P2f.CHORUS, 0x1000), 0x1000),
                      ("DPRO WAVE's WPRS, right: the next choice in one click", (dwave, wprs, w_off << 8, 1, 1, True, 0x0000), w_on << 8),
                      ("DPRO WAVE's WPRS, left: back in one click", (dwave, wprs, w_on << 8, 1, -1, True, 0x7F00), w_off << 8),
                      ("ONESHOT's PLAY, right: the next mode in one click", (8, play, p_from << 8, 1, 1, True, 0x0000), p_to << 8),
@@ -2198,13 +2218,15 @@ def main() -> int:
                              if int(str(c.get("fn", "0")), 0) == 0x40116018]
                     a_at = snd0 + 20 + 2 * rec_slot(45)
                     a_got = None if not reads else (reads[0] >> 16 if a_at % 4 == 0 else reads[0]) & 0xFFFF
-                    facts["v0.640: ... and A (record 45) goes to its next quarter instead"] = a_got == quarter(0x1000, 45, 1)
+                    facts["v0.642: ... and A (record 45) goes to its next quarter instead, a quarter's travel on"] = \
+                        a_got == travel(0x10, per(45), 45)
                     good = len(got) == len(cases) and all(facts.values())
                     why = f"{facts} got={[hex(g) for g in got]}"
                 return good, ("FUNC + turn: PERC's first control keeps stock's octave jumps; other controls of ours "
-                              "go to the next quarter (v0.640), on an effect's pages too, FUNC + A moving A and not "
-                              "the delay; choices step one a click either way (WPRS, PLAY); no change without FUNC, "
-                              "with a stale knob, or on a stock machine" if good else why)
+                              "move in quarters of their range as the knob travels (v0.642: one detent is not a "
+                              "quarter; a quarter of the knob's travel is), on an effect's pages too, FUNC + A moving "
+                              "A and not the delay; choices step one a click either way (WPRS, PLAY); no change "
+                              "without FUNC, with a stale knob, or on a stock machine" if good else why)
             later("functurn", "FUNC + turn (ColdFire)", "FUNC + turn (ColdFire)", [f_cmd, sorted(EMU_ENV.items())], f_body)
 
         # (6m2, v0.55..v0.63's flexpool, FLEX buffers in SAMP: gone with FLEX, v0.631/v0.635)

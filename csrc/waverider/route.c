@@ -15,7 +15,8 @@
  * every half second): magic | generation, the 16 target masks two to a word, the order (a byte a
  * track, four to a word), the sum. The DSP uses a record only when it checks out.
  *
- * The screen (route_layout.h): no title; the sixteen boxes as TRACK LAYERING draws them (the held
+ * The screen (route_layout.h): v0.642, a title bar as stock's pages have (TRACK ROUTING; a [TRIG] held,
+ * ROUTE n TO and its targets); the sixteen boxes as TRACK LAYERING draws them, 9 rows tall (the held
  * track's filled); the routes as buses, dotted, the held track's solid. */
 #include "wr_gen.h"
 
@@ -78,6 +79,8 @@ volatile u32 rt_cur D = 0;
 volatile u32 rt_gen D = 0;                              /* records built (link.c sends the newest) */
 u32 rt_refused D = 0, rt_toggles D = 0, rt_solves D = 0;
 
+u32 rt_stops D = 0;                                     /* v0.642: hard stops (STOP twice), in the record */
+
 u32 rt_targets(int t) { return t >= 0 && t < RL_N ? rt_mask[t] : 0; }
 
 static int bits(u32 m) { int n = 0; for (; m; m &= m - 1) n++; return n; }
@@ -131,6 +134,7 @@ static void build(void)
         w[1 + t / 2] |= (u32)rt_mask[t] << (16 * (t & 1));
     for (int i = 0; i < RL_N; i++)
         w[9 + i / 4] |= (u32)order[i] << (8 * (i & 3));
+    w[RT_STOP] = rt_stops;                     /* v0.642: the DSP forgets every effect when it changes */
     u32 sum = 0;
     for (int k = 0; k < RT_WORDS - 1; k++)
         sum += w[k];
@@ -230,6 +234,70 @@ void rt_open(void *anydata)
     pending = 0;
 }
 
+/* v0.642 (owner, 2026-11-25: "create a shortcut within the FX menu that would allow me to go to the track
+ * assignment page quickly ... via an unused shortcut"): [FX] pressed again on the FX page (stock: nothing,
+ * the page has one page) opens TRACK ROUTING over it; NO goes back to it. The FX page is up when its view
+ * (class FX_PAGE_VT, measured: the screen's third view on [FX], 0x401e2218 on FUNC + [FX]'s pages) is in
+ * the screen's list (rec.c's walk). TRACK LAYERING's action reads one word of its menu, +100, the
+ * screen it pushes onto (0x400b9c70): here a stand-in menu whose +100 is the screen itself */
+#define FX_PAGE_VT 0x401E1038u
+#define K_FX 5u
+#define K_STOP 21u
+static u32 nav_menu[26] D;
+static void *nav_cap D = 0;
+static void *nav_any D = 0;
+u32 rt_shortcuts D = 0;
+
+static int addr_ok(u32 a) { return a >= 0x44000000u && a < 0x48000000u && !(a & 1u); }
+
+static int screen_has(u32 vt)
+{
+    extern void *wr_screen_obj;
+    u32 s = (u32)wr_screen_obj;
+    if (!addr_ok(s))
+        return 0;
+    u32 node = *(volatile u32 *)(s + 28);
+    for (int n = 0; n < 32 && addr_ok(node) && node != s + 20; n++) {
+        u32 v = *(volatile u32 *)(node + 8);
+        if (addr_ok(v) && *(volatile u32 *)v == vt)
+            return 1;
+        node = *(volatile u32 *)node;
+    }
+    return 0;
+}
+
+/* rec.c smp_ui_pop, a key with no overlay of ours up: 1 when it is taken */
+int rt_fx_key(u32 code, int down, int func)
+{
+    extern void *wr_screen_obj;
+    if (code != K_FX || !down || func || !wr_screen_obj || !screen_has(FX_PAGE_VT))
+        return 0;
+    nav_menu[25] = (u32)wr_screen_obj;
+    nav_cap = nav_menu;
+    nav_any = &nav_cap;
+    rt_shortcuts++;
+    rt_open(&nav_any);
+    return 1;
+}
+
+/* v0.642 (owner: "Add a hard stop. If I press the stop button twice, it cuts off audio to any delay or
+ * feedback"): STOP pressed twice within a second: the count goes up and the record with it, and the DSP
+ * forgets every effect's state (dnfw.mfx2.program: each clears its lines again before it runs) */
+static u32 stop_at D = 0;
+void rt_stop_key(u32 code, int down)
+{
+    if (code != K_STOP || !down)
+        return;
+    u32 now = NOW;
+    if (stop_at && now - stop_at < 1500u) {
+        rt_stops++;
+        build();
+        stop_at = 0;
+    } else {
+        stop_at = now ? now : 1u;
+    }
+}
+
 /* TRACK LAYERING's constructor (its one call, 0x400b9c36): the view made for us is ours */
 void rt_ctor(void *view)
 {
@@ -248,8 +316,47 @@ static void box_draw(void *c, int t)
     static const char none[1] = {0};
     static const char *const empty = none;     /* a std::string: BOX reads it only for state 0 */
     int x0 = RL_BOX_X(t & 7), y0 = t >= 8 ? RL_ROW1_Y : RL_ROW0_Y;
-    TEXT(c, BOX_FONT, x0 + 6, y0 + 4, 2, "%d", t + 1);
-    BOX(c, x0, y0, 12, 12, &empty, t == rt_held ? 1 : 4, 1);   /* 1 filled (inverted), 4 its outline */
+    TEXT(c, BOX_FONT, x0 + 6, y0 + 2, 2, "%d", t + 1);     /* v0.642: 9 rows tall, the digit centred in it */
+    BOX(c, x0, y0, 12, RL_BOX_H, &empty, t == rt_held ? 1 : 4, 1);   /* 1 filled (inverted), 4 its outline */
+}
+
+/* v0.642 (owner, 2026-11-25: "an indicator at the top that just says Track Routing. When you hold them,
+ * it's like Route to ... it shows them"): the title bar, as stock's own pages draw theirs (TRACK
+ * LAYERING's: MSG_FONT at 64, 58, centred, then y 57..63 inverted): TRACK ROUTING; a [TRIG] held,
+ * ROUTE n TO and the tracks it feeds, lowest first */
+static char *put_num(char *p, int n)
+{
+    if (n >= 10)
+        *p++ = (char)('0' + n / 10);
+    *p++ = (char)('0' + n % 10);
+    return p;
+}
+
+static void title(void *c)
+{
+    static char line[40] D;
+    char *p = line;
+    if (rt_held < 0 || rt_held >= RL_N) {
+        const char *t = "TRACK ROUTING";
+        while (*t)
+            *p++ = *t++;
+    } else {
+        const char *t = "ROUTE ";
+        while (*t)
+            *p++ = *t++;
+        p = put_num(p, rt_held + 1);
+        *p++ = ' ';
+        *p++ = 'T';
+        *p++ = 'O';
+        for (int u = 0; u < RL_N; u++)
+            if (rt_mask[rt_held] >> u & 1) {
+                *p++ = ' ';
+                p = put_num(p, u + 1);
+            }
+    }
+    *p = 0;
+    TEXT(c, MSG_FONT, 64, 58, 2, "%s", line);
+    FILL(c, 0, RL_TITLE_Y, 127, 63, -1);
 }
 
 int rt_draw(void *view, void *c)
@@ -259,20 +366,22 @@ int rt_draw(void *view, void *c)
     if (!planned)
         replan();
     CLEAR(c, 0, 1);
+    title(c);
     for (int t = 0; t < RL_N; t++)
         box_draw(c, t);
     rl_draw(&plan, rt_held, c);
     if (msg && NOW - msg_at < 1500u) {                  /* a refusal, a second: over the middle */
-        FILL(c, 33, 25, 94, 37, 0);
+        /* v0.642: between the rows as they are now (19 .. 35: the boxes 9 rows tall) */
+        FILL(c, 33, 21, 94, 33, 0);
         for (int x = 34; x <= 93; x++) {
-            SET_PIXEL(c, x, 25, 1);
-            SET_PIXEL(c, x, 37, 1);
+            SET_PIXEL(c, x, 21, 1);
+            SET_PIXEL(c, x, 33, 1);
         }
-        for (int y = 26; y <= 36; y++) {
+        for (int y = 22; y <= 32; y++) {
             SET_PIXEL(c, 33, y, 1);
             SET_PIXEL(c, 94, y, 1);
         }
-        TEXT(c, MSG_FONT, 64, 28, 2, "%s", msg);
+        TEXT(c, MSG_FONT, 64, 24, 2, "%s", msg);
     } else if (msg) {
         msg = 0;
     }
@@ -334,8 +443,9 @@ void rt_leds_thunk(void *sub, u32 a, u32 b)             /* the +104 interface's 
     rt_leds((char *)sub - 104, a, b);
 }
 
-/* the SETUP menu's builder, at its end (route_hooks.S rt_menu_stub): ROUTE AUDIO TO..., the TRACK
- * section's last item, made as TRACK LAYERING's is (its managers, our name and action) */
+/* the SETUP menu's builder, before its first TRACK item (route_hooks.S rt_menu_first; v0.640 added it at
+ * the end): ROUTE AUDIO TO..., the TRACK section's first item, made as TRACK LAYERING's is (its managers,
+ * our name and action) */
 void rt_menu_add(void *menu)
 {
     fn_t f[4];
