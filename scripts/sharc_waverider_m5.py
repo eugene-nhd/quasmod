@@ -3989,25 +3989,25 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     from dnfw.perc import guard as G
     import gen_mfx2_asm as _G2                 # noqa: PLC0415
     G2L = _G2.layout()
-    n = 26
-    TEMPO = 300 * 120                          # DTIM 1 (a 256th note) is 150 samples at 300 BPM
+    TEMPO = 300 * 120                          # v0.642: DTIM 0 (the chip's 1/64 beat) is 150 samples at 300 BPM
     echo = 150
     lively = {P2.CHORUS: mfx_settings(a=64, b=90, c=100, d=100, e=110, f=64, g=40, trig=True),
               P2.FLANGER: mfx_settings(a=30, b=127, c=90, d=127, e=110, f=30, trig=True),
               P2.PHASER: mfx_settings(a=70, b=100, c=80, d=100, e=20, f=90),
               P2.REVERB: mfx_settings(a=100, b=40, c=127, d=110, e=10, f=90),
               P2.MFILT: mfx_settings(a=20, b=50, c=30, d=100, e=10, f=60, g=64, h=110),
-              # MNM DLY: DTIM 1, DSND 96 (ping-pong), DFB 60, DBAS 10, DWID 110
-              P2.MDLY: mfx_settings(a=1, b=96, c=60, d=10, e=110),
-              # MNM F+D: FILT as above; page 2 DTIM 1 (slot 70), DFB 40 (79), PING ON (78)
-              P2.MCHN: {**mfx_settings(a=20, b=80, c=30, d=60, e=10, f=60, g=64, h=110), 70: 1 << 8, 79: 40 << 8, 78: 0x100}}
+              # MNM DLY: DTIM 0, DSND 96 (ping-pong), DFB 60, DBAS 10, DWID 110
+              P2.MDLY: mfx_settings(a=0, b=96, c=60, d=10, e=110),
+              # MNM F+D: FILT as above; page 2 DTIM 0 (slot 70), DFB 40 (79), PING ON (78)
+              P2.MCHN: {**mfx_settings(a=20, b=80, c=30, d=60, e=10, f=60, g=64, h=110), 70: 0 << 8, 79: 40 << 8, 78: 0x100}}
     # voice -> effect; 5 and 9..15 stock Multi-Mode (pass through); 8 MNM DLY from cold at block 2, the
-    # image kept (DSND 32), cleared one 1,024-word slice a block (17 blocks), then heard
+    # image kept (DSND 32), cleared one 1,024-word slice a block (35 blocks, v0.642), then heard
     warm = {0: P2.CHORUS, 1: P2.FLANGER, 2: P2.PHASER, 3: P2.REVERB, 4: P2.MFILT, 6: P2.MDLY, 7: P2.MCHN}
-    cold8 = mfx_settings(a=1, b=32, c=60, d=0, e=127)
-    clear_blocks = -(-P2.CLEAR[P2.MDLY] // P2.SLICE)            # 17
+    cold8 = mfx_settings(a=0, b=32, c=60, d=0, e=127)
+    clear_blocks = -(-P2.CLEAR[P2.MDLY] // P2.SLICE)            # v0.642: 35 (17 until v0.641)
     start8 = 2
-    run8 = start8 + clear_blocks + 1                           # its first block with the effect: 20
+    run8 = start8 + clear_blocks + 1                           # its first block with the effect: 38
+    n = max(26, run8 + 12)                                     # past its first echo and its second
 
     def plan(b, late=False):
         trig = b % 8 == 1

@@ -117,7 +117,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            *(f"w{k}" for k in range(ROUTE_WORDS)), "uc", "ready", "fxm", "isfx", "tm", "tcnt", "j",
            "qin", "nskip", *(f"q{t}" for t in range(16)),
            "zmask", "zk", "zv",                     # v0.642: the voices zero_program zeroes, its loop's words
-           "stopseen", "nstop")                     # v0.642: the hard stops' count last seen, the stops done
+           "stopseen", "nstop",                     # v0.642: the hard stops' count last seen, the stops done
+           *(f"vt{v}" for v in range(16)))          # v0.642: each voice's track at its last note, + 1 (0: none)
 
 
 class Layout:
@@ -691,6 +692,12 @@ def _voices(p: Prog, L: Layout) -> None:
                 _at(p, 3, A["ON"], 9)
                 p.ld(0, X["cnt"])
                 p.sti(0, 3, 0)
+                p.ld(9, X["v"])                      # v0.642: the track this note is for, + 1
+                _at(p, 3, X["vt0"], 9)
+                p.ld(8, X["t"])
+                p.iconst(12, 1)
+                p.iop(0, 12, "+", 8)
+                p.sti(0, 3, 0)
                 p.ld(8, X["t"])
                 p.iconst(1, 1)
                 _sh(p, 1, 1, 8)
@@ -1182,6 +1189,26 @@ def _gain(p: Prog, d: int, base: int, rv: int) -> None:
     p.fop(d, d, "*", 1)
 
 
+def _tgain(p: Prog, L: Layout, d: int, base: int, rv_addr: int, rt_addr: int) -> None:
+    """v0.642 (owner, 2026-11-25: "adjusting the voices as it's playing, audio stopped coming out of the right
+    channel"): Fd = voice (word RV_ADDR)'s lane gain at BASE over the lanes' scale when its last note was for
+    track (word RT_ADDR); else 1 (centred, the lanes' scale). A voice moved to a track by a VOICES change keeps
+    the gains of the track it played last (its pan: hard left, no right) until it plays for the new one; as
+    the target's carrier it put routed audio on one side alone. Clobbers R0, R1, R8, R9, R12, R13, I1"""
+    X = L.X
+    p.ld(9, rv_addr)
+    _at(p, 1, X["vt0"], 9)
+    p.ldi(0, 0, 1)
+    p.ld(8, rt_addr)
+    p.iconst(12, 1)
+    p.iop(8, 12, "+", 8)
+
+    def fresh():
+        p.ld(9, rv_addr)
+        _gain(p, d, base, 9)
+    p.if_(0, "EQ", 8, fresh, lambda: p.fconst(d, 1.0), kind="i")
+
+
 def _route_out(p: Prog, L: Layout) -> None:
     """X t's carrier (X c) into target X u's carrier, x the target's own lane gains (its pan and level,
     ramped from its last block's G0 to this block's over 32 samples) over the lanes' scale. (The source's
@@ -1192,8 +1219,7 @@ def _route_out(p: Prog, L: Layout) -> None:
     p.ldi(9, 0, 1)
     p.st(X["uc"], 9, "the target's carrier")
     for side in ("l", "r"):
-        p.ld(9, X["uc"])
-        _gain(p, 0, GAIN_L if side == "l" else GAIN_R, 9)
+        _tgain(p, L, 0, GAIN_L if side == "l" else GAIN_R, X["uc"], X["u"])
         p.st(X[f"g1{side}"], 0, f"the target's {side.upper()} gain over the lanes' scale")
         p.ld(8, X["u"])
         _at(p, 1, A[f"G0{side.upper()}"], 8)
@@ -1277,7 +1303,8 @@ def _route_gains(p: Prog, L: Layout) -> None:
             p.ld(8, X["t"])
             _at(p, 1, A["CAR"], 8)
             p.ldi(9, 0, 1)
-            _gain(p, 0, base, 9)
+            p.st(X["uc"], 9)
+            _tgain(p, L, 0, base, X["uc"], X["t"])
             p.ld(8, X["t"])
             _at(p, 1, A[f"G0{side}"], 8)
             p.sti(0, 1, 0)

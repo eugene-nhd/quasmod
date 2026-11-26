@@ -437,3 +437,36 @@ def test_stop_twice_cuts_every_tail():
     assert max(cut[60:80]) == 0.0, cut[58:80]                     # STOP twice: gone, at once
     assert _x(mem, "nstop") == 1 and _x(mem, "stopseen") == 1
     assert len(D.LOOP_GUARD_HITS) == hits0
+
+
+def test_a_moved_voice_does_not_pan_routed_audio_until_it_plays_for_its_track():
+    """v0.642 (owner, 2026-11-25: "adjusting the voices as it's playing, audio stopped coming out of the right
+    channel"): a target whose carrier came from another track (VOICES changed) still has that track's lane gains
+    (here hard left, no right) until it plays a note for its new one: routed audio meanwhile goes in centred (the
+    lanes' scale); once the voice has a note for the target, the target's own pan applies"""
+    vt = list(range(16))
+    mem = _mem(vt, {}, tone=(0,), silent=(5,))
+
+    def centred_source():
+        for k in range(32):
+            x = bits(f32(0.03 * math.sin(0.3 * k)))
+            mem.put(P2.LANES + 4 * k, x)
+            mem.put(P2.LANES + 128 + 4 * k, x)
+    centred_source()
+    mem.put(P2.GAIN_L + P2.GAIN_STRIDE * 5, bits(2 * 0.1096))
+    mem.put(P2.GAIN_R + P2.GAIN_STRIDE * 5, bits(0.0))                  # voice 5's gains: hard left
+    mem.put(L.X["vt5"], 3 + 1)                                           # its last note: track 3's
+    _routes(mem, {0: [5]})
+    P2.run_frame(L, mem)
+    l5, r5 = _lanes(mem, 5)[:32], _lanes(mem, 5)[32:]
+    assert max(map(abs, l5)) > 1e-3 and max(map(abs, r5)) > 1e-3        # both sides: centred
+    assert max(abs(a - b) for a, b in zip(l5, r5)) < 1e-6
+    mem.put(PP.TRIG_WORD, 1 << (16 + 5))                                # a note for track 5 on voice 5
+    for _ in range(2):
+        for k in range(64):
+            mem.put(P2.LANES + 256 * 5 + 4 * k, 0)
+        centred_source()
+        P2.run_frame(L, mem)
+    assert _x(mem, "vt5") == 5 + 1
+    l5, r5 = _lanes(mem, 5)[:32], _lanes(mem, 5)[32:]
+    assert max(map(abs, l5)) > 1e-3 and max(map(abs, r5)) < 1e-6        # now its own pan: left
