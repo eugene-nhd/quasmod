@@ -197,6 +197,67 @@ def main() -> int:
     notes["fx page OUT boxes"] = boxes
     facts["the FX machine's page: its OUT box (track 2) there, the number centred in it"] = centred and len(boxes) == 1
 
+    # v0.642: the title bar (stock's way: y 57..63 inverted, the screen's top seven rows), the FX page's shortcut
+    # ([FX] again opens TRACK ROUTING over it, NO back), its title MASTER FX, STOP twice counted for the DSP
+    r.step = "v0.642"
+
+    def views():
+        s_ = u32(lay["wr_screen_obj"])
+        out, node = [], u32(s_ + 28)
+        for _ in range(32):
+            if node == s_ + 20 or not 0x40000000 <= node < 0x48000000:
+                break
+            v = u32(node + 8)
+            out.append(u32(v) if 0x40000000 <= v < 0x48000000 else 0)
+            node = u32(node)
+        return out
+
+    def band():
+        lit = set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
+        return sum(1 for x in range(128) for y in range(7) if (x, y) in lit) / (128 * 7)
+
+    def cstr(a, n=24):
+        return bytes(r.uc.mem_read(a, n)).split(b"\0")[0].decode("latin1")
+    P.tap(NO, after=8_000_000)
+    P.tap(S.code_key(5), after=8_000_000)                       # [FX]: the FX page
+    P.screen("route_10_fx_page")
+    fx_vt = 0x401E1038
+    on_fx = fx_vt in views()
+    n2, sc0 = draws[0], u32(lay["rt_shortcuts"])
+    P.tap(S.code_key(5), after=8_000_000)                       # [FX] again: TRACK ROUTING
+    P.screen("route_11_fx_again")
+    opened = draws[0] > n2 and u32(lay["rt_shortcuts"]) == sc0 + 1 and fx_vt not in views()
+    title_band = band()
+    notes["title band lit"] = round(title_band, 3)
+    send(trig(0), True, 3_000_000)
+    P.screen("route_12_held_1")
+    held_band = band()
+    held_px = set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
+    send(trig(0), False, 3_000_000)
+    P.screen("route_13_let_go")
+    free_px = set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
+    top_rows = lambda px: {p for p in px if p[1] < 7}                # noqa: E731
+    facts["v0.642: the title bar drawn as stock's (the top seven rows lit but its text), TRACK ROUTING, and "
+          "ROUTE 1 TO ... while [TRIG] 1 is held (the bar's text changes)"] = (
+        title_band > 0.6 and held_band > 0.6 and top_rows(held_px) != top_rows(free_px))
+    P.tap(NO, after=8_000_000)
+    P.screen("route_14_back_on_fx")
+    facts["v0.642: [FX] again on the FX page opens TRACK ROUTING over it, NO goes back to the FX page"] = (
+        on_fx and opened and fx_vt in views())
+    nm = cstr(u32(0x42432C00 + 44 * 16 + 4))
+    notes["the [FX] page's title"] = nm
+    facts["v0.642: the [FX] page's title is MASTER FX"] = nm == "MASTER FX" and u32(lay["wr_fx_named"]) == 2
+    st0, gen0 = u32(lay["rt_stops"]), u32(lay["rt_gen"])
+    P.tap(S.code_key(21), after=600_000)                        # STOP, STOP
+    P.tap(S.code_key(21), after=4_000_000)
+    cur2 = u32(lay["rt_cur"]) & 1
+    stop_word = u32(lay["rt_words"] + 4 * (cur2 * ROUTE_WORDS + 13))
+    w2 = [u32(lay["rt_words"] + 4 * (cur2 * ROUTE_WORDS + k)) for k in range(ROUTE_WORDS)]
+    notes["stops"] = [st0, u32(lay["rt_stops"]), stop_word]
+    facts["v0.642: STOP twice is a hard stop: counted, and the record the DSP gets carries the count (its sum "
+          "with it)"] = (u32(lay["rt_stops"]) == st0 + 1 and stop_word == st0 + 1 and u32(lay["rt_gen"]) > gen0
+                         and w2[-1] == sum(w2[:-1]) & 0xFFFFFFFF)
+
     facts["no read below 0x40000000 by our code"] = not r.low
     facts["no EXCEPTION"] = not r.faults
     ok = all(facts.values())
