@@ -359,7 +359,11 @@ def filters(a, stock, order, named, starts=None) -> dict:
             on = r.frame()
             r.tap(FLTR)
             r.panel.settle(10_000_000)
-            row["trig_cell"] = up != page and down != up and p2 != down and (
+            # E followed its knob: the screen after turning it up differs from the one after turning it
+            # down (v0.642: not "up differs from the page": MNM DELAY's DWID starts at its top, so turning it
+            # up changes nothing once the value's pop-up has gone; rc2 and rc3 passed only on the pop-up,
+            # read before it went, and with the redraw waited for, the M4 bench's 05:00 run failed it)
+            row["trig_cell"] = down != up and p2 != down and (
                 off != p2 and on != off if has_trig else True)
         row["ok"] = got == t and row["menu_closed"] and row["names"] and row.get("trig_cell", True) \
             and row.get("start_ok", True)
