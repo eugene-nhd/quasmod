@@ -217,3 +217,70 @@ def test_the_programs_regions_never_share_a_word():
     assert all(a[1] <= b[0] for a, b in zip(r, r[1:])), r
     with pytest.raises(ValueError, match="overlaps"):
         lay(0x2E2780)
+
+
+_CLEARS = sorted(k for k, n in P2.CLEAR.items() if n > 0)
+
+
+@pytest.mark.parametrize("kind", _CLEARS)
+@pytest.mark.parametrize("how", ["filter", "blown", "tables", "garbage"])
+def test_a_forgotten_effect_starts_again_clean(kind, how):
+    """v0.642 (the owner's hard crashes, 2026-11-25: a note on a track routed twice; VOICES changed on a routed
+    track): an effect that was up and then forgotten for a block (another filter on the track's newest voice,
+    a blown reset, the table chunk not in) left its clearing marked done, and picked again it cleared a slice
+    of n - n = 0 words: a loop of 2^32 zeros through memory that hung the DSP. Now it clears its room again,
+    then starts: every word of its room zero when it is up, no write outside the room in DDR, no loop
+    skipped by loop_r's guard. GARBAGE: CPOS out of range (-5, 2^31 - 1) starts over the same way"""
+    from dnfw.perc import dsl as D
+    from dnfw.sampler import machines as SM
+    n = P2.CLEAR[kind]
+    room = L.bufs
+    hits0 = len(D.LOOP_GUARD_HITS)
+    mem = _mem(list(range(16)), {0: kind}, tone=(0,))
+    mem.put(L.state, 0)                                      # not started: it clears its room first
+
+    def up(limit=40):
+        for f in range(limit):
+            if mem.get(L.state) == kind:
+                return f
+            P2.run_frame(L, mem)
+        return None
+    assert up() is not None
+    for f in range(4):                                       # it runs: its room is written
+        P2.run_frame(L, mem)
+    assert any(mem.w.get(room + 4 * k, 0) for k in range(n)), "the effect never wrote its room"
+    if how == "filter":
+        T._put16(mem, PM.FRAME + P2.FILTER_WORD, 0)
+        P2.run_frame(L, mem)
+        T._put16(mem, PM.FRAME + P2.FILTER_WORD, kind)
+    elif how == "blown":
+        for k in range(64):
+            mem.put(P2.LANES + 4 * k, 0x7FC00000)            # NaN in: the guard zeroes the lanes, resets
+        P2.run_frame(L, mem)
+        if _x(mem, "nblown") == 0:                           # MNM DLY / F+D clamp what they write: the
+            assert kind in (P2.MDLY, P2.MCHN), kind          # reset the guard does, by hand
+            mem.put(L.state, 0)
+    elif how == "tables":
+        mem.put(L.ready, 0)
+        P2.run_frame(L, mem)
+        mem.put(L.ready, SM.TABLE_MAGIC)
+    else:
+        for bad in (-5, 0x7FFFFFFF):
+            mem.put(L.state, 0)
+            mem.put(L.state + 4 * P2.PEND, kind)
+            mem.put(L.state + 4 * P2.CPOS, bad & 0xFFFFFFFF)
+            before = set(mem.w)
+            P2.run_frame(L, mem)
+            new = [a for a in set(mem.w) - before if a >= 0x80000000]
+            assert all(room <= a < room + 4 * n for a in new), (bad, hex(min(new)), hex(max(new)))
+    assert mem.get(L.state) != kind, "the effect was not forgotten"
+    before = set(mem.w)
+    for f in range(40):                                      # back: its room cleared again, then up
+        P2.run_frame(L, mem)
+        if mem.get(L.state) == kind:
+            break
+    assert mem.get(L.state) == kind, "it never started again"
+    assert all(mem.get(room + 4 * k) == 0 for k in range(n)), "its room was not cleared"
+    new = [a for a in set(mem.w) - before if a >= 0x80000000]
+    assert all(room <= a < room + 4 * n for a in new), (hex(min(new)), hex(max(new)))
+    assert len(D.LOOP_GUARD_HITS) == hits0, D.LOOP_GUARD_HITS[hits0:]

@@ -49,6 +49,11 @@ def s32(v: int) -> int:
     return v - (1 << 32) if v >> 31 else v
 
 
+# v0.642: (prefix, count) of each register-counted loop that run mode skipped for a count of 0 or
+# less (Prog.loop_r). The assembled code skips them the same way; a test that sees one has found a bug
+LOOP_GUARD_HITS: list[tuple[str, int]] = []
+
+
 def imm(v: int) -> str:
     """A 32-bit literal as selmap prints it: signed when its top bit is set."""
     v &= 0xFFFFFFFF
@@ -407,14 +412,31 @@ class Prog:
         self.st(counter, 0)
         self.jump("NE", top)
 
-    def loop_r(self, counter: int, n_from: int | None, body, one: int = 12) -> None:
+    def loop_r(self, counter: int, n_from: int | None, body, one: int = 12,
+               zero_ok: bool = False) -> None:
         """v0.42: loop() with the count in register COUNTER (no scratch word: two L2 accesses
         an iteration fewer). BODY must leave COUNTER alone (ONE it may use). N_FROM None: the
-        count is in COUNTER already, and is not 0."""
+        count is in COUNTER already.
+
+        v0.642: a count from a register is checked first (PASS, IF LE JUMP past the loop), so a
+        count of 0 or less skips the body: unchecked it ran 2^32 times (the owner's hangs: an
+        effect's room cleared with a count of 0, writing zeros through memory). Run mode skips
+        the same way and counts it in LOOP_GUARD_HITS: the tests hold that to 0, so a guard that
+        fires is still a bug upstream, only no longer a hang. ZERO_OK: a count of 0 is one the
+        caller means (no rounds), not counted; less than 0 still is."""
+        skip = None
         if n_from is not None:
             self.iconst(counter, n_from)
-        elif self.run:
-            assert s32(self.r[counter]) > 0, "loop_r: a count of 0 or less would run 2^32 times"
+        else:
+            self.e(f"R{counter} = PASS R{counter};", "v0.642: a count of 0 or less skips the loop")
+            if self.run:
+                if s32(self.r[counter]) <= 0:
+                    if s32(self.r[counter]) < 0 or not zero_ok:
+                        LOOP_GUARD_HITS.append((self.prefix, s32(self.r[counter])))
+                    return
+            else:
+                skip = self.label("noloop")
+                self.jump("LE", skip)
         top = self.label("loop")
         self.place(top)
         if self.run:
@@ -431,6 +453,8 @@ class Prog:
         self.iconst(one, 1)
         self.iop(counter, counter, "-", one)
         self.jump("NE", top)
+        if skip is not None:
+            self.place(skip)
 
     # -- leaf subroutines ---------------------------------------------------------------
     def call(self, name: str, body) -> None:

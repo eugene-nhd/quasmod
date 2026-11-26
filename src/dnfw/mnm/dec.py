@@ -89,7 +89,7 @@ def _body(p: Prog, L: C.Layout) -> None:
         p.ld(14, L.W["inner"])
         p.iconst(12, 10)
         p.iop(0, 12, "-", 14)
-        p.ifz(0, "NE", lambda: p.loop_r(0, None, inner))
+        p.loop_r(0, None, inner, zero_ok=True)  # v0.642: loop_r's own check (LE: 0 or less) is the guard
         St.p5 = p5_at_inner
         # K1..K29 (p1 = 1, p2 = 3)
         mpy(B, True); p.fpass(X0, XS[3]); coef(2)                     # p2 -> 2

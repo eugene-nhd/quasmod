@@ -477,9 +477,22 @@ def track(p: Prog, L: Layout) -> None:
             # cleared under it, so a slot turned back to it before the new one is up starts it clean too
             p.iconst(0, 0)
             p.sti(0, 2, 0)
+            # v0.642 (the owner's hard crashes): the clearing starts over unless it is this effect's and
+            # part done (0 <= CPOS < n). An effect that was up and then forgotten (a block with another
+            # filter on the newest voice, a blown reset, the tables re-sent) left PEND its kind and CPOS
+            # n: picked again, its slice was n - n = 0 words, a loop of 2^32 zeros through memory that
+            # hung the DSP. A CPOS out of range (memory it never wrote) starts over too
             p.ldi(0, PEND, 2)
             p.iconst(12, kind)
-            p.if_(0, "NE", 12, lambda: (p.sti(PEND, 2, 12), p.iconst(0, 0), p.sti(CPOS, 2, 0)), kind="i")
+            p.ldi(1, CPOS, 2)
+            p.iconst(13, n)
+
+            def over():
+                p.sti(PEND, 2, 12)
+                p.iconst(0, 0)
+                p.sti(CPOS, 2, 0)
+            p.if_(0, "NE", 12, over,
+                  lambda: p.if_(1, "GE", 13, over, lambda: p.ifz(1, "LT", over), kind="i"), kind="i")
             p.ld(0, W["clr"])
 
             def slice_():
