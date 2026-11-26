@@ -334,10 +334,16 @@ def filters(a, stock, order, named, starts=None) -> dict:
             row["start"] = got_s
             row["start_ok"] = got_s == want_s
         if str(t) in named:                     # v0.637: FB (E) down and back; page 2's TRIG off and on
+            # (v0.642: each frame read after the screen has had its redraw. A frame read straight after the
+            # encoder's let-go is the last one composed, which can still be the one from before the turn: rc3's
+            # code is 8 bytes longer than rc2's, the redraw landed after the read, and FLANGER's FB "did not
+            # follow" on the M4 bench, 2026-11-26; rc2's read had caught it mid-redraw)
             r.panel.push_and_turn(ENC_E, 40, times=3)
+            r.panel.settle(10_000_000)
             up = r.frame()
             r.panel.screen(f"filter{i:02d}_{t}_fb_up")
             r.panel.push_and_turn(ENC_E, -40, times=4)
+            r.panel.settle(10_000_000)
             down = r.frame()
             r.tap(FLTR)
             r.panel.settle(10_000_000)
@@ -345,9 +351,11 @@ def filters(a, stock, order, named, starts=None) -> dict:
             r.panel.screen(f"filter{i:02d}_{t}_page2")
             has_trig = named.get(str(t), {}).get("50") == "TRIG"    # (v0.637: MNM FILT / DLY have none)
             r.panel.push_and_turn(ENC_H, -40, times=2)
+            r.panel.settle(10_000_000)
             off = r.frame()
             r.panel.screen(f"filter{i:02d}_{t}_trig_off")
             r.panel.push_and_turn(ENC_H, 40, times=2)
+            r.panel.settle(10_000_000)
             on = r.frame()
             r.tap(FLTR)
             r.panel.settle(10_000_000)
