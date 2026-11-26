@@ -119,9 +119,11 @@ COST_MAX = 40_000                       # a track's measured cost is held to thi
 class Layout:
     """Addresses the program is built for (dnfw.waverider.dsp provides them)."""
 
-    def __init__(self, state: int, scratch: int, bufs: int, exp2: int, sin: int, last: int = LAST, tan: int = 0):
+    def __init__(self, state: int, scratch: int, bufs: int, exp2: int, sin: int, last: int = LAST, tan: int = 0,
+                 inj=None):
         self.state, self.scratch, self.bufs, self.exp2, self.sin, self.last = state, scratch, bufs, exp2, sin, last
         self.tan = tan
+        self.inj = inj                     # v0.642: dnfw.mfx2's layout: routed audio added first (its inject)
         self.C = {w: scratch + 4 * k for k, w in enumerate(C_WORDS)}
         self.V = {w: scratch + 4 * (len(C_WORDS) + k) for k, w in enumerate(V_WORDS)}
         assert 4 * (len(C_WORDS) + len(V_WORDS)) <= OUT_OFF
@@ -132,8 +134,10 @@ class Layout:
 def layout(last: int = LAST) -> Layout:
     from ..perc import live as PL
     from ..waverider import dsp
+    from ..mfx2 import program as P2
     L = PL.layout()
-    return Layout(dsp.MFX_STATE_DM, dsp.MFX_SCRATCH_DM, dsp.MFX_BUF_DDR, L.T["exp2"], L.sin, last, L.T["tan"])
+    return Layout(dsp.MFX_STATE_DM, dsp.MFX_SCRATCH_DM, dsp.MFX_BUF_DDR, L.T["exp2"], L.sin, last, L.T["tan"],
+                  inj=P2.dsp_layout())
 
 
 # -- pieces -------------------------------------------------------------------------------------
@@ -1028,8 +1032,12 @@ def track(p: Prog, L: Layout) -> None:
 
 
 def frame(p: Prog, L: Layout) -> None:
-    """The sixteen tracks, 15 down to 0."""
+    """v0.642: first, what was routed to each track last block into its voice's block, before the chain
+    (dnfw.mfx2.program.inject); then the sixteen tracks, 15 down to 0."""
     valve_entry(p, L)
+    if L.inj is not None:
+        from ..mfx2 import program as P2
+        P2.inject(p, L.inj)
     p.iconst(0, 0)
     p.st(L.C["clr"], 0)
 

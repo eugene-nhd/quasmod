@@ -22,9 +22,7 @@ OUTZ = ROOT / "csrc" / "waverider" / "sharc" / "mfx2z.asm"      # v0.642: the ro
 
 
 def layout() -> P.Layout:
-    return P.Layout(dsp.MFX2_STATE_DM, dsp.MFX2_SCRATCH_DM, dsp.MFX2_BUF_DDR, dsp.MFX2_TABLES_DDR,
-                    mc_tables=dsp.MC_TABLES_DDR, trk=dsp.MFX2_TRACKS_DM, misc=dsp.MFX2_MISC_DM,
-                    routes=dsp.MFX2_ROUTES_DDR, ready=dsp.MFX2_READY_DDR)
+    return P.dsp_layout()
 
 
 def main() -> int:

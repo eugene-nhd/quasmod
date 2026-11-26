@@ -3,7 +3,7 @@
 
 Held here: a track of several voices runs its effect once, on one carrier, the other voices summed onto it;
 ROUTE AUDIO TO's record (csrc/waverider/route.c): a source into each of its targets (up to five), silent
-itself; a record that does not check out, or an order with a target before its source, routes nothing;
+itself (v0.642: into each target's voice before its chain, next block: run_inject, _cycle); a record that does not check out, or an order with a target before its source, routes nothing;
 the FX machine's voices are silent of their own; an idle effect rests (and wakes on sound or a note)."""
 from __future__ import annotations
 
@@ -67,6 +67,50 @@ def _lanes(mem, v):
     return [flt(mem.get(P2.LANES + 256 * v + 4 * k)) for k in range(64)]
 
 
+BLK = 0x2F0000                                              # the model's mono blocks: voice v's at BLK + 0x80 v
+
+
+def _blocks(mem):
+    """the voices' mono-block pointers (TRACK_BUFFERS, and stock's copy of them)"""
+    for v in range(16):
+        mem.put(PP.BUFFERS + 4 * v, BLK + 0x80 * v)
+        mem.put(P2.VOICE_BLOCKS + 4 * v, BLK + 0x80 * v)
+
+
+def _block(mem, v):
+    return [flt(mem.get(BLK + 0x80 * v + 4 * k)) for k in range(32)]
+
+
+def _inj(mem, u):
+    return [flt(mem.get(L.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF + 4 * k)) for k in range(32)]
+
+
+def _tone(f, v=0, a=0.3):
+    return [f32(a * math.sin(0.3 * (32 * f + k) + v)) for k in range(32)]
+
+
+def _cycle(mem, render=None, amp=None):
+    """v0.642: one DN2 block as the instrument runs it: the machines' renders (RENDER {voice: 32 floats};
+    every other voice's block kept, as a voice nothing renders keeps it: the FX machine, MIDI), ping's start
+    (inject: last block's routed audio into its voices), a stand-in for stock's chain and scatter (each voice's
+    block x AMP {voice: gain} (1 else), in place, then x its lane gains into its lanes), our pass, stock's
+    sends, zero_program"""
+    for v, xs in (render or {}).items():
+        for k in range(32):
+            mem.put(BLK + 0x80 * v + 4 * k, bits(f32(xs[k])))
+    P2.run_inject(L, mem)
+    for v in range(16):
+        g = (amp or {}).get(v, 1.0)
+        gl, gr = flt(mem.get(P2.GAIN_L + P2.GAIN_STRIDE * v)), flt(mem.get(P2.GAIN_R + P2.GAIN_STRIDE * v))
+        for k in range(32):
+            x = f32(flt(mem.get(BLK + 0x80 * v + 4 * k)) * g)
+            mem.put(BLK + 0x80 * v + 4 * k, bits(x))
+            mem.put(P2.LANES + 256 * v + 4 * k, bits(f32(x * gl)))
+            mem.put(P2.LANES + 256 * v + 128 + 4 * k, bits(f32(x * gr)))
+    P2.run_frame(L, mem)
+    P2.run_zero(L, mem)
+
+
 def test_one_effect_a_track_its_voices_on_one_carrier():
     vt = [0, 0, 0, 0] + list(range(1, 13))
     mem = _mem(vt, {0: P2.CHORUS}, tone=(0, 1, 2, 3))
@@ -81,50 +125,70 @@ def test_one_effect_a_track_its_voices_on_one_carrier():
 
 
 def test_a_source_goes_into_each_target_and_is_silent_itself():
-    """v0.642: and keeps its own sends: after our pass its lanes are as they were (stock's FX sends read them
-    next) and it is marked; zero_program, at the entry of stock's per-track routing, zeroes it there"""
+    """v0.642 (owner, 2026-11-25: "The routed audio needs to join before the chain ... Pre"): our pass puts the
+    source's output, mono in a voice's own units, into each target's INJ and leaves the targets' lanes alone;
+    next block, before the chain, ping's start adds it into each target's voice block, bit for bit. The source
+    keeps its lanes for stock's sends (marked), then zero_program zeroes them"""
     vt = list(range(16))
     mem = _mem(vt, {1: P2.CHORUS, 2: P2.PHASER}, tone=(0,))
+    _blocks(mem)
     _routes(mem, {0: [1, 2, 5]})
+    mem.put(PP.TRIG_WORD, sum(1 << (16 + v) for v in (1, 2, 5)))      # the targets have played
+    src = [bits(f32(0.03 * math.sin(0.3 * k))) for k in range(64)]
+    for k in range(64):
+        mem.put(P2.LANES + 4 * k, src[k])
     before = {t: _lanes(mem, t) for t in (0, 1, 2, 5)}
     P2.run_frame(L, mem)
     assert _x(mem, "nrt") == 3
+    assert _x(mem, "injm") == (1 << 1) | (1 << 2) | (1 << 5)
+    assert [_x(mem, f"injv{u}") for u in (1, 2, 5)] == [1, 2, 5]
+    want = [f32(f32(flt(src[k]) + flt(src[32 + k])) * f32(0.5 / P2.LANE_LEVEL)) for k in range(32)]
+    for u in (1, 2, 5):
+        assert _inj(mem, u) == want, u
     assert _lanes(mem, 0) == before[0], "the source's lanes changed before stock's sends read them"
+    assert _lanes(mem, 5) == before[5], "a target's lanes: stock's until its chain has the routed audio"
     assert _x(mem, "zmask") == 1 << mem.get(L.A["CAR"])
-    for t in (1, 2, 5):
-        assert _lanes(mem, t) != before[t], t
     after = {t: _lanes(mem, t) for t in range(16)}
     P2.run_zero(L, mem)
     assert all(x == 0.0 for x in _lanes(mem, 0))
     assert all(_lanes(mem, t) == after[t] for t in range(1, 16))
     assert _x(mem, "zmask") == 0
+    rendered = {v: _tone(1, v, 0.01) for v in (1, 2, 5)}           # next block: the targets' own renders
+    for v, xs in rendered.items():
+        for k in range(32):
+            mem.put(BLK + 0x80 * v + 4 * k, bits(xs[k]))
+    P2.run_inject(L, mem)
+    for v in (1, 2, 5):
+        assert _block(mem, v) == [f32(a + b) for a, b in zip(rendered[v], want)], v
+    assert _x(mem, "injm") == 0 and _x(mem, "ninj") == 3 and _x(mem, "nstale") == 0
+    assert all(x == 0.0 for x in _block(mem, 3))                    # not a target: untouched
 
 
 def test_a_chain_carries_each_tracks_effect_into_the_next():
-    """v0.642 (owner: "the routed track's effects are on top of the initial track's effects"): MD -> 16 (MNM
-    F+D) -> 5 (CHORUS), the owner's chain. What reaches track 5 is track 16's output: F+D's echoes ring on
-    there after the source has stopped; tracks 1 and 16 keep their lanes for the sends, then are zeroed"""
+    """v0.642 (owner: "the routed track's effects are on top of the initial track's effects"; "before the
+    chain"): MD -> 16 (MNM F+D) -> 5 (CHORUS), the owner's chain, a whole block at a time. What reaches track 5
+    is track 16's output, through track 5's own chain: F+D's echoes ring on there after the source has stopped.
+    Tracks 16 and 5 render nothing of their own (their blocks are kept, as the FX machine's and MIDI's are):
+    nothing goes round in them. Tracks 1 and 16 keep their lanes for the sends, then are zeroed"""
     vt = list(range(16))
-    mem = _mem(vt, {15: P2.MCHN, 4: P2.CHORUS}, tone=(0,))
+    mem = _mem(vt, {15: P2.MCHN, 4: P2.CHORUS}, silent=tuple(range(16)))
+    _blocks(mem)
     for t in (15, 4):
         mem.put(L.state + P2.STATE_STRIDE * t, 0)            # each starts itself: room cleared, then up
     _routes(mem, {0: [15], 15: [4]}, order=[0, 15, 4, *[t for t in range(16) if t not in (0, 15, 4)]])
-    tail = []
-    for f in range(90):                                      # (v0.642: F+D clears 35,670 words, 1,024 a block,
-        for k in range(64):                                  # then CHORUS: both up by block 46)
-            x = 0.03 * math.sin(0.3 * (64 * f + k)) if f < 60 else 0.0    # the MD's block, until it stops
-            mem.put(P2.LANES + 4 * k, bits(f32(x)))
-        for t in (4,):
-            for k in range(64):                              # track 5's own voice silent: only what's routed in
-                mem.put(P2.LANES + 256 * t + 4 * k, 0)
-        P2.run_frame(L, mem)
-        assert _x(mem, "zmask") == (1 << 0) | (1 << 15), f
-        P2.run_zero(L, mem)
+    tail, peak = [], 0.0
+    for f in range(92):                                      # (v0.642: F+D clears 35,670 words, 1,024 a block,
+        mem.put(PP.TRIG_WORD, sum(1 << (16 + v) for v in (0, 15, 4)) if f == 0 else 0)    # then CHORUS)
+        _cycle(mem, {0: _tone(f) if f < 60 else [0.0] * 32})
+        assert _x(mem, "zmask") == 0, f                      # (zero_program has run)
         assert all(x == 0.0 for x in _lanes(mem, 0)) and all(x == 0.0 for x in _lanes(mem, 15)), f
         tail.append(max(abs(x) for x in _lanes(mem, 4)))
+        peak = max(peak, max(map(abs, _block(mem, 4))), max(map(abs, _block(mem, 15))))
     assert mem.get(L.state + P2.STATE_STRIDE * 15) == P2.MCHN and mem.get(L.state + P2.STATE_STRIDE * 4) == P2.CHORUS
     assert max(tail[50:60]) > 1e-3, tail                    # the chain heard on track 5
-    assert max(tail[66:90]) > 1e-4, tail                    # and F+D's echoes after the source stopped
+    assert max(tail[66:92]) > 1e-4, tail                    # and F+D's echoes after the source stopped
+    assert peak < 2.0, peak                                 # nothing piled up in a block nothing renders
+    assert _x(mem, "nstale") > 0
 
 
 def test_at_most_five_targets_a_track():
@@ -147,16 +211,24 @@ def test_a_record_that_does_not_check_out_routes_nothing(how):
 
 
 def test_the_fx_machine_is_silent_of_its_own_and_carries_what_is_routed_in():
+    """v0.640; v0.642: nothing renders the FX machine, so its block is zeroed after every pass (what another
+    machine left there never goes round) and its lanes carry only what is routed in, through its own chain"""
     vt = list(range(16))
-    mem = _mem(vt, {4: P2.CHORUS}, types={4: FXM.FX_TYPE}, tone=(4,))
-    P2.run_frame(L, mem)
-    assert max(abs(x) for x in _lanes(mem, 4)) < 1e-9       # its own tone gone; the chorus hears nothing
-    mem = _mem(vt, {4: P2.CHORUS}, types={4: FXM.FX_TYPE}, tone=(3, 4))
+    mem = _mem(vt, {4: P2.CHORUS}, types={4: FXM.FX_TYPE}, silent=tuple(range(16)))
+    _blocks(mem)
+    mem.put(PP.TRIG_WORD, 1 << (16 + 4))
+    _cycle(mem, {4: _tone(0, 4, 0.5)})                     # the last block another machine rendered there
+    assert all(x == 0.0 for x in _block(mem, 4))
+    mem.put(PP.TRIG_WORD, 0)
+    for f in range(1, 4):
+        _cycle(mem)
+        assert max(abs(x) for x in _lanes(mem, 4)) < 1e-9, f
     _routes(mem, {3: [4]})
-    P2.run_frame(L, mem)
-    P2.run_zero(L, mem)
+    for f in range(4, 8):
+        _cycle(mem, {3: _tone(f, 3)})
     assert max(abs(x) for x in _lanes(mem, 4)) > 1e-3
     assert all(x == 0.0 for x in _lanes(mem, 3))
+    assert all(x == 0.0 for x in _block(mem, 4))
 
 
 # (four cases, each one frame, so they run side by side; the waking ones on a CHORUS, which
@@ -201,6 +273,7 @@ def test_instruments_and_effects_switched_while_a_sequence_plays():
     rng = random.Random(11)
     vt = [v // 2 for v in range(16)]
     mem = _mem(vt, {}, tone=tuple(range(16)))
+    _blocks(mem)
     for t in range(16):
         mem.put(L.state + P2.STATE_STRIDE * t, 0)           # nothing started: each effect starts itself
     kinds = [0, P2.CHORUS, P2.FLANGER, P2.PHASER, P2.MFILT, P2.MDLY, P2.MCHN, P2.REVERB]
@@ -229,11 +302,13 @@ def test_instruments_and_effects_switched_while_a_sequence_plays():
         for v in range(16):
             for k in range(64):
                 mem.put(P2.LANES + 256 * v + 4 * k, bits(f32(0.03 * math.sin(0.3 * (64 * f + k) + v))))
+        P2.run_inject(L, mem)                               # v0.642: last block's routed audio into its voices
         P2.run_frame(L, mem)
         ran += _x(mem, "nfx")
         for v in range(16):
             lanes = _lanes(mem, v)
             assert all(math.isfinite(x) and abs(x) < 1.0 for x in lanes), (f, v, max(map(abs, lanes)))
+            assert all(math.isfinite(x) and abs(x) < 64.0 for x in _block(mem, v)), (f, v)
         for t in range(8):
             assert mem.get(L.state + P2.STATE_STRIDE * t) in (0, ft[t]), (f, t)
     assert len(picked) >= 6 and ran > 0, (picked, ran)
@@ -337,6 +412,7 @@ def test_long_holds_voices_moved_tables_flickering_while_a_sequence_plays():
     hits0 = len(D.LOOP_GUARD_HITS)
     vt = [v // 2 for v in range(16)]
     mem = _mem(vt, {}, tone=tuple(range(16)))
+    _blocks(mem)
     for t in range(16):
         mem.put(L.state + P2.STATE_STRIDE * t, 0)
     kinds = [0, P2.CHORUS, P2.FLANGER, P2.PHASER, P2.MFILT, P2.MDLY, P2.MCHN, P2.REVERB]
@@ -375,12 +451,14 @@ def test_long_holds_voices_moved_tables_flickering_while_a_sequence_plays():
                 x = 0.03 * math.sin(0.3 * (64 * f + k) + v)
                 mem.put(P2.LANES + 256 * v + 4 * k, 0x7FC00000 if v == nan_v else bits(f32(x)))
         before = set(mem.w)
+        P2.run_inject(L, mem)                                # v0.642: and the routed audio before the chain
         P2.run_frame(L, mem)
         new = [a for a in set(mem.w) - before if a >= 0x80000000]
         assert all(lo <= a < hi for a in new), (f, hex(min(new)), hex(max(new)))
         for v in range(16):
             lanes = _lanes(mem, v)
             assert all(math.isfinite(x) and abs(x) < 16.0 for x in lanes), (f, v, max(map(abs, lanes)))
+            assert all(math.isfinite(x) and abs(x) < 64.0 for x in _block(mem, v)), (f, v)
         for t in range(8):
             st = mem.get(L.state + P2.STATE_STRIDE * t)
             if t not in vt:                                  # no voice: nothing runs, its state is kept
@@ -439,34 +517,69 @@ def test_stop_twice_cuts_every_tail():
     assert len(D.LOOP_GUARD_HITS) == hits0
 
 
-def test_a_moved_voice_does_not_pan_routed_audio_until_it_plays_for_its_track():
+def test_a_moved_voice_gets_routed_audio_only_once_it_plays_for_its_track():
     """v0.642 (owner, 2026-11-25: "adjusting the voices as it's playing, audio stopped coming out of the right
-    channel"): a target whose carrier came from another track (VOICES changed) still has that track's lane gains
-    (here hard left, no right) until it plays a note for its new one: routed audio meanwhile goes in centred (the
-    lanes' scale); once the voice has a note for the target, the target's own pan applies"""
+    channel"): a target's voice that came from another track (VOICES changed) still has that track's pan (here
+    hard left), envelopes and level until it plays a note for its new one. Routed audio goes into it only from
+    then on, and through its own chain and pan"""
     vt = list(range(16))
-    mem = _mem(vt, {}, tone=(0,), silent=(5,))
-
-    def centred_source():
-        for k in range(32):
-            x = bits(f32(0.03 * math.sin(0.3 * k)))
-            mem.put(P2.LANES + 4 * k, x)
-            mem.put(P2.LANES + 128 + 4 * k, x)
-    centred_source()
+    mem = _mem(vt, {}, silent=tuple(range(16)))
+    _blocks(mem)
     mem.put(P2.GAIN_L + P2.GAIN_STRIDE * 5, bits(2 * 0.1096))
     mem.put(P2.GAIN_R + P2.GAIN_STRIDE * 5, bits(0.0))                  # voice 5's gains: hard left
     mem.put(L.X["vt5"], 3 + 1)                                           # its last note: track 3's
     _routes(mem, {0: [5]})
-    P2.run_frame(L, mem)
-    l5, r5 = _lanes(mem, 5)[:32], _lanes(mem, 5)[32:]
-    assert max(map(abs, l5)) > 1e-3 and max(map(abs, r5)) > 1e-3        # both sides: centred
-    assert max(abs(a - b) for a, b in zip(l5, r5)) < 1e-6
+    for f in range(3):
+        _cycle(mem, {0: _tone(f)})
+        assert _x(mem, "injm") == 0 and max(map(abs, _lanes(mem, 5))) == 0.0, f
+    assert _x(mem, "nrt") == 3 and _x(mem, "ninj") == 0
     mem.put(PP.TRIG_WORD, 1 << (16 + 5))                                # a note for track 5 on voice 5
-    for _ in range(2):
-        for k in range(64):
-            mem.put(P2.LANES + 256 * 5 + 4 * k, 0)
-        centred_source()
-        P2.run_frame(L, mem)
-    assert _x(mem, "vt5") == 5 + 1
+    _cycle(mem, {0: _tone(3)})
+    assert _x(mem, "vt5") == 5 + 1 and _x(mem, "injm") == 1 << 5 and _x(mem, "injv5") == 5
+    mem.put(PP.TRIG_WORD, 0)
+    _cycle(mem, {0: _tone(4)})
     l5, r5 = _lanes(mem, 5)[:32], _lanes(mem, 5)[32:]
-    assert max(map(abs, l5)) > 1e-3 and max(map(abs, r5)) < 1e-6        # now its own pan: left
+    assert max(map(abs, l5)) > 1e-3 and max(map(abs, r5)) == 0.0        # through its own pan: left
+
+
+def test_routed_audio_never_goes_round_in_a_block_nothing_renders():
+    """v0.642: a target voice nothing renders (MIDI here; the FX machine; PERC before its tables) keeps its
+    block from one block to the next, and stock's chain runs on it every block (the SHARC runner, 2026-11-25).
+    Our pass signs the block it leaves; ping's start finds it unchanged and zeroes it before the add, so the
+    block holds this block's routed audio alone, never last block's again. A voice that renders keeps its
+    render under the add"""
+    mem = _mem(list(range(16)), {}, silent=tuple(range(16)))
+    _blocks(mem)
+    mem.put(PP.TRIG_WORD, (1 << (16 + 1)) | (1 << (16 + 2)))
+    _routes(mem, {0: [1, 2]})
+    for f in range(6):
+        own = _tone(f, 2, 0.05)
+        _cycle(mem, {0: _tone(f), 2: own}, amp={1: 0.5})
+        mem.put(PP.TRIG_WORD, 0)
+        if f:
+            inj = _tone(f - 1)                               # what came in: last block's source, mono
+            assert max(abs(a - 0.5 * b) for a, b in zip(_block(mem, 1), inj)) < 1e-6, f
+            assert max(abs(a - (b + c)) for a, b, c in zip(_block(mem, 2), own, inj)) < 1e-6, f
+    assert _x(mem, "nstale") == 5 and _x(mem, "ninj") == 10
+
+
+@pytest.mark.parametrize("how", ["moved", "nan", "huge"])
+def test_an_injection_skips_a_voice_moved_away_and_a_wild_block(how):
+    """v0.642: between our pass and the next ping a voice can go to another track (a new note there): it gets
+    nothing. An INJ not finite or of 64 and more is not added. Either way injm is cleared: nothing is added
+    twice"""
+    mem = _mem(list(range(16)), {}, silent=tuple(range(16)))
+    _blocks(mem)
+    mem.put(PP.TRIG_WORD, 1 << (16 + 1))
+    _routes(mem, {0: [1]})
+    _cycle(mem, {0: _tone(0)})
+    assert _x(mem, "injm") == 1 << 1
+    if how == "moved":
+        T._put16(mem, P2.ROUTE16 + 2 * 1, 7)
+    else:
+        mem.put(L.bufs + P2.BUF_STRIDE * 1 + P2.INJ_OFF + 4 * 9, 0x7FC00000 if how == "nan" else bits(64.0))
+    own = _tone(1, 1, 0.01)
+    for k in range(32):
+        mem.put(BLK + 0x80 + 4 * k, bits(own[k]))
+    P2.run_inject(L, mem)
+    assert _block(mem, 1) == own and _x(mem, "injm") == 0 and _x(mem, "ninj") == 0

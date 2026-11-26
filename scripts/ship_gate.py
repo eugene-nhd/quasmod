@@ -2918,8 +2918,10 @@ def main() -> int:
         # out/safety/waverider.syx is one test's own); module fixtures and lru_caches are built
         # in each worker. Before the SHARC runner starts, so they have both cores)
         tests = [t for t in TESTS if (ROOT / t).exists()]
+        # v0.642 (owner, 2026-11-25: the M4 bench "needs to fully utilize the M4's performance"):
+        # DNFW_UNIT_JOBS workers (default 2, this bench's cores); the same tests and pass line
         py_cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "not slow",
-                  "-n", "2", "--dist", "load", *tests]
+                  "-n", os.environ.get("DNFW_UNIT_JOBS", "2"), "--dist", "load", *tests]
 
         def py_body(tdir):
             import importlib.util               # noqa: PLC0415

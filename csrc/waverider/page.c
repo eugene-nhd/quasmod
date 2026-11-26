@@ -260,7 +260,9 @@ u32 wr_draws __attribute__((section(".data"), aligned(4))) = 0;   /* v0.40: the 
 #define PAGE_NAME_FX (0x42432C00u + 44u * 16u + 4u)
 #define STR_CTOR ((void (*)(void *, const char *, void *))0x401CE69Eu)
 int wr_fx_named __attribute__((section(".data"), aligned(4))) = 0;
-static void fx_title(void)
+/* noinline: wr_screen stays the short hop to stock's draw it has been (test_waverider_mod: its call within
+ * 128 bytes) */
+static __attribute__((noinline)) void fx_title(void)
 {
     const char *t = *(const char *const *)PAGE_NAME_FX;
     u32 a = (u32)t;

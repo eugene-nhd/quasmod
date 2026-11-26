@@ -42,13 +42,13 @@ wr_m2_zero.:
       L3 = 0;
       L4 = 0;
       R0 = 0x0;
-      DM(0x2e1e08) = R0;
+      DM(0x2e1df4) = R0;
       R0 = 0x10;
-      DM(0x2e1e04) = R0;
+      DM(0x2e1df0) = R0;
 .GLOBAL wr_m2z_loop_1.;
 wr_m2z_loop_1.:
-      R1 = DM(0x2e1e00);
-      R8 = DM(0x2e1e08);
+      R1 = DM(0x2e1dec);
+      R8 = DM(0x2e1df4);
       R12 = 0x0;
       R5 = R12 - R8;
       R1 = LSHIFT R1 BY R5;
@@ -56,7 +56,7 @@ wr_m2z_loop_1.:
       R1 = R1 AND R12;
       R1 = PASS R1;
       IF EQ JUMP 0xbd809f;                   // -> wr_m2z_else_2.
-      R8 = DM(0x2e1e08);
+      R8 = DM(0x2e1df4);
       R13 = LSHIFT R8 BY 8;
       R12 = 0x257ee8;
       R13 = R12 + R13;
@@ -71,16 +71,16 @@ wr_m2z_loop_3.:
       IF NE JUMP 0xbd8098;                   // -> wr_m2z_loop_3.
 .GLOBAL wr_m2z_else_2.;
 wr_m2z_else_2.:
-      R8 = DM(0x2e1e08);
+      R8 = DM(0x2e1df4);
       R12 = 0x1;
       R8 = R8 + R12;
-      DM(0x2e1e08) = R8;
-      R0 = DM(0x2e1e04);
+      DM(0x2e1df4) = R8;
+      R0 = DM(0x2e1df0);
       R0 = R0 - R12;
-      DM(0x2e1e04) = R0;
+      DM(0x2e1df0) = R0;
       IF NE JUMP 0xbd8074;                   // -> wr_m2z_loop_1.
       R0 = 0x0;
-      DM(0x2e1e00) = R0;
+      DM(0x2e1dec) = R0;
       R0 = DM(0x2e2600);
       R1 = DM(0x2e2604);
       R2 = DM(0x2e2608);

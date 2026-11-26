@@ -4143,6 +4143,9 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
            "main mix's left in that block"] = dl > 1e-3
     tchecks, tnums = _mfx2_tracks(init, sound, machines)
     checks.update(tchecks)
+    pchecks, pnums = _route_pre(init, sound, machines)
+    checks.update(pchecks)
+    tnums["pre"] = pnums
     return {"ok": all(checks.values()), "checks": checks, "tracks": tnums,
             "numbers": {"heard": heard, "pingpong_left_right_quiet": pp, "want_echo_block": want_echo(0),
                         "cold": {"start": start8, "first_effect_block": run8, "first_left_echo": l8, "right": r8},
@@ -4220,6 +4223,8 @@ def _mfx2_tracks(init, sound, machines):
         for k, w in enumerate(rec if b >= ROUTE_FROM else [0] * P2.ROUTE_WORDS):
             m2.poke(st, L.routes + 4 * k, w)
         for v in range(16):
+            if v == 7:                             # v0.642: the FX machine's voice: its lanes as the scatter
+                continue                           # wrote them (its chain's, of its zeroed block and what came in)
             lv, rv = _tone(b, v, 0.3 * P2.LANE_LEVEL)
             if v == 1 and b == NAN_AT:
                 lv = [float("nan")] * BLOCK
@@ -4281,7 +4286,9 @@ def _mfx2_tracks(init, sound, machines):
                  for b, x in enumerate(taps))
     only_marked = all(x["zeroed"][v] == x["at_zero"][v] for x in taps for v in range(16) if not (x["zmask"] >> v) & 1)
     fx_quiet = all(max(abs(f32_of(g)) for g in x["after"][7]) < 1e-6 for x in taps[:ROUTE_FROM])
-    fx_heard = max(abs(f32_of(g)) for x in taps[ROUTE_FROM:] for g in x["after"][7]) > 1e-5
+    blk7 = m2.word(run["state"].state, V.TRACK_BUFFERS + 4 * 7) if run.get("state") else None
+    fx_zeroed = blk7 is not None and all((m2.word(run["state"].state, blk7 + 4 * k) or 0) in (0, 0x80000000)
+                                         for k in range(BLOCK))
     checks = {
         "v0.640, tracks: every voice's lanes and every track's effect state are the model's, bit for bit, every block":
             out_bad == 0 and st_bad == 0,
@@ -4294,8 +4301,8 @@ def _mfx2_tracks(init, sound, machines):
         "v0.642, a routed track keeps its own sends: its lanes reach stock's FX sends as our pass left them "
         "(every voice's, at the routing's entry), it alone is marked, and the zeroing before the routing "
         "zeroes it and nothing else": src_kept and marked and only_marked,
-        "v0.640, the FX machine: silent of its own (a loud tone in its voice: nothing out before the route), "
-        "its effect heard on what is routed in": fx_quiet and fx_heard,
+        "v0.640, the FX machine: silent of its own (nothing out before the route; v0.642: its block zeroed "
+        "after our pass, so nothing goes round; what is routed in is heard: the pre-chain check)": fx_quiet and fx_zeroed,
         "v0.640, the guard: a NaN into a track's voice is wiped and counted, every sample out finite":
             fin and d[NAN_AT]["nblown"] >= 1,
     }
@@ -4314,6 +4321,139 @@ def _mfx2_tracks(init, sound, machines):
     checks["v0.640: before the tables are whole (READY not set) no effect runs, whatever the tracks' filters"] = (
         ok2 and all(((x["x1"]["nfx"] - x["x0"]["nfx"]) & 0xFFFFFFFF) == 0 for x in taps)
         and all(x["after"][v] == x["model"][v] for x in taps for v in range(16)))
+    return checks, nums
+
+
+def _route_pre(init, sound, machines, n=9):
+    """v0.642 (owner, 2026-11-25: "The routed audio needs to join before the chain. That way, it shares the
+    effects on the track it's routed to. Pre"): track 6 (its lanes a tone at our entry, standing in for any
+    source) routed to track 0 (the FX machine, a note at block 0) and track 4 (MIDI, a note at block 0: nothing
+    renders either), from block ROUTE_FROM. Each block: ping.asm (its inject, then the track loop) held to the
+    model (dnfw.mfx.program.run_frame on the DSP's memory at its entry) bit for bit, our pass likewise (lanes,
+    state, INJ, the injection words); what came in is in the targets' blocks before the chain, heard in their
+    lanes after stock's own chain and scatter, never twice (the blocks nothing renders are zeroed first); the
+    control run (no route) leaves both targets silent"""
+    from dnfw.mfx import program as MX, fxmachine as FXM
+    from dnfw.mfx2 import program as P2
+    from dnfw.perc.dsl import Mem as _Mem
+    L2 = P2.dsp_layout()
+    LX = MX.layout()
+    X = L2.X
+    SRC, TGTS, ROUTE_FROM = 6, (0, 4), 2
+
+    def one(routed):
+        taps = []
+
+        def blocks(st):
+            ptr = [m2.word(st, V.TRACK_BUFFERS + 4 * v) or 0 for v in range(16)]
+            return ptr, [[m2.word(st, ptr[v] + 4 * k) or 0 for k in range(BLOCK)] for v in range(16)]
+
+        def inj(read):
+            return [[read(L2.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF + 4 * k) for k in range(BLOCK)] for u in range(16)]
+
+        def words(read):
+            return {k: read(X[k]) for k in ("injm", "ninj", "nstale", *(f"injv{u}" for u in TGTS),
+                                            *(f"sa{u}" for u in TGTS), *(f"sb{u}" for u in TGTS))}
+
+        def at_ping(r):
+            st = r.state
+            ptr, before = blocks(st)
+            mem = _Mem(lambda a, st=st: m2.word(st, a) or 0)
+            w0 = words(mem.get)
+            MX.run_frame(LX, mem)
+            taps.append({"ptr": ptr, "ping_in": before, "ping_model": [[mem.get(ptr[v] + 4 * k) for k in range(BLOCK)]
+                                                                       for v in range(16)],
+                         "w_ping_in": w0, "w_ping_model": words(mem.get)})
+
+        def at_resume(r):
+            if taps and "ping_out" not in taps[-1]:
+                taps[-1]["ping_out"] = blocks(r.state)[1]
+                taps[-1]["w_ping_out"] = words(lambda a: m2.word(r.state, a) or 0)
+
+        def at_entry(r):
+            if not taps or "entry" in taps[-1]:
+                return
+            st, b = r.state, len(taps) - 1
+            tap = taps[-1]
+            for k, w in enumerate(route_words({SRC: list(TGTS)}) if routed and b >= ROUTE_FROM else [0] * P2.ROUTE_WORDS):
+                m2.poke(st, L2.routes + 4 * k, w)
+            lv, rv = _tone(b, SRC, 0.3 * P2.LANE_LEVEL)
+            for k in range(BLOCK):
+                m2.poke(st, P2.LANES + 256 * SRC + 4 * k, bits_of(lv[k]))
+                m2.poke(st, P2.LANES + 256 * SRC + 128 + 4 * k, bits_of(rv[k]))
+            tap["entry"] = [[m2.word(st, P2.LANES + 256 * v + 4 * k) or 0 for k in range(64)] for v in range(16)]
+            tap["chain_out"] = blocks(st)[1]
+            mem = _Mem(lambda a, st=st: m2.word(st, a) or 0)
+            P2.run_frame(L2, mem)
+            tap["model"] = [[mem.get(P2.LANES + 256 * v + 4 * k) for k in range(64)] for v in range(16)]
+            tap["inj_model"], tap["w_model"] = inj(mem.get), words(mem.get)
+            tap["blk_model"] = [[mem.get(tap["ptr"][v] + 4 * k) for k in range(BLOCK)] for v in range(16)]
+
+        def at_back(r):
+            if taps and "entry" in taps[-1] and "after" not in taps[-1]:
+                st = r.state
+                tap = taps[-1]
+                tap["after"] = [[m2.word(st, P2.LANES + 256 * v + 4 * k) or 0 for k in range(64)] for v in range(16)]
+                tap["inj"], tap["w"] = inj(lambda a: m2.word(st, a) or 0), words(lambda a: m2.word(st, a) or 0)
+                tap["blk"] = blocks(st)[1]
+
+        def frames(b):
+            f = base_frame(sound, machines, t0=4)
+            for v in range(16):
+                f.header(FR.MACHINE, v, FXM.FX_TYPE if v == 0 else 4)
+                f.header(FR.FILTER, v, 0)
+                f.put(0xA5A + 2 * v, v)
+            if b == 0:
+                for v in TGTS:
+                    f.trigger(v)
+            return f.to_bytes()
+        run = run_blocks(init, frames, n, extra_hooks={dsp.PING_SW: at_ping, LOOP_RESUME: at_resume,
+                                                       dsp.MFX2_SW: at_entry, P2.RETURN: at_back, **lane_fix_hooks()})
+        good = run["ok"] and len(taps) == n and all("after" in x and "ping_out" in x for x in taps)
+        return good, taps, run.get("halt")
+    ok_r, taps, why = one(True)
+    ok_c, ctl, why_c = one(False)
+    if not (ok_r and ok_c):
+        return {"v0.642, pre-chain routing: the runs returned every block": False}, {"why": why, "why_control": why_c}
+    ping_bad = sum(1 for x in taps + ctl for v in range(16) for g, w in zip(x["ping_out"][v], x["ping_model"][v]) if g != w)
+    ping_w_bad = sum(1 for x in taps + ctl if x["w_ping_out"] != x["w_ping_model"])
+    pass_bad = sum(1 for x in taps + ctl for v in range(16) for g, w in zip(x["after"][v], x["model"][v]) if g != w)
+    inj_bad = sum(1 for x in taps + ctl for u in range(16) for g, w in zip(x["inj"][u], x["inj_model"][u]) if g != w)
+    w_bad = sum(1 for x in taps + ctl if x["w"] != x["w_model"])
+    blk_bad = sum(1 for x in taps + ctl for v in range(16) for g, w in zip(x["blk"][v], x["blk_model"][v]) if g != w)
+
+    def peak(rows):
+        return max((abs(f32_of(g)) for g in rows), default=0.0)
+    # what came in: in a target's block after ping's inject = what was in it (zeroed: nothing rendered it) + INJ
+    came = []
+    for b in range(ROUTE_FROM + 1, n):
+        prev = taps[b - 1]
+        for u in TGTS:
+            came.append([f32_of(g) for g in taps[b]["ping_out"][u]] == [f32_of(w) for w in prev["inj"][u]]
+                        and peak(prev["inj"][u]) > 1e-3)
+    heard = {u: [round(peak(taps[b]["entry"][u]), 6) for b in range(n)] for u in TGTS}
+    quiet = {u: [round(peak(ctl[b]["entry"][u]), 6) for b in range(n)] for u in TGTS}
+    stale = taps[-1]["w"]["nstale"] - taps[ROUTE_FROM]["w"]["nstale"]
+    # (2026-11-25, e5: the FX machine's voice on track 1 is not silent here without a route: stock's chain
+    # makes about 0.002 of its zeroed block once the amp opens, in the emulator. So what is held is the
+    # difference the route makes, each target, and MIDI's silence without it)
+    moved = {u: max((abs(f32_of(g) - f32_of(w)) for b in range(ROUTE_FROM + 1, n)
+                     for g, w in zip(taps[b]["entry"][u], ctl[b]["entry"][u])), default=0.0) for u in TGTS}
+    checks = {
+        "v0.642, pre-chain routing: ping.asm (its inject, then the track loop) is the model's bit for bit, every "
+        "block, every voice's block and the injection words": ping_bad == 0 and ping_w_bad == 0,
+        "v0.642: our pass (lanes, INJ, the injection words, the blocks it leaves) is the model's bit for bit":
+            pass_bad == 0 and inj_bad == 0 and w_bad == 0 and blk_bad == 0,
+        "v0.642: what track 7 sent last block is in each target's block before the chain (the FX machine's and "
+        "MIDI's: nothing rendered them, so it alone, never last block's again)": bool(came) and all(came)
+            and stale == 2 * (n - 1 - ROUTE_FROM),
+        "v0.642: the targets' own chains carry it to their lanes: with the route each target's lanes differ "
+        "from the control run's from the block after it (track 5, MIDI: silent without it, heard with it)":
+            all(moved[u] > 1e-4 for u in TGTS) and max(quiet[4]) < 1e-9 and max(heard[4][ROUTE_FROM + 1:]) > 1e-4,
+    }
+    nums = {"heard": heard, "control": quiet, "moved": {u: round(m, 6) for u, m in moved.items()}, "stale": stale, "ping_bad": ping_bad, "pass_bad": pass_bad,
+            "inj_bad": inj_bad, "w_bad": w_bad, "blk_bad": blk_bad,
+            "inj_peak": [round(peak(taps[b]["inj"][0]), 4) for b in range(n)]}
     return checks, nums
 
 

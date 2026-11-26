@@ -17,7 +17,8 @@ the one held still in its channel's mask, as two fingers would.
 - the record the DSP gets (rt_words[rt_cur]): its magic, the masks, every source before its
   targets, its sum;
 - NO closes it, YES opens it again with the routes kept;
-- v0.641: track 1's FX machine page shows its OUT box (1 > 2), the number centred in it;
+- v0.641: track 1's FX machine page shows its OUT box (1 > 2), the number centred in it; v0.642: five
+  (1 > 2 3 7 9 14), each centred, no two alike;
 - no read below 0x40000000 by our code, no EXCEPTION. The screens are kept (--png-dir).
 """
 
@@ -240,10 +241,20 @@ def main() -> int:
     facts["v0.642: the title bar drawn as stock's (the top seven rows lit but its text), TRACK ROUTING, and "
           "ROUTE 1 TO ... while [TRIG] 1 is held (the bar's text changes)"] = (
         title_band > 0.6 and held_band > 0.6 and top_rows(held_px) != top_rows(free_px))
+    # v0.642 (owner, 2026-11-25: "out channels properly displayed"): track 1 feeding five (1 > 2 3 7 9 14, the
+    # most a track feeds) puts five OUT boxes on its FX page, each number centred, each box its own track's
+    five_ok = route(0, [2, 6, 8, 13], "route_13b_five_out") and masks().get(0) == [1, 2, 6, 8, 13]
     P.tap(NO, after=8_000_000)
     P.screen("route_14_back_on_fx")
     facts["v0.642: [FX] again on the FX page opens TRACK ROUTING over it, NO goes back to the FX page"] = (
         on_fx and opened and fx_vt in views())
+    lit5 = set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
+    centred5, boxes5 = fx_boxes_centred(lit5, rows=(47, 57))
+    inks = [frozenset((x - (50 + 13 * n), y) for x in range(50 + 13 * n + 1, 50 + 13 * n + 10)
+                      for y in range(48, 57) if (x, y) in lit5) for n in range(len(boxes5))]
+    notes["fx page OUT boxes, five targets"] = boxes5
+    facts["v0.642: a track feeding five shows five OUT boxes on its FX page (2 3 7 9 14), each number centred, "
+          "no two alike"] = five_ok and centred5 and len(boxes5) == 5 and len(set(inks)) == 5
     nm = cstr(u32(0x42432C00 + 44 * 16 + 4))
     notes["the [FX] page's title"] = nm
     facts["v0.642: the [FX] page's title is MASTER FX"] = nm == "MASTER FX" and u32(lay["wr_fx_named"]) == 2
