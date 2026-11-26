@@ -1,11 +1,51 @@
-# Changelog, v0.63 FLEXLEVEL to v0.641
+# Changelog, v0.63 FLEXLEVEL to v0.642
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
 v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
 (e384da67) were cleared to flash, v0.638 and v0.639 each by the full gate's 59 steps on 2026-11-24,
-and v0.640 (6a648ede) on 2026-11-25;
+and v0.640 (6a648ede) on 2026-11-25, and v0.642 (bbdbdd23) on 2026-11-26 by the full gate on the owner's
+M4 (the bench, below);
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
+
+## v0.642 (2026-11-26): routing into the chain; the crashes; STOP twice; MASTER FX; the MnM delay
+
+CLEARED TO FLASH (2026-11-26 14:44, the full gate on the owner's M4 bench): `DN2mod-v0642.syx`
+(built as `DN2mod-v0642-rc3.syx`, the same bytes), sha256
+bbdbdd23e77f6f21ec556346cc6ae57c3c9036dc8f87198e2580f88cee82909c. All 59 steps, 1,141 unit tests.
+
+The owner's list (2026-11-25 17:16..19:42), each item as built:
+
+- **The crashes** (a VOICES change with ONE SHOT and banks on track 2; two-hop routing; no audio
+  after). An effect forgotten and started again could leave its room's clearing with a count of
+  0, and the DSP's loop on that count ran forever. The start now clears its room again unless its
+  own clearing is under way, and every loop on a register count skips itself at 0 or less.
+- **Routing joins the chain** ("The routed audio needs to join before the chain. That way, it shares
+  the effects on the track it's routed to. Pre"). What a track sends (its own effect included: "the
+  routed track's effects are on top") goes into the receiving track's newest voice before that
+  voice's chain: its filter, BASE/WDTH, AMP, overdrive, pan, level and sends, then the track's own
+  effect. So BASE/WDTH and AMP work on the FX machine's track, and the FX machine takes regular
+  instruments.
+  - The receiving track's AMP gates it: it is heard while that track's amp is open (a trig, with
+    HOLD or SUS for a held sound), as its own voice would be.
+  - It goes in mono, one block (0.67 ms) later per hop.
+  - The source is silent itself; its own sends still sound.
+  - A voice moved to the receiving track by a VOICES change takes routed audio only once it has
+    played for that track. Before, it kept its old track's pan, which lost the right channel.
+- **SETUP:** ROUTE AUDIO TO is the TRACK section's first row.
+- **TRACK ROUTING:** its title bar is drawn as stock's: TRACK ROUTING, and ROUTE 1 TO 2 3 while a
+  [TRIG] is held. [FX] pressed again on the FX page opens it; NO goes back.
+- **MASTER FX:** the [FX] page's title.
+- **STOP twice** within a second is a hard stop: every effect's tail is cut.
+- **FUNC + turn:** our controls move in quarters of their range as the knob travels (PERC's first
+  control keeps stock's octave jumps).
+- **The MnM delay** is the Monomachine's own (its kernel A; `docs/v0642-mnm-delay.md`): DTIM from
+  its table, long times past its line, its time glide when DTIM moves, its HP and LP, no
+  bit-crush. A p-locked low DTIM no longer cuts out. Not done: 2x oversampling.
+- **OUT boxes:** the gate checks five on the FX machine's page.
+- **The M4 bench** (`~/Desktop/sharq/DN2bench`): the gate itself, run on the owner's Mac in the Linux
+  this gate has always passed on, every step side by side. Its first runs found a stale `perc.asm`
+  (rc2) and three checks that read the screen before it redrew or relied on a passing pop-up (rc3).
 
 ## v0.641 (2026-11-25): the FX machine's IN and OUT numbers centred
 
