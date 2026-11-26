@@ -267,8 +267,9 @@ def main() -> int:
     nm = cstr(u32(0x42432C00 + 44 * 16 + 4))
     notes["the [FX] page's title"] = nm
     notes["wr_fx_named"] = u32(lay["wr_fx_named"])
-    # (1: our code saw the name and it was already MASTER FX; 2: it made it so. Stock's is "FX")
-    facts["v0.642: the [FX] page's title is MASTER FX"] = nm == "MASTER FX" and u32(lay["wr_fx_named"]) in (1, 2)
+    # the title itself is the fact (stock's is "FX"); wr_fx_named, our code's own flag, is kept as a note: rc2's
+    # run drew MASTER FX with it not at 2 (our data can be cleared after the first draw, the flag set again)
+    facts["v0.642: the [FX] page's title is MASTER FX"] = nm == "MASTER FX"
     # STOP twice within a second (1,500 of the UI clock at 0x4058E8D4) counts; two seconds apart does not.
     # This run's clock does not move by itself (no audio periods): the check moves it, as emu_slicefine does
     clock = 0x4058E8D4
