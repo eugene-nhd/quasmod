@@ -284,3 +284,77 @@ def test_a_forgotten_effect_starts_again_clean(kind, how):
     new = [a for a in set(mem.w) - before if a >= 0x80000000]
     assert all(room <= a < room + 4 * n for a in new), (hex(min(new)), hex(max(new)))
     assert len(D.LOOP_GUARD_HITS) == hits0, D.LOOP_GUARD_HITS[hits0:]
+
+
+def test_long_holds_voices_moved_tables_flickering_while_a_sequence_plays():
+    """v0.642: the switching stress with effects held long enough to come up (the 0.3-a-frame switching above
+    never let one finish starting, so never forgot one that was up: the owner's hang hid there). Eight tracks;
+    a track's filter slot changes rarely (and often back to what it was), voices move between tracks (VOICES
+    changed: the voice-to-track map and the voice's filter word), the table chunk drops out for a frame now
+    and then, a NaN arrives on a voice, the routing record changes. Every lane finite and bounded, every state
+    none or the slot's effect, no write in DDR outside the rooms, no loop skipped by loop_r's guard, and
+    effects that were up are forgotten and picked again many times"""
+    import random
+    from dnfw.perc import dsl as D
+    from dnfw.sampler import machines as SM
+    rng = random.Random(642)
+    hits0 = len(D.LOOP_GUARD_HITS)
+    vt = [v // 2 for v in range(16)]
+    mem = _mem(vt, {}, tone=tuple(range(16)))
+    for t in range(16):
+        mem.put(L.state + P2.STATE_STRIDE * t, 0)
+    kinds = [0, P2.CHORUS, P2.FLANGER, P2.PHASER, P2.MFILT, P2.MDLY, P2.MCHN, P2.REVERB]
+    ft = [rng.choice(kinds) for _ in range(8)]
+    was_up = [0] * 8                                          # the kind last seen up on the track
+    up_gone = [False] * 8                                     # ... and forgotten since
+    again = 0
+
+    def filters():
+        for v in range(16):
+            T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * v, ft[vt[v]])
+            T._put16(mem, P2.ROUTE16 + 2 * v, vt[v])
+    filters()
+    lo, hi = L.bufs, L.bufs + 16 * P2.BUF_STRIDE
+    for f in range(360):
+        for t in range(8):
+            if rng.random() < 0.03:
+                ft[t] = was_up[t] if (was_up[t] and rng.random() < 0.5) else rng.choice(kinds)
+        if rng.random() < 0.05:                              # VOICES changed: a voice to another track
+            v = rng.randrange(16)
+            vt[v] = rng.randrange(8)
+        flick = rng.random() < 0.02
+        mem.put(L.ready, 0 if flick else SM.TABLE_MAGIC)
+        filters()
+        if f % 23 == 0:
+            ok = {}
+            for s in rng.sample(range(8), 3):
+                ds = [d for d in rng.sample(range(8), rng.randint(1, 5)) if d > s]
+                if ds:
+                    ok[s] = sorted(ds)
+            _routes(mem, ok if f % 69 else {})
+        mem.put(PP.TRIG_WORD, sum(1 << (16 + 2 * t) for t in range(8) if rng.random() < 0.3))
+        nan_v = rng.randrange(16) if rng.random() < 0.02 else None
+        for v in range(16):
+            for k in range(64):
+                x = 0.03 * math.sin(0.3 * (64 * f + k) + v)
+                mem.put(P2.LANES + 256 * v + 4 * k, 0x7FC00000 if v == nan_v else bits(f32(x)))
+        before = set(mem.w)
+        P2.run_frame(L, mem)
+        new = [a for a in set(mem.w) - before if a >= 0x80000000]
+        assert all(lo <= a < hi for a in new), (f, hex(min(new)), hex(max(new)))
+        for v in range(16):
+            lanes = _lanes(mem, v)
+            assert all(math.isfinite(x) and abs(x) < 16.0 for x in lanes), (f, v, max(map(abs, lanes)))
+        for t in range(8):
+            st = mem.get(L.state + P2.STATE_STRIDE * t)
+            if t not in vt:                                  # no voice: nothing runs, its state is kept
+                continue
+            assert st in (0, ft[t]), (f, t, st, ft[t])
+            if st and st == was_up[t] and up_gone[t]:
+                again += 1
+            if st:
+                was_up[t], up_gone[t] = st, False
+            elif was_up[t]:
+                up_gone[t] = True
+        assert len(D.LOOP_GUARD_HITS) == hits0, (f, D.LOOP_GUARD_HITS[hits0:])
+    assert again >= 5, again
