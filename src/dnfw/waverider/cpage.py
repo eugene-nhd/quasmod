@@ -63,7 +63,8 @@ MFX_ENTRIES = ["mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic",
 ROUTE_ENTRIES = ["rt_menu_first", "rt_ctor", "rt_draw", "rt_key", "rt_leds", "rt_leds_thunk", "rt_name_fn", "rt_open",
                  "rt_menu_add", "rt_mask", "rt_words", "rt_cur", "rt_gen", "rt_view", "rt_held", "rt_refused",
                  "rt_toggles", "rt_solves", "rt_targets", "rt_load", "fx_page_draw", "tr_pend_stub", "tr_view",
-                 "rt_stops", "rt_shortcuts", "rt_fx_key", "rt_stop_key", "wr_fx_named"]       # v0.642
+                 "rt_stops", "rt_shortcuts", "rt_fx_key", "rt_stop_key", "wr_fx_named",
+                 "rt_stop_presses"]       # v0.642
 LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + ROUTE_ENTRIES
 
 

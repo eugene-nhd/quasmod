@@ -242,32 +242,57 @@ def main() -> int:
           "ROUTE 1 TO ... while [TRIG] 1 is held (the bar's text changes)"] = (
         title_band > 0.6 and held_band > 0.6 and top_rows(held_px) != top_rows(free_px))
     # v0.642 (owner, 2026-11-25: "out channels properly displayed"): track 1 feeding five (1 > 2 3 7 9 14, the
-    # most a track feeds) puts five OUT boxes on its FX page, each number centred, each box its own track's
+    # most a track feeds) puts five OUT boxes on its FX machine page, each number centred, each box its own
+    # track's. The other routes go first (pressed again, each goes): with the owner's example still up, the
+    # screen has no lane left for 1 > 14 and refuses it (FULL; the M4 bench, 2026-11-26)
+    route(3, [4, 5])
+    route(10, [9, 11, 12, 13, 15])
+    route(12, [14])
+    cleared = masks() == {0: [1]}
     five_ok = route(0, [2, 6, 8, 13], "route_13b_five_out") and masks().get(0) == [1, 2, 6, 8, 13]
+    notes["five out: masks"] = masks()
     P.tap(NO, after=8_000_000)
     P.screen("route_14_back_on_fx")
     facts["v0.642: [FX] again on the FX page opens TRACK ROUTING over it, NO goes back to the FX page"] = (
         on_fx and opened and fx_vt in views())
+    P.tap(S.SRC, after=8_000_000)                               # track 1's own page: the FX machine's
+    P.screen("route_15_fx_machine_five")
     lit5 = set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
     centred5, boxes5 = fx_boxes_centred(lit5, rows=(47, 57))
     inks = [frozenset((x - (50 + 13 * n), y) for x in range(50 + 13 * n + 1, 50 + 13 * n + 10)
                       for y in range(48, 57) if (x, y) in lit5) for n in range(len(boxes5))]
     notes["fx page OUT boxes, five targets"] = boxes5
     facts["v0.642: a track feeding five shows five OUT boxes on its FX page (2 3 7 9 14), each number centred, "
-          "no two alike"] = five_ok and centred5 and len(boxes5) == 5 and len(set(inks)) == 5
+          "no two alike"] = cleared and five_ok and centred5 and len(boxes5) == 5 and len(set(inks)) == 5
     nm = cstr(u32(0x42432C00 + 44 * 16 + 4))
     notes["the [FX] page's title"] = nm
-    facts["v0.642: the [FX] page's title is MASTER FX"] = nm == "MASTER FX" and u32(lay["wr_fx_named"]) == 2
-    st0, gen0 = u32(lay["rt_stops"]), u32(lay["rt_gen"])
-    P.tap(S.code_key(21), after=600_000)                        # STOP, STOP
+    notes["wr_fx_named"] = u32(lay["wr_fx_named"])
+    # (1: our code saw the name and it was already MASTER FX; 2: it made it so. Stock's is "FX")
+    facts["v0.642: the [FX] page's title is MASTER FX"] = nm == "MASTER FX" and u32(lay["wr_fx_named"]) in (1, 2)
+    # STOP twice within a second (1,500 of the UI clock at 0x4058E8D4) counts; two seconds apart does not.
+    # This run's clock does not move by itself (no audio periods): the check moves it, as emu_slicefine does
+    clock = 0x4058E8D4
+
+    def tick(dt):
+        r.uc.mem_write(clock, struct.pack(">I", (u32(clock) + dt) & 0xFFFFFFFF))
+    st0, gen0, pr0 = u32(lay["rt_stops"]), u32(lay["rt_gen"]), u32(lay["rt_stop_presses"])
+    P.tap(S.code_key(21), after=600_000)                        # STOP, then STOP 0.2 s later: counted
+    tick(300)
     P.tap(S.code_key(21), after=4_000_000)
     cur2 = u32(lay["rt_cur"]) & 1
     stop_word = u32(lay["rt_words"] + 4 * (cur2 * ROUTE_WORDS + 13))
     w2 = [u32(lay["rt_words"] + 4 * (cur2 * ROUTE_WORDS + k)) for k in range(ROUTE_WORDS)]
-    notes["stops"] = [st0, u32(lay["rt_stops"]), stop_word]
+    once = u32(lay["rt_stops"])
+    tick(3000)
+    P.tap(S.code_key(21), after=600_000)                        # STOP, then STOP 2 s later: not
+    tick(3000)
+    P.tap(S.code_key(21), after=4_000_000)
+    notes["stops"] = [st0, once, u32(lay["rt_stops"]), stop_word, u32(lay["rt_stop_presses"]) - pr0]
     facts["v0.642: STOP twice is a hard stop: counted, and the record the DSP gets carries the count (its sum "
-          "with it)"] = (u32(lay["rt_stops"]) == st0 + 1 and stop_word == st0 + 1 and u32(lay["rt_gen"]) > gen0
-                         and w2[-1] == sum(w2[:-1]) & 0xFFFFFFFF)
+          "with it); two seconds apart is not"] = (
+        once == st0 + 1 and stop_word == st0 + 1 and u32(lay["rt_gen"]) > gen0
+        and w2[-1] == sum(w2[:-1]) & 0xFFFFFFFF and u32(lay["rt_stops"]) == once
+        and u32(lay["rt_stop_presses"]) - pr0 == 4)
 
     facts["no read below 0x40000000 by our code"] = not r.low
     facts["no EXCEPTION"] = not r.faults

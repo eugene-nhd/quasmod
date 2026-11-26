@@ -284,17 +284,21 @@ int rt_fx_key(u32 code, int down, int func)
  * feedback"): STOP pressed twice within a second: the count goes up and the record with it, and the DSP
  * forgets every effect's state (dnfw.mfx2.program: each clears its lines again before it runs) */
 static u32 stop_at D = 0;
+static int stop_armed D = 0;                   /* (v0.642 rc3: its own flag; a clock at 0 was "none") */
+u32 rt_stop_presses D = 0;                     /* every STOP press seen (the gate's check) */
 void rt_stop_key(u32 code, int down)
 {
     if (code != K_STOP || !down)
         return;
     u32 now = NOW;
-    if (stop_at && now - stop_at < 1500u) {
+    rt_stop_presses++;
+    if (stop_armed && now - stop_at < 1500u) {
         rt_stops++;
         build();
-        stop_at = 0;
+        stop_armed = 0;
     } else {
-        stop_at = now ? now : 1u;
+        stop_armed = 1;
+        stop_at = now;
     }
 }
 
