@@ -628,3 +628,61 @@ def test_an_injection_skips_a_voice_moved_away_and_a_wild_block(how):
         mem.put(BLK + 0x80 + 4 * k, bits(own[k]))
     P2.run_inject(L, mem)
     assert _block(mem, 1) == own and _x(mem, "injm") == 0 and _x(mem, "ninj") == 0
+
+
+def test_a_hop_undoes_the_vol_of_the_voice_it_goes_into():
+    """v0.644: the DSP's track records are per voice slot (0x2554b8 + 0x234 v). v0.643's hop gain read the
+    record at the target TRACK's number, which every test above could not tell apart: each track played on the
+    voice of its own number. Here track 1 plays on voice 6 and track 6 on voice 1, with different VOLs: what
+    goes into track 1's INJ undoes voice 6's VOL (the voice it goes into), not voice 1's"""
+    vt = list(range(16))
+    vt[1], vt[6] = 6, 1
+    mem = _mem(vt, {}, tone=(0,))
+    _blocks(mem)
+    mem.put(P2.TRACKS + P2.TRACK_STRIDE * 6 + P2.TRACK_VOL, bits(0.25))     # voice 6: track 1's
+    mem.put(P2.TRACKS + P2.TRACK_STRIDE * 1 + P2.TRACK_VOL, bits(1.0))      # voice 1: track 6's
+    _routes(mem, {0: [1]})
+    mem.put(PP.TRIG_WORD, 1 << (16 + 6))                                     # track 1's voice has played
+    src = [mem.get(P2.LANES + 4 * k) for k in range(64)]
+    P2.run_frame(L, mem)
+    assert _x(mem, "nrt") == 1 and _x(mem, "injv1") == 6
+    k6, k1 = _gain(mem, 6), _gain(mem, 1)
+    assert abs(k6 * 0.25 * P2.LANE_LEVEL / 0.5 - 1) < 1e-5 and k6 != k1
+    assert _inj(mem, 1) == [f32(f32(flt(src[k]) + flt(src[32 + k])) * k6) for k in range(32)]
+
+
+@pytest.mark.parametrize("inp", [64, 127, 32, 0])
+def test_inp_scales_the_carrier_before_the_effect(inp):
+    """v0.644 (owner, 2026-11-27: "Ensure the input knobs work on each of the Monomachine effects"): INP (H)
+    multiplies the carrier's lanes by (INP / 64)^2 before CHORUS, FLANGER, PHASER or REVERB runs; at 64 the
+    lanes keep their bits (the start value, and every older project's)"""
+    from dnfw.perc.dsl import Mem, Prog
+    mem = Mem()
+    buf = P2.LANES + 256 * 3
+    xs = [f32(0.03 * math.sin(0.3 * k)) for k in range(64)]
+    for k, x in enumerate(xs):
+        mem.put(buf + 4 * k, bits(x))
+    mem.put(L.W["buf"], buf)
+    mem.put(L.ch.C["P7"], bits(float(inp)))
+    P2._inp(Prog("run", mem=mem, prefix="ti"), L)
+    a = f32(inp * f32(1.0 / 64.0))
+    g = f32(a * a)
+    got = [flt(mem.get(buf + 4 * k)) for k in range(64)]
+    assert got == [f32(x * g) for x in xs]
+    if inp == 64:
+        assert [mem.get(buf + 4 * k) for k in range(64)] == [bits(x) for x in xs]
+    if inp == 0:
+        assert all(x == 0.0 for x in got)
+
+
+def test_inp_zero_silences_a_chorus_track_in_the_frame():
+    """v0.644: through the whole pass: a CHORUS track whose INP (record + 0x204, H) is 0 comes out silent; at
+    64 it does not"""
+    out = {}
+    for h in (0.0, 0.5):                                     # the record's H: INP 0, INP 64
+        mem = _mem(list(range(16)), {2: P2.CHORUS}, tone=(2,))
+        mem.put(PP.RECORDS + PP.RECORD_STRIDE * 2 + P2.R_CELLS[7], bits(h))
+        P2.run_frame(L, mem)
+        assert _x(mem, "nfx") == 1
+        out[h] = max(abs(x) for x in _lanes(mem, 2))
+    assert out[0.0] == 0.0 and out[0.5] > 1e-3, out

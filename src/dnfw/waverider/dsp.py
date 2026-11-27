@@ -544,6 +544,47 @@ def _check_ddr(stock: bytes, span_list) -> None:
             raise DspError(f"{w0} and {w1} overlap")
 
 
+def runtime_ddr() -> list[tuple[str, int, int]]:
+    """v0.644 (owner, 2026-11-27: a sample loaded on a sample machine sounded bitcrushed; bank A "protected
+    against any potential code getting written where sample banks for bank A should be"): every DDR region our
+    DSP code WRITES while it runs, as (what, first byte, end). _check_ddr sees only what the boot stream
+    loads; these are filled at run time, so nothing checked them against each other or the sample pool.
+    v0.642 doubled the effects' rooms (BUF_STRIDE 0x20000 -> 0x40000); checked here, they end at 0x81800000,
+    far below the pool (0x84000000). The effects' tables and the route record sit in rooms the pool keeps for
+    them (TABLE_AREA, its directory page at +0xF40), not in its sample frames"""
+    from ..mfx2 import program as _P2
+    from ..mfx import program as _P1
+    from ..sampler import machines as _SM
+    return [
+        ("the effects' rooms (MNM DLY / CHORUS / FLANGER / REVERB lines, routed-in blocks), 16 tracks",
+         MFX2_BUF_DDR, MFX2_BUF_DDR + 16 * _P2.BUF_STRIDE),
+        ("RING MOD's program's rooms (dnfw.mfx.program, inside the effects' rooms: it writes none of them now)",
+         MFX_BUF_DDR, MFX_BUF_DDR + 16 * _P1.BUF_STRIDE),
+        ("the Machinedrum P-I delay lines, 16 slots", MD_DELAY_DDR, MD_DELAY_DDR + 16 * _md_core().PI_DELAY_STRIDE),
+        ("the sample pool (its directory, the samples of bank A, the recordings, the slice and table areas)",
+         SMP_POOL_DDR, SMP_POOL_DDR + _SM.POOL_BYTES),
+    ]
+
+
+def check_runtime_ddr() -> None:
+    """v0.644: runtime_ddr()'s regions above stock's DDR (DDR_FLOOR), and none sharing a byte with the sample
+    pool or the Machinedrum's lines (the RING MOD rooms lie inside the effects' rooms by design: one filter
+    slot a track, and RING MOD writes no room)"""
+    regs = runtime_ddr()
+    for what, lo, hi in regs:
+        if lo < DDR_FLOOR or hi <= lo:
+            raise DspError(f"{what} at {lo:#x}..{hi:#x} reaches below {DDR_FLOOR:#x} (stock's DDR)")
+    pool = [r for r in regs if r[1] == SMP_POOL_DDR]
+    for what, lo, hi in regs:
+        for pw, plo, phi in pool:
+            if (what, lo, hi) != (pw, plo, phi) and lo < phi and plo < hi:
+                raise DspError(f"{what} ({lo:#x}..{hi:#x}) overlaps {pw} ({plo:#x}..{phi:#x})")
+    md = [r for r in regs if r[1] == MD_DELAY_DDR][0]
+    fx = regs[0]
+    if fx[1] < md[2] and md[1] < fx[2]:
+        raise DspError(f"{fx[0]} overlaps {md[0]}")
+
+
 def placements() -> list[dict]:
     out = [{"what": what, "load_address": f"{at:#010x}", "dm_byte": f"{at - LOAD_ALIAS:#08x}",
             "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
@@ -721,6 +762,7 @@ def section7(stock: bytes) -> bytes:
     _check_free(stock, added)
     ddr = ddr_spans()
     _check_ddr(stock, ddr)
+    check_runtime_ddr()                     # v0.644: what the DSP writes at run time, against the samples
     l2 = l2_spans()
     _check_l2(stock, l2)
 

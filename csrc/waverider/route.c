@@ -607,14 +607,38 @@ static const char *said(void)
 }
 
 /* the UI loop (tune.c tn_poll), every pass: TRACK ROUTING up, and the bar's object said something new (or
- * its message ended): the screen drawn again */
+ * its message ended): the screen drawn again.
+ * v0.644 (owner, 2026-11-27: "Track routing visual doesn't update for each pattern ... the visual doesn't seem
+ * to update for each one if it is changing"): the playing pattern's routes were taken up (rt_follow, in the
+ * audio interrupt) and sent to the DSP, but nothing asked this screen to draw again: left open across a
+ * pattern change it went on showing the last pattern's routes, its [TRIG] lights too, until a key was
+ * pressed. Now a new pattern (rt_pat_cur) re-plans and redraws it at once, and a new record (rt_gen: a
+ * route changed from anywhere) redraws it */
 static u32 watch_sig D = 0;
 static int watch_left D = 0;
+static u32 watch_gen D = 0;
+static int watch_pat D = -2;
+u32 rt_pat_redraws D = 0;                       /* v0.644: redraws asked for a pattern change (the gate's check) */
 void rt_watch(void)
 {
     if (!rt_view || !screen_holds(rt_view)) {
         watch_left = 0;
+        watch_pat = -2;                         /* (opened again: drawn by its own open, nothing to ask) */
         return;
+    }
+    int pat = rt_pat_cur;
+    u32 gen = rt_gen;
+    if (watch_pat == -2) {                      /* just opened: what it shows now is what it drew */
+        watch_pat = pat;
+        watch_gen = gen;
+    } else if (pat != watch_pat || gen != watch_gen) {
+        if (pat != watch_pat) {
+            planned = 0;                        /* the routes are another pattern's: re-planned at the draw */
+            rt_pat_redraws++;
+        }
+        watch_pat = pat;
+        watch_gen = gen;
+        VIEW_DIRTY(rt_view);
     }
     const u8 *o = title_obj();
     if (!o)
@@ -643,6 +667,14 @@ static void title(void *c)
         const char *t = "TRACK ROUTING";
         while (*t)
             *p++ = *t++;
+        int n = rt_pat_cur;                     /* v0.644: whose routes these are, as PTN names it (A01..H16); */
+        if (n >= 0 && n < 128) {                /* none shown while the pattern playing is not known */
+            int k = n % 16 + 1;
+            *p++ = ' ';
+            *p++ = (char)('A' + n / 16);
+            *p++ = (char)('0' + k / 10);
+            *p++ = (char)('0' + k % 10);
+        }
     } else {
         const char *t = "ROUTE ";
         while (*t)

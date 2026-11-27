@@ -220,6 +220,34 @@ def params(p: Prog, C: dict) -> None:
         p.st(C[f"P{k}"], 0)
 
 
+def _inp(p: Prog, L: Layout) -> None:
+    """v0.644 (owner, 2026-11-27: "Ensure the input knobs work on each of the Monomachine effects"; "the INP
+    knob is supposed to also just be another gain control"): INP (H, P7, 0..127) on CHORUS, FLANGER, PHASER
+    and REVERB, the Monomachine FX machines' input level. v0.640 named the knob and read it into P7, but no
+    effect used it, so it did nothing. Now the carrier's lanes (W buf: the whole track, and what is routed
+    into it) are multiplied by (INP / 64)^2 before the effect: 64 is unity, 127 about x3.94 (+11.9 dB), 0
+    silence; dry and wet alike, as the Monomachine's INP scales the machine's input. At exactly unity the
+    lanes are not touched at all, so the bits at INP 64 (the start value, and every older project's) are
+    v0.643's. Called after params() (P7 read). Clobbers R0, R1, R2, R8, R10, R12, I1"""
+    C, W = L.ch.C, L.W
+    p.ld(0, C["P7"])
+    p.fconst(1, 1.0 / 64.0)
+    p.fop(0, 0, "*", 1)
+    p.fop(0, 0, "*", 0, "(INP / 64)^2")
+    p.fconst(1, 1.0)
+
+    def scale():
+        p.ld(8, W["buf"])
+        p.seti(1, 8, "the carrier's lanes, L then R")
+
+        def one():
+            p.ldi(2, 0, 1)
+            p.fop(2, 2, "*", 0)
+            p.stpost(1, 2)
+        p.loop_r(10, 64, one, one=12)
+    p.if_(0, "NE", 1, scale)
+
+
 PEND, CPOS = 63, 62                     # state words: the effect being cleared for, the words done
 
 # v0.637, the effects' deadline (owner: "When overruns happen, it plays an extremely loud, painful
@@ -569,6 +597,11 @@ def track(p: Prog, L: Layout) -> None:
             def maybe():
                 record()
                 params(p, L.ch.C)
+                # v0.644: INP (H) on the Monomachine's four FX machines scales what goes in (_inp); MNM FILT,
+                # MNM DLY and MNM F+D (kinds past REVERB) have no INP (H is WOFS, or unused)
+                p.ld(8, W["kind"])
+                p.iconst(12, REVERB)
+                p.if_(8, "LE", 12, lambda: _inp(p, L), kind="i")
             p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, maybe, kind="i"), kind="i")
         p.ld(8, W["kind"])
         p.iconst(12, OURS[i])
@@ -1202,17 +1235,19 @@ def _inj(p: Prog, L: Layout, i: int, ru: int) -> None:
 
 
 def _hop_gain(p: Prog, d: int, ru: int) -> None:
-    """v0.643: Fd = 0.5 / LANE_LEVEL / max(track Ru's VOL gain, VOL_FLOOR), what a source's (L + R) is
-    multiplied by on its way into Ru's INJ: the lanes back to a voice's units, and Ru's VOL undone (its chain
-    multiplies by it again). 1 / x is a guess on the bits, then three Newton steps (y (2 - x y)): all in
-    float ops, so the model is the core's to the bit. Clobbers R0, R2, R5, R6, R12, R13, I1"""
+    """v0.643: Fd = 0.5 / LANE_LEVEL / max(VOICE Ru's VOL gain, VOL_FLOOR), what a source's (L + R) is
+    multiplied by on its way into a target's INJ: the lanes back to a voice's units, and the VOL of the voice
+    it goes into undone (that voice's chain multiplies by it again). v0.644: Ru is that voice (the records
+    are per voice slot); v0.643 passed the track. 1 / x is a guess on the bits, then three Newton steps
+    (y (2 - x y)): all in float ops, so the model is the core's to the bit. Clobbers R0, R2, R5, R6, R12,
+    R13, I1"""
     p.lsh(13, ru, 9)
     p.lsh(12, ru, 5)
     p.iop(13, 12, "+", 13)
     p.lsh(12, ru, 4)
     p.iop(13, 12, "+", 13)
     p.lsh(12, ru, 2)
-    p.iop(13, 12, "+", 13, "0x234 u: its track record")
+    p.iop(13, 12, "+", 13, "0x234 v: the voice's record (v0.644: the voice, not the track)")
     p.iconst(12, TRACKS + TRACK_VOL)
     p.iop(13, 12, "+", 13)
     p.seti(1, 13)
@@ -1275,8 +1310,12 @@ def _route_out(p: Prog, L: Layout) -> None:
                 p.iconst(1, 0)
                 p.loop_r(10, 32, lambda: p.stpost(3, 1), one=12)
             p.ifz(0, "EQ", first)
-            p.ld(8, X["u"])
-            _hop_gain(p, 4, 8)
+            # v0.644: the gain undoes the VOL of the voice the block goes into (R9, the target's newest voice,
+            # kept since it was loaded above), whose chain applies it. v0.643 read the record at the TRACK's
+            # number: the DSP's records are per voice slot (0x2554b8 + 0x234 v, as record() reads them), so on
+            # the unit, where a track's voice need not be the one with its number, each hop undid another
+            # voice's VOL (and the tests, every track on the voice of its own number, could not see it)
+            _hop_gain(p, 4, 9)
             p.ld(8, X["c"])
             _lanes(p, 1, 8)
             p.ld(8, X["u"])

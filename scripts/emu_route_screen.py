@@ -364,6 +364,35 @@ def main() -> int:
         bool(a01) and cur0 == 0 and cur1 == 1 and at_a02 == {} and a02 == {4: [7]} and cur2 == 0
         and back_a01 == a01 and again_a02 == {4: [7]} and u32(lay["rt_pat_switches"]) - sw0 >= 4)
 
+    # v0.644 (owner, 2026-11-27: "Track routing visual doesn't update for each pattern ... make sure if this is
+    # either a visual error or a DSP routing error"): the routes themselves followed the pattern (the fact above:
+    # rt_mask, built and sent to the DSP), but TRACK ROUTING left open across a pattern change was never drawn
+    # again. Now it is, at once, re-planned with the new pattern's routes (route.c rt_watch, rt_pat_redraws)
+    r.step = "v0.644"
+    redraws = lambda: u32(lay["rt_pat_redraws"])               # noqa: E731
+    P.tap(YES, after=8_000_000)                                 # TRACK ROUTING, from the FX page, on A01
+    up0 = fx_vt not in views()
+    P.screen("route_19b_open_on_a01")
+    d0, rd0 = draws[0], redraws()
+    pattern(1)                                                  # A02, the screen left up
+    P.screen("route_19c_open_now_a02")
+    d1, rd1, open_a02, cur_o1 = draws[0], redraws(), masks(), i32("rt_pat_cur")
+    pattern(0)                                                  # and A01 again
+    P.screen("route_19d_open_back_on_a01")
+    d2, rd2, open_a01, cur_o2 = draws[0], redraws(), masks(), i32("rt_pat_cur")
+    up2 = fx_vt not in views()
+    for _ in range(3):                                          # back to the FX page (a PTN box first, if any)
+        if fx_vt in views():
+            break
+        P.tap(NO, after=8_000_000)
+    notes["v0.644 open across patterns"] = {"draws": [d0, d1, d2], "redraws": [rd0, rd1, rd2], "A02": open_a02,
+                                            "A01": open_a01, "cur": [cur_o1, cur_o2], "open": [up0, up2],
+                                            "back on FX": fx_vt in views()}
+    facts["v0.644: TRACK ROUTING left open while the pattern changes is drawn again at once with that pattern's "
+          "routes (A02's, then A01's again)"] = (
+        up0 and up2 and cur_o1 == 1 and open_a02 == {4: [7]} and rd1 > rd0 and d1 > d0
+        and cur_o2 == 0 and open_a01 == a01 and rd2 > rd1 and d2 > d1 and fx_vt in views())
+
     # v0.643 ("holding down ptn brings up A??, no message menus for pattern clear etc"): TRACK ROUTING is drawn
     # whole, over stock's title bar; a pattern's COPY there (PTN + FUNC + REC) now says stock's message in its bar
     P.tap(S.SRC, after=8_000_000)                               # away from the FX page and back: its name
