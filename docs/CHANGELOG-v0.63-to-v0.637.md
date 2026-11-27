@@ -10,7 +10,9 @@ step; this is the summary, newest first.
 
 ## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
 
-NOT YET GATED: built as `DN2mod-v0644-rc2.syx` (sha256 de026e06793be71a8b7411283af6067e75e92dbafeb4ebb208b4f98253841895),
+CLEARED TO FLASH on the owner's M4 bench, 2026-11-27 14:51 (all 64 steps, 1,149 unit tests, every SHARC part on
+this build's section 7, 68e5dd70...; the first rc2 run's clearance was withheld: four SHARC parts had been reused
+from older DSP code, see bench/sharc_guard.py). Released as `DN2mod-v0644.syx`, the same file. Built as `DN2mod-v0644-rc2.syx` (sha256 de026e06793be71a8b7411283af6067e75e92dbafeb4ebb208b4f98253841895),
 for the owner's M4 bench (rc1, 289f6906, without INP on MNM DLY, ran first). Here: built with the bench's own toolchain (the same GCC 13.3.0 and selas; v0.643 rc3
 rebuilt here byte for byte first), the ColdFire C through GCC's analyzer and strict bounds warnings as errors
 (clean), pyflakes over the Python (nothing real). No test was run here (the owner: "strictly on the M4").
