@@ -2419,9 +2419,25 @@ def main() -> int:
         mb_cmd = [a.venv, "-u", "scripts/emu_machine_boot.py", "--build", bdir, "--stock", stock_sec,
                   "--snapshot", ROOT.parent / "digikit/out/snapshots/dn2-1.11/boot400M.snap",
                   "--types", ",".join(map(str, mb_types)), "--out", mb_snap, "--json", mb_js]
-        ms_cmd = [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
-                  "--mod-types", ",".join(map(str, mb_types)), "--list", ",".join(map(str, _cfm.LIST_NEW)),
-                  "--png-dir", work / "machines", "--json", ms_js]
+        # v0.644 (owner, 2026-11-27: "If any one run is slower than the other, you need to reevaluate how to inspect
+        # that criteria"): on the M4 bench this step took 96 min, every other step done by minute 54, its parts one
+        # after another; and ROUTE AUDIO TO ran only once the FLTR sweep had passed (v0.643 rc3's run never reached
+        # it). Now, after the power-on, every part runs at once from that one snapshot, each its own process, and
+        # each whatever another found: our tracks' pages; MACHINE SEL's list and the FLTR list in shards (each shard
+        # picks the row before its first again, so every change from one row to the next is still made); ROUTE
+        # AUDIO TO. The shards are fixed (the commands, so the reuse key, are the same on every machine); how many
+        # run at once is DNFW_MACHINES_JOBS (the bench's scheduler), else by cores and memory
+        tr_cmd = [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
+                  "--mod-types", ",".join(map(str, mb_types)), "--png-dir", work / "machines" / "tracks", "--json",
+                  work / "machines-tracks.json"]
+        MS_SHARDS = ((0, 5), (5, 9), (9, 13), (13, 17), (17, len(_cfm.LIST_NEW)))
+        assert MS_SHARDS[-1][1] == len(_cfm.LIST_NEW) >= 17
+        ms_cmds = [(f"MACHINE SEL {lo + 1}-{hi}",
+                    [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
+                     "--list", ",".join(map(str, _cfm.LIST_NEW)), "--list-range", f"{lo}:{hi}",
+                     "--png-dir", work / "machines" / f"part{lo}", "--json", work / f"machines-{lo}.json"])
+                   for lo, hi in MS_SHARDS]
+        ms_cmd = [c for _n, c in ms_cmds]
         MB_ENV = {**EMU_ENV, "DT2_SYX": str(pathlib.Path(a.stock).resolve())}
         # v0.632, the Monomachine effects in the filter slot (docs/mfx.md): from the same power-on,
         # every row of MACHINE SEL's FLTR list picked in order (stock's six, then CHORUS, FLANGER,
@@ -2439,9 +2455,18 @@ def main() -> int:
             mf_start = work / "mfx_start.json"
             mf_start.write_text(json.dumps({str(t): {str(rid): v for rid, v in {**_mfp.START[t], **_mfp.START_ALL}.items()}
                                             for t in _mfp.SETS if t in _mfl.NEW_FILTERS}))
-            mf_cmd = [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
-                      "--filters", ",".join(map(str, _mfl.LIST_NEW)), "--filter-names", mf_names,
-                      "--filter-start", mf_start, "--png-dir", work / "mfx", "--json", mf_js]
+            # v0.644: in shards: stock's filters (quick: no knobs turned) in one, the effects two at a time, the
+            # last with the first row again (stock's names back)
+            n_fl = len(_mfl.LIST_NEW) + 1
+            n_stock = sum(1 for t in _mfl.LIST_NEW if t not in _mfl.NEW_FILTERS)
+            fl_cuts = [0, n_stock, *range(n_stock + 2, n_fl - 2, 2), n_fl]
+            mf_cmds = [(f"the FLTR list {lo + 1}-{hi}",
+                        [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
+                         "--filters", ",".join(map(str, _mfl.LIST_NEW)), "--filter-range", f"{lo}:{hi}",
+                         "--filter-names", mf_names, "--filter-start", mf_start, "--png-dir", work / "mfx" / f"part{lo}",
+                         "--json", work / f"mfx-{lo}.json"])
+                       for lo, hi in zip(fl_cuts, fl_cuts[1:])]
+            mf_cmd = [c for _n, c in mf_cmds]
 
         # v0.640: SETUP > ROUTE AUDIO TO on the same power-on (scripts/emu_route_screen.py): the owner's
         # mockup entered by his keys, a loop and a sixth target refused, the DSP's record, closed and reopened
@@ -2450,30 +2475,75 @@ def main() -> int:
             rt_cmd = [a.venv, "-u", "scripts/emu_route_screen.py", "--snapshot", mb_snap, "--stock", stock_sec,
                       "--png-dir", work / "route", "--json", work / "route.json"]
 
+        def mb_jobs():
+            """v0.644: the parts at once: DNFW_MACHINES_JOBS, else a core each (one kept) and 1.5 GB of available
+            memory each, at most 6"""
+            try:
+                n = int(os.environ.get("DNFW_MACHINES_JOBS", "0"))
+            except ValueError:
+                n = 0
+            if n > 0:
+                return n
+            mem_gb = 8.0
+            try:
+                for ln in pathlib.Path("/proc/meminfo").read_text().splitlines():
+                    if ln.startswith("MemAvailable:"):
+                        mem_gb = int(ln.split()[1]) / 1e6
+            except OSError:
+                pass
+            return max(1, min(6, (os.cpu_count() or 2) - 1, int(mem_gb // 1.5)))
+
         def mb_body(tdir):
+            import concurrent.futures as _cf    # noqa: PLC0415  (the standard library's, not ours)
             rc, out = run("machines: power-on", mb_cmd, logs, env=MB_ENV, trace=tdir)
             if rc != 0 or "machine boot: PASS" not in out:
-                return False, out[-800:]
-            rc, out = run("machines: MACHINE SEL", ms_cmd, logs, env=MB_ENV, trace=tdir)
-            good = rc == 0 and "machine sweep: PASS" in out
+                return False, "power-on: " + " | ".join(ln.strip() for ln in out.splitlines()
+                                                         if "FAIL" in ln)[:600] + " ... " + out[-400:]
+            # (name, command, what its log must say): the longest first
+            parts = [(f"machines: {n}", c, ("machine sweep: PASS", "FLTR list sweep"))
+                     for n, c in (mf_cmds if mf_cmd else [])][1:]
+            parts += [(f"machines: {n}", c, ("machine sweep: PASS", "MACHINE SEL sweep")) for n, c in ms_cmds]
+            if rt_cmd:
+                parts.append(("machines: ROUTE AUDIO TO", rt_cmd, ("route screen: PASS",)))
+            parts.append(("machines: our tracks' pages", tr_cmd, ("machine sweep: PASS", "our machines' pages")))
+            if mf_cmd:
+                n0, c0 = mf_cmds[0]
+                parts.append((f"machines: {n0}", c0, ("machine sweep: PASS", "FLTR list sweep")))
+            jobs = mb_jobs()
+            print(f"  (machines: {len(parts)} parts from the one power-on, {jobs} at once)", flush=True)
+
+            def one(part):
+                name, cmd, want = part
+                rc_, out_ = run(name, cmd, logs, env=MB_ENV, trace=tdir)
+                wild_ = LOWTRAP.pop(threading.get_ident(), None)      # (a wild read in a part: the step's, below)
+                return name, rc_ == 0 and all(w in out_ for w in want), out_, wild_
+            with _cf.ThreadPoolExecutor(max_workers=jobs) as ex:
+                done = list(ex.map(one, parts))
+            bad = []
+            for name, ok_, out_, wild_ in done:
+                if wild_:
+                    LOWTRAP.setdefault(threading.get_ident(), []).extend(wild_)
+                if not ok_:
+                    fails = [ln.strip() for ln in out_.splitlines() if ln.strip().startswith("FAIL")
+                             or "Traceback" in ln or "Error" in ln]
+                    bad.append(f"{name.split(': ', 1)[1]}: " + (" | ".join(fails[:6]) or out_[-300:].strip()))
             said = (f"a power-on with types {mb_types} on the tracks, each track of ours drawn, and all "
                     f"{len(_cfm.LIST_NEW)} rows of MACHINE SEL's own list picked: no read below 0x40000000 "
                     "by our code, no EXCEPTION")
-            if good and mf_cmd:
-                rc, out = run("machines: the FLTR list", mf_cmd, logs, env=MB_ENV, trace=tdir)
-                good = rc == 0 and "machine sweep: PASS" in out and "FLTR list sweep" in out
+            if mf_cmd:
                 said += (f"; all {len(_mfl.LIST_NEW)} rows of the FLTR list picked (stock's six, the "
                          f"{len(_mfl.NEW_FILTERS)} effects), each effect's page named as its own, its TRIG cell following its knob, "
                          "stock's names back after")
-            if good and rt_cmd:
-                rc, out = run("machines: ROUTE AUDIO TO", rt_cmd, logs, env=MB_ENV, trace=tdir)
-                good = rc == 0 and "route screen: PASS" in out
+            if rt_cmd:
                 said += ("; SETUP > ROUTE AUDIO TO: the owner's example routed by holding and pressing [TRIG]s, a "
                          "loop and a sixth target refused, the DSP's record checked, kept through NO and YES; v0.643: "
-                         "the FX page's bar says YES:ROUTING and YES opens TRACK ROUTING, each pattern its own routes")
-            return good, (said if good else out[-800:])
+                         "the FX page's bar says YES:ROUTING and YES opens TRACK ROUTING, each pattern its own routes; "
+                         "v0.644: TRACK ROUTING redrawn with each pattern's routes while it is up")
+            said += f" ({len(parts)} parts at once from the one power-on)"
+            return not bad, (said if not bad else f"{len(bad)} of {len(parts)} parts failed: " + " || ".join(bad))
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
-              "every machine, MACHINE SEL's own list (ColdFire)", [mb_cmd, ms_cmd, mf_cmd, rt_cmd, sorted(MB_ENV.items())], mb_body)
+              "every machine, MACHINE SEL's own list (ColdFire)",
+              [mb_cmd, tr_cmd, *ms_cmd, *(mf_cmd or []), rt_cmd, sorted(MB_ENV.items())], mb_body)
 
         # 6q. v0.33: the sample pages driven at random (scripts/emu_fuzz_ui.py: SAMP turns,
         # the list, the browser and its menu, page and [TRIG] keys, MACHINE SEL, the machine

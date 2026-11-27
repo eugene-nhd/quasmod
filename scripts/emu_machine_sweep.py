@@ -177,7 +177,23 @@ def tracks(a, stock, mod_types) -> dict:
             "faults": r.faults}
 
 
-def sweep(a, stock, order) -> dict:
+def _range(spec, n):
+    """v0.644: "A:B" (picks A..B-1 of N), or all of them"""
+    if not spec:
+        return 0, n
+    lo, hi = (int(x) for x in spec.split(":"))
+    if not 0 <= lo < hi <= n:
+        raise SystemExit(f"range {spec} is not inside 0:{n}")
+    return lo, hi
+
+
+def sweep(a, stock, order, lo=0, hi=None) -> dict:
+    """v0.644: picks LO..HI-1 of ORDER (all by default). A shard that starts past the first pick picks the row
+    before its first one again (a lead-in, checked as any pick): every change from one row to the next is still
+    made somewhere, as the one process walking the whole list made it (ship_gate's machines step runs the
+    shards at once, each from the same power-on)"""
+    hi = len(order) if hi is None else hi
+    start = max(lo - 1, 0)
     r = Run(a.snapshot, stock, a.png_dir)
     r.step = "settle"
     r.panel.settle(20_000_000)
@@ -188,11 +204,15 @@ def sweep(a, stock, order) -> dict:
     r.machine_sel()
     for _ in range(len(order) + 4):           # to the top (dividers are skipped)
         r.panel.tap(UP)
-    for i, t in enumerate(order):
+    for i in range(start, hi):
+        t = order[i]
         r.step = f"pick {i} (type {t})"
-        if i:
+        if i > start:
             r.machine_sel()
             r.panel.tap(DOWN)
+        else:                                 # v0.644: a shard's first row, from the top
+            for _ in range(i):
+                r.panel.tap(DOWN)
         menu = r.frame()
         r.panel.tap(YES)
         r.panel.settle(10_000_000)
@@ -205,7 +225,7 @@ def sweep(a, stock, order) -> dict:
         r.tap(SRC)
         syn = r.frame()
         row = {"i": i, "want": t, "got": got, "menu_closed": closed != menu,
-               "fltr_drawn": fltr != closed, "syn_drawn": syn != fltr, "screen": shot}
+               "fltr_drawn": fltr != closed, "syn_drawn": syn != fltr, "screen": shot, "lead_in": i < lo}
         # v0.637 (owner): one of our instruments starts with VOICE SETUP's VOICES at 1 (the
         # Monomachine's, the sample machines) or 2 (the Machinedrum's); a stock pick leaves it
         voices = r.m.read(r.m.long(KIT) + VOICE_SETUP + 5 * track + 1, 1)[0]
@@ -225,11 +245,11 @@ def sweep(a, stock, order) -> dict:
               f"{'' if row['menu_closed'] else '; the menu did not close'}"
               f"{'' if row['fltr_drawn'] and row['syn_drawn'] else '; a page did not draw'}"
               f"; VOICES {row['voices'] or 'DYN'}{'' if row['voices_ok'] else ' (WRONG)'}", flush=True)
-    facts = {"every row picked, in the list's order": ok and len(picks) == len(order),
+    facts = {"every row picked, in the list's order": ok and len(picks) == hi - start,
              "v0.640: every machine picked, stock's and ours, starts with VOICE SETUP's VOICES at 1":
-                 all(p["voices_ok"] for p in picks) and len(picks) == len(order),
+                 all(p["voices_ok"] for p in picks) and len(picks) == hi - start,
              "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}
-    return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks,
+    return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks, "range": [start, hi],
             "low": r.low, "low_steps": r.low_steps, "faults": r.faults}
 
 
@@ -240,7 +260,7 @@ ENC_G = 6                                   # encoder G: the FLTR page's TYPE (a
 ENC_H = 7                                   # encoder H: page 2's RSET (an effect's TRIG)
 
 
-def filters(a, stock, order, named, starts=None) -> dict:
+def filters(a, stock, order, named, starts=None, lo=0, hi=None) -> dict:
     """v0.632, the Monomachine effects in the filter slot (docs/mfx.md). From the FLTR page, MACHINE
     SEL opens on its FLTR column: the cursor walked to the top, then each row of the list in order
     picked with YES (the track's sound+0xDF must become that type), NO (the menu must close), and
@@ -309,7 +329,11 @@ def filters(a, stock, order, named, starts=None) -> dict:
         r.machine_sel()
         r.panel.tap(RIGHT)
         r.panel.settle(10_000_000)
-    for i, t in enumerate(list(order) + [order[0]]):
+    seq = list(order) + [order[0]]
+    hi = len(seq) if hi is None else hi             # v0.644: picks LO..HI-1, the row before LO first (sweep())
+    start = max(lo - 1, 0)
+    for i in range(start, hi):
+        t = seq[i]
         r.step = f"filter pick {i} (type {t})"
         fltr_col()                              # each pick from the column's top: UP past it, DOWN i
         for _ in range(len(order) + 4):
@@ -327,7 +351,7 @@ def filters(a, stock, order, named, starts=None) -> dict:
         r.panel.screen(f"filter{i:02d}_{t}_page")
         have, want = shorts(), {int(k): v for k, v in named.get(str(t), {}).items()} or stock_names
         row = {"i": i, "want": t, "got": got, "menu_closed": page != menu,
-               "names": have == {**stock_names, **want}, "screen": shot}
+               "names": have == {**stock_names, **want}, "screen": shot, "lead_in": i < lo}
         if str(t) in starts:                    # v0.637: the effect's start values, as the pick left them
             want_s = {int(k): v for k, v in starts[str(t)].items()}
             got_s = {rid: knob_of(rid) for rid in want_s}
@@ -401,10 +425,10 @@ def filters(a, stock, order, named, starts=None) -> dict:
               f"{'' if row.get('start_ok', True) else '; start values ' + str(row.get('start'))}", flush=True)
     facts = {"the track started on a stock filter": 0 <= first <= 5,
              "v0.637: MACHINE SEL opens on the SYN column from the FLTR page too": syn_first,
-             "every row of the FLTR list picked, in its order, and the first again": ok and len(picks) == len(order) + 1,
+             "every row of the FLTR list picked, in its order, and the first again": ok and len(picks) == hi - start,
              "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}
     return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks, "stock_names": stock_names,
-            "low": r.low, "low_steps": r.low_steps, "faults": r.faults}
+            "range": [start, hi], "low": r.low, "low_steps": r.low_steps, "faults": r.faults}
 
 
 def main() -> int:
@@ -418,6 +442,10 @@ def main() -> int:
     p.add_argument("--filter-names", default=None, help="JSON: {effect type: {record id: short name}} (dnfw.mfx.pages)")
     p.add_argument("--filter-start", default=None, help="JSON: {effect type: {record id: 0..127}} (dnfw.mfx.pages "
                                                          "START, v0.637): each read after the effect's pick")
+    p.add_argument("--list-range", default="", help="v0.644: A:B, picks A..B-1 of --list only (a shard), the row before "
+                                                     "A picked first again")
+    p.add_argument("--filter-range", default="", help="v0.644: A:B, picks A..B-1 of the FLTR picks (--filters, then the "
+                                                       "first again) only, the row before A picked first again")
     p.add_argument("--png-dir", default="out/machine-sweep")
     p.add_argument("--json", default=None)
     a = p.parse_args()
@@ -431,7 +459,8 @@ def main() -> int:
               + "".join(f"\n        read of {row['address']} at pc {row['pc']} during {row['step']} "
                         f"(callers {' '.join(row['callers'])})" for row in tr["low"][:2]))
     if a.list:
-        result["sweep"] = sweep(a, stock, [int(x) for x in a.list.split(",")])
+        order = [int(x) for x in a.list.split(",")]
+        result["sweep"] = sweep(a, stock, order, *_range(a.list_range, len(order)))
         s = result["sweep"]
         print(f"  {'ok  ' if s['ok'] else 'FAIL'}  MACHINE SEL sweep, {len(s['picks'])} pick(s)"
               + "".join(f"\n        read of {row['address']} at pc {row['pc']} during {row['step']} "
@@ -440,11 +469,16 @@ def main() -> int:
     if a.filters:
         named = json.loads(pathlib.Path(a.filter_names).read_text()) if a.filter_names else {}
         starts = json.loads(pathlib.Path(a.filter_start).read_text()) if a.filter_start else {}
-        result["filters"] = filters(a, stock, [int(x) for x in a.filters.split(",")], named, starts)
+        forder = [int(x) for x in a.filters.split(",")]
+        result["filters"] = filters(a, stock, forder, named, starts, *_range(a.filter_range, len(forder) + 1))
         f = result["filters"]
         print(f"  {'ok  ' if f['ok'] else 'FAIL'}  FLTR list sweep, {len(f['picks'])} pick(s)"
               + "".join(f"\n        read of {row['address']} at pc {row['pc']} during {row['step']} "
                         f"(callers {' '.join(row['callers'])})" for row in f["low"][:2]))
+    for part, v in result.items():
+        for k, ok_ in ((v or {}).get("facts") or {}).items():
+            if not ok_:
+                print(f"  FAIL  {part}: {k}")
     good = all(v is None or v["ok"] for v in result.values())
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps(result, indent=1))
