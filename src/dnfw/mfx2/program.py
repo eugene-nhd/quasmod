@@ -97,6 +97,15 @@ assert BUF_STRIDE == 1 << BUF_SHIFT
 # room's tail, past every effect's lines (Layout checks), so starting an effect never clears it
 INJ_OFF = BUF_STRIDE - 0x100
 INJ_LIMIT = 0x85                        # an INJ word of 64 and more (exponent 0x85), or not finite: none added
+# v0.643 (owner, 2026-11-26: serial routing "quieter each hop"): the target's chain multiplies what comes in by
+# its AMP's VOL gain (stock's track record + 0x228, (VOL / 32768)^2: 0.7385 at the init sound's VOL 110, -2.6 dB
+# a hop; dnfw.waverider.frame RECORD_FIELDS, read by the amp's setup, dnfw.waverider.voice AMP_SETUP). So what
+# goes into INJ is divided by that gain: a hop gives back what came in, whatever the target's VOL; its filter,
+# envelope and LEVEL (the scatter) still act on it. Below VOL_FLOOR (-24 dB) the division stops, so a target
+# turned down that far turns the routed audio down with it, and INJ stays within 16 x its input
+TRACKS, TRACK_STRIDE, TRACK_VOL = 0x2554B8, 0x234, 0x228   # dnfw.waverider.voice TRACKS: 16 records
+VOL_FLOOR = 1.0 / 16
+RECIP_SEED = 0x7EF311C3                 # 1/x's first guess, on the bits (three Newton steps: float32's own)
 SLICE = 1024                            # v0.637a: a started effect's DDR room cleared 1,024 words a block (was 4,096:
                                         # some 40,000 cycles of DDR writes in the block the effect was picked in)
 SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12", "M14",
@@ -1192,6 +1201,35 @@ def _inj(p: Prog, L: Layout, i: int, ru: int) -> None:
     p.seti(i, 13)
 
 
+def _hop_gain(p: Prog, d: int, ru: int) -> None:
+    """v0.643: Fd = 0.5 / LANE_LEVEL / max(track Ru's VOL gain, VOL_FLOOR), what a source's (L + R) is
+    multiplied by on its way into Ru's INJ: the lanes back to a voice's units, and Ru's VOL undone (its chain
+    multiplies by it again). 1 / x is a guess on the bits, then three Newton steps (y (2 - x y)): all in
+    float ops, so the model is the core's to the bit. Clobbers R0, R2, R5, R6, R12, R13, I1"""
+    p.lsh(13, ru, 9)
+    p.lsh(12, ru, 5)
+    p.iop(13, 12, "+", 13)
+    p.lsh(12, ru, 4)
+    p.iop(13, 12, "+", 13)
+    p.lsh(12, ru, 2)
+    p.iop(13, 12, "+", 13, "0x234 u: its track record")
+    p.iconst(12, TRACKS + TRACK_VOL)
+    p.iop(13, 12, "+", 13)
+    p.seti(1, 13)
+    p.ldi(0, 0, 1, "its VOL gain")
+    p.fconst(2, VOL_FLOOR)
+    p.fop(0, 0, "MAX", 2)
+    p.iconst(12, RECIP_SEED)
+    p.iop(2, 12, "-", 0, "1 / VOL, a first guess")
+    p.fconst(6, 2.0)
+    for _ in range(3):
+        p.fop(5, 0, "*", 2)
+        p.fop(5, 6, "-", 5)
+        p.fop(2, 2, "*", 5, "y (2 - x y)")
+    p.fconst(5, 0.5 / LANE_LEVEL)
+    p.fop(d, 2, "*", 5)
+
+
 def _bit(p: Prog, d: int, addr: int, rx: int) -> None:
     """Rd = bit Rx of the word at ADDR. Clobbers R5, R12"""
     p.ld(d, addr)
@@ -1209,8 +1247,9 @@ def _route_out(p: Prog, L: Layout) -> None:
     block; next block, before the voices' chain, inject() adds INJ into the target's voice (X injv u): its
     newest, if that has had a note for it since it came to the track (X vt: a voice moved by a VOICES change
     still has its old track's pan, envelopes and level until it plays for the new one). Until then the target
-    gets nothing (its own amp would be its old track's). The source is heard only through its targets (its
-    lanes zeroed after stock's sends, _route_all)"""
+    gets nothing (its own amp would be its old track's). v0.643: divided by the target's VOL gain (_hop_gain),
+    so a hop gives back what came in. The source is heard only through its targets (its lanes zeroed in our
+    pass, _route_all)"""
     A, X = L.A, L.X
     p.ld(8, X["u"])
     _at(p, 1, A["NEW"], 8)
@@ -1236,11 +1275,12 @@ def _route_out(p: Prog, L: Layout) -> None:
                 p.iconst(1, 0)
                 p.loop_r(10, 32, lambda: p.stpost(3, 1), one=12)
             p.ifz(0, "EQ", first)
+            p.ld(8, X["u"])
+            _hop_gain(p, 4, 8)
             p.ld(8, X["c"])
             _lanes(p, 1, 8)
             p.ld(8, X["u"])
             _inj(p, L, 3, 8)
-            p.fconst(4, 0.5 / LANE_LEVEL)
 
             def one():
                 p.ldi(2, 32, 1, "R")
@@ -1262,8 +1302,11 @@ def _route_out(p: Prog, L: Layout) -> None:
 
 
 def _route_all(p: Prog, L: Layout) -> None:
-    """X t's carrier into each of its targets (TGT t), then marked for zero_program (X zmask): stock's sends
-    read it first (v0.642; before, its lanes were zeroed here, and its own sends went silent)"""
+    """X t's carrier into each of its targets (TGT t), then its lanes zeroed here, before stock's FX sends
+    read them: v0.643 (owner, 2026-11-26: "master fx should affect the last track in the routing chain";
+    only the last track feeds it): a source sends nothing to the delay, reverb or chorus, and the last track's
+    sends take everything that reached it (v0.642 zeroed them after the sends, so each source fed them at its
+    own levels). Still marked for zero_program (X zmask), which finds them zero"""
     A, X = L.A, L.X
     p.iconst(0, 0)
     p.st(X["u"], 0)
@@ -1292,11 +1335,15 @@ def _route_all(p: Prog, L: Layout) -> None:
         p.st(X["u"], 8)
     p.loop(X["j"], 16, target)
     p.ld(8, X["c"])
+    _lanes(p, 1, 8)
+    p.iconst(0, 0)
+    p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12)
+    p.ld(8, X["c"])
     p.iconst(1, 1)
     _sh(p, 1, 1, 8)
     p.ld(0, X["zmask"])
     p.iop(0, 0, "OR", 1)
-    p.st(X["zmask"], 0, "its carrier: zeroed after stock's sends (zero_program)")
+    p.st(X["zmask"], 0, "its carrier: zeroed here, before stock's sends (zero_program finds it zero)")
 
 
 def _sig(p: Prog) -> None:

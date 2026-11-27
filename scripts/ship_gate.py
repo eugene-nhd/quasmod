@@ -2245,6 +2245,13 @@ def main() -> int:
                   f"poke:{lay['smp_func_held']:#x}:00000000",
                   f"poke:{lay['smp_load_seen']:#x}:00000000",
                   f"call:{lay['smp_dsp_load']:#x}", "wait:4"]
+            # v0.643 (owner: "Warn if getting close to what is going to cause lag"): at 63 % nothing is said;
+            # at 95 % stock's title bar says DSP LOAD HIGH (95), once (the next not within five seconds)
+            if "smp_load_warns" in lay:
+                ms += [f"mem:{lay['smp_load_warns']:#x}:4", "png:quiet",
+                       f"poke:{lay['smp_load_peak']:#x}:000003b6", f"poke:{lay['smp_load_seen']:#x}:00000fff",
+                       "wait:10", "png:warn", f"mem:{lay['smp_load_warns']:#x}:4", "wait:10",
+                       f"mem:{lay['smp_load_warns']:#x}:4"]
             mjs = work / "meter.json"
             m_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
                      "--snapshot", snap, "--steps", ",".join(ms), "--png-dir", work / "meter", "--json", mjs]
@@ -2259,10 +2266,17 @@ def main() -> int:
                     facts = {"628 permille reads 63 %": d0[:1] == [63],
                              "none in the last second reads -1": d0[1:2] == [-1],
                              "FUNC held draws something else in the tempo's place": shots.get("tempo") != shots.get("load")}
+                    if "smp_load_warns" in lay:
+                        mem = r.get("memory", {})
+                        wk = f"{lay['smp_load_warns']:#x}"
+                        warns = [int(mem.get(k, "ffffffff"), 16) for k in (wk, f"{wk}@1", f"{wk}@2")]
+                        facts["v0.643: at 63 % no warning; at 95 % the bar says DSP LOAD HIGH, once in five seconds"] = (
+                            warns == [0, 1, 1] and shots.get("warn") != shots.get("quiet"))
                     good = len(d0) == 2 and all(facts.values())
                     why = f"{facts} d0={d0}"
                 return good, ("the DSP load meter: the half second's peak in percent, none when the DSP is "
-                              "silent; drawn in place of the tempo while FUNC is held" if good else why)
+                              "silent; drawn in place of the tempo while FUNC is held; v0.643: 90 % or more said in "
+                              "the title bar, once in five seconds" if good else why)
             later("meter", "DSP load meter (ColdFire)", "DSP load meter (ColdFire)", [m_cmd, sorted(EMU_ENV.items())], m_body)
 
         # 6o. v0.33: MACHINE SEL to a Monomachine machine gives it its own start (dnfw.mnm's
@@ -2455,7 +2469,8 @@ def main() -> int:
                 rc, out = run("machines: ROUTE AUDIO TO", rt_cmd, logs, env=MB_ENV, trace=tdir)
                 good = rc == 0 and "route screen: PASS" in out
                 said += ("; SETUP > ROUTE AUDIO TO: the owner's example routed by holding and pressing [TRIG]s, a "
-                         "loop and a sixth target refused, the DSP's record checked, kept through NO and YES")
+                         "loop and a sixth target refused, the DSP's record checked, kept through NO and YES; v0.643: "
+                         "the FX page's bar says YES:ROUTING and YES opens TRACK ROUTING, each pattern its own routes")
             return good, (said if good else out[-800:])
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
               "every machine, MACHINE SEL's own list (ColdFire)", [mb_cmd, ms_cmd, mf_cmd, rt_cmd, sorted(MB_ENV.items())], mb_body)
@@ -2810,7 +2825,7 @@ def main() -> int:
         # corrupted, another project's record refused, ERASE's lock, every write in its region)
         if "tn_poll" in lay:
             tr_syms = work / "tune_syms.json"
-            tr_syms.write_text(json.dumps({k: v for k, v in lay.items() if k.startswith(("smp_", "tn_"))}))
+            tr_syms.write_text(json.dumps({k: v for k, v in lay.items() if k.startswith(("smp_", "tn_", "rt_", "rp_"))}))
             tr_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
                       "--snapshot", snap, "--steps", f"link16:{tr_syms}:tune", "--png-dir", work / "tunerec"]
 
@@ -2821,10 +2836,12 @@ def main() -> int:
                     return False, out[-900:]
                 r = json.loads(res.read_text())
                 facts = r.get("facts", {})
-                good = bool(r.get("ok")) and len(facts) >= 9 and all(facts.values())
+                good = bool(r.get("ok")) and len(facts) >= 15 and all(facts.values())
                 return good, ("each project's tuning: written after two seconds into its own sectors, read on "
                               "LOAD and at power-on, reset by NEW, a corrupted copy falls back, another project's "
-                              "refused, nothing written under ERASE's lock, every write in its region" if good else
+                              "refused, nothing written under ERASE's lock, every write in its region; v0.643, each "
+                              "pattern's routes kept with the project (a block of its own), taken up when the pattern "
+                              "playing changes, kept by SAVE AS, cleared by NEW, a corrupted copy falls back" if good else
                               json.dumps({k: v for k, v in facts.items() if not v})[:800] + f" writes={r.get('writes')}")
             later("tunerec", "microtuning: each project's tuning record (ColdFire)",
                   "microtuning: each project's tuning record (ColdFire)", [tr_cmd, sorted(EMU_ENV.items())], tr_body)

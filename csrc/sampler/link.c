@@ -342,6 +342,62 @@ int smp_skipped_any(void)                       /* any voice, within the last ha
     return 0;
 }
 
+/* v0.643 (owner, 2026-11-26: "if too many are assigned, the machine starts to tweak out. I am not sure if it's
+ * just limitations. Warn if getting close to what is going to cause lag (temp warning screen)"): the DSP near
+ * the end of its frame (the meter's half-second peak, 90 % or more busy) or its guard leaving voices out for
+ * time (smp_skipped_any: the lag itself): stock's title bar says so, as its own messages do (0x4005628c SAY on
+ * the bar's object, its pointer at 0x446478c8; two seconds, and on TRACK ROUTING too), at most every five
+ * seconds. Called from the UI loop (tune.c tn_poll), as stock's own callers are. No '%' in the text: the bar
+ * may draw it as a format */
+#define LW_SAY ((void (*)(void *, void *))0x4005628Cu)
+#define LW_STR_NEW ((void (*)(void *, const char *, void *))0x401CE69Eu)  /* std::string(s, alloc) */
+#define LW_STR_FREE ((void (*)(void *))0x401CCBEEu)
+#define LW_TITLE (*(void *volatile *)0x446478C8u)
+#define LW_HIGH 90                              /* percent busy */
+#define LW_EVERY 7500u                          /* FRAMES: five seconds */
+u32 smp_load_warns __attribute__((section(".data"))) = 0;     /* warnings said (the gate's check) */
+static u32 lw_at __attribute__((section(".data"))) = 0;
+static int lw_any __attribute__((section(".data"))) = 0;
+static u32 lw_str[4] __attribute__((section(".data")));        /* the string object (no memset here) */
+static u32 lw_alloc __attribute__((section(".data")));
+static char lw_text[24] __attribute__((section(".data")));
+
+void smp_load_warn(void)
+{
+    int load = smp_dsp_load(), cut = smp_skipped_any();
+    if (load < LW_HIGH && !cut)
+        return;
+    u32 now = FRAMES;
+    if (lw_any && now - lw_at < LW_EVERY)
+        return;
+    void *o = LW_TITLE;
+    if ((u32)o < 0x44000000u || (u32)o >= 0x48000000u || ((u32)o & 1u))
+        return;
+    const char *head = cut ? "DSP OVERLOAD" : "DSP LOAD HIGH";
+    char *p = lw_text;
+    while (*head)
+        *p++ = *head++;
+    if (load >= 0) {                            /* (no reading: no number) */
+        int v = load > 100 ? 100 : load;
+        *p++ = ' ';
+        *p++ = '(';
+        if (v >= 100)
+            *p++ = '1';
+        if (v >= 10)
+            *p++ = (char)('0' + v / 10 % 10);
+        *p++ = (char)('0' + v % 10);
+        *p++ = ')';
+    }
+    *p = 0;
+    lw_str[0] = lw_str[1] = lw_str[2] = lw_str[3] = 0;
+    LW_STR_NEW(lw_str, lw_text, &lw_alloc);
+    LW_SAY(o, lw_str);
+    LW_STR_FREE(lw_str);
+    lw_at = now;
+    lw_any = 1;
+    smp_load_warns++;
+}
+
 /* track T's playhead as a fraction x POS_ONE, or -1: none (nothing playing, or no news from
  * the DSP for a while) */
 /* v0.30: the DSP sends a position per VOICE (its slot's state), not per track; with the
@@ -400,6 +456,8 @@ u32 smp_rt_sends __attribute__((section(".data"))) = 0;
 void smp_tdm(u32 h)
 {
     periods++;
+    extern void rt_follow(void);                /* v0.643: the playing pattern's routes (route.c) */
+    rt_follow();
     u32 cw[CMD_WORDS], rw[RT_WORDS];
     if (smp_blank_req != blank_seen) {
         blank_seen = smp_blank_req;

@@ -64,7 +64,10 @@ ROUTE_ENTRIES = ["rt_menu_first", "rt_ctor", "rt_draw", "rt_key", "rt_leds", "rt
                  "rt_menu_add", "rt_mask", "rt_words", "rt_cur", "rt_gen", "rt_view", "rt_held", "rt_refused",
                  "rt_toggles", "rt_solves", "rt_targets", "rt_load", "fx_page_draw", "tr_pend_stub", "tr_view",
                  "rt_stops", "rt_shortcuts", "rt_fx_key", "rt_stop_key", "wr_fx_named",
-                 "rt_stop_presses"]       # v0.642
+                 "rt_stop_presses",       # v0.642
+                 "rt_pat", "rt_pat_cur", "rt_pat_switches", "rt_follow", "rt_follow_ui", "rt_pattern", "rt_busy",
+                 "rt_yes_opens", "rt_hints", "rt_fx_hint", "rp_writes", "rp_reads", "rp_bad",
+                 "rt_pat_set", "rt_pat_resync", "tn_touch", "rt_said", "rt_watch", "smp_load_warn", "smp_load_warns"]   # v0.643
 LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + ROUTE_ENTRIES
 
 

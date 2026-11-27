@@ -230,13 +230,18 @@ each region checked against its bounds before the stock block driver (`0x4012c59
 | `0x600001` .. `0x6C8000` | the sample link | the pool image (400 MB, `POOL_BYTES`) |
 | `0x6D0000`, `0x6D0001` | the per-project sample pools (`csrc/sampler/pools.c`, `docs/project-pools.md`) | the superblock (`DN2J`), two copies: owner, generation, a switch's intent |
 | `0x6D0100` .. `0x6E02FF` | the per-project sample pools | 129 lists (128 projects + the legacy list) x 2 copies x 256 sectors (`DN2K` header, sums, directory page, meta block, slice area) |
+| `0x6E0400` .. `0x6E04FF` | microtuning (`csrc/sampler/tune.c`, `docs/microtuning.md`) | each project's tuning record, 2 copies of one sector (`0x6E0400 + 2p + c`); since v0.640 it also carries the routes playing when it was written |
+| `0x6E0800` .. `0x6E10FF` | v0.643, each pattern's routes (`csrc/sampler/tune.c` `rp_*`, `csrc/waverider/route.c` `rt_pat`) | each project's block, 2 copies of 9 sectors (`0x6E0800 + 18p + 9c`): `DN2R`, version, project, sequence, 128 patterns x 16 target masks, check |
+| `0x6F0000` .. `0x6F0700` | the library's extension (`csrc/sampler/lib.c` `LIB_X_AT`) | its header (`DN2X`) and 1,792 index sectors |
 | `0x6FF000` | DIRECT JUMP (`csrc/jump/jump.c`, `docs/jump.md`) | the mod's settings sector (`DN2S`, version, flags, check); bit 0: DIRECT JUMP |
 | `0x700000` .. the device's end | the +Drive library (`csrc/sampler/lib.c`) | superblock (`DN2L`), index, folders, then the samples' frames |
 
-Free between them: `0x6C8001..0x6CFFFF`, `0x6D0002..0x6D00FF`, `0x6E0300..0x6FEFFF`. A new region takes a range
+Free between them: `0x6C8001..0x6CFFFF`, `0x6D0002..0x6D00FF`, `0x6E0300..0x6E03FF`, `0x6E0500..0x6E07FF`,
+`0x6E1100..0x6EFFFF`, `0x6F0701..0x6FEFFF`. A new region takes a range
 from there and adds its row here and a `_Static_assert` against its neighbours in its C.
 
 **v0.39, ERASE MOD DATA** (`csrc/sampler/erase.c`, `docs/erase-mod-data.md`) TRIMs exactly the four
 mod rows above (the pool image `0x600000..0x6C8000`, the lists' whole range `0x6D0000..0x6E02FF`, the
 settings sector, the library to the device's end) and nothing below `0x600000`. A new region must be
-added to its job table and `er_inside`, or it survives an erase.
+added to its job table and `er_inside`, or it survives an erase. The tunings' records and (v0.643) the
+routes' blocks are not in it yet: a project's tuning and its patterns' routes survive an erase.

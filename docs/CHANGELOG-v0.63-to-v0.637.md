@@ -1,4 +1,4 @@
-# Changelog, v0.63 FLEXLEVEL to v0.642
+# Changelog, v0.63 FLEXLEVEL to v0.643
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
 v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
@@ -7,6 +7,94 @@ and v0.640 (6a648ede) on 2026-11-25, and v0.642 (bbdbdd23) on 2026-11-26 by the 
 M4 (the bench, below);
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
+
+## v0.643 (2026-11-26): serial routing's level; the master FX from the last track; YES on the FX page; each pattern its own routes
+
+NOT YET GATED: the full gate runs on the owner's M4 bench (`DN2mod-v0643-rc3.syx`; rc1 without the load
+warning; rc2 failed FLEX out and the FLTR sweep's RING MOD knobs there; rc3 passed every step but that
+one: RING MOD's TRIG stayed ON after its turn, every screen before it byte for byte v0.642 rc3's, the
+pick alone passing here. The machines check now makes a turn that changed nothing once more and says so;
+the firmware under test is rc3's, unchanged). Here, on rc1's code (rc2's warning: the meter step and the tuning record again): the gate's quick checks (preflight, code-fresh, rebuild, DSP identity and hardware rules, symbols,
+ColdFire, Overbridge), the unit tests nearest the changes (128), the DSP's models (bit-exact), and the
+ColdFire emulator's route screen, tuning record, slides (build and stock, compared as the gate does) and
+UI fuzz with the real-rate audio interrupt (3 of 3); no SHARC run (the owner: "No, models only").
+
+The owner's list (2026-11-26), each item as built or as found:
+
+- **"track volume inconsistent when serial routing"** (asked: quieter each hop). Each hop went through
+  the receiving track's AMP, whose VOL gain ((VOL / 32768)^2: 0.7385, -2.6 dB, at the init sound's
+  VOL 110) took its share again at every hop. What goes into a receiving track is now divided by that
+  track's VOL gain, so its AMP gives back what came in: 1 > 2 > 3 is as loud at 3 as at 2, whatever
+  their VOLs. The receiving track's filter, envelope and LEVEL still act on it; only below VOL 32
+  (-24 dB, the floor) does its VOL turn the routed audio down with it. The division is a guess on the
+  float's bits and three Newton steps (`dnfw.mfx2.program._hop_gain`), in the model to the bit.
+- **"master fx should affect the last track in the routing chain"** (asked: only the last track). A
+  track that routes into another sends nothing to the master FX (DEL, REV, CHR) itself: its audio
+  reaches them through the last track of its chain, with that track's sends. The source's lanes are
+  cleared in our pass, before stock's sends read them.
+- **"verify if too many p-locks freeze the unit"**: not reproduced. The slides check now fills the
+  pattern's whole lock pool (80 records, every one locking all 128 steps; on the build two of them
+  SLIDE and SLEN, on at every step), runs every step's trig as the note block does (the builder and
+  the applier, ours hooked in) with a real frame after each, then SAVE and LOAD, and a new lock with
+  the pool full: everything returns, the lists' spare tail (the arp's and ours) is never reached by
+  stock's entries, the pool comes back whole, and the new lock is refused at once. One cost found and
+  cut: a SLIDE trig searched the slots it had taken for every locked entry (74 locked slots: 2,700
+  compares in the frame interrupt; the busiest trig 4,555 blocks against stock's 718). A bit per slot
+  now: the same slots in the same order, so the same sound.
+- **"holding down ptn brings up A??, no message menus for pattern clear etc"**: nothing removed. On the
+  emulator, with the keys held together as fingers would (PTN, FUNC and the transport keys share one
+  key channel: the earlier probe pressed them one at a time), stock and the build show the same
+  screens: A?? while PTN is held (stock's own), "Cleared 1 sequence!" (PTN + FUNC + PLAY), "Copy
+  Pattern A01" (+ REC), "Pasted 1 Pattern" (+ STOP), the BANK / SELECT PTN box after the release, on
+  stock's pages, the FX page and our machines' pages alike. One screen said nothing: TRACK ROUTING,
+  which is drawn whole, over stock's title bar (the operation itself still happened). Its bar now says
+  a message stock says while it is up, for as long as stock shows it (stock's title object, 0x446478c8:
+  the text at +72, its countdown at +76). Nothing redrew this screen when stock spoke with PTN held, so
+  the UI loop watches that object and asks for the redraw. A page's name said just before it opened
+  (MASTER FX) is not shown. The other difference is PTN + YES / NO, which is DIRECT JUMP (v0.39):
+  DIRECT JUMP ON / OFF and the box stays, where stock closes PTN mode.
+- **"in FX menu, if (YES) is pressed, should bring up the pattern routing menu. FX menu should state
+  YES = Track Routing somewhere, where it wont conflict with other ui elements, must be small"**: YES
+  on the FX page opens TRACK ROUTING ([FX] again still does), NO goes back. The page's title bar says
+  YES:ROUTING in the small font, right of MASTER FX, where the bar is empty; it is drawn only while the
+  bar shows the page's own title (a message, a value or the pattern's name there is left alone). YES with
+  FUNC or a [TRIG] held stays what it was.
+- **"Track routing should be remembered when patterns change. each pattern should remember what has
+  been assigned"**: each of the 128 patterns has its own routes. TRACK ROUTING edits the playing
+  pattern's; when the playing pattern changes, its routes are taken up within one audio period (the
+  audio interrupt, and the UI loop as well), so its first step plays with them. A pattern whose routes
+  are the ones playing (most: none) builds nothing and sends the DSP nothing (rc3: rc2 rebuilt and
+  re-sent them at every change, and the gate's FLEX-out check, nothing sent while a track plays,
+  failed on the M4 bench). Kept with the project
+  in a block of its own on the +Drive (0x6E0800 + 18 p, two copies of 9 sectors, written in turn two
+  seconds after a change, beside the tuning record; docs/memory-map.md), read on LOAD and at power-on,
+  carried by SAVE AS, cleared by NEW; a copy that does not check out is refused and the other used. A
+  project saved before v0.643 plays the routes it had in every pattern. ERASE MOD DATA does not clear
+  these blocks yet, as it does not clear the tunings.
+- **"inspect and find out potential areas for overruns, remedy (must not affect dsp)"**: the ColdFire
+  C (21,500 lines) compiled again with GCC 13's static analyzer and its strictest bounds warnings
+  (`-fanalyzer -Warray-bounds=2 -Wstringop-overflow=4 -Wformat-overflow=2`): no warning in any file.
+  The new block's reads and writes check their sectors as every other writer does (`rp_in`), and a
+  read that does not come back the same is not applied. Nothing on the DSP changed for this.
+- **"conflicts between assigned digitakt samples and new additions ... bitcrushed when assigning samples
+  to oneshot"** (the owner: samples already on the +Drive, slots A01..A06, the BBox samples): not
+  reproduced. The BBox sounds are the Monomachine's own 12-bit drums; the ONESHOT reads a sample through
+  the DT2's 6-tap interpolator at 96 kHz, so a low rate alone does not crush it. Open: whether the
+  browser's preview (FUNC + YES) of the same slot sounds clean, and what the track's BR and SRR are.
+- **The DSP near its limit, said** (the owner: "if too many are assigned, the machine starts to tweak
+  out ... Warn if getting close to what is going to cause lag (temp warning screen)"): when the DSP's
+  load meter (v0.32: the last half second's busiest) reaches 90 %, or its guard leaves voices out for
+  time (the lag itself), stock's title bar says DSP LOAD HIGH (93) or DSP OVERLOAD (100) for its two
+  seconds, at most every five seconds, on any page (TRACK ROUTING too). Nothing changes on the DSP:
+  the reading was already there (FUNC held on the PERC and Monomachine pages shows it). Only the DSP is
+  watched; the ColdFire's own time is not measured on the unit.
+- **"P locks dont range up and down when knob is adjusted after p lock is set"**: on the emulator the
+  build does what stock does. With the trig held, the lock moves up and down with the knob (ONESHOT's
+  STRT and its FLTR FREQ on the build; FM's on stock); with no trig held the knob moves the track's
+  own value and every locked step keeps its lock (Elektron's locks are absolute).
+
+Also: the emulator probe's direct calls run (they ran nothing: the fast stepper's spent budget stopped
+them at once); the tuning check's facts 10..15 (the routes' blocks), the route check's v0.643 facts.
 
 ## v0.642 (2026-11-26): routing into the chain; the crashes; STOP twice; MASTER FX; the MnM delay
 

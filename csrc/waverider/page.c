@@ -315,8 +315,11 @@ void wr_screen(void *screen, void *canvas)
         smp_fb_draw(canvas, smp_samp_of(UI_TRACK));
     else if (smp_list_visible())                /* v0.25: the sample list, over the title bar too */
         smp_list_draw(canvas);
-    else
+    else {
         tn_kb_draw(canvas);                     /* KB SETUP's H slot, when KB SETUP is on top */
+        extern void rt_fx_hint(void *canvas);   /* v0.643: YES:ROUTING on the FX page's title (route.c) */
+        rt_fx_hint(canvas);
+    }
 }
 
 /* the UI loop's redraw test, as stock (and the names kept current, once a loop; and

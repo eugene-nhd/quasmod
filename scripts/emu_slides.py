@@ -270,13 +270,14 @@ def main() -> int:
         uc.reg_write(K.UC_M68K_REG_A7, sp)
         for r, v in (set_regs or {}).items():
             uc.reg_write(getattr(K, f"UC_M68K_REG_{r}"), v & 0xFFFFFFFF)
-        bounded.run(uc, machine.m, fn, until if until is not None else SENTINEL, limit)
+        blocks = bounded.run(uc, machine.m, fn, until if until is not None else SENTINEL, limit)
         out = {r: uc.reg_read(getattr(K, f"UC_M68K_REG_{r}")) for r in
                ("D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "A0", "A1", "A2", "A3", "A4", "A5", "A6")}
         pc = uc.reg_read(K.UC_M68K_REG_PC)
         for r, v in zip(regs, saved):
             uc.reg_write(r, v)
         out["PC"] = pc
+        out["blocks"] = blocks
         return out
 
     def u16(va):
@@ -1025,6 +1026,85 @@ def main() -> int:
         # own, outside the UI's run)
         widgets_check(idle_frame)
         live_check(held_frame, 1, 1, 7, 1, "held, locked")
+
+    # ---- v0.643 (owner, 2026-11-26: "verify if too many p-locks freeze the unit"): the pattern's
+    # lock pool full -- all 80 records, every one locking all 128 steps (on the build two of them
+    # SLD / SLEN, SLIDE on at every step) -- and every step's trig run as the note block runs it
+    # (sound, undo, the lock-list builder, the applier), a real frame ISR after each. Each call must
+    # return (bounded.run raises on a runaway: a hang), the list's spare tail (our values at SL_EXT,
+    # the arp's past 101 entries) is never reached by stock's entries, the busiest trig's and
+    # frame's cost is kept beside stock's (the gate's report), SAVE then LOAD gives the pool back,
+    # and a new lock with the pool full is refused, at once
+    def full_pool():
+        res = {}
+        full = machine.alloc(TABLE_BYTES)
+        machine.write(full, b"\xff" * (REC * RECS))
+        machine.write(full + INDEX, b"\xff" * (16 * 101))
+        recs = 0
+        if build:                                       # ours first: a new record of ours needs spares
+            for step in range(128):
+                call(sl_set, full, T, step, 0, 1)       # SLIDE on
+                call(sl_set, full, T, step, 1, 4)       # SLEN 1 step
+            recs = sum(1 for i in range(RECS) if machine.read(full + REC * i, 1) != b"\xff")
+        # the frame's parameters a lock can be on: stock's SAVE stores 65 and 100 (no parameter of
+        # FM TONE's) as id 0, and LOAD gives them back as slot 0, on stock as on the build
+        slots = [x for x in range(25, 101) if x not in (65, 93, 94, 100)]
+        pairs = [(T, x) for x in slots] + [(1, x) for x in slots]
+        k = 0
+        while recs < RECS:
+            t_, slot = pairs[k]
+            k += 1
+            at = full + REC * recs
+            machine.write(at, bytes([slot, t_]) + b"".join(
+                struct.pack(">H", (0x400 + 0x91 * (slot + 7 * st)) & 0x7FFF) for st in range(128)))
+            machine.write(full + INDEX + 101 * t_ + slot, bytes([recs]))
+            recs += 1
+        res["records"] = recs
+        worst_trig, worst_frame, tails, runaway = 0, 0, True, None
+        try:
+            for step in range(128):
+                put32(FRAMES, 0x2000 + 3 * step)
+                lst = machine.alloc(LIST_BYTES)
+                machine.write(lst, b"\x5a" * LIST_BYTES)
+                n = 0
+                if build:
+                    n += call(lay["sl_pre"], V, T)["blocks"]
+                n += call(UNDO, V, SRC, snd)["blocks"]
+                n += call(BUILD, T, lst, full, snd + 48, step, step, 0)["blocks"]
+                n += call(APPLY, V, lst, SRC)["blocks"]
+                worst_trig = max(worst_trig, n)
+                # stock's entries (eight bytes each from +20, one a locked slot: 80 at most) never
+                # reach the spare tail, where the arp's (+828) and ours (SL_EXT) go
+                tails &= machine.read(lst + 20 + 8 * RECS, 828 - (20 + 8 * RECS)) == b"\x5a" * (828 - (20 + 8 * RECS))
+                r_ = call(ISR, until=ISR_RTE, limit=50_000_000)
+                worst_frame = max(worst_frame, r_["blocks"])
+                if r_["PC"] != ISR_RTE:
+                    runaway = f"frame after step {step}: pc {r_['PC']:#x}"
+                    break
+        except bounded.Runaway as e:
+            runaway = str(e)
+        res["worst_trig_blocks"], res["worst_frame_blocks"] = worst_trig, worst_frame
+        res["runaway"] = runaway
+        res["stock_entries_short_of_the_tails"] = bool(tails)
+        stored = machine.alloc(REC * RECS)
+        try:
+            call(SAVE, stored, full)
+            back = machine.alloc(TABLE_BYTES)
+            call(LOAD, back, stored)
+            res["save_load_same"] = all(machine.read(back + REC * i, REC) == machine.read(full + REC * i, REC)
+                                        for i in range(RECS))
+            if build:                                   # a new lock of ours, the pool full: refused, at once
+                r_ = call(sl_set, back, 2, 5, 0, 1)
+                res["full_refused"] = r_["D0"] == 0 and r_["blocks"] < 20_000
+        except bounded.Runaway as e:
+            res["runaway"] = res["runaway"] or str(e)
+        return res
+    fp = full_pool()
+    report["full_pool"] = fp
+    if build:
+        check("v0.643: the lock pool full (80 records, all 128 steps, SLIDE on every step): every trig and "
+              "frame returns, SAVE and LOAD give it back, a new lock refused at once",
+              fp["records"] == RECS and not fp["runaway"] and fp["save_load_same"] and fp["full_refused"], fp)
 
     faults = getattr(machine.m, "faults", [])[faults_before:]
     check("no fault", not faults, f"{len(faults)} fault(s)")

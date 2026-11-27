@@ -19,6 +19,15 @@ the one held still in its channel's mask, as two fingers would.
 - NO closes it, YES opens it again with the routes kept;
 - v0.641: track 1's FX machine page shows its OUT box (1 > 2), the number centred in it; v0.642: five
   (1 > 2 3 7 9 14), each centred, no two alike;
+- v0.643 (owner, 2026-11-26: "in FX menu, if (YES) is pressed, should bring up the pattern routing menu. FX
+  menu should state YES = Track Routing somewhere, where it wont conflict with other ui elements, must be
+  small"): the FX page's title bar says YES:ROUTING to the right of MASTER FX (drawn, in the bar, the title's
+  own pixels kept), YES opens TRACK ROUTING, NO goes back;
+- v0.643 ("Track routing should be remembered when patterns change. each pattern should remember what has
+  been assigned"): A01's routes stay A01's when A02 is chosen (PTN + [TRIG] 2: nothing routed there), A02's
+  own route kept as A02's, and back on A01 its routes are up again (and A02's gone);
+- v0.643 ("no message menus for pattern clear etc"): PTN + FUNC + REC (COPY) on TRACK ROUTING puts stock's
+  message in its title bar;
 - no read below 0x40000000 by our code, no EXCEPTION. The screens are kept (--png-dir).
 """
 
@@ -294,6 +303,95 @@ def main() -> int:
         once == st0 + 1 and stop_word == st0 + 1 and u32(lay["rt_gen"]) > gen0
         and w2[-1] == sum(w2[:-1]) & 0xFFFFFFFF and u32(lay["rt_stops"]) == once
         and u32(lay["rt_stop_presses"]) - pr0 == 4)
+
+    # v0.643: the FX page's hint and its YES; each pattern's routes
+    r.step = "v0.643"
+
+    def frame_lit():
+        return set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
+    h0 = u32(lay["rt_hints"])
+    P.tap(S.code_key(5), after=8_000_000)                       # [FX]: the FX page (from track 1's page)
+    P.settle(6_000_000)
+    P.screen("route_16_fx_hint")
+    lit_h = frame_lit()
+    on_fx2 = fx_vt in views()
+    hinted = u32(lay["rt_hints"]) > h0
+    # the bar (rows 0..9) lit but the text: the hint's text (rows 3..7) unlit right of x 68, MASTER FX's (rows
+    # 2..7) left of it; stock's bar has nothing unlit right of x 68
+    bar_right = sum(1 for x in range(70, 127) for y in range(2, 8) if (x, y) not in lit_h)
+    bar_left = sum(1 for x in range(17, 66) for y in range(2, 8) if (x, y) not in lit_h)
+    notes["hint: unlit text pixels right, left"] = [bar_right, bar_left]
+    y0, n3 = u32(lay["rt_yes_opens"]), draws[0]
+    P.tap(YES, after=8_000_000)
+    P.screen("route_17_fx_yes")
+    yes_opened = u32(lay["rt_yes_opens"]) == y0 + 1 and draws[0] > n3 and fx_vt not in views()
+    P.tap(NO, after=8_000_000)
+    back_fx = fx_vt in views()
+    notes["v0.643 hint, yes"] = {"on_fx": on_fx2, "hints": u32(lay["rt_hints"]) - h0, "yes_opened": yes_opened,
+                                 "back_fx": back_fx}
+    facts["v0.643: the FX page's bar says YES:ROUTING right of MASTER FX; YES opens TRACK ROUTING, NO goes back"] = (
+        on_fx2 and hinted and bar_right > 20 and bar_left > 20 and yes_opened and back_fx)
+
+    ptn = S.code_key(23)
+
+    def pattern(k):                                             # PTN held, [TRIG] K, both let go
+        send(ptn, True, 6_000_000)
+        send(trig(k), True, 3_000_000)
+        send(trig(k), False, 3_000_000)
+        send(ptn, False, 8_000_000)
+    i32 = lambda name: struct.unpack(">i", bytes(r.uc.mem_read(lay[name], 4)))[0]   # noqa: E731
+    a01 = masks()
+    sw0 = u32(lay["rt_pat_switches"])
+    cur0 = i32("rt_pat_cur")
+    pattern(1)                                                  # A02
+    cur1, at_a02 = i32("rt_pat_cur"), masks()
+    P.tap(YES, after=8_000_000)                                 # TRACK ROUTING, from the FX page
+    route(4, [7], "route_18_a02_routed")
+    a02 = masks()
+    P.tap(NO, after=8_000_000)
+    pattern(0)                                                  # A01 again
+    cur2, back_a01 = i32("rt_pat_cur"), masks()
+    P.tap(YES, after=8_000_000)
+    P.screen("route_19_a01_again")
+    P.tap(NO, after=8_000_000)
+    pattern(1)
+    again_a02 = masks()
+    pattern(0)
+    notes["v0.643 patterns"] = {"A01": a01, "at A02": at_a02, "A02 routed": a02, "A01 again": back_a01,
+                               "A02 again": again_a02, "cur": [cur0, cur1, cur2],
+                               "switches": u32(lay["rt_pat_switches"]) - sw0}
+    facts["v0.643: each pattern its own routes: A02 starts with none, its route stays A02's, A01's come back"] = (
+        bool(a01) and cur0 == 0 and cur1 == 1 and at_a02 == {} and a02 == {4: [7]} and cur2 == 0
+        and back_a01 == a01 and again_a02 == {4: [7]} and u32(lay["rt_pat_switches"]) - sw0 >= 4)
+
+    # v0.643 ("holding down ptn brings up A??, no message menus for pattern clear etc"): TRACK ROUTING is drawn
+    # whole, over stock's title bar; a pattern's COPY there (PTN + FUNC + REC) now says stock's message in its bar
+    P.tap(S.SRC, after=8_000_000)                               # away from the FX page and back: its name
+    P.tap(S.code_key(5), after=8_000_000)                       # said in the bar (its countdown running)
+    s_open = u32(lay["rt_said"])
+    P.tap(YES, after=8_000_000)                                 # TRACK ROUTING, from the FX page
+    P.screen("route_20_routing_before_copy")
+    bar0 = {p_ for p_ in frame_lit() if p_[1] < 7}
+    s0 = u32(lay["rt_said"])
+    func = S.code_key(17)
+    send(ptn, True, 6_000_000)
+    send(func, True, 3_000_000)
+    send(S.code_key(19), True, 3_000_000)                       # REC: COPY
+    P.screen("route_21_routing_copy_said")
+    bar1 = {p_ for p_ in frame_lit() if p_[1] < 7}
+    send(S.code_key(19), False, 2_000_000)
+    send(func, False, 2_000_000)
+    send(ptn, False, 8_000_000)
+    P.settle(100_000_000)                                       # past the message's countdown (120 of the bar's ticks)
+    P.screen("route_22_routing_message_gone")
+    bar2 = {p_ for p_ in frame_lit() if p_[1] < 7}
+    P.tap(NO, after=8_000_000)                                  # the PTN box
+    P.tap(NO, after=8_000_000)
+    P.tap(NO, after=8_000_000)
+    notes["v0.643 said"] = [s_open, s0, u32(lay["rt_said"])]
+    facts["v0.643: TRACK ROUTING opens titled as itself (the FX page's name, said before, not shown); a pattern's "
+          "COPY there: stock's message (Copy Pattern A01) in its bar while PTN is held, gone when stock's is"] = (
+        s0 == s_open and u32(lay["rt_said"]) > s0 and bar1 != bar0 and bar2 == bar0)
 
     facts["no read below 0x40000000 by our code"] = not r.low
     facts["no EXCEPTION"] = not r.faults

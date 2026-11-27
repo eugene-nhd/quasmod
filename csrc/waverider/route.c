@@ -103,28 +103,32 @@ static int reaches(const u16 *m, int from, int to)
     return 0;
 }
 
-/* the record, into the half link.c does not read, then flipped */
+/* the record, into the half link.c does not read, then flipped. v0.643: the order as before (the lowest
+ * track whose sources are all placed, each time), counted rather than searched (each track's unplaced
+ * sources), so it costs about 800 steps: it now also runs in the audio interrupt at a pattern change */
 static void build(void)
 {
-    u8 order[RL_N];
+    u8 order[RL_N], need[RL_N];
     u32 done = 0;
+    for (int t = 0; t < RL_N; t++)
+        need[t] = 0;
+    for (int s = 0; s < RL_N; s++)
+        for (int t = 0; t < RL_N; t++)
+            if (s != t && rt_mask[s] >> t & 1)
+                need[t]++;
     for (int n = 0; n < RL_N; n++) {           /* every source before its targets */
         int pick = -1;
-        for (int t = 0; t < RL_N && pick < 0; t++) {
-            if (done >> t & 1)
-                continue;
-            int ready = 1;
-            for (int s = 0; s < RL_N; s++)
-                if (!(done >> s & 1) && s != t && rt_mask[s] >> t & 1)
-                    ready = 0;
-            if (ready)
+        for (int t = 0; t < RL_N && pick < 0; t++)
+            if (!(done >> t & 1) && !need[t])
                 pick = t;
-        }
         for (int t = 0; t < RL_N && pick < 0; t++)   /* (a loop: never, rt_toggle refuses them) */
             if (!(done >> t & 1))
                 pick = t;
         order[n] = (u8)pick;
         done |= 1u << pick;
+        for (int t = 0; t < RL_N; t++)
+            if (t != pick && rt_mask[pick] >> t & 1 && need[t])
+                need[t]--;
     }
     u32 *w = rt_words[rt_cur ^ 1u];
     w[0] = (u32)RT_MAGIC << 16 | ((rt_gen + 1u) & 0xFFFFu);
@@ -143,19 +147,149 @@ static void build(void)
     rt_gen++;
 }
 
-/* the project's routes (tune.c: loaded, NEW, reset): each kept that a track could have made */
-void rt_load(const u16 *m)
+/* M as a track could have made it, into K: each route kept that the screen would have taken */
+static void valid(const u16 *m, u16 *k)
 {
-    u16 k[RL_N];
     for (int s = 0; s < RL_N; s++)
         k[s] = 0;
     for (int s = 0; s < RL_N; s++)
         for (int t = 0; t < RL_N; t++)
             if (m && m[s] >> t & 1 && t != s && bits(k[s]) < RL_MAX_OUT && !reaches(k, t, s))
                 k[s] |= (u16)(1u << t);
+}
+
+/* v0.643: the UI's writers and the audio interrupt's pattern change (rt_follow) never build at once: the
+ * UI holds rt_busy while it changes the routes, and the interrupt waits for the next period */
+volatile int rt_busy D = 0;
+
+/* the routes now (tune.c: reset, a project's older record), checked */
+void rt_load(const u16 *m)
+{
+    u16 k[RL_N];
+    valid(m, k);
+    rt_busy = 1;
     for (int s = 0; s < RL_N; s++)
         rt_mask[s] = k[s];
     build();
+    rt_busy = 0;
+}
+
+/* -- v0.643, each pattern's routes ------------------------------------------------------------------
+ * (owner, 2026-11-26: "Track routing should be remembered when patterns change. each pattern should
+ * remember what has been assigned"): rt_pat[n] is pattern n's (0..127, bank x 16 + pattern), kept with the
+ * project (tune.c, a block of its own per project). rt_mask is the playing pattern's; the screen edits it
+ * and writes it back to rt_pat[rt_pat_cur]. When the pattern playing changes, the audio interrupt (link.c
+ * smp_tdm, rt_follow) takes the new one's up and builds its record: the DSP has it about a millisecond
+ * later, so a pattern's first step plays with its own routes */
+u16 rt_pat[128][RL_N] D = {{0}};
+volatile int rt_pat_cur D = -1;                 /* the pattern whose routes rt_mask holds, -1 none yet */
+u32 rt_pat_switches D = 0;                      /* taken up at a change (the gate's check) */
+
+#define SEQ_PATTERN_PTR (*(u8 *volatile *)0x42C5A9A0u)   /* the pattern playing (smp_page.c) */
+#define KIT_LIVE (*(u8 *volatile *)0x800052A0u)         /* its kit, the live one */
+#define PRJ_PATTERNS 0x1Cu                      /* 128 patterns at project + 0x1C, 122,478 bytes apart */
+#define PRJ_PATTERN_BYTES 122478u
+#define PRJ_KITS 0xEF371Cu                      /* their kits at project + 0xEF371C, 23,921 apart */
+#define PRJ_KIT_BYTES 23921u
+
+/* the pattern playing, 0..127, as smp_page.c's SELECT UNUSED finds it (the pattern and the live kit agree
+ * on one index), or -1 (as they change, for a moment they do not) */
+int rt_pattern(void)
+{
+    u32 pat = (u32)SEQ_PATTERN_PTR, kit = (u32)KIT_LIVE;
+    if (!pat || !kit)
+        return -1;
+    int d = (int)(PRJ_KITS - PRJ_PATTERNS) - (int)(kit - pat);
+    const int step = (int)PRJ_PATTERN_BYTES - (int)PRJ_KIT_BYTES;
+    if (d < 0 || d % step || d / step > 127)
+        return -1;
+    return d / step;
+}
+
+static int planned D = 0;                       /* the screen's plan is of rt_mask now */
+
+static void follow(void)                        /* the pattern playing changed: its routes up */
+{
+    int n = rt_pattern();
+    if (n < 0 || n == rt_pat_cur)
+        return;
+    rt_pat_cur = n;
+    rt_pat_switches++;
+    int same = 1;                               /* (v0.643 rc3: the same routes as playing -- most patterns, */
+    for (int t = 0; t < RL_N; t++)              /* none -- are not built again: nothing new goes to the DSP; */
+        same &= rt_mask[t] == rt_pat[n][t];     /* the gate's FLEX-out check: no packet while a track plays) */
+    if (same)
+        return;
+    for (int t = 0; t < RL_N; t++)
+        rt_mask[t] = rt_pat[n][t];
+    build();
+    planned = 0;                                /* the screen, if it is up, draws them */
+}
+
+void rt_follow(void)                            /* the audio interrupt (smp_tdm), every period */
+{
+    if (!rt_busy)
+        follow();
+}
+
+void rt_follow_ui(void)                         /* the UI loop (tune.c tn_poll), every pass: the same, */
+{                                               /* should the interrupt not run (and the gate's check) */
+    if (rt_busy)
+        return;
+    rt_busy = 1;
+    follow();
+    rt_busy = 0;
+}
+
+/* pattern N's routes (tune.c: a project's block), checked */
+void rt_pat_set(int n, const u16 *m)
+{
+    if (n < 0 || n > 127)
+        return;
+    u16 k[RL_N];
+    valid(m, k);
+    rt_busy = 1;
+    for (int t = 0; t < RL_N; t++)
+        rt_pat[n][t] = k[t];
+    rt_busy = 0;
+}
+
+/* every pattern's routes M (none, or a project saved before v0.643: its routes in each, as it played
+ * them); the playing pattern's taken up again at the next period */
+void rt_pat_reset(const u16 *m)
+{
+    u16 k[RL_N];
+    valid(m, k);
+    rt_busy = 1;
+    for (int n = 0; n < 128; n++)
+        for (int t = 0; t < RL_N; t++)
+            rt_pat[n][t] = k[t];
+    rt_pat_cur = -1;
+    rt_busy = 0;
+}
+
+/* the playing pattern's routes up now (tune.c, a project loaded: the interrupt may not be running) */
+void rt_pat_resync(void)
+{
+    rt_busy = 1;
+    int n = rt_pattern();
+    if (n >= 0) {
+        for (int t = 0; t < RL_N; t++)
+            rt_mask[t] = rt_pat[n][t];
+    }
+    rt_pat_cur = n;
+    build();
+    planned = 0;
+    rt_busy = 0;
+}
+
+int rt_pat_any(void)                            /* any pattern routed (tune.c: something to keep) */
+{
+    for (int n = 0; n < 128; n++)
+        for (int t = 0; t < RL_N; t++)
+            if (rt_pat[n][t])
+                return 1;
+    return 0;
 }
 
 int rt_none(void)
@@ -173,7 +307,6 @@ static int pending D = 0;
 int rt_held D = -1;                                     /* the [TRIG] held, or -1 */
 static rl_t plan D;
 static rl_t cand D;
-static int planned D = 0;
 static const char *msg D = 0;
 static u32 msg_at D = 0;
 
@@ -187,7 +320,7 @@ static void replan(void)
 }
 
 /* S -> T added or taken away. -> 0, or why not ("MAX 5", "LOOP", "FULL") */
-static const char *toggle(int s, int t)
+static const char *toggle_(int s, int t)
 {
     if (s < 0 || s >= RL_N || t < 0 || t >= RL_N || s == t)
         return 0;
@@ -224,12 +357,27 @@ static const char *toggle(int s, int t)
     return 0;
 }
 
+/* v0.643: under rt_busy, and the result kept as the playing pattern's */
+static const char *toggle(int s, int t)
+{
+    rt_busy = 1;
+    const char *why = toggle_(s, t);
+    int n = rt_pat_cur;
+    if (n >= 0 && n < 128)
+        for (int u = 0; u < RL_N; u++)
+            rt_pat[n][u] = rt_mask[u];
+    rt_busy = 0;
+    return why;
+}
+
 /* the item's action (its functor's invoker): TRACK LAYERING's own, the view it makes in route mode */
+static void said_seen(void);                    /* (below, with the title) */
 void rt_open(void *anydata)
 {
     pending = 1;
     rt_held = -1;
     msg = 0;
+    said_seen();                                /* v0.643: the bar's message from before is not ours */
     LAYER_OPEN(anydata);
     pending = 0;
 }
@@ -250,6 +398,21 @@ u32 rt_shortcuts D = 0;
 
 static int addr_ok(u32 a) { return a >= 0x44000000u && a < 0x48000000u && !(a & 1u); }
 
+static int screen_holds(const void *view)        /* v0.643: VIEW is in the screen's list (alive, up) */
+{
+    extern void *wr_screen_obj;
+    u32 s = (u32)wr_screen_obj;
+    if (!addr_ok(s) || !view)
+        return 0;
+    u32 node = *(volatile u32 *)(s + 28);
+    for (int n = 0; n < 32 && addr_ok(node) && node != s + 20; n++) {
+        if (*(volatile u32 *)(node + 8) == (u32)view)
+            return 1;
+        node = *(volatile u32 *)node;
+    }
+    return 0;
+}
+
 static int screen_has(u32 vt)
 {
     extern void *wr_screen_obj;
@@ -266,18 +429,59 @@ static int screen_has(u32 vt)
     return 0;
 }
 
-/* rec.c smp_ui_pop, a key with no overlay of ours up: 1 when it is taken */
+/* rec.c smp_ui_pop, a key with no overlay of ours up: 1 when it is taken. v0.643 (owner, 2026-11-26: "in FX menu,
+ * if (YES) is pressed, should bring up the pattern routing menu"): YES on the FX page opens it too, unless
+ * FUNC or a [TRIG] is held with it (TRIG + YES is stock's sound preview) */
+#define K_YES 10u
+u32 rt_yes_opens D = 0;
 int rt_fx_key(u32 code, int down, int func)
 {
     extern void *wr_screen_obj;
-    if (code != K_FX || !down || func || !wr_screen_obj || !screen_has(FX_PAGE_VT))
+    if ((code != K_FX && code != K_YES) || !down || func || !wr_screen_obj || !screen_has(FX_PAGE_VT))
         return 0;
+    if (code == K_YES) {
+        extern int smp_trig_held(void);
+        if (smp_trig_held())
+            return 0;
+        rt_yes_opens++;
+    }
     nav_menu[25] = (u32)wr_screen_obj;
     nav_cap = nav_menu;
     nav_any = &nav_cap;
     rt_shortcuts++;
     rt_open(&nav_any);
     return 1;
+}
+
+/* v0.643 (owner, 2026-11-26: "FX menu should state YES = Track Routing somewhere, where it wont conflict with
+ * other ui elements, must be small"): while stock shows the FX page's title (MASTER FX, black on its white
+ * box, from x 17; the pattern's box apart, the gap at x 15..16), YES:ROUTING in the grid's 4 x 5 label font at
+ * the box's right, where the title leaves it white (MASTER FX ends at x 62). Not over the project's name (the
+ * title gone: the gap at x 86..89 is dark), nor over TRACK ROUTING (its bar is lit across) */
+#define LABEL_FONT 0x40291760u
+#define LABEL_TEXT ((void (*)(void *, u32, int, int, int, int, const char *, const char *, ...))0x40115668u)
+u32 rt_hints D = 0;
+__attribute__((noipa)) static int px(void *c, int x, int y)     /* the canvas's pixel (smp_page.c pixel()) */
+{
+    const int *cv = (const int *)c;
+    const u32 *b = (const u32 *)cv[4];
+    if (x < 0 || y < 0 || x >= cv[1] || y >= cv[2])
+        return 0;
+    return (b[x * cv[3] + (y >> 5)] >> (31 - (y & 31))) & 1;
+}
+
+void rt_fx_hint(void *c)
+{
+    extern void *wr_screen_obj;
+    if (!c || !wr_screen_obj || !screen_has(FX_PAGE_VT))
+        return;
+    if (px(c, 16, 58) || !px(c, 17, 58) || !px(c, 66, 58) || !px(c, 87, 58) || !px(c, 87, 55)
+        || !px(c, 100, 61) || !px(c, 120, 56) || !px(c, 126, 60))
+        return;
+    FILL(c, 68, 55, 126, 62, 0);
+    LABEL_TEXT(c, LABEL_FONT, 97, 56, 1, 0, 0, "%s", "YES:ROUTING");
+    FILL(c, 68, 55, 126, 62, -1);
+    rt_hints++;
 }
 
 /* v0.642 (owner: "Add a hard stop. If I press the stop button twice, it cuts off audio to any delay or
@@ -294,7 +498,9 @@ void rt_stop_key(u32 code, int down)
     rt_stop_presses++;
     if (stop_armed && now - stop_at < 1500u) {
         rt_stops++;
+        rt_busy = 1;
         build();
+        rt_busy = 0;
         stop_armed = 0;
     } else {
         stop_armed = 1;
@@ -336,11 +542,104 @@ static char *put_num(char *p, int n)
     return p;
 }
 
+/* v0.643 (owner, 2026-11-26: "holding down ptn brings up A??, no message menus for pattern clear etc"):
+ * this screen is drawn whole, over stock's title bar, so a pattern's CLEAR, COPY or PASTE said nothing here.
+ * Stock's title bar keeps its message in one object (its pointer at 0x446478c8; 0x4005628c SAY puts the
+ * text in its std::string at +72 and a countdown at +76, 120 UI ticks, ticked down by 0x40055b7e; +69 set:
+ * no messages). A message said while this screen is up (a new text, or its countdown started again) is
+ * this bar's until its countdown ends (two seconds at most), as on stock's pages; one said before it opened
+ * (a page's name: MASTER FX) is not. Nothing draws this screen again when stock says something (PTN held,
+ * the PTN view has the keys), so the UI loop watches the bar's object and asks (rt_watch) */
+#define TITLE_OBJ (*(u8 *volatile *)0x446478C8u)
+u32 rt_said D = 0;                              /* titles that were stock's message (the gate's check) */
+static char said_text[33] D;                     /* what the bar said when last looked at */
+static int said_left D = 0, said_on D = 0;
+static u32 said_at D = 0;
+
+static const u8 *title_obj(void)
+{
+    const u8 *o = TITLE_OBJ;
+    return (u32)o < 0x44000000u || (u32)o >= 0x48000000u || ((u32)o & 1u) ? 0 : o;
+}
+
+static const char *title_text(const u8 *o)
+{
+    const char *t = o ? *(const char *const *)(o + 72) : 0;
+    return (u32)t < 0x40000000u || (u32)t >= 0x48000000u ? 0 : t;
+}
+
+static int said_new(const char *t)             /* T differs from what was last seen (and is kept as it) */
+{
+    int k = 0, diff = 0;
+    for (; k < 32 && t && t[k]; k++) {
+        diff |= said_text[k] != t[k];
+        said_text[k] = t[k];
+    }
+    diff |= said_text[k] != 0;
+    said_text[k] = 0;
+    return diff;
+}
+
+static void said_seen(void)                     /* the screen opens: what the bar says now is old */
+{
+    const u8 *o = title_obj();
+    said_new(title_text(o));
+    said_left = o ? *(const int *)(o + 76) : 0;
+    said_on = 0;
+}
+
+static const char *said(void)
+{
+    const u8 *o = title_obj();
+    if (!o)
+        return 0;
+    const char *t = title_text(o);
+    int left = *(const int *)(o + 76);
+    int fresh = said_new(t);                    /* a new text, or the countdown started again */
+    if (left > 0 && (fresh || left > said_left)) {
+        said_on = 1;
+        said_at = NOW;
+    }
+    said_left = left;
+    if (said_on && (left <= 0 || o[69] || NOW - said_at >= 3000u || !t || !t[0]))
+        said_on = 0;
+    return said_on ? said_text : 0;
+}
+
+/* the UI loop (tune.c tn_poll), every pass: TRACK ROUTING up, and the bar's object said something new (or
+ * its message ended): the screen drawn again */
+static u32 watch_sig D = 0;
+static int watch_left D = 0;
+void rt_watch(void)
+{
+    if (!rt_view || !screen_holds(rt_view)) {
+        watch_left = 0;
+        return;
+    }
+    const u8 *o = title_obj();
+    if (!o)
+        return;
+    const char *t = title_text(o);
+    int left = *(const int *)(o + 76);
+    u32 sig = (u32)t ^ (left > 0 ? 0x80000000u : 0u);
+    for (int k = 0; t && k < 32 && t[k]; k++)
+        sig = sig * 31u + (u8)t[k];
+    if (sig != watch_sig || left > watch_left || (said_on && left <= 0))
+        VIEW_DIRTY(rt_view);
+    watch_sig = sig;
+    watch_left = left;
+}
+
 static void title(void *c)
 {
     static char line[40] D;
     char *p = line;
-    if (rt_held < 0 || rt_held >= RL_N) {
+    const char *m = said();
+    if (m) {
+        for (int k = 0; k < 32 && m[k]; k++)
+            *p++ = m[k] >= 0x20 && m[k] < 0x7F ? m[k] : ' ';
+        rt_said++;
+    } else if (rt_held < 0 || rt_held >= RL_N) {
         const char *t = "TRACK ROUTING";
         while (*t)
             *p++ = *t++;

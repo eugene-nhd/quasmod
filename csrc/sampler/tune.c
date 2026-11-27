@@ -158,15 +158,126 @@ _Static_assert(20u + 2u * 12u * TN_USER <= RT_AT && RT_AT + 34u <= TN_CHECK_AT,
 extern u16 rt_mask[16];
 extern void rt_load(const u16 *m);
 extern int rt_none(void);
+extern u16 rt_pat[128][16];
+extern void rt_pat_set(int n, const u16 *m);
+extern void rt_pat_reset(const u16 *m);
+extern void rt_pat_resync(void);
+extern int rt_pat_any(void);
 
-void tn_touch(void)                             /* the routes changed: the record is to be written */
+/* v0.643 (owner, 2026-11-26: "Track routing should be remembered when patterns change. each pattern should
+ * remember what has been assigned"): each pattern's routes (route.c rt_pat) in a block of their own a
+ * project, RP_AT + RP_SPAN p + RP_SECTORS c (copy c), written in turn as the record is: magic, version, the
+ * project, the sequence, the 128 patterns' 16 masks, the check. The newer sequence wins; one that does not
+ * check out is not used. A project without a block (saved before v0.643) has its record's routes in every
+ * pattern, as it played them. Written with the record, two seconds after the routes last changed */
+#define RP_AT 0x6E0800u
+#define RP_SECTORS 9u                                   /* 16 + 4,096 + 4 bytes */
+#define RP_SPAN (2u * RP_SECTORS)
+#define RP_END (RP_AT + 128u * RP_SPAN)
+_Static_assert(RP_AT >= TN_END && RP_END <= 0x6F0000u, "after the tunings, below the library's extension");
+#define RP_MAGIC 0x444E3252u                            /* 'DN2R' */
+#define RP_VERSION 1u
+#define RP_WORDS (128u * RP_SECTORS)
+#define RP_MASKS 4u                                     /* the word the masks start at (two a word) */
+#define RP_CHECK (RP_MASKS + 128u * 16u / 2u)           /* 1,028 */
+_Static_assert(RP_CHECK < RP_WORDS, "the check inside the block");
+static u32 rp_io[RP_WORDS] D = {0};
+static u32 rp_seq D = 0;
+static int rp_copy D = 1;
+static int rp_dirty D = 0;
+u32 rp_writes D = 0, rp_reads D = 0, rp_bad D = 0;     /* blocks written, read, refused (the gate's check) */
+
+void tn_touch(void)                             /* the routes changed: the record and the block to be written */
 {
     dirty = 1;
+    rp_dirty = 1;
     dirty_at = NOW;
+}
+
+static u32 rp_sector(int p, int c) { return RP_AT + RP_SPAN * (u32)p + RP_SECTORS * (u32)c; }
+
+static int rp_in(u32 s) { return s >= RP_AT && s + RP_SECTORS <= RP_END; }   /* every call's guard */
+
+static int rp_ready(void) { return BLK_READY && BLK_SECTORS >= RP_END; }
+
+static u32 rp_sum(void)
+{
+    u32 a = 1, b = 0;
+    for (u32 k = 0; k < RP_CHECK; k++) {
+        a += rp_io[k];
+        b += a;
+    }
+    return (b << 16 ^ a) ^ 0x52505453u;
+}
+
+/* copy C of project P into rp_io -> its sequence, 0 none or bad */
+static u32 rp_read(int p, int c)
+{
+    u32 s = rp_sector(p, c);
+    if (p < 0 || p > 127 || !rp_ready() || !rp_in(s) || BLK_READ(s, RP_SECTORS * 512u, rp_io))
+        return 0;
+    rp_reads++;
+    if (rp_io[0] != RP_MAGIC || rp_io[1] != RP_VERSION || rp_io[2] != (u32)p || rp_io[RP_CHECK] != rp_sum()) {
+        if (rp_io[0] == RP_MAGIC)
+            rp_bad++;
+        return 0;
+    }
+    return rp_io[3];
+}
+
+/* project P's newest block: its patterns' routes taken if APPLY (else its sequence and copy noted) -> 1 found */
+static int rp_load(int p, int apply)
+{
+    u32 s0 = rp_read(p, 0), s1 = rp_read(p, 1), best = s0;
+    int c = 0;
+    if (s1 > best) {
+        best = s1;
+        c = 1;
+    }
+    rp_seq = best;
+    rp_copy = best ? c : 1;
+    if (!best || !apply)
+        return best != 0;
+    if (c == 0 && rp_read(p, 0) != best)        /* rp_io holds copy 1: the newer copy again */
+        return 0;                               /* (it did not read back: as if none, the record's routes) */
+    for (int n = 0; n < 128; n++) {
+        u16 m[16];
+        for (int t = 0; t < 16; t++) {
+            u32 w = rp_io[RP_MASKS + (16u * (u32)n + (u32)t) / 2u];
+            m[t] = (u16)(t & 1 ? w : w >> 16);
+        }
+        rt_pat_set(n, m);
+    }
+    return 1;
+}
+
+static int rp_store(int p)                      /* every pattern's routes as project P's, into its older copy */
+{
+    if (p < 0 || p > 127 || smp_er_lock || !rp_ready())
+        return -1;
+    for (u32 k = 0; k < RP_WORDS; k++)
+        rp_io[k] = 0;
+    rp_io[0] = RP_MAGIC;
+    rp_io[1] = RP_VERSION;
+    rp_io[2] = (u32)p;
+    rp_io[3] = rp_seq + 1u;
+    for (u32 n = 0; n < 128u; n++)
+        for (u32 t = 0; t < 16u; t += 2u)
+            rp_io[RP_MASKS + (16u * n + t) / 2u] = (u32)rt_pat[n][t] << 16 | rt_pat[n][t + 1u];
+    rp_io[RP_CHECK] = rp_sum();
+    int c = rp_copy ^ 1;
+    u32 s = rp_sector(p, c);
+    if (!rp_in(s) || BLK_WRITE(s, RP_SECTORS * 512u, rp_io))
+        return -1;
+    rp_seq++;
+    rp_copy = c;
+    rp_writes++;
+    return 0;
 }
 
 static void reset(void)                         /* 12-TET, every track off, the user slots blank */
 {
+    rt_pat_reset(0);                            /* v0.643: and no pattern routed */
     rt_load(0);
     for (int u = 0; u < TN_USER; u++)
         for (int k = 0; k < 12; k++)
@@ -252,9 +363,11 @@ static u32 copy_read(int p, int c)
     return be32(rec + 12);
 }
 
-/* project P's newest record: applied if APPLY (else only its sequence and copy noted) -> 1 found */
+/* project P's newest record: applied if APPLY (else only its sequence and copy noted) -> what was found:
+ * bit 0 its record, bit 1 its routes' block (v0.643) */
 static int load(int p, int apply)
 {
+    int rp = rp_load(p, apply);                 /* v0.643: each pattern's routes (its sequence either way) */
     u32 s0 = copy_read(p, 0), s1 = 0;
     u32 best = s0;
     int c = 0;
@@ -265,8 +378,14 @@ static int load(int p, int apply)
     }
     owner_seq = best;
     owner_copy = best ? c : 1;
-    if (!best || !apply)
-        return best != 0;
+    int found = (best != 0) | (rp ? 2 : 0);
+    if (!apply)
+        return found;
+    if (!best) {
+        if (rp)
+            rt_pat_resync();
+        return found;
+    }
     if (c == 0)
         copy_read(p, 0);                       /* rec holds copy 1: the newer copy again */
     tn_cur = rec[16];
@@ -281,9 +400,11 @@ static int load(int p, int apply)
     int has = rec[RT_AT] == 'R' && rec[RT_AT + 1] == 'T';
     for (int t = 0; t < 16; t++)
         m[t] = has ? (u16)(rec[RT_AT + 2 + 2 * t] << 8 | rec[RT_AT + 3 + 2 * t]) : 0;
-    rt_load(m);
+    if (!rp)
+        rt_pat_reset(m);                        /* v0.643: saved before v0.643: these routes in every pattern */
+    rt_pat_resync();                            /* the playing pattern's up now */
     tn_publish();
-    return 1;
+    return found;
 }
 
 static int store(int p)                         /* the state as project P's, into its older copy */
@@ -343,6 +464,10 @@ static int active(void)
 /* the UI loop (rec_poll): follow the project, write a change once it has settled */
 void tn_poll(void)
 {
+    extern void rt_follow_ui(void), rt_watch(void), smp_load_warn(void);
+    rt_follow_ui();                             /* v0.643: the playing pattern's routes (route.c) */
+    smp_load_warn();                            /* v0.643: the DSP near its limit, said (link.c) */
+    rt_watch();                                 /* v0.643: stock's messages on TRACK ROUTING (route.c) */
     if (!ready())
         return;
     if (tn_owner == -2) {                       /* power-on: the active project's tuning */
@@ -361,7 +486,10 @@ void tn_poll(void)
         seen_news = N;
         if (dirty && tn_owner >= 0)
             store(tn_owner);                    /* the old project's last change */
+        if (rp_dirty && tn_owner >= 0)
+            rp_store(tn_owner);
         dirty = 0;
+        rp_dirty = 0;
         int isnew = smp_pj_last == 2;
         int s = isnew ? smp_pj_newslot : smp_pj_slot;
         tn_owner = s >= 0 && s < 128 ? s : -1;
@@ -370,7 +498,8 @@ void tn_poll(void)
             int found = load(tn_owner, !isnew); /* a NEW: its old record's sequence only, */
             if (isnew && found) {               /* and that record replaced by 12-TET */
                 tn_publish();
-                dirty = 1;
+                dirty = found & 1;
+                rp_dirty = found >> 1 & 1;      /* (v0.643: and its old block by no routes) */
                 dirty_at = NOW;
             }
         }
@@ -383,15 +512,25 @@ void tn_poll(void)
         tn_owner = act;
         /* written only if there is something to keep, or an old record there to replace (a
          * project that never had a tuning writes nothing: the other gates' write bounds hold) */
-        if (act >= 0 && (load(act, 0) || !is_default())) {
+        int found = act >= 0 ? load(act, 0) : 0;
+        if (act >= 0 && ((found & 1) || !is_default()))
             dirty = 1;
+        if (act >= 0 && ((found & 2) || rt_pat_any()))
+            rp_dirty = 1;                       /* v0.643: the routes' block likewise */
+        if (dirty || rp_dirty)
             dirty_at = NOW;
-        }
     }
-    if (dirty && tn_owner >= 0 && NOW - dirty_at > 3000u && !rec_running()) {
-        if (store(tn_owner) == 0)
+    if ((dirty || rp_dirty) && tn_owner >= 0 && NOW - dirty_at > 3000u && !rec_running()) {
+        int again = 0;
+        if (dirty && store(tn_owner) == 0)
             dirty = 0;
-        else
+        else if (dirty)
+            again = 1;
+        if (rp_dirty && rp_store(tn_owner) == 0)
+            rp_dirty = 0;
+        else if (rp_dirty)
+            again = 1;
+        if (again)
             dirty_at = NOW;                     /* try again later */
     }
 }

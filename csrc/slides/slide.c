@@ -180,6 +180,12 @@ static void trigger(u32 v, u32 t, u8 *list)
     u32 n = 0;
     if (count > NS)
         count = NS;
+    /* v0.643 (owner: "verify if too many p-locks freeze the unit"; "potential areas for overruns"): the
+     * slots already taken, a bit each (continuous() passes 0..100 only). v0.40..v0.642 searched them all for
+     * each entry: a trig with 74 locked slots made 2,700 compares in the frame interrupt (the slides check's
+     * full pool: its costliest trig 4,555 blocks against stock's 732). The same slots, in the same order */
+    u32 taken[4];
+    taken[0] = taken[1] = taken[2] = taken[3] = 0;  /* (an initialiser here is a call of memset: none linked) */
     for (int j = 0; j < count; j++) {
         u32 slot = *(u16 *)(list + 20 + 8 * j);
         if (!continuous(type, slot, v))
@@ -188,11 +194,10 @@ static void trigger(u32 v, u32 t, u8 *list)
         u16 to = SRC[i], from = sl_cap[t][slot];
         if (to == from)
             continue;
-        int dup = 0;
-        for (u32 k = 0; k < n; k++)
-            dup |= sl->slot[k] == slot;
-        if (dup)
+        u32 bit = 1u << (slot & 31);
+        if (taken[slot >> 5] & bit)
             continue;
+        taken[slot >> 5] |= bit;
         sl->slot[n] = (u8)slot;
         sl->from[n] = from;
         sl->to[n] = to;

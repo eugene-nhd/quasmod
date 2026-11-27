@@ -345,18 +345,40 @@ def filters(a, stock, order, named, starts=None) -> dict:
             r.panel.push_and_turn(ENC_E, -40, times=4)
             r.panel.settle(10_000_000)
             down = r.frame()
+            e_retried = down == up                  # (v0.643 rc3: as TRIG's below, a turn that changed nothing
+            if e_retried:                           # is made once more and said)
+                r.panel.push_and_turn(ENC_E, -40, times=4)
+                r.panel.settle(10_000_000)
+                down = r.frame()
             r.tap(FLTR)
             r.panel.settle(10_000_000)
             p2 = r.frame()
             r.panel.screen(f"filter{i:02d}_{t}_page2")
             has_trig = named.get(str(t), {}).get("50") == "TRIG"    # (v0.637: MNM FILT / DLY have none)
+            # v0.643 rc3 (the M4 bench, 2026-11-27): RING MOD's TRIG stayed ON after this turn on rc2 and rc3
+            # alone, every screen before it byte for byte v0.642 rc3's (which turned it OFF), and the pick alone
+            # turned it here: the firmware sums an encoder's messages and lets a turn after a rest go, so whether
+            # two messages land depends on where the run stands, not on the cell. A turn that changed nothing is
+            # made once more (and said in the row); a cell that never follows its knob still fails
+            retried = ["E down"] if e_retried else []
             r.panel.push_and_turn(ENC_H, -40, times=2)
             r.panel.settle(10_000_000)
             off = r.frame()
+            if has_trig and off == p2:
+                retried.append("off")
+                r.panel.push_and_turn(ENC_H, -40, times=2)
+                r.panel.settle(10_000_000)
+                off = r.frame()
             r.panel.screen(f"filter{i:02d}_{t}_trig_off")
             r.panel.push_and_turn(ENC_H, 40, times=2)
             r.panel.settle(10_000_000)
             on = r.frame()
+            if has_trig and on == off:
+                retried.append("on")
+                r.panel.push_and_turn(ENC_H, 40, times=2)
+                r.panel.settle(10_000_000)
+                on = r.frame()
+            row["trig_retried"] = retried
             r.tap(FLTR)
             r.panel.settle(10_000_000)
             # E followed its knob: the screen after turning it up differs from the one after turning it
@@ -369,6 +391,9 @@ def filters(a, stock, order, named, starts=None) -> dict:
             and row.get("start_ok", True)
         ok = ok and row["ok"]
         picks.append(row)
+        if row.get("trig_retried"):
+            print(f"  note  filter pick {i:2d}: turned again ({', '.join(row['trig_retried'])}): the first turn "
+                  "changed nothing")
         print(f"  {'ok  ' if row['ok'] else 'FAIL'}  filter pick {i:2d}: type {t:2d} -> track {track + 1} has {got}"
               f"{'' if row['menu_closed'] else '; the menu did not close'}"
               f"{'' if row['names'] else '; names ' + str(have)}"

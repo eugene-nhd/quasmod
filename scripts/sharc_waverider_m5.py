@@ -4277,11 +4277,12 @@ def _mfx2_tracks(init, sound, machines):
     fin = all(math.isfinite(f32_of(g)) for x in taps for v in range(16) for g in x["after"][v])
     car0 = [x["car"][0] for x in taps]
     others_zero = all(all(g in (0, 0x80000000) for g in x["after"][v]) for x in taps for v in range(4) if v != x["car"][0])
-    # v0.642: the source keeps its lanes through stock's sends (at the routing's entry they are what our pass
-    # left, every voice's), marked; zero_program zeroes exactly the marked voices there, before the routing
+    # v0.643 (owner, 2026-11-26: only the last track in a chain feeds the master FX): our pass zeroes the source's
+    # lanes, so stock's sends read zeros there (at the routing's entry every voice's lanes are what our pass left);
+    # still marked, and zero_program zeroes exactly the marked voices there, before the routing
     src_zero = all(all(g in (0, 0x80000000) for g in x["zeroed"][6]) for x in taps[ROUTE_FROM:])
-    src_kept = all(x["at_zero"] == x["after"] for x in taps) and \
-        any(any(g not in (0, 0x80000000) for g in x["at_zero"][6]) for x in taps[ROUTE_FROM:])
+    src_silent = all(x["at_zero"] == x["after"] for x in taps) and \
+        all(all(g in (0, 0x80000000) for g in x["at_zero"][6]) for x in taps[ROUTE_FROM:])
     marked = all(x["zmask"] == (1 << 6 if b >= ROUTE_FROM else 0) and x["zmask_after"] == 0
                  for b, x in enumerate(taps))
     only_marked = all(x["zeroed"][v] == x["at_zero"][v] for x in taps for v in range(16) if not (x["zmask"] >> v) & 1)
@@ -4298,9 +4299,9 @@ def _mfx2_tracks(init, sound, machines):
         "v0.640, ROUTE AUDIO TO: track 4 into 3 and 5 (two routes a block once the record is in), the "
         "source silent itself": all(x["nrt"] == 0 for x in d[:ROUTE_FROM]) and all(x["nrt"] == 2 for x in d[ROUTE_FROM:])
             and src_zero,
-        "v0.642, a routed track keeps its own sends: its lanes reach stock's FX sends as our pass left them "
-        "(every voice's, at the routing's entry), it alone is marked, and the zeroing before the routing "
-        "zeroes it and nothing else": src_kept and marked and only_marked,
+        "v0.643, a routed track sends nothing to the master FX: its lanes are zero when stock's FX sends read "
+        "them (every voice's lanes there as our pass left them), it alone is marked, and the zeroing before "
+        "the routing zeroes it and nothing else": src_silent and marked and only_marked,
         "v0.640, the FX machine: silent of its own (nothing out before the route; v0.642: its block zeroed "
         "after our pass, so nothing goes round; what is routed in is heard: the pre-chain check)": fx_quiet and fx_zeroed,
         "v0.640, the guard: a NaN into a track's voice is wiped and counted, every sample out finite":
@@ -4454,6 +4455,19 @@ def _route_pre(init, sound, machines, n=9):
     nums = {"heard": heard, "control": quiet, "moved": {u: round(m, 6) for u, m in moved.items()}, "stale": stale, "ping_bad": ping_bad, "pass_bad": pass_bad,
             "inj_bad": inj_bad, "w_bad": w_bad, "blk_bad": blk_bad,
             "inj_peak": [round(peak(taps[b]["inj"][0]), 4) for b in range(n)]}
+    try:            # v0.643 (owner: serial routing "quieter each hop"), numbers only, never the verdict: each
+        def rms(xs):  # target's gain on what came in (its lanes' difference from the control run, over INJ at
+            return math.sqrt(sum(x * x for x in xs) / max(len(xs), 1))   # the stock level's lane scale; 1: a
+        hop = {}                                                          # hop that gives back what came in)
+        for u in TGTS:
+            hop[u] = []
+            for b in range(ROUTE_FROM + 1, n):
+                diff = [f32_of(g) - f32_of(w) for g, w in zip(taps[b]["entry"][u], ctl[b]["entry"][u])]
+                came_in = rms([f32_of(g) for g in taps[b - 1]["inj"][u]]) * P2.LANE_LEVEL
+                hop[u].append(round(rms(diff) / came_in, 4) if came_in > 0 else None)
+        nums["hop_gain"] = hop
+    except Exception as e:                                                # noqa: BLE001
+        nums["hop_gain_error"] = repr(e)
     return checks, nums
 
 
