@@ -2510,15 +2510,49 @@ def main() -> int:
                 n0, c0 = mf_cmds[0]
                 parts.append((f"machines: {n0}", c0, ("machine sweep: PASS", "FLTR list sweep")))
             jobs = mb_jobs()
-            print(f"  (machines: {len(parts)} parts from the one power-on, {jobs} at once)", flush=True)
+            # v0.644: the bench's scheduler lends cores as they free (DN2_SLOTS_GRANT: how many parts may run now;
+            # DN2_SLOTS_WANT: how many could, written here); without it, `jobs` at once as before
+            want_f, grant_f = os.environ.get("DN2_SLOTS_WANT"), os.environ.get("DN2_SLOTS_GRANT")
+            lent = bool(want_f and grant_f)
+            print(f"  (machines: {len(parts)} parts from the one power-on, "
+                  + (f"up to {jobs} at once as the bench lends cores)" if lent else f"{jobs} at once)"), flush=True)
 
             def one(part):
                 name, cmd, want = part
                 rc_, out_ = run(name, cmd, logs, env=MB_ENV, trace=tdir)
                 wild_ = LOWTRAP.pop(threading.get_ident(), None)      # (a wild read in a part: the step's, below)
                 return name, rc_ == 0 and all(w in out_ for w in want), out_, wild_
-            with _cf.ThreadPoolExecutor(max_workers=jobs) as ex:
-                done = list(ex.map(one, parts))
+            if not lent:
+                with _cf.ThreadPoolExecutor(max_workers=jobs) as ex:
+                    done = list(ex.map(one, parts))
+            else:
+                def ask(n):
+                    try:
+                        tmp = pathlib.Path(want_f + ".tmp")
+                        tmp.write_text(f"{n}\n")
+                        os.replace(tmp, want_f)
+                    except OSError:
+                        pass
+
+                def given():
+                    try:
+                        return max(1, min(jobs, int(pathlib.Path(grant_f).read_text().strip() or 1)))
+                    except (OSError, ValueError):
+                        return 1
+                got, todo, going, most = {}, list(enumerate(parts)), {}, 0
+                with _cf.ThreadPoolExecutor(max_workers=jobs) as ex:
+                    while todo or going:
+                        ask(min(jobs, len(todo) + len(going)))
+                        while todo and len(going) < given():
+                            i, part = todo.pop(0)
+                            going[ex.submit(one, part)] = i
+                        most = max(most, len(going))
+                        ended, _ = _cf.wait(list(going), timeout=2.0, return_when=_cf.FIRST_COMPLETED)
+                        for f in ended:
+                            got[going.pop(f)] = f.result()
+                ask(0)
+                done = [got[i] for i in range(len(parts))]
+                print(f"  (machines: at most {most} parts at once)", flush=True)
             bad = []
             for name, ok_, out_, wild_ in done:
                 if wild_:
