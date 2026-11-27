@@ -1,4 +1,4 @@
-# Changelog, v0.63 FLEXLEVEL to v0.643
+# Changelog, v0.63 FLEXLEVEL to v0.644
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
 v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
@@ -7,6 +7,63 @@ and v0.640 (6a648ede) on 2026-11-25, and v0.642 (bbdbdd23) on 2026-11-26 by the 
 M4 (the bench, below);
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
+
+## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
+
+NOT YET GATED: built as `DN2mod-v0644-rc1.syx` (sha256 289f6906dde30272439681a57198989c6607f9543688caf9cf5c4c3b9a766305),
+for the owner's M4 bench. Here: built with the bench's own toolchain (the same GCC 13.3.0 and selas; v0.643 rc3
+rebuilt here byte for byte first), the ColdFire C through GCC's analyzer and strict bounds warnings as errors
+(clean), pyflakes over the Python (nothing real). No test was run here (the owner: "strictly on the M4").
+
+The owner's list (2026-11-27), each item as built or as found:
+
+- **"Track routing visual doesn't update for each pattern ... make sure if this is either a visual error or a
+  DSP routing error"**: a visual error. Each pattern's routes were taken up when the pattern changed (the audio
+  interrupt, rt_follow) and sent to the DSP, but nothing asked TRACK ROUTING to draw again: left open across a
+  pattern change it showed the last pattern's routes (and [TRIG] lights) until a key was pressed. The UI loop
+  (rt_watch) now re-plans and redraws it as soon as the pattern changes, and redraws it when the route record
+  changes from anywhere. Its title names the pattern whose routes it shows (TRACK ROUTING A01); no name means
+  the pattern playing is not known (then the routes are not being kept per pattern: tell Claude). Gate: the
+  route check opens TRACK ROUTING, changes A01 > A02 > A01 under it, and requires a redraw each time with that
+  pattern's routes (rt_pat_redraws).
+- **"Whatever changes you've made to the FX instrument channel has broken it (or routing), now the audio is way
+  too quiet"**: v0.643's hop gain undid the VOL of the record at the target TRACK's number. The DSP's records
+  are per voice slot, so on the unit, where a track's voice need not be the one with its number, each hop undid
+  another voice's VOL (louder or quieter, by whatever that voice held). It now undoes the VOL of the voice the
+  routed block goes into (the one whose chain applies it). Every model test had each track on the voice of its
+  own number and could not see it; a new one puts track 1 on voice 6.
+- **"Ensure the input knobs work on each of the Monomachine effects ... the INP knob is supposed to also just be
+  another gain control"**: INP (H) on CHORUS, FLANGER, PHASER and REVERB was named and read since v0.640 but no
+  effect used it: it did nothing. Now the track's audio (and what is routed into it) is multiplied by
+  (INP / 64)^2 before the effect: 64 unity (untouched, so every older project sounds as before), 127 about x3.94
+  (+11.9 dB), 0 silence. MNM FILT and MNM F+D keep H as WOFS (the Monomachine's FILT page has no INP); MNM DLY's
+  H stays unused.
+- **"Ensure that decibel levels aren't lost once routing occurs, just because a saturator was put on it"** (the
+  owner: the master DRIVE on the [FX] page; only the last track of a chain heard, as v0.643): the master drive
+  acts on the mix, after the chain, so it sees what the last track gives it; with the hop gain above each hop
+  gives back what came in again. Not measured here.
+- **"Ensure that sample bank A is protected ... it was bit crushing a lot. Might just be overruns"**: every DDR
+  region our DSP code writes while it runs, checked against the sample pool: the effects' rooms (v0.642 doubled
+  them to 4 MB) end at 0x81800000, the Machinedrum's lines at 0x82220000, the pool starts at 0x84000000; the
+  effects' tables and the route record sit in rooms the pool keeps for them. Nothing overlaps. The build now
+  refuses any change that would (dnfw.waverider.dsp.check_runtime_ddr). Overruns (the DSP past its frame) are
+  what DSP LOAD HIGH / OVERLOAD says (v0.643): if the sampler sounds crushed while it shows, that is the cause.
+- **The level/data knob on an FX track "does nothing"**: not found in the code (LEVEL reaches the FX machine's
+  voice through the scatter as any track's). Open: which track, routed or not, and what plays into it.
+
+The bench (`~/Desktop/sharq/DN2bench`, owner: "utilize all 10 cores in parallel ... If a parameter fails, that
+should not entail a full run redo ... If any one run is slower than the other, you need to reevaluate how to
+inspect that criteria"):
+- `bench/sched.py`: every step (each SHARC part its own) as many at once as the cores and memory allow, longest
+  first, from what the last run measured (each step's time and peak memory, kept in `results/costs.json`); a
+  failed step runs once more at the end (a pass then is FLAKY, said, never hidden); a hung one is stopped at its
+  time limit (TIMEOUT). Checked here with stand-in steps (DN2_DRYRUN), never the firmware.
+- the machines step (96 min of the last run, every other step done by minute 54): its parts at once from one
+  power-on: our tracks' pages, MACHINE SEL in five shards, the FLTR list in five, ROUTE AUDIO TO; each runs
+  whatever another found (rc3's ROUTE AUDIO TO never ran: it waited on the FLTR sweep). Each shard picks the row
+  before its first again, so every change from one row to the next is still made.
+- SUMMARY.txt names each failure with the lines that say why (the gate's [FAIL], every FAIL row of its checks and
+  of its sub-runs), its logs and screens; FAILURES.txt has each one's full context.
 
 ## v0.643 (2026-11-26): serial routing's level; the master FX from the last track; YES on the FX page; each pattern its own routes
 

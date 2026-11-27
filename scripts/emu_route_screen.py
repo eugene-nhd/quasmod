@@ -28,6 +28,8 @@ the one held still in its channel's mask, as two fingers would.
   own route kept as A02's, and back on A01 its routes are up again (and A02's gone);
 - v0.643 ("no message menus for pattern clear etc"): PTN + FUNC + REC (COPY) on TRACK ROUTING puts stock's
   message in its title bar;
+- v0.644 ("Track routing visual doesn't update for each pattern"): TRACK ROUTING left open while the pattern
+  changes (PTN + [TRIG] 2, then 1) is drawn again at once with that pattern's routes (route.c rt_watch);
 - no read below 0x40000000 by our code, no EXCEPTION. The screens are kept (--png-dir).
 """
 
