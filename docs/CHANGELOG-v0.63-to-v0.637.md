@@ -10,8 +10,8 @@ step; this is the summary, newest first.
 
 ## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
 
-NOT YET GATED: built as `DN2mod-v0644-rc1.syx` (sha256 289f6906dde30272439681a57198989c6607f9543688caf9cf5c4c3b9a766305),
-for the owner's M4 bench. Here: built with the bench's own toolchain (the same GCC 13.3.0 and selas; v0.643 rc3
+NOT YET GATED: built as `DN2mod-v0644-rc2.syx` (sha256 de026e06793be71a8b7411283af6067e75e92dbafeb4ebb208b4f98253841895),
+for the owner's M4 bench (rc1, 289f6906, without INP on MNM DLY, ran first). Here: built with the bench's own toolchain (the same GCC 13.3.0 and selas; v0.643 rc3
 rebuilt here byte for byte first), the ColdFire C through GCC's analyzer and strict bounds warnings as errors
 (clean), pyflakes over the Python (nothing real). No test was run here (the owner: "strictly on the M4").
 
@@ -36,8 +36,9 @@ The owner's list (2026-11-27), each item as built or as found:
   another gain control"**: INP (H) on CHORUS, FLANGER, PHASER and REVERB was named and read since v0.640 but no
   effect used it: it did nothing. Now the track's audio (and what is routed into it) is multiplied by
   (INP / 64)^2 before the effect: 64 unity (untouched, so every older project sounds as before), 127 about x3.94
-  (+11.9 dB), 0 silence. MNM FILT and MNM F+D keep H as WOFS (the Monomachine's FILT page has no INP); MNM DLY's
-  H stays unused.
+  (+11.9 dB), 0 silence. v0.644 rc2: MNM DLY too, on its H (unused until now). MNM FILT and MNM F+D keep H as WOFS
+  (the Monomachine's FILT page has no INP). It never worked before: v0.640's notes and comments claimed it, but no
+  effect read the knob (checked against the v0.640 source in the owner's sharq folder).
 - **"Ensure that decibel levels aren't lost once routing occurs, just because a saturator was put on it"** (the
   owner: the master DRIVE on the [FX] page; only the last track of a chain heard, as v0.643): the master drive
   acts on the mix, after the chain, so it sees what the last track gives it; with the hop gain above each hop

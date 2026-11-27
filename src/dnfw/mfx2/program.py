@@ -223,7 +223,7 @@ def params(p: Prog, C: dict) -> None:
 def _inp(p: Prog, L: Layout) -> None:
     """v0.644 (owner, 2026-11-27: "Ensure the input knobs work on each of the Monomachine effects"; "the INP
     knob is supposed to also just be another gain control"): INP (H, P7, 0..127) on CHORUS, FLANGER, PHASER
-    and REVERB, the Monomachine FX machines' input level. v0.640 named the knob and read it into P7, but no
+    and REVERB, the Monomachine FX machines' input level, and on MNM DLY (its H was unused). v0.640 named the knob and read it into P7, but no
     effect used it, so it did nothing. Now the carrier's lanes (W buf: the whole track, and what is routed
     into it) are multiplied by (INP / 64)^2 before the effect: 64 is unity, 127 about x3.94 (+11.9 dB), 0
     silence; dry and wet alike, as the Monomachine's INP scales the machine's input. At exactly unity the
@@ -597,11 +597,15 @@ def track(p: Prog, L: Layout) -> None:
             def maybe():
                 record()
                 params(p, L.ch.C)
-                # v0.644: INP (H) on the Monomachine's four FX machines scales what goes in (_inp); MNM FILT,
-                # MNM DLY and MNM F+D (kinds past REVERB) have no INP (H is WOFS, or unused)
+                # v0.644: INP (H) scales what goes in (_inp) on the Monomachine's four FX machines (kinds up to
+                # REVERB) and on MNM DLY (its H was unused); MNM FILT and MNM F+D keep H as WOFS
                 p.ld(8, W["kind"])
+                p.iconst(0, 0)
                 p.iconst(12, REVERB)
-                p.if_(8, "LE", 12, lambda: _inp(p, L), kind="i")
+                p.if_(8, "LE", 12, lambda: p.iconst(0, 1), kind="i")
+                p.iconst(12, MDLY)
+                p.if_(8, "EQ", 12, lambda: p.iconst(0, 1), kind="i")
+                p.ifz(0, "NE", lambda: _inp(p, L))
             p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, maybe, kind="i"), kind="i")
         p.ld(8, W["kind"])
         p.iconst(12, OURS[i])

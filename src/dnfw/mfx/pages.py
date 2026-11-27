@@ -20,6 +20,7 @@ band filter before the sum, open at the effect's start) and TRIG. No TYPE anywhe
     PHASER       CNTR DEP  SPD  MIX /  FB   WID  -    INP
     RING MOD     WAVE PTCH FINE MIX /  FREQ RESO -    KTRK      (v0.632's, not yet ported)
     REVERB       DEC  DAMP GATE MIX /  HP   LP   -    INP
+    MNM DLY      DTIM DSND DFB  DBAS / DWID -    -    INP       (v0.644: INP; MNM FILT and F+D keep WOFS on H)
     page 2       -    .    .    -   /  BASE WDTH -    TRIG
 
 TRIG (page 2, H) is the filter envelope's RESET, a stock ON/OFF: ON (the start value, v0.637),
@@ -57,9 +58,11 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
               REL: ("LP Resonance", "LPQ"), FREQ: ("Env Attack", "ATK"), RESO: ("Env Decay", "DEC"),
               TYPE: ("Env > Base", "BOFS"), DEPTH: ("Env > Width", "WOFS"), **_PAGE2,
               RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
+    # v0.644 (owner, 2026-11-27: "Ensure the input knobs work on each of the Monomachine effects"): H, unused until
+    # now, is INP, where the four FX machines have it (dnfw.mfx2.program._inp: (INP / 64)^2 before the delay)
     X.MDLY: {ATK: ("Delay Time", "DTIM"), DEC: ("Delay Send", "DSND"), SUS: ("Delay Feedback", "DFB"),
              REL: ("Delay Base", "DBAS"), FREQ: ("Delay Width", "DWID"), RESO: ("Unused", "-"),
-             TYPE: ("Unused", "-"), DEPTH: ("Unused", "-"), **_PAGE2,
+             TYPE: ("Unused", "-"), **INP, **_PAGE2,
              RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
     # v0.638 (owner, 2026-11-24: "I would like them to be combined together"): MNM F+D, the filter then
     # the delay on one voice, in stereo. Page 1 is MNM FILT's; page 2 the delay: DTIM on the envelope's

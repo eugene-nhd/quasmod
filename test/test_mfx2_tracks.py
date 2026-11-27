@@ -675,12 +675,13 @@ def test_inp_scales_the_carrier_before_the_effect(inp):
         assert all(x == 0.0 for x in got)
 
 
-def test_inp_zero_silences_a_chorus_track_in_the_frame():
-    """v0.644: through the whole pass: a CHORUS track whose INP (record + 0x204, H) is 0 comes out silent; at
-    64 it does not"""
+@pytest.mark.parametrize("kind", [P2.CHORUS, P2.MDLY])
+def test_inp_zero_silences_the_track_in_the_frame(kind):
+    """v0.644: through the whole pass: a CHORUS (or MNM DLY) track whose INP (record + 0x204, H) is 0 comes out
+    silent; at 64 it does not"""
     out = {}
     for h in (0.0, 0.5):                                     # the record's H: INP 0, INP 64
-        mem = _mem(list(range(16)), {2: P2.CHORUS}, tone=(2,))
+        mem = _mem(list(range(16)), {2: kind}, tone=(2,))
         mem.put(PP.RECORDS + PP.RECORD_STRIDE * 2 + P2.R_CELLS[7], bits(h))
         P2.run_frame(L, mem)
         assert _x(mem, "nfx") == 1

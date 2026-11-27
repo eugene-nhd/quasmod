@@ -104,7 +104,7 @@ def test_every_effect_names_every_cell_it_uses_and_nothing_else_renames_them():
             # v0.637: the Monomachine's FILTER and DELAY pages, as the MnM names them; the rest hidden;
             # v0.638: MNM F+D, FILT's page, then its delay's DTIM DFB PING on page 2
             want = {X.MFILT: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS"),
-                    X.MDLY: ("DTIM", "DSND", "DFB", "DBAS", "DWID"),
+                    X.MDLY: ("DTIM", "DSND", "DFB", "DBAS", "DWID", "INP"),     # v0.644: INP on H
                     X.MCHN: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS", "DTIM", "DFB", "PING")}[t]
             shown = [names[r][1] for r in PG.PAGE_IDS if r in names and names[r][1] != "-"] \
                 if hasattr(PG, "PAGE_IDS") else [s for _, s in names.values() if s != "-"]
