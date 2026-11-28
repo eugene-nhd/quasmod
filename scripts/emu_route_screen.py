@@ -21,8 +21,8 @@ the one held still in its channel's mask, as two fingers would.
   (1 > 2 3 7 9 14), each centred, no two alike;
 - v0.643 (owner, 2026-11-26: "in FX menu, if (YES) is pressed, should bring up the pattern routing menu. FX
   menu should state YES = Track Routing somewhere, where it wont conflict with other ui elements, must be
-  small"): the FX page's title bar says YES:ROUTING to the right of MASTER FX (drawn, in the bar, the title's
-  own pixels kept), YES opens TRACK ROUTING, NO goes back;
+  small"): YES on the FX page opens TRACK ROUTING, NO goes back (v0.645, owner: "please remove the yes: routing
+  text as it's just visible in page 2": the bar has MASTER FX and nothing right of it; the page marks say it);
 - v0.643 ("Track routing should be remembered when patterns change. each pattern should remember what has
   been assigned"): A01's routes stay A01's when A02 is chosen (PTN + [TRIG] 2: nothing routed there), A02's
   own route kept as A02's, and back on A01 its routes are up again (and A02's gone);
@@ -318,8 +318,8 @@ def main() -> int:
     lit_h = frame_lit()
     on_fx2 = fx_vt in views()
     hinted = u32(lay["rt_hints"]) > h0
-    # the bar (rows 0..9) lit but the text: the hint's text (rows 3..7) unlit right of x 68, MASTER FX's (rows
-    # 2..7) left of it; stock's bar has nothing unlit right of x 68
+    # the bar (rows 0..9) lit but the text: MASTER FX's (rows 2..7) unlit left of x 66; nothing unlit right of x 70
+    # (v0.645: YES:ROUTING's text, there until rc3, gone)
     bar_right = sum(1 for x in range(70, 127) for y in range(2, 8) if (x, y) not in lit_h)
     bar_left = sum(1 for x in range(17, 66) for y in range(2, 8) if (x, y) not in lit_h)
     notes["hint: unlit text pixels right, left"] = [bar_right, bar_left]
@@ -331,8 +331,9 @@ def main() -> int:
     back_fx = fx_vt in views()
     notes["v0.643 hint, yes"] = {"on_fx": on_fx2, "hints": u32(lay["rt_hints"]) - h0, "yes_opened": yes_opened,
                                  "back_fx": back_fx}
-    facts["v0.643: the FX page's bar says YES:ROUTING right of MASTER FX; YES opens TRACK ROUTING, NO goes back"] = (
-        on_fx2 and hinted and bar_right > 20 and bar_left > 20 and yes_opened and back_fx)
+    facts["v0.645: the FX page's bar has MASTER FX and no YES:ROUTING right of it (its page marks drawn); YES opens "
+          "TRACK ROUTING, NO goes back"] = (
+        on_fx2 and hinted and bar_right == 0 and bar_left > 20 and yes_opened and back_fx)
 
     ptn = S.code_key(23)
 

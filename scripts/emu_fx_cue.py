@@ -1,20 +1,17 @@
-"""v0.645: the FX page's YES:ROUTING cue while a knob shows its value, and its page indicator.
+"""v0.645: the FX page's page indicator, and no YES:ROUTING text in its bar.
 
     DT2_SYX=.. DT2_SECTIONS=../sec111 DT2_MAIN_IMG=../sec111/section_3_MAIN_OS.bin \\
     DNFW_EMU_FLAGS='{"weakptr": false}' ../digikit/.venv/bin/python -u \\
         scripts/emu_fx_cue.py --snapshot BOOTED.snap --stock STOCK_SECTION_3 [--png-dir DIR] [--json OUT]
 
-BOOTED.snap is scripts/emu_machine_boot.py's. The owner, 2026-11-27: "Keep the `Yes: Routing` cue readable when
-an encoder displays its parameter name and value. Add a page indicator on the right so users can see that the
-second FX page contains track routing."
+BOOTED.snap is scripts/emu_machine_boot.py's. The owner, 2026-11-27: "Add a page indicator on the right so users can
+see that the second FX page contains track routing", then "please remove the yes: routing text as it's just visible
+in page 2".
 
-- [FX] opens the FX page: YES:ROUTING beside MASTER FX in its bar (route.c rt_fx_hint), and two page marks at
-  the right edge (route.c page_marks), the first solid, the second an outline;
-- past stock's two seconds for a page's name (when the bar went back to the pattern's name, and the cue with it,
-  until v0.644) the bar still says MASTER FX and YES:ROUTING (route.c rt_fx_title);
-- a knob turned there shows its value in its cell, and the cue is still there;
-- [FX] again opens TRACK ROUTING, its marks the second page's; NO goes back, and the FX page's name and the cue
-  are up again (stock's own countdown for the name ran out while TRACK ROUTING was up: said again);
+- [FX] opens the FX page: two page marks at the right edge (route.c page_marks), the first solid, the second an
+  outline; its bar has MASTER FX and nothing right of it (the YES:ROUTING text drawn there until rc3 gone);
+- a knob turned there shows its value in its cell, and the marks are still there;
+- [FX] again opens TRACK ROUTING, its marks the second page's; NO goes back, the FX page's marks again;
 - no read below 0x40000000 by our code, no EXCEPTION. The screens are kept (--png-dir).
 """
 
@@ -76,11 +73,9 @@ def main() -> int:
                 prev = y
         return [(a, b, (126, (a + b) // 2) in px) for a, b in runs if a is not None]
 
-    def cue(px):
-        """the bar's right part (x 68..126, rows 1..8) holds dark letters on white: the cue"""
-        dark = sum(1 for x in range(68, 127) for y in range(1, 9) if (x, y) not in px)
-        lit = sum(1 for x in range(68, 127) for y in range(1, 9) if (x, y) in px)
-        return dark > 20 and lit > 200
+    def bar_text_right(px):
+        """the bar's right part (x 70..126, rows 1..8) beside MASTER FX: its dark pixels (letters on the white box)"""
+        return sum(1 for x in range(70, 127) for y in range(1, 9) if (x, y) not in px)
 
     def page_one(m):
         return len(m) == 2 and m[0][2] and not m[1][2] and m[0][1] < m[1][0]
@@ -89,56 +84,43 @@ def main() -> int:
         return len(m) == 2 and not m[0][2] and m[1][2] and m[0][1] < m[1][0]
 
     r.step = "fx page"
-    h0, t0 = u32("rt_hints"), u32("rt_fx_titles")
+    h0 = u32("rt_hints")
     P.tap(S.code_key(FX_KEY), after=8_000_000)
     P.settle(6_000_000)
     P.screen("cue_01_fx_page")
     px1 = lit()
     h1 = u32("rt_hints")
-    if os.environ.get("FXCUE_TIMELINE"):           # the bar over time, then right after a turn
-        for k in range(6):
-            P.settle(15_000_000)
-            P.screen(f"tl_page_{k}")
-        P.m.pc = P.panelin.encoder(P.m.m, P.profile, 1, 1)
-        for k in range(6):
-            P.settle(3_000_000)
-            P.screen(f"tl_knob_{k}")
-    r.step = "later"                                # past stock's two seconds for a page's name
-    P.settle(90_000_000)
-    P.screen("cue_02_later")
-    px2 = lit()
     r.step = "knob"
     turn(1, 1)                                      # encoder B: OVER (the value for its name, as stock draws it)
     P.settle(9_000_000)
-    P.screen("cue_03_knob")
-    px3 = lit()
-    h3 = u32("rt_hints")
+    P.screen("cue_02_knob")
+    px2 = lit()
     turn(1, -1)                                     # (back to where it was)
     P.settle(60_000_000)
     r.step = "routing"
     P.tap(S.code_key(FX_KEY), after=8_000_000)
     P.settle(4_000_000)
-    P.screen("cue_04_routing")
-    px4 = lit()
+    P.screen("cue_03_routing")
+    px3 = lit()
     P.tap(NO, after=8_000_000)
-    P.settle(90_000_000)
-    P.screen("cue_05_back_later")
-    px5 = lit()
-    t5 = u32("rt_fx_titles")
-    notes["marks: page, later, knob, routing, back"] = [marks(px1), marks(px2), marks(px3), marks(px4), marks(px5)]
-    notes["cue: page, later, knob, routing, back"] = [cue(px1), cue(px2), cue(px3), cue(px4), cue(px5)]
-    notes["hints, titles said again"] = [(h3 or 0) - (h0 or 0), (t5 or 0) - (t0 or 0)]
-    notes["knob: cells changed"] = len({q for q in px2 ^ px3 if q[1] >= 9})
+    P.settle(6_000_000)
+    P.screen("cue_04_back")
+    px4 = lit()
+    notes["marks: page, knob, routing, back"] = [marks(px1), marks(px2), marks(px3), marks(px4)]
+    notes["bar: dark pixels right of MASTER FX, on the FX page (title shown)"] = bar_text_right(px1)
+    notes["knob: cells changed"] = len({q for q in px1 ^ px2 if q[1] >= 9})
+    notes["marks drawn"] = (h1 or 0) - (h0 or 0)
+    if "rt_fx_title" in lay or "rt_fx_titles" in lay:
+        notes["leftover"] = "rt_fx_title still in the build"
 
-    facts["v0.645: the FX page: YES:ROUTING in its bar and two page marks at the right edge, the first solid"] = (
-        (h1 or 0) > (h0 or 0) and cue(px1) and page_one(marks(px1)))
-    facts["v0.645: past stock's two seconds the bar still says MASTER FX and YES:ROUTING (was: the pattern's name)"] = (
-        cue(px2) and page_one(marks(px2)))
-    facts["v0.645: a knob turned shows its value in its cell, and the cue is still there"] = (
-        cue(px3) and notes["knob: cells changed"] > 0 and page_one(marks(px3)))
-    facts["v0.645: TRACK ROUTING (the FX page's [FX] again): its marks show the second page"] = page_two(marks(px4))
-    facts["v0.645: NO back to the FX page: its name and the cue up again, and stay"] = (
-        cue(px5) and page_one(marks(px5)))
+    facts["v0.645: the FX page: two page marks at the right edge, the first solid"] = (
+        (h1 or 0) > (h0 or 0) and page_one(marks(px1)))
+    facts["v0.645: no YES:ROUTING text in the FX page's bar (nothing right of MASTER FX)"] = (
+        bar_text_right(px1) == 0 and "rt_fx_title" not in lay)
+    facts["v0.645: a knob turned shows its value in its cell, the marks still there"] = (
+        notes["knob: cells changed"] > 0 and page_one(marks(px2)))
+    facts["v0.645: TRACK ROUTING (the FX page's [FX] again): its marks show the second page"] = page_two(marks(px3))
+    facts["v0.645: NO back to the FX page: its marks again"] = page_one(marks(px4))
     facts["no read below 0x40000000 by our code"] = not r.low
     facts["no EXCEPTION"] = not r.faults
     notes["low"], notes["faults"] = r.low[:4], r.faults[:4]

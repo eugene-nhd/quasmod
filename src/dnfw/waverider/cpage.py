@@ -69,7 +69,7 @@ ROUTE_ENTRIES = ["rt_menu_first", "rt_ctor", "rt_draw", "rt_key", "rt_leds", "rt
                  "rt_yes_opens", "rt_hints", "rt_fx_hint", "rp_writes", "rp_reads", "rp_bad",
                  "rt_pat_set", "rt_pat_resync", "tn_touch", "rt_said", "rt_watch", "smp_load_warn", "smp_load_warns",   # v0.643
                  "rt_pat_redraws",   # v0.644
-                 "rt_fx_title", "rt_fx_titles", "rt_fx_kept", "rt_marks"]   # v0.645
+                 "rt_marks"]   # v0.645
 LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + ROUTE_ENTRIES
 
 

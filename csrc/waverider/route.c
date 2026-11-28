@@ -453,13 +453,10 @@ int rt_fx_key(u32 code, int down, int func)
     return 1;
 }
 
-/* v0.643 (owner, 2026-11-26: "FX menu should state YES = Track Routing somewhere, where it wont conflict with
- * other ui elements, must be small"): while stock shows the FX page's title (MASTER FX, black on its white
- * box, from x 17; the pattern's box apart, the gap at x 15..16), YES:ROUTING in the grid's 4 x 5 label font at
- * the box's right, where the title leaves it white (MASTER FX ends at x 62). Not over the project's name (the
- * title gone: the gap at x 86..89 is dark), nor over TRACK ROUTING (its bar is lit across) */
-#define LABEL_FONT 0x40291760u
-#define LABEL_TEXT ((void (*)(void *, u32, int, int, int, int, const char *, const char *, ...))0x40115668u)
+/* v0.643 (owner, 2026-11-26: "FX menu should state YES = Track Routing somewhere"): YES:ROUTING was drawn at the
+ * right of the FX page's title. v0.645 (owner, 2026-11-27: "please remove the yes: routing text as it's just
+ * visible in page 2"): gone; the page marks below say it (YES and [FX] still open TRACK ROUTING). rt_hints counts
+ * the FX page's marks drawn */
 u32 rt_hints D = 0;
 __attribute__((noipa)) static int px(void *c, int x, int y)     /* the canvas's pixel (smp_page.c pixel()) */
 {
@@ -504,15 +501,10 @@ void rt_fx_hint(void *c)
     if (!c || !wr_screen_obj || !screen_has(FX_PAGE_VT))
         return;
     /* the page's own canvas: its track box at the left (x 0..14, top-down rows 13..36) and the strip dark */
-    if (px(c, 0, 49) && px(c, 14, 49) && px(c, 7, 50) && px(c, 7, 27) && !px(c, 7, 49) && strip_dark(c, 0, 53))
+    if (px(c, 0, 49) && px(c, 14, 49) && px(c, 7, 50) && px(c, 7, 27) && !px(c, 7, 49) && strip_dark(c, 0, 53)) {
         page_marks(c, 0);
-    if (px(c, 16, 58) || !px(c, 17, 58) || !px(c, 66, 58) || !px(c, 87, 58) || !px(c, 87, 55)
-        || !px(c, 100, 61) || !px(c, 120, 56) || !px(c, 126, 60))
-        return;
-    FILL(c, 68, 55, 126, 62, 0);
-    LABEL_TEXT(c, LABEL_FONT, 97, 56, 1, 0, 0, "%s", "YES:ROUTING");
-    FILL(c, 68, 55, 126, 62, -1);
-    rt_hints++;
+        rt_hints++;
+    }
 }
 
 /* v0.642 (owner: "Add a hard stop. If I press the stop button twice, it cuts off audio to any delay or
@@ -683,49 +675,6 @@ void rt_watch(void)
         VIEW_DIRTY(rt_view);
     watch_sig = sig;
     watch_left = left;
-}
-
-/* v0.645 (owner, 2026-11-27: "Keep the Yes: Routing cue readable when an encoder displays its parameter name and
- * value"): stock says a page's name in the bar for its countdown (120 UI ticks, two seconds), then the bar is the
- * pattern's name, and the cue (drawn only beside MASTER FX) went with it: a knob turned a few seconds in showed
- * its value under its icon with no cue anywhere. While the FX page is up its name stays: the countdown topped up
- * while the bar says it, and said again (stock's SAY, 0x4005628c: the text into +72, the countdown from
- * 0x40056266 into +76, the bar redrawn) once the bar is back on the pattern's name. A message stock says
- * meanwhile (DSP LOAD HIGH, a pattern's copy, a tempo) shows for its own time, then MASTER FX again. Not while
- * TRACK ROUTING is up (its own bar), nor when stock keeps its messages off (+69) */
-#define SAY ((void (*)(void *, const char *))0x4005628Cu)
-u32 rt_fx_titles D = 0;                         /* MASTER FX said again (the gate's check) */
-u32 rt_fx_kept D = 0;                           /* its countdown topped up */
-static int fx_full D = 0;                       /* the countdown as stock sets it (the most seen) */
-static int is_fx_name(const char *t)
-{
-    static const char want[] = "MASTER FX";
-    for (int k = 0; k < (int)sizeof want; k++)
-        if (!t || t[k] != want[k])
-            return 0;
-    return 1;
-}
-
-void rt_fx_title(void)
-{
-    extern void *wr_screen_obj;
-    if (!wr_screen_obj || !screen_has(FX_PAGE_VT) || (rt_view && screen_holds(rt_view)))
-        return;
-    u8 *o = (u8 *)title_obj();
-    if (!o || o[69])
-        return;
-    int *left = (int *)(o + 76);
-    if (*left > fx_full && *left <= 1000)
-        fx_full = *left;
-    if (*left > 0) {
-        if (is_fx_name(title_text(o)) && fx_full > 8 && *left < fx_full - 4) {
-            *left = fx_full;
-            rt_fx_kept++;
-        }
-        return;
-    }
-    SAY(o, "MASTER FX");
-    rt_fx_titles++;
 }
 
 static void title(void *c)

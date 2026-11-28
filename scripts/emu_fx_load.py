@@ -83,9 +83,11 @@ CONFIGS = {
 }
 # v0.645: the same chains in a fuller project -- stock FM Tone tracks playing with the ONESHOT (tracks 9..), the
 # load a pattern of more tracks adds: where the guard and the effects' deadline start to leave things out
+# (v0.645: the FM tracks are those the chain leaves free, below VOICES (13): 9.. ran past track 16 for eight)
 for _n, _k in (("C2+4FM", 4), ("C2+8FM", 8), ("C4+4FM", 4)):
     _w, _f, _r = CONFIGS[_n.split("+")[0]]
-    CONFIGS[_n] = (f"{_w}, with {_k} FM Tone tracks playing", _f, _r, {9 + i: 0 for i in range(_k)})
+    _free = [t for t in range(9, 13) if t not in _f] + [t for t in range(1, 9) if t not in _f]   # (13: VOICES)
+    CONFIGS[_n] = (f"{_w}, with {_k} FM Tone tracks playing", _f, _r, {t: 0 for t in _free[:_k]})
 # v0.645: in this harness only voices 0, 4, 8 and 12 have their chain set up (the snapshot's engine: the others'
 # DC blocker and amp state are zero, so whatever they carry is silent after the chain): the audio paths are
 # checked on those voices, the load on any. C5: the FX track on three voices, each of its notes on the next one

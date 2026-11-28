@@ -249,6 +249,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("engine", "engine + LOAD/SAVE"),
        ("boot", "boot from reset"),
        ("fuzz", "UI fuzz, two seeds, the audio interrupt at its real rate (ColdFire)"),
+       ("seqload", "the sequencer under load with an FX route: pattern mode, a song's cue, the arp, pages (ColdFire)"),
        ("link16-dead", "sample link, dead link (ColdFire)"))
 EMU_ID = {n: i for i, n in EMU}
 
@@ -2518,11 +2519,11 @@ def main() -> int:
         if "rt_mask" in lay:
             rt_cmd = [a.venv, "-u", "scripts/emu_route_screen.py", "--snapshot", mb_snap, "--stock", stock_sec,
                       "--png-dir", work / "route", "--json", work / "route.json"]
-        # v0.645 (owner, 2026-11-27: "Keep the Yes: Routing cue readable when an encoder displays its parameter name
-        # and value. Add a page indicator on the right"): the FX page's name and YES:ROUTING kept past stock's two
-        # seconds and while a knob shows its value, its two page marks, TRACK ROUTING's (scripts/emu_fx_cue.py)
+        # v0.645 (owner, 2026-11-27: "Add a page indicator on the right"; then "please remove the yes: routing text as
+        # it's just visible in page 2"): the FX page's two page marks, kept while a knob shows its value, TRACK
+        # ROUTING's, and no YES:ROUTING text in the bar (scripts/emu_fx_cue.py)
         cue_cmd = None
-        if "rt_fx_title" in lay:
+        if "rt_marks" in lay:
             cue_cmd = [a.venv, "-u", "scripts/emu_fx_cue.py", "--snapshot", mb_snap, "--stock", stock_sec,
                        "--png-dir", work / "fx_cue", "--json", work / "fx_cue.json"]
 
@@ -2624,11 +2625,11 @@ def main() -> int:
             if rt_cmd:
                 said += ("; SETUP > ROUTE AUDIO TO: the owner's example routed by holding and pressing [TRIG]s, a "
                          "loop and a sixth target refused, the DSP's record checked, kept through NO and YES; v0.643: "
-                         "the FX page's bar says YES:ROUTING and YES opens TRACK ROUTING, each pattern its own routes; "
+                         "YES on the FX page opens TRACK ROUTING (v0.645: no YES:ROUTING text in its bar), each pattern its own routes; "
                          "v0.644: TRACK ROUTING redrawn with each pattern's routes while it is up")
             if cue_cmd:
-                said += ("; v0.645: the FX page keeps MASTER FX and YES:ROUTING in its bar past stock's two seconds "
-                         "and while a knob shows its value, page marks on it (1 of 2) and TRACK ROUTING (2 of 2)")
+                said += ("; v0.645: page marks on the FX page (1 of 2, kept while a knob shows its value) and TRACK "
+                         "ROUTING (2 of 2), no YES:ROUTING text in the bar")
             said += f" ({len(parts)} parts at once from the one power-on)"
             return not bad, (said if not bad else f"{len(bad)} of {len(parts)} parts failed: " + " || ".join(bad))
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
@@ -2660,6 +2661,28 @@ def main() -> int:
                 rc, out = run("ui fuzz", fz_cmd, logs, env={**EMU_ENV, "PYTHONPATH": str(ROOT / "src")}, trace=tdir)
                 return rc == 0, (out.strip().splitlines()[-1] if rc == 0 else out[-800:])
             later("fuzz", "UI fuzz, two seeds, the audio interrupt at its real rate (ColdFire)", "UI fuzz, two seeds, real-rate ISR (ColdFire)", [fz_cmd, sorted(EMU_ENV.items())], fz_body)
+
+        # 6q'. v0.645 (owner, 2026-11-27: "sequencer checks under load (pattern mode, song mode / Song Edit, Note Edit,
+        # arpeggiator ... and routing)", then "Just do a sequence test and get the run ready"): one fixed scenario,
+        # the audio interrupt at its real rate as the fuzz's (scripts/emu_seq_load.py): track 1 routed to an FX
+        # machine on A01, PLAY, the arp held, the FX page, note editor and ARP page up while it plays, A02 cued
+        # with PTN + [TRIG] 2 (the routes follow it into the DSP's record), A01 cued as songs cue (stock's cue
+        # routine), SONG pressed and held; the fuzz's judge (no fault in our code, no exception, the interrupt kept,
+        # frames within budget, the last probe) and the scenario's own facts
+        if "rt_mask" in lay and "smp_lst_open" in lay:
+            snap_sec2 = pathlib.Path(str(snap) + ".section_3_MAIN_OS.bin")
+            sq_cmd = [sys.executable, "scripts/emu_seq_load.py", bdir, "--venv", a.venv, "--snapshot", snap,
+                      "--json", work / "seqload.json", "--isr-frame", "75000"]
+
+            def sq_body(tdir):
+                if not snap_sec2.exists():
+                    return False, f"missing {snap_sec2} (the snapshot's own MAIN OS section): the real-rate interrupt needs it"
+                rc, out = run("seq load", sq_cmd, logs, env={**EMU_ENV, "PYTHONPATH": str(ROOT / "src")}, trace=tdir)
+                good = rc == 0 and "seq load: PASS" in out
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("FAIL", "audio frames"))]
+                return good, (" | ".join(lines[:6]) or out[-600:].strip())
+            later("seqload", "the sequencer under load with an FX route: pattern mode, a song's cue, the arp, pages (ColdFire)",
+                  "sequencer under load (ColdFire)", [sq_cmd, sorted(EMU_ENV.items())], sq_body)
 
         # 6s. DIRECT JUMP (csrc/jump, docs/jump.md; scripts/emu_jump.py): the sequencer ticked
         # through stock's own ISR, a pattern cued with PTN + TRIG. Off: every tick's sequencer

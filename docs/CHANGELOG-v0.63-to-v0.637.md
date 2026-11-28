@@ -8,10 +8,11 @@ M4 (the bench, below);
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
 
-## v0.645 (2026-11-27): routed audio at its own level; the FX page's cue kept; FX its own section; MnM F+D's INP
+## v0.645 (2026-11-27): routed audio at its own level; FX page marks; FX its own section; MnM F+D's INP; seqload
 
-NOT CLEARED: built as `DN2mod-v0645-rc3.syx` (sha256 1312172c37f55bb935182687ad3d653cae3a16e4e9bc330004e244bd98127590;
-rc1 and rc2 were this session's steps, never sent) for the owner's M4 bench. The
+NOT CLEARED: built as `DN2mod-v0645-rc4.syx` (sha256 e6792bbf2dc13cbf64112440fd6be9ced2f88659a58433766b1ab1379d38478e;
+rc1 and rc2 were this session's steps, never sent; rc3, 1312172c, was sent to the bench and never run: rc4 is rc3
+without the YES:ROUTING text, the DSP section the same) for the owner's M4 bench. The
 owner allowed targeted runs here (2026-11-27: "As long as they are not full SHARQ and cold fire test runs that
 evaluate every single component"); what ran here is named with each item.
 
@@ -40,11 +41,12 @@ found:
   full, while routed audio comes in (dnfw.mfx2.program _amp_hold, from ping's inject; the amp's state read in
   the runner); any other machine receiving routed audio keeps its own envelope.
 - **"Keep the Yes: Routing cue readable when an encoder displays its parameter name and value. Add a page
-  indicator on the right"**: stock said MASTER FX for two seconds, then showed the pattern's name, and the cue
-  went with it. The FX page now keeps its name and the cue (route.c rt_fx_title: the countdown topped up,
-  said again after a message or TRACK ROUTING). Two page marks at the right edge: the FX page 1 of 2, TRACK
-  ROUTING 2 of 2. Checked here: `scripts/emu_fx_cue.py` on this build's power-on (PASS), now a part of the
-  gate's machines step.
+  indicator on the right"**, then (rc4) **"please remove the yes: routing text as it's just visible in page 2"**:
+  two page marks at the right edge, the FX page 1 of 2, TRACK ROUTING 2 of 2, kept while a knob shows its
+  value; the YES:ROUTING text (v0.643) is gone, and with it rc3's keeper of the bar's MASTER FX (it was there for
+  the text: stock's bar as before). YES and [FX] on the FX page still open TRACK ROUTING. Checked here on rc4's
+  power-on: `scripts/emu_fx_cue.py` (the marks, no text in the bar: PASS, a part of the gate's machines step)
+  and `scripts/emu_route_screen.py` (PASS, its v0.643 fact now: MASTER FX and nothing right of it).
 - **"Swarmer -> spacer -> FX -> spacer -> Machinedrum -> SID"**, and a new FX logo ("I need the FX icon to look
   like this. Scaled properly": his picture of an italic fx, box-filtered to 30 x 28, its proportions kept,
   centred above SYN): FX after Swarmer, a section of its own (the group function moved to the machines chunk:
@@ -70,9 +72,32 @@ found:
   and S4's switch; MNM FILT exact (-123 dB here: float32's rounding); an FX track's notes moving voice to voice
   with no silent block (0 here); the sample machines heard only through the reverb, each route one gain (S2:
   both at once); the reverb's wet there; every DDR write of our pass in its rooms or the tracks' own blocks. Run
-  here on the final DSP code: R1, C5, C1o PASS; S1..S4 PASS (fxload-sampler as the gate runs it).
-- **Not yet**: Monomachine Dynamix (the next build); the sequencer under load (pattern and song mode, note
-  edit, the arpeggiator, p-locks) beyond what the gate already checks.
+  here on the final DSP code: R1, C5, C1o PASS; S1..S4 PASS (fxload-sampler as the gate runs it). rc4: a fifth,
+  `seqload` (below).
+- **"sequencer checks under load"**, then (rc4) **"Just do a sequence test and get the run ready"**: a new gate
+  step, `seqload` (scripts/emu_seq_load.py), one fixed scenario with the audio interrupt at its real rate (the fuzz
+  step's): track 1 (a ONESHOT, its arp on) routed to an FX machine on track 9 through TRACK ROUTING; PLAY;
+  KEYBOARD and [TRIG] 1 held while it ticks (the arp ran); the FX page, the ARP page and KEYBOARD's setup up
+  while it plays; A02 cued with PTN + [TRIG] 2, playing at A01's end; A01 cued through stock's cue routine (as
+  songs and chains cue); SONG pressed and held (SELECT SONG). Found: the sequencer switches the pattern in its
+  ISR, and what points the live kit at the new pattern's kit does not run in this emulator (A02 played on A01's
+  kit, with or without a kit in the cue's entry). Our routes follow the pattern by the pair (route.c
+  rt_pattern): while the two disagree the routes stay A01's (no half switch), and with the live kit set to A02's
+  as the unit sets it, the audio interrupt's rt_follow took A02's routes up and sent them (none), and A01's back.
+  Run here on rc4: PASS; 3,978 audio frames, the ISR at most 57,131 of its 75,000 instructions (mean 41,579),
+  none over.
+- **Eight FM tracks** (owner: "make one of the tests loading eight FM tracks and inspect what causes the load"):
+  C2+8FM ran its FM tracks past track 16 (9..16); now on the tracks the chain leaves free (1, 2, 3, 6, 9..12),
+  C2+4FM and C4+4FM unchanged. Run here (24 blocks): peak 0.873, mean 0.854, no frame overrun, but our guard
+  left one of our voices out in every block: its limit fell to its floor (a quarter of the frame), stock's work
+  after our voices (the FM voices, the mixer, the send effects) leaving it no more. The output matched the
+  untimed run (the voice left out was silent here), but on a fuller project that is a sample voice's crunchy
+  flicker: the likeliest source of the owner's artifact. Where a frame goes (medians, of the frame, by the
+  harness's landmarks): stock's mixing stage (its mixer to the mix's end) 0.35, the same in every
+  configuration; the voices about 0.28 with no FM track, each FM track about 0.02 more; our effects pass 0.007
+  empty, MnM Filter 0.017, MnM Flt+Dly 0.030, MnM Reverb 0.060, chorus, flanger and phaser about 0.028 each; a
+  route's hop about 0.004.
+- **Not yet**: Monomachine Dynamix; a p-lock check and the heaviest set-up test (the owner, rc4: not needed).
 
 ## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
 
