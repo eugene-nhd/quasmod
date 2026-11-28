@@ -90,3 +90,9 @@ with a section in the branch's own `FIRMWARE.md`. Its tests and known issues go 
 the build. It is announced only when the owner asks (2026-11-14, v0.54-t1): then
 `releases/vX.Y-tN.md` on `main`, titled `# vX.Y-tN · NAME (TEST build)`, saying it is a test build;
 the workflow makes it a pre-release, never the latest.
+
+## Where to start, and what to keep current
+
+`START-HERE.md` is the way in. The registries in `docs/registry/` (FEATURES, BUILDS, OPEN, DECISIONS, GATE,
+FILES, GLOSSARY) are updated in the same commit as the change they describe: a feature's row, a build's row, an
+open item closed or opened, a decision the owner made.

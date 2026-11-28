@@ -1,0 +1,47 @@
+# DECISIONS: standing rules and the owner's decisions
+
+The owner is Mark. Each entry says what holds, who decided and when, and where the evidence is. A later decision
+that replaces one says so, and the old one is marked SUPERSEDED, never deleted. `CLAUDE.md` is the authority on
+the shipping and publishing rules; this file indexes them with the rest.
+
+## Safety and shipping
+
+| label | what holds | who, when | where |
+|---|---|---|---|
+| D-01 | **No build goes to the unit until `scripts/ship_gate.py` prints CLEARED TO FLASH on that exact file.** Not a smaller change, not a rebuild of something that passed, not a docs-only rebuild. An unchecked gate is a failed gate. | owner, 2026-10-11: "we absolutely CANNOT risk anything that will potentially harm my unit" | `CLAUDE.md`, `docs/SAFETY.md` |
+| D-02 | A build without CLEARED TO FLASH reaches the owner only when he asks for it in so many words. It is named `-pregate`, its README says so, and it is never called cleared. | owner, 2026-11-26 (v0.643) and 2026-11-27 23:03 (v0.645: "I want a build to be made from an output from THIS run, I would consider it Passing") | B-14, B-16 |
+| D-03 | **Cloud runs are targeted checks only**: unit tests, the fast steps, single emulator steps. Full SHARC and ColdFire runs that test every part run on the owner's M4 bench. | owner, during v0.64x: "As long as they are not full SHARQ and cold fire test runs that evaluate every single component" | GATE.md |
+| D-04 | Step by step first: a step whose inputs changed runs alone (`--only`) until it passes, then the full gate. No test or script edit once a full run has started. | owner, 2026-11-01 | `CLAUDE.md` |
+| D-05 | Exact reuse: a step's earlier pass is reused only when nothing it read has changed (traced and hashed). Never widen what counts as unchanged. | owner, 2026-10-25 | `CLAUDE.md`, `scripts/gate_cache.py` |
+| D-06 | Bump `VERSION` and regenerate the ColdFire code before the first build of a release, so the screen shows the right version. | owner, 2026-11-07 (v0.44 was gated twice showing 0.43) | `CLAUDE.md` |
+| D-07 | "Be cautious when writing your code." | owner, v0.64x | |
+| D-08 | The M4 bench uses all 10 cores; a failed step must not mean redoing the whole run; a step slower than the others is a reason to look at how it checks. | owner, v0.644: "utilize all 10 cores in parallel ... If a parameter fails, that should not entail a full run redo" | `docs/CHANGELOG-v0.63-to-v0.637.md` (v0.644); GATE.md |
+
+## Privacy
+
+| label | what holds | who, when | where |
+|---|---|---|---|
+| D-10 | The firmware, the stock images and their sections, and the Machinedrum, Monomachine and Digitakt II material are Elektron's: never shared. No firmware bytes in the repository; builds live only on the `builds` branch and the owner's Mac. | owner, standing | `docs/HANDOVER.md`, `.gitignore` |
+| D-11 | The claude.ai project's notes hold no firmware addresses. | owner, v0.64x | |
+| D-12 | The public site and its commits are signed De-Pattern, never with the owner's name or email. | owner | `CLAUDE.md` |
+| D-13 | Not every file in the shared folders is DN2mod's. Leave the owner's other folders in `~/Desktop/sharq` alone (`dn2mk2-bench-main`, `Codex-Overrun-Lab`, and anything else not made for DN2mod). | owner, v0.64x | FILES.md |
+
+## Publishing
+
+| label | what holds | who, when | where |
+|---|---|---|---|
+| D-20 | Every cleared build is published in the same session: `FIRMWARE.md` entry, the `builds` branch, the in-browser patcher (dn2mk2), the Discord announcement (`releases/vX.Y.md`). A release is not published until the patcher serves it. | owner (`CLAUDE.md`; the Pages check, 2026-11-06) | `CLAUDE.md`; not done for this line, O-06 |
+| D-21 | Test builds are versioned `X.Y-tN`, gated like releases, published under TEST and announced only when the owner asks. | owner, 2026-11-14 | `CLAUDE.md` |
+
+## The instrument
+
+| label | what holds | who, when | where |
+|---|---|---|---|
+| D-30 | Every machine picked in MACHINE SEL gets VOICES 1 (stock's too). | owner, 2026-11-24: "all instruments added should have unison set to 1" | F-03, v0.640 |
+| D-31 | The FX machine picked from MACHINE SEL gets VOICES DYN; the sweep no longer checks it. | owner, 2026-11-27 (rc4): "i wouldnt consider that a fail. i think that has no effect" | F-09, v0.645 |
+| D-32 | MACHINE SEL's order: Swarmer, spacer, FX, spacer, Machinedrum, SID, then the rest; the italic fx logo. | owner, v0.645 | F-01 |
+| D-33 | The FLTR list: stock's six, a divider, then MnM Chorus, Flanger, Phaser, Ring Mod, Reverb, Flt+Dly. MnM Filter and MnM Delay stay types (older projects load and play them) but are not offered. | owner, v0.645: "keep filter plus delay and remove the other two" | F-12 |
+| D-34 | FLEX out of the firmware, to make room in the 2 MiB image; an older project's FLEX track loads as ONESHOT. | owner, 2026-11-19: "Omit Flex from this existing firmware" | F-55, `docs/flex-removal.md` |
+| D-35 | DPRO-BBOX dropped. | owner, 2026-11-23 19:49: "don't even worry about BBox" | F-71 |
+| D-36 | A p-lock check and the heaviest set-up test for v0.645 were not needed. | owner, 2026-11-27 (rc4) | |
+| D-37 | This line does not carry the published line's HOLD, PROJECT RAM banks, NXT slides or MIDI-track arpeggiator; only its packer came across (v0.636). MIDIARP is a separate mod. Whether to bring them in is open. | as built, 2026-11-19 on | F-60 to F-63, O-08 |
