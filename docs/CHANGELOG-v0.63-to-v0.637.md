@@ -103,6 +103,10 @@ found:
   change that can be made without a check". The sweep no longer checks the FX machine's VOICES
   (emu_machine_sweep.py VOICES_ANY); the firmware is unchanged (rc4, the same sha256), and the next run reuses
   every pass whose inputs did not change, so only the machines step runs again.
+- **Delivered without CLEARED TO FLASH, on the owner's call** (2026-11-27 23:03: "I want a build to be made from an
+  output from THIS run, I would consider it Passing"): `~/Desktop/sharq/DN2mod-v0645-pregate.syx`, rc4 byte for
+  byte (e6792bbf...), with `DN2mod-v0645-pregate-README.md`, as v0.643's pre-gate build was. A rerun with the FX
+  machine's VOICES not checked would clear this exact file.
 - **Not yet**: Monomachine Dynamix; a p-lock check and the heaviest set-up test (the owner, rc4: not needed).
 
 ## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
