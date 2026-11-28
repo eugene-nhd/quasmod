@@ -90,9 +90,12 @@ found:
   C2+8FM ran its FM tracks past track 16 (9..16); now on the tracks the chain leaves free (1, 2, 3, 6, 9..12),
   C2+4FM and C4+4FM unchanged. Run here (24 blocks): peak 0.873, mean 0.854, no frame overrun, but our guard
   left one of our voices out in every block: its limit fell to its floor (a quarter of the frame), stock's work
-  after our voices (the FM voices, the mixer, the send effects) leaving it no more. The output matched the
-  untimed run (the voice left out was silent here), but on a fuller project that is a sample voice's crunchy
-  flicker: the likeliest source of the owner's artifact. Where a frame goes (medians, of the frame, by the
+  after our voices (the FM voices, the mixer, the send effects) leaving it no more. **Corrected 2026-11-28:**
+  this said the voice left out was silent. It was the routed ONESHOT itself (voice 1; the guard's SKIPMASK,
+  recorded since): played in its first block, left out in its second, stopped for the rest of its note in its
+  third (STRUCK), and still counted left out every block after, stopped. The harness's timed-versus-still
+  comparison could not see it: in the load-only configurations (C2, C4 and their +FM forms) the downstream FX
+  voice is one the snapshot leaves silent. See "DSP OVERLOAD, evaluated" below. Where a frame goes (medians, of the frame, by the
   harness's landmarks): stock's mixing stage (its mixer to the mix's end) 0.35, the same in every
   configuration; the voices about 0.28 with no FM track, each FM track about 0.02 more; our effects pass 0.007
   empty, MnM Filter 0.017, MnM Flt+Dly 0.030, MnM Reverb 0.060, chorus, flanger and phaser about 0.028 each; a
@@ -114,6 +117,33 @@ found:
   byte (e6792bbf...), with `DN2mod-v0645-pregate-README.md`, as v0.643's pre-gate build was. A rerun with the FX
   machine's VOICES not checked would clear this exact file.
 - **Not yet**: Monomachine Dynamix; a p-lock check and the heaviest set-up test (the owner, rc4: not needed).
+- **DSP OVERLOAD, evaluated** (owner, 2026-11-28: "DSP Overload is a persistent error I get"). The message
+  (csrc/sampler/link.c smp_load_warn) says DSP OVERLOAD whenever the DSP's voice guard (dnfw.perc.guard) left any
+  of our voices out in the last half second, whatever the load; the number after it is the meter's (a frame's
+  busy share). DSP LOAD HIGH is the meter at 90 or more with nothing left out. What makes the guard leave voices
+  out, by `emu_fx_load.py` (the guard's words recorded each block since; `DNFW_FXLOAD_LIMIT` a diagnostic):
+  1. **Every slot of our machine types is checked every block, playing or not, against at least 60,000 cycles**
+     (FLOOR, 9 % of a frame; a playing ONESHOT measured 20,000, a stopped one nearly 0). A slot that starts late
+     fails every block and is counted every block: C2+6FM's ONESHOT, stopped after its second miss, was still
+     counted left out in each of the next eight blocks. So the warning persists with nothing audibly wrong, and a
+     voice that is playing really is cut: one silent block (0.67 ms), then stopped for the rest of its note
+     (sample machines, STRUCK) or stolen (Machinedrum and Monomachine machines, two strikes).
+  2. **The limit is pessimistic.** LIMIT = min(0.6 P, max(P - TAIL - P/8, P/4)); TAIL, everything after our
+     voices, includes our own MnM effects pass (which keeps its own deadline) and is held at its peak for
+     seconds. With MnM Filter into Reverb it sits at its floor, P/4 (166,666 cycles), in every harness
+     configuration (C2v, C4v, C4, +FM): a sample voice must then start within 106,666 cycles of the frame's
+     start. With the limit at 0.6 P instead (C2+8FM, `DNFW_FXLOAD_LIMIT=400000`): nothing left out, the frame
+     ending at 0.90 of its time, no overrun. The voice did not need to be cut.
+  3. **Our voices start late**, after stock's render work (on the unit about a third of the frame, the split
+     timer of 2026-09-30, docs/sharc-load.md; in the harness each sounding FM voice moves them about 14,500
+     cycles: 6 FM tracks and the ONESHOT is left out, 4 and it is not). Machinedrum and Monomachine voices have
+     less again: LIMIT less 60,000 for every sample voice playing or triggered (RESERVE); with two sample voices
+     and the limit at its floor that leaves them 41,666 cycles, under their own 60,000: they are left out every
+     block.
+  4. **The load itself:** stock's DSP is busy about 63 % of every frame whatever plays (docs/sharc-load.md);
+     MnM Reverb adds about 6 %, Chorus, Flanger, Phaser, Flt+Dly about 3 % each, MnM Filter about 2 % (harness).
+  On the unit: DSP OVERLOAD with a number well under 90, or showing with the sequencer stopped, is 1 and 2, not
+  the DSP's time running out. Not fixed in this build.
 
 ## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
 

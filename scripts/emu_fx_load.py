@@ -84,7 +84,7 @@ CONFIGS = {
 # v0.645: the same chains in a fuller project -- stock FM Tone tracks playing with the ONESHOT (tracks 9..), the
 # load a pattern of more tracks adds: where the guard and the effects' deadline start to leave things out
 # (v0.645: the FM tracks are those the chain leaves free, below VOICES (13): 9.. ran past track 16 for eight)
-for _n, _k in (("C2+4FM", 4), ("C2+8FM", 8), ("C4+4FM", 4)):
+for _n, _k in (("C2+4FM", 4), ("C2+6FM", 6), ("C2+8FM", 8), ("C4+4FM", 4)):
     _w, _f, _r = CONFIGS[_n.split("+")[0]]
     _free = [t for t in range(9, 13) if t not in _f] + [t for t in range(1, 9) if t not in _f]   # (13: VOICES)
     CONFIGS[_n] = (f"{_w}, with {_k} FM Tone tracks playing", _f, _r, {t: 0 for t in _free[:_k]})
@@ -285,6 +285,15 @@ def run(init, sound, machines, name, blocks, timed, counts):
         def at(r):
             marks.setdefault(nm, cycles(r))
         return at
+    # v0.645, a diagnostic only (never in the gate): DNFW_FXLOAD_LIMIT=<cycles> sets the guard's LIMIT as the sample
+    # voices begin (after PERC's entry computed it): what the guard would do with that much time allowed
+    force_limit = int(os.environ.get("DNFW_FXLOAD_LIMIT", "0") or 0)
+    if force_limit and timed:
+        def at_smp(r, _prev=hooks.get(dsp.SMP_SW)):
+            if _prev:
+                _prev(r)
+            m2.poke(r.state, G.LIMIT, force_limit)
+        hooks[dsp.SMP_SW] = at_smp
     for nm, sw in landmarks.items():
         hooks[sw] = (lambda f0, f1: lambda r: (f0(r), f1(r)))(hooks[sw], landmark(nm)) if sw in hooks else landmark(nm)
     for sw, reg in sites:
@@ -333,13 +342,20 @@ def run(init, sound, machines, name, blocks, timed, counts):
             w = {k: m2.word(r.state, a) or 0 for k, a in (("mark", G.MARK), ("ours_end", G.OURS_END),
                                                            ("skips", G.SKIPS), ("mfx_skips", G.MFX_SKIPS),
                                                            ("limit", G.LIMIT), ("tail", G.TAIL),
-                                                           ("mfx_entry", G.MFX_ENTRY), ("mfx_rel", G.MFX_REL))}
+                                                           ("mfx_entry", G.MFX_ENTRY), ("mfx_rel", G.MFX_REL),
+                                                           ("skipmask", G.SKIPMASK), ("struck", G.STRUCK),
+                                                           ("reserve", G.RESERVE), ("limit_perc", G.LIMIT_PERC),
+                                                           ("cost_smp0", G.COST_SMP))}
             mark = (w["mark"] - base()) & 0xFFFFFFFF if timed else 0
             if timed:
                 after_total[0] += max(0, end - mark)
             rows.append({"end": end, "load": round(end / P, 4), "instructions": res[2], "L2": counts["L2"],
                          "DDR": counts["DDR"], "skips": w["skips"], "mfx_skips": w["mfx_skips"],
                          "limit": w["limit"], "tail": w["tail"],
+                         # v0.645 (the owner's persistent DSP OVERLOAD): the guard's bookkeeping, as the
+                         # unit's idle packet would carry SKIPMASK (cumulative here: no packet clears it)
+                         "skipmask": w["skipmask"], "struck": w["struck"], "reserve": w["reserve"],
+                         "limit_perc": w["limit_perc"], "cost_smp0": w["cost_smp0"],
                          "ours_end": ((w["ours_end"] - base()) & 0xFFFFFFFF) if timed else None,
                          "effects": ((w["mfx_rel"]) & 0xFFFFFFFF) if timed else None,
                          "marks": dict(marks)})
