@@ -97,7 +97,13 @@ found:
   configuration; the voices about 0.28 with no FM track, each FM track about 0.02 more; our effects pass 0.007
   empty, MnM Filter 0.017, MnM Flt+Dly 0.030, MnM Reverb 0.060, chorus, flanger and phaser about 0.028 each; a
   route's hop about 0.004.
-- **rc4's M4 run** (2026-11-27 20:50): 68 of 69 steps passed; the machines step failed on one fact, the FX machine
+- **rc4's M4 run** (2026-11-27 20:50, 150 min; results zip DN2-results-DN2mod-v0645-rc4-20261127-2050): the FX
+  load steps at full length, peak (mean), no frame overrun, no voice left out, no effect left dry anywhere: C0
+  0.667, C2v 0.748, C3 0.701, C4v 0.780; R1 0.657, C1 0.688, C1o 0.688, C5 0.687; S1 0.731, S2 0.797, S3 0.718,
+  S4 0.700 (as here, to the digit); C4 0.841, C2+4FM 0.840, C4+4FM 0.930 (0.897), 48 blocks. seqload: 3,978
+  frames, the ISR at most 57,131 of 75,000 instructions, as here. Between C4+4FM (none left out) and C2+8FM here
+  (one left out a block) is where the guard starts leaving voices out.
+  68 of 69 steps passed; the machines step failed on one fact, the FX machine
   (21) picked on track 1 from its new place in MACHINE SEL left VOICE SETUP's VOICES at DYN (v0.640 set it to 1,
   and v0.644's run saw 1). The owner: "i wouldnt consider that a fail. i think that has no effect. thats a
   change that can be made without a check". The sweep no longer checks the FX machine's VOICES
