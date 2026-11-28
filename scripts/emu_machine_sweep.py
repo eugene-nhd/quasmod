@@ -59,6 +59,9 @@ VOICE = (6, 0)                              # [VOICE], code 49
 # v0.640 (owner, 2026-11-24: "all instruments added should have unison set to 1"): every machine picked,
 # stock's, the Machinedrum's and the FX machine's (21) included
 VOICES_START = {t: 1 for t in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21)}
+# v0.645 (owner, 2026-11-27, on rc4's M4 run, where the FX machine (21) picked from its new place in the list left
+# VOICES at DYN: "i wouldnt consider that a fail. i think that has no effect"): the FX machine's VOICES is not checked
+VOICES_ANY = {21}
 VOICE_SHOTS = (5, 6, 8)
 
 
@@ -231,7 +234,8 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
         voices = r.m.read(r.m.long(KIT) + VOICE_SETUP + 5 * track + 1, 1)[0]
         want_v = VOICES_START.get(t)
         row["voices"] = voices
-        row["voices_ok"] = voices == want_v if want_v is not None else voices == prev_voices
+        row["voices_ok"] = (True if t in VOICES_ANY else
+                            voices == want_v if want_v is not None else voices == prev_voices)
         prev_voices = voices
         if t in VOICE_SHOTS:
             r.tap(VOICE)
@@ -246,7 +250,8 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
               f"{'' if row['fltr_drawn'] and row['syn_drawn'] else '; a page did not draw'}"
               f"; VOICES {row['voices'] or 'DYN'}{'' if row['voices_ok'] else ' (WRONG)'}", flush=True)
     facts = {"every row picked, in the list's order": ok and len(picks) == hi - start,
-             "v0.640: every machine picked, stock's and ours, starts with VOICE SETUP's VOICES at 1":
+             "v0.640: every machine picked, stock's and ours, starts with VOICE SETUP's VOICES at 1 (v0.645: the FX "
+             "machine's not checked, the owner's call)":
                  all(p["voices_ok"] for p in picks) and len(picks) == hi - start,
              "no read below 0x40000000 by our code": not r.low, "no EXCEPTION": not r.faults}
     return {"ok": all(facts.values()), "facts": facts, "track": track, "picks": picks, "range": [start, hi],

@@ -97,6 +97,12 @@ found:
   configuration; the voices about 0.28 with no FM track, each FM track about 0.02 more; our effects pass 0.007
   empty, MnM Filter 0.017, MnM Flt+Dly 0.030, MnM Reverb 0.060, chorus, flanger and phaser about 0.028 each; a
   route's hop about 0.004.
+- **rc4's M4 run** (2026-11-27 20:50): 68 of 69 steps passed; the machines step failed on one fact, the FX machine
+  (21) picked on track 1 from its new place in MACHINE SEL left VOICE SETUP's VOICES at DYN (v0.640 set it to 1,
+  and v0.644's run saw 1). The owner: "i wouldnt consider that a fail. i think that has no effect. thats a
+  change that can be made without a check". The sweep no longer checks the FX machine's VOICES
+  (emu_machine_sweep.py VOICES_ANY); the firmware is unchanged (rc4, the same sha256), and the next run reuses
+  every pass whose inputs did not change, so only the machines step runs again.
 - **Not yet**: Monomachine Dynamix; a p-lock check and the heaviest set-up test (the owner, rc4: not needed).
 
 ## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
