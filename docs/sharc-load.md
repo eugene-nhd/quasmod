@@ -235,16 +235,24 @@ MARK0), plus the voice's expected cost (its last cost, measured around its rende
 (its buffer zeroed, its state kept) and counted, and its expected cost eased by a
 quarter so that it is tried again. 0.6 leaves the stock work after our voices (effects,
 mix: about 0.29 of a frame on the instrument) and some room for interrupts.
+(v0.646: a sample voice's floor is 30,000, FLOOR_SMP, its own cost x 1.5, in the check and
+in the time held back for it from PERC's; a Machinedrum or Monomachine voice's stays 60,000.
+And only a voice that is sounding or noted this block is counted, flagged for the unit's
+DSP OVERLOAD, struck, stopped or stolen when it does not fit: ACTIVE, set at PERC's entry.
+A slot of ours that is silent is left out quietly.)
 
 **Words** (DM, free between PERC's scratch and idle_load's state): LIMIT 0x2de000, the
 last MARK0 0x2de004, skips 0x2de008, the voice's start 0x2de00c, the frame's length
 0x2de010, the zeroing loop's count 0x2de014, PERC's slots' costs 0x2de040, the sample
-slots' 0x2de080.
+slots' 0x2de080; v0.646: ACTIVE 0x2de034.
 
 **Checked** (`sharc_waverider_m5.py` step 3g): the runner's EMUCLK does not move, so
 every voice plays and every voice stays bit-exact to its model (all the other steps);
 fed as if the frame were spent before track 1's voice, track 1 is silent from that block
 with its state kept, the skips counted one a block, track 0 bit-exact throughout.
+(v0.646: counted while the voice is in its note, two, then it is stolen and, resting, left
+out quietly; and an ONESHOT with 45,000 cycles left plays on, with 20,000 it is left out and
+stopped.)
 
 **Not yet measured on the instrument:** the real cost of each voice and how often the
 guard skips. The limit is a fraction of the measured frame, not a guess at the clock.

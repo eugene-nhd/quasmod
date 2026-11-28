@@ -717,7 +717,9 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     from ..sampler.program import V as SV
     from ..waverider import dsp as DSPx
     G.perc_limit(p, [SMx2.TYPE_OF[n] for n in SMx2.ENGINED], DSPx.SMP_STATE_DM, DSPx.SMP_STATE_STRIDE,
-                 SV["on"], TRIG_WORD, lambda p, d, k: half(p, d, 148, k))   # v0.49: the samples' time first
+                 SV["on"], TRIG_WORD, lambda p, d, k: half(p, d, 148, k),   # v0.49: the samples' time first
+                 perc_types=(MACHINE_TYPE, *MNM_TYPES), rests=L.md.mnm.scratch + RESTS_OFF,   # v0.646: and which
+                 quiet_blocks=MNM_QUIET_BLOCKS)                                              # voices are playing
     p.iconst(0, 0)
     p.st(L.md.mnm.scratch + PERC_I, 0)
     top = p.label("slot")

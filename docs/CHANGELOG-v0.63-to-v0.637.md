@@ -1,4 +1,4 @@
-# Changelog, v0.63 FLEXLEVEL to v0.645
+# Changelog, v0.63 FLEXLEVEL to v0.646
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
 v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
@@ -7,6 +7,60 @@ and v0.640 (6a648ede) on 2026-11-25, and v0.642 (bbdbdd23) on 2026-11-26 by the 
 M4 (the bench, below);
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
+
+## v0.646 (2026-11-28): DSP OVERLOAD only for voices that play; a sample voice's floor its own; the bench's QUICK run
+
+NOT CLEARED: built as `DN2mod-v0646-rc3.syx` (sha256 7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2)
+for the owner's M4 bench. rc1 (b1029f02) and rc2 (b24b172d) were this session's steps, never sent: they also held
+the Machinedrum's and the Monomachine's voices to their own cost once they had played, and rc2 failed the runner's
+stress step (below). The DSP code is the only change besides the version.
+
+The owner (2026-11-28): "DSP Overload is a persistent error I get"; then "Apply fixes. Voices tend to drop out quite
+often but thats probably just me pushing it". From "DSP OVERLOAD, evaluated" (v0.645, below), causes 1 and 3, and the
+sample voices' part of 2:
+
+- **DSP OVERLOAD only for a voice that is playing** (cause 1; dnfw.perc.guard ACTIVE). Once a frame, at PERC's
+  entry, the guard marks the slots whose voice is sounding or noted this block: a sample machine's ON word or its
+  trigger; a Machinedrum or Monomachine voice not resting (its sound under -96 dB for 64 blocks, no note), or its
+  trigger. Only those are counted and flagged when they do not fit (the SKIPMASK the unit's DSP OVERLOAD reads),
+  struck, stopped or stolen. Any other slot of our types that does not fit is left out quietly, its buffer zeroed
+  as before: it is silent anyway. v0.27..v0.645 counted every such slot every block, playing or not, so a slot
+  that started late in the frame kept the message up with nothing audibly wrong. The runner's stress step, the
+  same scenarios as v0.645's: voices counted left out A 178 -> 68, C 228 -> 74, D 189 -> 70, E 130 -> 31, F 137 ->
+  55, G 52 -> 28 (B 4 -> 5: the marking itself takes a little of the frame); our voices' end in the frame later by
+  0.004 of it at most.
+- **A sample voice is held to its own cost, not the Machinedrum's** (cause 3, and 2's floor; FLOOR_SMP). The guard
+  expects each voice to cost 1.5 x its last block, at least a floor: 60,000 cycles (FLOOR) for every voice before.
+  A sample voice costs about 20,000 (17,500 on the cost estimate, docs/dsp-cost.md; 20,129 measured in a note's
+  first block), so it was cut for 40,000 cycles it never needed, and every sample voice playing held 60,000 back
+  from the Machinedrum's and Monomachine's voices (RESERVE). Now 30,000 (x 1.5 of what it costs) in both. The
+  Machinedrum's and Monomachine's voices keep FLOOR: rc1 and rc2 held them to their own cost x 1.5 once they had
+  played in their note, and in the runner's stress step G (twelve P-I voices whose machine a p-lock changes every
+  step, a SID, an ONESHOT) a P-I voice whose machine got dearer between blocks ran past PERC's share of the frame,
+  into the ONESHOT's, and the ONESHOT was left out: the guard's v0.49 promise (a sample voice is never starved by
+  PERC's) broken. With FLOOR kept for them, G passes as on v0.645.
+- **Not changed: the limit** (cause 2's main part: TAIL held at its peak, P/8 kept spare, the floor P/4). The MnM
+  effects keep their own deadline because the voices' TAIL includes them (dnfw.mfx2.program); taking them out of it
+  would let our voices spend the effects' time, and an overrun is the loud click the owner said must never happen
+  (v0.637). A dropped voice is the guard working; an overrun is not.
+- Found here (scripts/emu_fx_load.py, 24 blocks, the unit's frame timing modelled), v0.645 -> v0.646: **C2+6FM**
+  (ONESHOT -> MnM Filter -> an FX track's Reverb, six FM Tone tracks): the ONESHOT left out from its second block,
+  stopped at its third, and counted every block after -> none left out. **C2+8FM**: left out and counted every
+  block -> left out in its second and third blocks (stopped), then nothing counted: with eight FM tracks the frame
+  is 85 % full before our voices finish, the limit at its floor, and the guard keeps an eighth of the frame spare.
+  C4+4FM (0.905 peak) and C2v (0.722): none left out. No frame overrun anywhere.
+- Gate (scripts/sharc_waverider_m5.py, step 3g): the skips counted while a voice is in its note, two (then it is
+  stolen, and resting, left out quietly; v0.645 counted every block after); an ONESHOT with 45,000 cycles of the
+  frame left (under FLOOR, over FLOOR_SMP) plays on, block for block as with the clock still, none left out; with
+  20,000 (under FLOOR_SMP): left out, stopped at its second, two skips, silent after. Run here on rc3: guard PASS,
+  stress PASS; the fast steps (preflight, code-fresh, rebuild, dsp-identity, hwrules, symbols, coldfire,
+  overbridge) PASS; the unit tests that touch the DSP's voices (below).
+- **The bench's QUICK run** (owner: "apply a QUICK run for me to do"): `run_m4_quick.command` (or `run_m4.command
+  quick`) runs 17 of the gate's steps, the ones a DSP-only change reaches (bench/inside.sh QUICK_STEPS: the fast
+  steps, unit, meter, the SHARC runner's guard, stress, chords, smp, stock and mfx2 parts, fxload-load), about 20
+  minutes on the M4, and never the full gate: SUMMARY.txt says QUICK RUN PASSED or FAILED and clears nothing
+  (summary.json "cleared": false). Its passes are kept, so the full run of the same build afterwards skips them.
+  bench/sharc_guard.py checks the SHARC parts it ran (and only those) against the build's DSP image.
 
 ## v0.645 (2026-11-27): routed audio at its own level; FX page marks; FX its own section; MnM F+D's INP; seqload
 

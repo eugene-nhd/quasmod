@@ -1089,12 +1089,26 @@ def _after_emuclk(name: str) -> list[int]:
     return [base + offs[k + 1] // 2 for k, c in enumerate(src) if c == "R8 = EMUCLK;"]
 
 
+def _emuclk_sites(name: str) -> list[tuple[int, str]]:
+    """v0.646: (the sw address after each `R8 = EMUCLK;` in NAME.asm, the instruction there), to tell
+    a guard's reads from the others' (the meter, the end mark)"""
+    spec = json.loads((SHARC / f"{name}.json").read_text(encoding="utf-8"))
+    src = [ln.split("//", 1)[0].strip() for ln in (SHARC / f"{name}.asm").read_text().splitlines()]
+    src = [c for c in src if c and not c.startswith(".") and not c.endswith(":")]
+    offs = spec["instruction_offsets"]
+    assert len(offs) == len(src), f"{name}: {len(offs)} offsets, {len(src)} instructions"
+    base = int(spec["load_sw"], 0) if isinstance(spec["load_sw"], str) else spec["load_sw"]
+    return [(base + offs[k + 1] // 2, src[k + 1]) for k, c in enumerate(src) if c == "R8 = EMUCLK;"]
+
+
 def step_guard(init, sound, machines, blocks) -> dict:
     """Two PERC tracks (0: TRX-SD, 1: EFM-SD), both struck on block 1. The runner's EMUCLK does
     not move, so the guard plays every voice (control run: every block bit-exact, no skip). Then
     the clock is fed as if the frame were spent before track 1's voice from block FORCE on: its
     buffer is all zeros there, its voice state is what it was at PERC's entry (kept, not run),
-    the skip counter counts those blocks, and track 0 is bit-exact throughout."""
+    the skip counter counts those blocks while the voice is in its note (v0.646: two strikes, then
+    it is stolen and, resting, left out quietly), and track 0 is bit-exact throughout. v0.646: and a
+    sample voice is held to FLOOR_SMP, not FLOOR (an ONESHOT, the clock fed before it)."""
     from dnfw.perc import guard as G
     FORCE = 3
     sd, efm = PM.NAMES.index("TRX-SD"), PM.NAMES.index("EFM-SD")
@@ -1149,9 +1163,77 @@ def step_guard(init, sound, machines, blocks) -> dict:
             fr["ok"] and len(t1) == blocks and all(all(x == 0.0 for x in t1[b]) for b in range(FORCE, blocks))
             and max(V.peak(t1[b]) for b in range(FORCE)) > 0.0,   # (it sounded before)
         "... its voice state kept as it was (not run)": kept,
-        "... the skips counted, one a block": skips == blocks - FORCE,
+        # v0.646: counted while the voice is in its note: STEAL_STRIKES blocks, and then it is stolen
+        # (it rests until its next note) and, resting, left out quietly. v0.27..v0.645 counted it every
+        # block, playing or not: the owner's DSP OVERLOAD that stayed up
+        "... the skips counted while it is in its note (two strikes, then stolen), not while it rests":
+            skips == min(blocks - FORCE, PP.STEAL_STRIKES),
         "... and track 0, and track 1 before it, bit-exact to the model": t0_bad == 0 and t1_early_bad == 0,
     }
+    # v0.646 (the owner, 2026-11-28: "Voices tend to drop out quite often"): a sample voice is held to
+    # FLOOR_SMP (30,000 cycles: what it costs, about 20,000, x 1.5), not FLOOR. An ONESHOT (SAMP 4) on
+    # track 15, struck on block 1; from block 2 the clock is fed as if LEFT cycles of the frame were left
+    # before its voice (its measured cost is 0 here: the clock is fed again after it). LEFT 45,000, between
+    # FLOOR_SMP and FLOOR: it plays on, block for block as with the clock still (v0.49..v0.645: left out in
+    # block 2, stopped in block 3). LEFT 20,000, under FLOOR_SMP: left out in block 2, stopped in block 3
+    # (left out a second time in its note), two skips counted, and then, stopped, left out quietly
+    one = SM.TYPE_OF["ONESHOT"]
+    sites = _emuclk_sites("smp")
+    s_before = [a for a, nxt in sites if nxt == f"DM({G.START:#x}) = R8;"]
+    s_after = [a for a, nxt in sites if nxt == f"R9 = DM({G.START:#x});"]
+
+    def sb(b):
+        f = base_frame(sound, machines, t0=0, trigger=False, others={15: one})
+        for slot, w in smp_words({SM.SAMP_REC: 4}).items():
+            f.param(15, slot, w)
+        if b == 1:
+            f.trigger(15)
+        return f.to_bytes()
+
+    def fed_smp(left):
+        bb = {"b": -1, "lim": []}
+
+        def s_entry(r):
+            bb["b"] += 1
+
+        def s_before_h(r):
+            if (m2.word(r.state, SMP_L.C["t"]) or 0) == 15 and bb["b"] >= 2:
+                mark0 = m2.word(r.state, G.MARK0) or 0
+                lim = m2.word(r.state, G.LIMIT) or 0
+                bb["lim"].append(lim)
+                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((mark0 + lim - left) & 0xFFFFFFFF)
+
+        def s_after_h(r):
+            if (m2.word(r.state, SMP_L.C["t"]) or 0) == 15 and bb["b"] >= 2:
+                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const(m2.word(r.state, G.START) or 0)
+        rr = run_blocks(init, sb, 6, extra_hooks={dsp.PERC_SW: s_entry, s_before[0]: s_before_h,
+                                                  s_after[0]: s_after_h})
+        rr["skips"] = m2.word(rr["state"].state, G.SKIPS) if rr["ok"] else None
+        rr["lim"] = bb["lim"]
+        rr.pop("state", None)
+        return rr
+    s_still = run_blocks(init, sb, 6)
+    s_still.pop("state", None)
+    s_mid, s_low = fed_smp(45_000), fed_smp(20_000)
+    assert G.FLOOR_SMP < 45_000 < G.FLOOR and 20_000 < G.FLOOR_SMP
+
+    def s_out(rr):
+        return [blk.get(15, {}).get("out", []) for blk in rr["smp"]] if rr["ok"] else []
+    o_still, o_mid, o_low = s_out(s_still), s_out(s_mid), s_out(s_low)
+    pk = [V.peak(o) if o else 0.0 for o in o_still]
+    n["smp_floor"] = {"guard_reads": [hex(a) for a in s_before + s_after], "limit": sorted(set(s_mid["lim"])),
+                      "skips_45k": s_mid["skips"], "skips_20k": s_low["skips"], "peaks_still": [round(x, 4) for x in pk],
+                      "peaks_20k": [round(V.peak(o), 4) if o else 0.0 for o in o_low]}
+    checks["v0.646: the sample voice's guard reads the clock before and after it (one site each)"] = (
+        len(s_before) == 1 and len(s_after) == 1)
+    checks["v0.646: an ONESHOT with 45,000 cycles left (under FLOOR, over FLOOR_SMP) plays on, block for "
+           "block as with the clock still, none left out"] = (
+        s_still["ok"] and s_mid["ok"] and len(o_still) == 6 and o_mid == o_still and max(pk[2:]) > 1e-5
+        and s_mid["skips"] == 0 and bool(s_mid["lim"]) and min(s_mid["lim"]) > 45_000)
+    checks["v0.646: ... with 20,000 left (under FLOOR_SMP): left out, stopped at its second, two skips "
+           "counted, silent after"] = (
+        s_low["ok"] and len(o_low) == 6 and o_low[:2] == o_still[:2]
+        and all(all(x == 0.0 for x in o) for o in o_low[2:]) and s_low["skips"] == 2)
     # v0.29: the voices newest first. TRX-SD on slots 0, 1, 2, each struck in turn (blocks 1,
     # 3, 5: dynamic allocation), the clock fed so that only the first voice a block fits:
     # that one is always the newest note, the older ones skipped (before, slot 0 kept it)

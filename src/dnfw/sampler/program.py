@@ -3015,7 +3015,7 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
         p.iconst(0, 0)
         vs(p, "on", 0)
     G.around(p, L.C["t"], G.COST_SMP, PP.BUFFERS, lambda: voice(p, L),   # v0.27: if it fits in the frame
-             struck=G.STRUCK, stop=stop)
+             struck=G.STRUCK, stop=stop, floor=G.FLOOR_SMP)                 # v0.646: a sample voice's own floor
     p.jump("", nxt)
     p.place(other)                           # not a sample machine: its voice off
     p.ld(9, L.C["t"])

@@ -41,6 +41,14 @@ PREV_MARK = GUARD + 0x24         # MARK (our entry, block_count.asm) at the last
 OURS_END = GUARD + 0x28          # EMUCLK as our voices finished (smp.asm's tail)
 METER_NOW = GUARD + 0x2C         # v0.32, the load meter: EMUCLK and the idle total at the
 METER_IDLE = GUARD + 0x30        # last idle packet (dnfw.sampler.program)
+# v0.646 (the owner, 2026-11-28: "DSP Overload is a persistent error I get"): ACTIVE, bit t, set once a frame
+# at PERC's entry (perc_limit), read by around(): slot t's voice is sounding or noted this block (a sample
+# machine's ON word or its trigger; a Machinedrum or Monomachine voice not resting, or its trigger). Only those
+# are counted and flagged when left out (the DSP OVERLOAD the unit shows), struck, stopped or stolen; any other
+# is left out quietly when it does not fit (its buffer zeroed, as before: it is silent). v0.27..v0.645 counted
+# every slot of our types every block, playing or not, so a silent slot late in the frame kept DSP OVERLOAD up.
+# (GUARD + 0x38: free; a first v0.646 build kept a second mask there)
+ACTIVE = GUARD + 0x34
 AFTER = 0x2DE12C                 # idle_load.asm: AFTER, cumulative (MARK to the busy stretch's end)
 MARK = 0x2DE124                  # block_count.asm: EMUCLK at our entry
 IDLE_TOTAL = 0x2DE110            # idle_load.asm: the idle task's cycles, cumulative
@@ -72,7 +80,16 @@ END = GUARD + 0xFC
 WHERE_NONE = 0xFFFF              # the voice's delay lines held nothing non-finite (its state, input or effects did)
 WHERE_DELAY = 0x8000             # | the first non-finite delay-line word's index (0..2047)
 LIMIT_DEFAULT = 400_000          # until a frame has been measured: 0.6 of 666,667 (1 GHz, 1,500 frames a second)
-FLOOR = 60_000                   # what a voice is expected to cost at least
+FLOOR = 60_000                   # what a Machinedrum or Monomachine voice is expected to cost at least, every block
+# v0.646 (the owner: "Voices tend to drop out quite often"): a sample machine's voice, every block, and in
+# RESERVE (v0.49..v0.645: FLOOR, held for a voice that costs a third of it). A sample voice costs about 17,500
+# cycles a block on the cost estimate (docs/dsp-cost.md: every sample machine 2.6-2.7 % of the frame) and
+# 20,129 in a note's first block (scripts/emu_fx_load.py's C2+6FM, 2026-11-28): x 1.5 is 30,000, so it is
+# never expected under what it costs. FLOOR stays the Machinedrum's and the Monomachine's: their cost varies
+# with the machine a p-lock gives each step (v0.646's first build held them to their own cost x 1.5 once they
+# had played, and the runner's stress step G left the ONESHOT out: a P-I voice whose machine changed between
+# blocks ran past PERC's limit, into the time held for the sample)
+FLOOR_SMP = 30_000
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000
 
 
@@ -215,12 +232,15 @@ def end_mark(p) -> None:
 
 
 def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word: int,
-               frame_type) -> None:
+               frame_type, perc_types=(), rests: int | None = None, quiet_blocks: int = 0) -> None:
     """v0.49, once a frame after entry(): RESERVE = the expected cost of every sample voice that
-    is sounding (its state's ON word) or triggered this block, each as around() expects it
-    (its last cost x 1.5, at least FLOOR), at most 3/4 of LIMIT; LIMIT_PERC = LIMIT - RESERVE.
+    is sounding (its state's ON word) or triggered this block: its last cost x 1.5, at least
+    FLOOR_SMP (v0.646; FLOOR before, 60,000 a sample voice), at most 3/4 of LIMIT;
+    LIMIT_PERC = LIMIT - RESERVE.
     PERC's and the Monomachine's voices then give way first, and a sample voice (cheap) is not
-    starved by them. A sample slot's new note clears its STRUCK bit. FRAME_TYPE(p, d, k2):
+    starved by them. A sample slot's new note clears its STRUCK bit. v0.646: and ACTIVE (above),
+    for the sample slots and for PERC_TYPES' (the Machinedrum's and the Monomachine's: RESTS their
+    rest counters, a word a slot, a voice resting at QUIET_BLOCKS). FRAME_TYPE(p, d, k2):
     Rd = slot t's machine type from the frame, Rk2 = 2 t. Clobbers R0-R14, I1, I4."""
     p.comment("v0.49: the sample voices' time held back from PERC's")
     p.ld(3, trig_word)
@@ -233,6 +253,13 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
     p.st(STRUCK, 8)
     p.iconst(0, 0)
     p.st(RESERVE, 0)
+    p.st(ACTIVE, 0)                            # v0.646: the mask, from nothing
+
+    def mark(word, reg_bit):
+        """v0.646: WORD |= the bit in REG_BIT. Clobbers R8."""
+        p.ld(8, word)
+        p.iop(8, 8, "OR", reg_bit)
+        p.st(word, 8)
 
     def body():
         p.ld(9, RES_I)
@@ -246,6 +273,31 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
         for ty in smp_types:
             p.iconst(12, ty)
             p.if_(2, "EQ", 12, lambda: p.iconst(14, 1), kind="i")
+        p.iconst(7, 0)                         # v0.646: R7, a Machinedrum or Monomachine slot
+        for ty in perc_types:
+            p.iconst(12, ty)
+            p.if_(2, "EQ", 12, lambda: p.iconst(7, 1), kind="i")
+
+        def perc():                            # v0.646: ACTIVE unless resting (a note this block: ACTIVE)
+            p.ld(9, RES_I)
+            p.iconst(12, 1)
+            p.e("R9 = R9 - R12;")
+            if p.run:
+                p.setR(9, p.r[9] - 1)
+            p.iconst(6, 1)
+            p.e("R6 = LSHIFT R6 BY R9;", "bit t")
+            if p.run:
+                p.setR(6, 1 << (p.r[9] & 31))
+            p.iop(1, 6, "AND", 3)              # R1: noted this block
+            p.lsh(12, 9, 2)
+            p.iconst(11, rests)
+            p.iop(12, 11, "+", 12)
+            p.seti(4, 12)
+            p.ldi(5, 0, 4, "its rest count")
+            p.iconst(12, quiet_blocks)
+            p.if_(5, "LT", 12, lambda: mark(ACTIVE, 6), lambda: p.ifz(1, "NE", lambda: mark(ACTIVE, 6)), kind="i")
+        if perc_types:
+            p.ifz(7, "NE", perc)
 
         def sample():
             p.ld(9, RES_I)
@@ -258,6 +310,10 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
             if p.run:
                 p.setR(10, 1 << (p.r[9] & 31))
             p.iop(10, 10, "AND", 3)            # triggered this block
+            p.iconst(6, 1)                     # v0.646: R6, bit t (ACTIVE's)
+            p.e("R6 = LSHIFT R6 BY R9;")
+            if p.run:
+                p.setR(6, 1 << (p.r[9] & 31))
             p.lsh(12, 9, {128: 7}[smp_stride])
             p.iconst(11, smp_state)
             p.iop(12, 11, "+", 12)
@@ -266,6 +322,7 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
             p.iop(5, 5, "OR", 10)
 
             def expect():
+                mark(ACTIVE, 6)                # v0.646: sounding or noted: checked and counted
                 p.lsh(12, 9, 2)
                 p.iconst(11, COST_SMP)
                 p.iop(12, 11, "+", 12)
@@ -273,7 +330,7 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
                 p.ldi(13, 0, 4, "its last cost")
                 p.lsh(12, 13, -1)
                 p.iop(13, 13, "+", 12)         # x 1.5
-                p.iconst(12, FLOOR)
+                p.iconst(12, FLOOR_SMP)        # v0.646: the samples' time held at FLOOR_SMP at least (was FLOOR)
                 p.iop(13, 13, "MAX", 12)
                 p.ld(8, RESERVE)
                 p.iop(8, 8, "+", 13)
@@ -295,7 +352,7 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
 
 def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = None,
            rest_blocks: int = 0, strikes: int | None = None, steal_at: int = 1,
-           limit: int = LIMIT, struck: int | None = None, stop=None) -> None:
+           limit: int = LIMIT, struck: int | None = None, stop=None, floor: int = FLOOR) -> None:
     """VOICE() if it fits, else the slot's buffer zeroed and the skip counted. T_WORD:
     the scratch word holding the slot; COST: the slots' cost words; BUFFERS: the track
     buffers' pointers (0x254a60). v0.36: RESTS (the slots' rest counters) given, a voice
@@ -304,9 +361,12 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     block and, with time short, flickered in and out (DDRW's four-note chord: one block
     two voices, the next one). v0.49: LIMIT the limit word (PERC's: LIMIT_PERC); STRUCK and
     STOP (a sample voice): left out a second time in one note (STRUCK's bit t set by the
-    first), STOP() ends the voice until its next note, instead of a crunchy flicker."""
+    first), STOP() ends the voice until its next note, instead of a crunchy flicker. v0.646: FLOOR the
+    least it is expected to cost (a sample voice's FLOOR_SMP); a slot not ACTIVE is left out quietly
+    when it does not fit (no strike, no stop, no steal, not counted, not flagged)."""
     skip = p.label("gskip")
     done = p.label("gdone")
+    quiet = p.label("gquiet")
     p.e("R8 = EMUCLK;")
     p.st(START, 8)
     p.ld(9, MARK0)
@@ -319,7 +379,7 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     p.ldi(9, 0, 5, "this slot's last cost")
     p.lsh(10, 9, -1)
     p.iop(9, 9, "+", 10)                       # x 1.5
-    p.iconst(10, FLOOR)
+    p.iconst(10, floor)                        # v0.646: the caller's floor (a sample voice's: FLOOR_SMP)
     p.iop(9, 9, "MAX", 10)
     p.iop(8, 8, "+", 9)
     p.ld(10, limit)
@@ -339,6 +399,15 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     p.place(skip)
     p.comment("no time left in this frame: the voice is silent this block (its state kept),")
     p.comment("and its expected cost eased by a quarter, so it is tried again")
+    p.comment("v0.646: a slot not sounding nor noted (ACTIVE's bit clear) is left out quietly: no strike, not counted")
+    p.ld(9, t_word)
+    p.iconst(10, 1)
+    p.e("R10 = LSHIFT R10 BY R9;")
+    if p.run:
+        p.setR(10, 1 << (p.r[9] & 31))
+    p.ld(8, ACTIVE)
+    p.iop(8, 8, "AND", 10)
+    p.jump("EQ", quiet)
     if rests is not None:
         def steal():
             p.ld(9, t_word)
@@ -400,6 +469,7 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     p.ld(8, SKIPMASK)
     p.iop(8, 8, "OR", 10)
     p.st(SKIPMASK, 8)
+    p.place(quiet)
     p.ld(9, t_word)
     p.lsh(9, 9, 2)
     p.iconst(10, buffers)
