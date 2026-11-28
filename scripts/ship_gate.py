@@ -202,6 +202,12 @@ FIRST = (("preflight", "preflight (never reused)"),
 # the ColdFire emulator steps: (id, the gate's name), quickest first (v0.37's timings), the
 # hour-long dead link last
 EMU = (("meter", "DSP load meter (ColdFire)"),
+       # v0.645 (owner, 2026-11-27: the FX chains' artifact, load and overruns; routing switched mid-note):
+       # scripts/emu_fx_load.py --check on the DSP (the SHARC emulator, the unit's frame timing modelled)
+       ("fxload-route", "routing switched mid-note; MnM Filter exact; an FX track's notes on new voices (SHARC)"),
+       ("fxload-chain", "routed FX chains: the guard and the effects' deadline, no overrun (SHARC)"),
+       ("fxload-sampler", "the Digitakt's sample machines into MnM Reverb, routed and in their own slot (SHARC)"),
+       ("fxload-load", "routed FX chains in a fuller project: no frame overrun (SHARC)"),
        ("keepsamp", "SAMP kept across sample machines (ColdFire)"),
        ("functurn", "FUNC + turn (ColdFire)"),
        ("aniz", "start-up animation, every frame"),
@@ -2279,6 +2285,42 @@ def main() -> int:
                               "the title bar, once in five seconds" if good else why)
             later("meter", "DSP load meter (ColdFire)", "DSP load meter (ColdFire)", [m_cmd, sorted(EMU_ENV.items())], m_body)
 
+        # 6n2. v0.645 (owner, 2026-11-27: "Use the standalone Digitakt instrument as the baseline. Repeat the same
+        # passage with the Monomachine filter, then add reverb. Record when the artifact first appears, the peak CPU
+        # load, and the overrun count for each configuration ... Aim for zero overruns"; routing changes "while audio
+        # is already playing and before another trig occurs"): scripts/emu_fx_load.py --check, in three parts. Every
+        # configuration: no frame overrun; the light ones no voice left out and no effect left dry either; R1 the
+        # route put in and taken out mid-note; C1o the MnM Filter against the exact filter; C5 an FX track's notes
+        # moving voice to voice with no silent block. Each part's numbers (peak and mean load, overruns, voices left
+        # out, tracks left dry, routing gains) are in its json and log
+        # (the fuller projects' FM Tone voices are the emulator's slowest, ten times a sample voice: 48 blocks, a note
+        # and its first 30 ms, their steady state; C2+8FM is left to a run of its own: --only fxload-load is quick to
+        # widen once there is time)
+        # v0.645 (owner, 2026-11-27: "test the Mono Machine reverb with the routings on Digitakt instruments within
+        # (Sampler instruments)"): fxload-sampler
+        fx_parts = {"fxload-route": ("R1,C1,C1o,C5", 120), "fxload-chain": ("C0,C2v,C3,C4v", 120),
+                    "fxload-sampler": ("S1,S2,S3,S4", 120), "fxload-load": ("C4,C2+4FM,C4+4FM", 48)}
+        for fx_id, (fx_only, fx_blocks) in fx_parts.items():
+            fx_js = work / f"{fx_id}.json"
+            fx_cmd = [a.sharc_py, "-u", "scripts/emu_fx_load.py", "--image", a.stock, "--digikit", a.digikit_sharc,
+                      "--only", fx_only, "--blocks", str(fx_blocks), "--check", "--json", fx_js]
+
+            def fx_body(tdir, fx_id=fx_id, fx_cmd=fx_cmd, fx_js=fx_js):
+                rc, out = run(fx_id, fx_cmd, logs, trace=tdir)
+                good = rc == 0 and "fx load: PASS" in out
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL", "load peak"))]
+                if good:
+                    nums = []
+                    try:
+                        cf = json.loads(fx_js.read_text())["configs"]
+                        nums = [f"{k}: peak {v['peak_load']}, overruns {v['overruns']}, voices out "
+                                f"{v['voices_left_out']}, dry {v['tracks_left_dry']}" for k, v in cf.items() if v.get("ok")]
+                    except (OSError, ValueError, KeyError):
+                        pass
+                    return True, "; ".join(nums) or "every criterion met"
+                return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
+            later(fx_id, dict(EMU)[fx_id], dict(EMU)[fx_id], [fx_cmd], fx_body)
+
         # 6o. v0.33: MACHINE SEL to a Monomachine machine gives it its own start (dnfw.mnm's
         # DEFAULTS: SID on PULS, PW at the middle), not the shared records' defaults. A real
         # MACHINE SEL first (6k's: ONESHOT to the next sample machine; its commit's arguments
@@ -2457,12 +2499,14 @@ def main() -> int:
                                             for t in _mfp.SETS if t in _mfl.NEW_FILTERS}))
             # v0.644: in shards: stock's filters (quick: no knobs turned) in one, the effects two at a time, the
             # last with the first row again (stock's names back)
-            n_fl = len(_mfl.LIST_NEW) + 1
-            n_stock = sum(1 for t in _mfl.LIST_NEW if t not in _mfl.NEW_FILTERS)
+            # v0.645: the picks are the list's rows but its divider (-1, between the stock filters and the effects)
+            fl_picks = [t for t in _mfl.LIST_NEW if t >= 0]
+            n_fl = len(fl_picks) + 1
+            n_stock = sum(1 for t in fl_picks if t not in _mfl.NEW_FILTERS)
             fl_cuts = [0, n_stock, *range(n_stock + 2, n_fl - 2, 2), n_fl]
             mf_cmds = [(f"the FLTR list {lo + 1}-{hi}",
                         [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
-                         "--filters", ",".join(map(str, _mfl.LIST_NEW)), "--filter-range", f"{lo}:{hi}",
+                         "--filters", ",".join(map(str, fl_picks)), "--filter-range", f"{lo}:{hi}",
                          "--filter-names", mf_names, "--filter-start", mf_start, "--png-dir", work / "mfx" / f"part{lo}",
                          "--json", work / f"mfx-{lo}.json"])
                        for lo, hi in zip(fl_cuts, fl_cuts[1:])]
@@ -2474,6 +2518,13 @@ def main() -> int:
         if "rt_mask" in lay:
             rt_cmd = [a.venv, "-u", "scripts/emu_route_screen.py", "--snapshot", mb_snap, "--stock", stock_sec,
                       "--png-dir", work / "route", "--json", work / "route.json"]
+        # v0.645 (owner, 2026-11-27: "Keep the Yes: Routing cue readable when an encoder displays its parameter name
+        # and value. Add a page indicator on the right"): the FX page's name and YES:ROUTING kept past stock's two
+        # seconds and while a knob shows its value, its two page marks, TRACK ROUTING's (scripts/emu_fx_cue.py)
+        cue_cmd = None
+        if "rt_fx_title" in lay:
+            cue_cmd = [a.venv, "-u", "scripts/emu_fx_cue.py", "--snapshot", mb_snap, "--stock", stock_sec,
+                       "--png-dir", work / "fx_cue", "--json", work / "fx_cue.json"]
 
         def mb_jobs():
             """v0.644: the parts at once: DNFW_MACHINES_JOBS, else a core each (one kept) and 1.5 GB of available
@@ -2505,6 +2556,8 @@ def main() -> int:
             parts += [(f"machines: {n}", c, ("machine sweep: PASS", "MACHINE SEL sweep")) for n, c in ms_cmds]
             if rt_cmd:
                 parts.append(("machines: ROUTE AUDIO TO", rt_cmd, ("route screen: PASS",)))
+            if cue_cmd:
+                parts.append(("machines: the FX page's cue and page marks", cue_cmd, ("fx cue: PASS",)))
             parts.append(("machines: our tracks' pages", tr_cmd, ("machine sweep: PASS", "our machines' pages")))
             if mf_cmd:
                 n0, c0 = mf_cmds[0]
@@ -2565,19 +2618,22 @@ def main() -> int:
                     f"{len(_cfm.LIST_NEW)} rows of MACHINE SEL's own list picked: no read below 0x40000000 "
                     "by our code, no EXCEPTION")
             if mf_cmd:
-                said += (f"; all {len(_mfl.LIST_NEW)} rows of the FLTR list picked (stock's six, the "
-                         f"{len(_mfl.NEW_FILTERS)} effects), each effect's page named as its own, its TRIG cell following its knob, "
-                         "stock's names back after")
+                said += (f"; all {len(fl_picks)} rows of the FLTR list picked (stock's six, past the divider, the "
+                         f"{len(fl_picks) - 6} effects offered), each effect's page named as its own, its TRIG cell "
+                         "following its knob, stock's names back after")
             if rt_cmd:
                 said += ("; SETUP > ROUTE AUDIO TO: the owner's example routed by holding and pressing [TRIG]s, a "
                          "loop and a sixth target refused, the DSP's record checked, kept through NO and YES; v0.643: "
                          "the FX page's bar says YES:ROUTING and YES opens TRACK ROUTING, each pattern its own routes; "
                          "v0.644: TRACK ROUTING redrawn with each pattern's routes while it is up")
+            if cue_cmd:
+                said += ("; v0.645: the FX page keeps MASTER FX and YES:ROUTING in its bar past stock's two seconds "
+                         "and while a knob shows its value, page marks on it (1 of 2) and TRACK ROUTING (2 of 2)")
             said += f" ({len(parts)} parts at once from the one power-on)"
             return not bad, (said if not bad else f"{len(bad)} of {len(parts)} parts failed: " + " || ".join(bad))
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
               "every machine, MACHINE SEL's own list (ColdFire)",
-              [mb_cmd, tr_cmd, *ms_cmd, *(mf_cmd or []), rt_cmd, sorted(MB_ENV.items())], mb_body)
+              [mb_cmd, tr_cmd, *ms_cmd, *(mf_cmd or []), rt_cmd, cue_cmd, sorted(MB_ENV.items())], mb_body)
 
         # 6q. v0.33: the sample pages driven at random (scripts/emu_fuzz_ui.py: SAMP turns,
         # the list, the browser and its menu, page and [TRIG] keys, MACHINE SEL, the machine

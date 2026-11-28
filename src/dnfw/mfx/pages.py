@@ -68,11 +68,17 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
     # the delay on one voice, in stereo. Page 1 is MNM FILT's; page 2 the delay: DTIM on the envelope's
     # delay (A), DFB on key tracking (D, 0..100: 64 the echoes stay), PING on BW.RT (G, OFF: the voice's
     # stereo image kept; ON: ping-pong). The send is whole, DBAS 0, DWID 127 (dnfw.mfx2.program)
+    # v0.645 (owner, 2026-11-27: "Filter does + delay needs an input knob as well. Just to make it louder use one of
+    # the free spots on page 2"): E, the stock band filter's BASE until now (hidden, held open), is INP: 0 as
+    # before (x1, so every sound made before plays as it did), 127 four times (+12 dB, the others' INP's top);
+    # F, its WDTH, is the delay's send, DSND: 127 as before (all sent), 0 none (the filter alone: what MNM FILT
+    # was, now that MNM FILT and MNM DLY are no longer offered). The stock band filter is held open on an MNM F+D
+    # voice whatever these two say (dnfw.mfx.program: its coefficients put back to open each block)
     X.MCHN: {ATK: ("Filter Base", "BASE"), DEC: ("Filter Width", "WDTH"), SUS: ("HP Resonance", "HPQ"),
              REL: ("LP Resonance", "LPQ"), FREQ: ("Env Attack", "ATK"), RESO: ("Env Decay", "DEC"),
              TYPE: ("Env > Base", "BOFS"), DEPTH: ("Env > Width", "WOFS"), **_PAGE2,
              EDEL: ("Delay Time", "DTIM"), KEYT: ("Delay Feedback", "DFB"), BWRT: ("Ping-Pong", "PING"),
-             RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
+             RSET: ("Unused", "-"), BASE_ID: ("Input Level", "INP"), WDTH_ID: ("Delay Send", "DSND")},
 }
 
 # v0.637 (owner: "width is not at 100% by default ... Trig needs to be on ... by default"): the

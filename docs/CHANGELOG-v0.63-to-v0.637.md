@@ -1,4 +1,4 @@
-# Changelog, v0.63 FLEXLEVEL to v0.644
+# Changelog, v0.63 FLEXLEVEL to v0.645
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before
 v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (68837769) and v0.639
@@ -7,6 +7,64 @@ and v0.640 (6a648ede) on 2026-11-25, and v0.642 (bbdbdd23) on 2026-11-26 by the 
 M4 (the bench, below);
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
+
+## v0.645 (2026-11-27): routed audio at its own level; the FX page's cue kept; FX its own section; MnM F+D's INP
+
+NOT CLEARED: built as `DN2mod-v0645-rc3.syx` (sha256 1312172c37f55bb935182687ad3d653cae3a16e4e9bc330004e244bd98127590;
+rc1 and rc2 were this session's steps, never sent) for the owner's M4 bench. The
+owner allowed targeted runs here (2026-11-27: "As long as they are not full SHARQ and cold fire test runs that
+evaluate every single component"); what ran here is named with each item.
+
+The owner's spec (2026-11-27, "Digitone II FX integration and DSP validation") and his notes, each as built or
+found:
+
+- **"A bitcrushing-like artifact appears when I route it through the Monomachine filter ... Record when the
+  artifact first appears, the peak CPU load, and the overrun count for each configuration"**:
+  `scripts/emu_fx_load.py` plays the passage (an ONESHOT on the BEAT sample) on the SHARC emulator with the
+  unit's frame timing modelled (the guard and the effects' deadline decide as on the instrument), alone, into an
+  FX track with MNM FILT, then on into REVERB, MNM F+D, a five-effect chain, and with FM Tone tracks playing.
+  Found: no frame overrun, no voice left out and no effect block left dry up to the five-effect chain (84 % peak);
+  MNM FILT open equals an exact float filter on the DSP's own coefficients to -93 dB (no crush in the filter);
+  the routed copy is exact (one gain, no lag, no doubled or missing block); every DDR write of the effects is in
+  their rooms. And: **routed audio came out about 24 dB under its own direct sound**. Every voice's chain has a
+  fixed gain besides its VOL (+4 dB, then the DC blocker's -24 dB: x 0.0991, the headroom for sixteen voices);
+  a source's audio had been through its own chain and went into the target's before that one's chain: twice.
+  The hop now undoes it (dnfw.mfx2.program CHAIN_GAIN): a routed sound plays at its own level, less the FX
+  track's amp. The artifact itself was not reproduced in the emulator.
+- **"When a track is routed to FX, mute its direct output immediately and pass its audio to the destination ...
+  before another trig occurs"**: measured (R1: the route put in and taken out mid-note): the source is silent
+  from the block the record arrives, the FX track carries it from the next block (0.67 ms), the source is back
+  in the block the route goes. The FX machine's amp gated what came in: silent once its note was let go, back
+  to its attack at each of its trigs (the voice a new note goes to starts from nothing). It is now held open, at
+  full, while routed audio comes in (dnfw.mfx2.program _amp_hold, from ping's inject; the amp's state read in
+  the runner); any other machine receiving routed audio keeps its own envelope.
+- **"Keep the Yes: Routing cue readable when an encoder displays its parameter name and value. Add a page
+  indicator on the right"**: stock said MASTER FX for two seconds, then showed the pattern's name, and the cue
+  went with it. The FX page now keeps its name and the cue (route.c rt_fx_title: the countdown topped up,
+  said again after a message or TRACK ROUTING). Two page marks at the right edge: the FX page 1 of 2, TRACK
+  ROUTING 2 of 2. Checked here: `scripts/emu_fx_cue.py` on this build's power-on (PASS), now a part of the
+  gate's machines step.
+- **"Swarmer -> spacer -> FX -> spacer -> Machinedrum -> SID"**, and a new FX logo ("I need the FX icon to look
+  like this. Scaled properly": his picture of an italic fx, box-filtered to 30 x 28, its proportions kept,
+  centred above SYN): FX after Swarmer, a section of its own (the group function moved to the machines chunk:
+  its 34 bytes had no room for a test). Checked here: MACHINE SEL picked Swarmer, FX, Machinedrum, SID one DOWN
+  apart (PASS).
+- **"add a spacer between Equalizer and Chorus"**; "MnM Chorus" etc.; "keep filter plus delay and remove the
+  other two": the FLTR list has stock's six, a divider, then MnM Chorus, MnM Flanger, MnM Phaser, MnM Ring
+  Mod, MnM Reverb, MnM Flt+Dly. MnM Filter and MnM Delay stay types (loaded, played, named), only not offered.
+- **"Filter does + delay needs an input knob as well ... use one of the free spots on page 2"**: page 2's E is
+  INP (0 as before, 127 x4, +12 dB), F the delay's send DSND (127 as before, 0 none: the filter alone). They are
+  the records stock's band filter reads as BASE and WIDTH; ping holds that filter open on an MNM F+D voice.
+- **"test the Mono Machine reverb with the routings on Digitakt instruments within (Sampler instruments)"**: S1 a
+  ONESHOT into an FX track with REVERB, S2 a ONESHOT and a REPITCH both into it, S3 REVERB in the ONESHOT's own
+  filter slot, S4 S1's route put in and taken out mid-note.
+- **Gate**: four new steps, `fxload-route`, `fxload-chain`, `fxload-sampler`, `fxload-load` (scripts/emu_fx_load.py
+  --check): no frame overrun anywhere; no voice left out or effect left dry on the light configurations; R1's
+  and S4's switch; MNM FILT exact (-123 dB here: float32's rounding); an FX track's notes moving voice to voice
+  with no silent block (0 here); the sample machines heard only through the reverb, each route one gain. Run
+  here on the final DSP code: R1, C5, C1o PASS.
+- **Not yet**: Monomachine Dynamix (the next build); the sequencer under load (pattern and song mode, note
+  edit, the arpeggiator, p-locks) beyond what the gate already checks.
 
 ## v0.644 (2026-11-27): the routing screen follows the pattern; a hop's level by its voice; INP works; the bench
 

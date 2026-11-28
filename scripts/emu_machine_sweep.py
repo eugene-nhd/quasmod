@@ -269,6 +269,9 @@ def filters(a, stock, order, named, starts=None, lo=0, hi=None) -> dict:
     row again, and stock's names are back. On each effect its TYPE cell (encoder G: the wet filter's
     low .. high pass, drawn by the page's own curve) follows its knob, and page 2 (FLTR again) shows,
     its TRIG cell (encoder H, the stock RSET) following its knob. NAMED: {type: {record id: short name}}."""
+    # v0.645: a -1 in the list is its divider row (the spacer between the stock filters and the effects): drawn,
+    # never a pick (the cursor steps over it, as over MACHINE SEL's own dividers): the picks are the rest
+    order = [t for t in order if t >= 0]
     r = Run(a.snapshot, stock, a.png_dir)
     r.step = "settle"
     r.panel.settle(20_000_000)

@@ -48,8 +48,10 @@ from . import program as X
 BASE = 0x40000400
 NEW_FILTERS = tuple(range(X.FIRST, X.LAST + 1))    # the Monomachine's effects, in the FLTR list's order
 CLONE = 0                               # Multi-Mode
-NAMES = {X.CHORUS: ("Chorus", "CHOR"), X.FLANGER: ("Flanger", "FLNG"), X.PHASER: ("Phaser", "PHAS"),
-         X.RINGMOD: ("Ring Mod", "RING"), X.REVERB: ("Reverb", "REVB"),
+# v0.645 (owner, 2026-11-27: "Make the distinction between general FX and Monomachine FX clear"; the names "MnM
+# Chorus" etc. agreed): every effect of the Monomachine's says MnM, as MnM Flt+Dly did
+NAMES = {X.CHORUS: ("MnM Chorus", "CHOR"), X.FLANGER: ("MnM Flanger", "FLNG"), X.PHASER: ("MnM Phaser", "PHAS"),
+         X.RINGMOD: ("MnM Ring Mod", "RING"), X.REVERB: ("MnM Reverb", "REVB"),
          X.MFILT: ("MnM Filter", "MFLT"), X.MDLY: ("MnM Delay", "MDLY"),
          X.MCHN: ("MnM Flt+Dly", "MF+D")}                                  # v0.638
 
@@ -58,7 +60,15 @@ END = 0x4670F800                        # the machines chunk (dnfw.waverider.col
 
 LIST_STOCK_VA = 0x401DDD40              # {0, 1, 4, 3, 5, 2}, six longs
 LIST_STOCK = (0, 1, 4, 3, 5, 2)
-LIST_NEW = LIST_STOCK + NEW_FILTERS     # stock's six as they are, then the effects
+# v0.645 (owner, 2026-11-27: "Within the FX list, add a spacer between Equalizer and Chorus to mark the change in
+# effect type"; "MnM filter and MnM delay is redundant to MnM filter plus delay ... keep filter plus delay and remove
+# the other two"): stock's six as they are, a divider (-1: MACHINE SEL's own unlabelled row of dots, as before MIDI;
+# the FLTR column's row draw, 0x4005a8d0, draws it so), then the effects but MNM FILT and MNM DLY. Those two stay
+# types (a sound or a kit that has one still loads and plays it: LOAD_BOUND, the DSP's program, their names and
+# pages), only no longer offered: MNM F+D is both (its delay's send on page 2: DSND 0, the filter alone)
+SPACER = -1
+LISTED = tuple(t for t in NEW_FILTERS if t not in (X.MFILT, X.MDLY))
+LIST_NEW = LIST_STOCK + (SPACER,) + LISTED
 LIST_ALLOC = 0x4004DB0C                 # pea 0x18 -- the vector's storage
 LIST_END = 0x4004DB2C                   # pea 0x401ddd58 -- the copy's end
 LIST_CAP = 0x4004DB32                   # lea %a0@(24),%a0 -- the capacity

@@ -315,6 +315,9 @@ def _frame_mem(L, v, ftype, cells, words, lanes_lr, tempo=300 * 120, trig=False)
     rec = PP.RECORDS + PP.RECORD_STRIDE * v
     for off, val in zip(P2.R_CELLS, cells):
         mem.put(rec + off, bits(val / 128.0))
+    for t in range(16):                                   # v0.645: every voice's BASE 0 and WIDTH 127, as the
+        _put16(mem, PM.FRAME + P2.CHAIN_INP + 146 * t, 0)            # init sound and every effect's start have
+        _put16(mem, PM.FRAME + P2.CHAIN_DSND + 146 * t, 127 << 8)   # them (MNM F+D: INP x1, DSND all sent)
     for off, val in words.items():
         _put16(mem, PM.FRAME + off + 146 * v, val << 8)
     _put16(mem, PM.FRAME + 216, tempo)
@@ -396,6 +399,45 @@ def test_the_lane_scale_changes_nothing_but_the_scale():
         outs[lev] = y
     a, b = outs[CH.LEVEL], outs[P2.LANE_LEVEL]
     assert np.max(np.abs(a - b)) < 1e-4 * max(1.0, float(np.max(np.abs(a))))
+
+
+def test_mnm_f_d_page_2_inp_and_dsnd():
+    """v0.645 (owner, 2026-11-27: "Filter does + delay needs an input knob as well. Just to make it louder use one
+    of the free spots on page 2"): page 2's E (frame 320) is INP, x (1 + INP / 127)^2 before the filter: 0 leaves
+    every bit as it was, 127 four times; F (322) is the delay's send DSND: 127 all sent (v0.638's 0 or 127 for D1,
+    exactly), 0 none (D1 64: the filter alone, no echo)"""
+    L = _layout()
+    v = 3
+    open_filter = (0, 127, 0, 0, 0, 127, 64, 64)
+    burst = ([0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)],
+             [0.05 * math.sin(2 * math.pi * k / 16) for k in range(32)])
+
+    def run(words, blocks=14):
+        mem = _frame_mem(L, v, P2.MCHN, open_filter, {P2.CHAIN_DTIM: 0, P2.CHAIN_DFB: 40, **words}, burst)
+        got = []
+        for b in range(blocks):
+            if b:
+                for k in range(32):
+                    mem.put(P2.LANES + 256 * v + 4 * k, 0)
+                    mem.put(P2.LANES + 256 * v + 128 + 4 * k, 0)
+            P2.run_frame(L, mem)
+            got.append(_lanes(mem, v))
+        return mem, np.concatenate([np.array(g[0]) for g in got]), np.concatenate([np.array(g[1]) for g in got])
+    C = L.mc.C
+    for ping in (0, 1):
+        m0, l0, r0 = run({P2.CHAIN_PING: ping})                                  # INP 0, DSND 127 (the start)
+        assert flt(m0.get(C["D1"])) == (127.0 if ping else 0.0)
+        m1, l1, r1 = run({P2.CHAIN_PING: ping, P2.CHAIN_INP: 127})
+        # the first block, the burst through the open filter: four times (the echoes are not: the delay's line holds
+        # the chip's full scale, +-1 of the voice's level, and a burst four times as loud is clipped going in)
+        assert np.allclose(l1[:32], 4.0 * l0[:32], rtol=1e-5, atol=1e-9)
+        assert np.allclose(r1[:32], 4.0 * r0[:32], rtol=1e-5, atol=1e-9)
+        assert np.max(np.abs(l1[140:400])) > np.max(np.abs(l0[140:400])) or \
+            np.max(np.abs(r1[140:400])) > np.max(np.abs(r0[140:400]))                # the echoes louder too
+        m2, l2, r2 = run({P2.CHAIN_PING: ping, P2.CHAIN_DSND: 0})
+        assert flt(m2.get(C["D1"])) == 64.0 or abs(flt(m2.get(C["D1"])) - 64.0) < 1e-4
+        assert np.max(np.abs(l2[64:])) < 1e-4 and np.max(np.abs(r2[64:])) < 1e-4     # no echo: the filter alone
+        assert np.max(np.abs(l0[140:400])) > 1e-3 or np.max(np.abs(r0[140:400])) > 1e-3   # (the echo, with DSND 127)
 
 
 def test_mnm_f_d_reads_its_delay_from_page_2_and_runs_the_filter_then_the_delay():

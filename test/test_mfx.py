@@ -356,3 +356,24 @@ def test_the_code_is_the_programs_and_fits():
     for what, at, payload in dsp.ddr_spans():        # nothing the build loads lies in the delay lines
         assert at + len(payload) <= L.bufs or at >= L.bufs + 16 * X.BUF_STRIDE, what
     assert X.STATE_WORDS * 4 <= X.STATE_STRIDE
+
+
+def test_mnm_f_d_holds_its_voices_band_filter_open():
+    """v0.645 (owner, 2026-11-27: MNM F+D's INP "on one of the free spots on page 2"): page 2's E and F are its INP
+    and DSND, the records the stock band filter reads as BASE and WIDTH. On a voice whose filter type is MNM F+D
+    ping puts that filter's coefficients (engine + 0x12148 + 0x20 v, words 2..5) back to BASE 0 / WIDTH 127's each
+    block, whatever the stock setup made of them; on every other voice they are left as they are"""
+    r = R.Rig()
+    junk = (0x3E000000, 0x3E800000, 0x3F000000, 0x3F400000)            # what a setup made of INP / DSND
+    for t in range(16):
+        r.set_kind(t, X.MCHN if t in (2, 9) else (X.CHORUS if t == 5 else 0))
+        for k, w in enumerate(junk):
+            r.mem.put(X.BW_STATE + 0x20 * t + 8 + 4 * k, w)
+        r.mem.put(X.BW_STATE + 0x20 * t, 0x1234)                          # (the raw values and the memory:
+        r.mem.put(X.BW_STATE + 0x20 * t + 24, 0x5678)                     # never touched)
+    r.step({t: [0.0] * X.BLOCK for t in range(16)})
+    for t in range(16):
+        got = tuple(r.mem.get(X.BW_STATE + 0x20 * t + 8 + 4 * k) for k in range(4))
+        assert got == (X.BW_OPEN if t in (2, 9) else junk), t
+        assert r.mem.get(X.BW_STATE + 0x20 * t) == 0x1234 and r.mem.get(X.BW_STATE + 0x20 * t + 24) == 0x5678
+    assert X.BW_STATE == 0x241298 + 0x12148

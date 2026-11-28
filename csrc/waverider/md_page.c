@@ -826,7 +826,7 @@ static const msel_logo_t *msel_logo_of(void *view)
         case 7: case 14: case 15: return &msel_logos[MSEL_L_DIGIPRO];   /* DPRO WAVE, DDRW, DENS */
         case 16: return &msel_logos[MSEL_L_VO];                     /* VO-6 */
         case 18: case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];   /* FM+ STAT, PAR, DYN */
-        case 21: return &msel_logos[MSEL_L_MNM];                     /* v0.640: FX (the M logo) */
+        case 21: return &msel_logos[MSEL_L_FX];                      /* v0.645: FX, its own (v0.640: the M) */
         default: return 0;
         }
     if (col == 1 && t >= 6 && t <= 13)                              /* CHORUS .. REVERB, MNM FILT, DLY, F+D */

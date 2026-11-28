@@ -470,11 +470,42 @@ __attribute__((noipa)) static int px(void *c, int x, int y)     /* the canvas's 
     return (b[x * cv[3] + (y >> 5)] >> (31 - (y & 31))) & 1;
 }
 
+/* v0.645 (owner, 2026-11-27: "Add a page indicator on the right so users can see that the second FX page contains
+ * track routing"): the FX page is page 1 of 2, TRACK ROUTING page 2 ([FX] again, or YES, opens it): two marks at
+ * the right edge, x 125..127 (dark on both screens: the FX page's grid ends at x 121, TRACK ROUTING's boxes at
+ * 122), the page shown solid, the other an outline; page 1's beside the grid's top row, page 2's its bottom row
+ * (canvas rows count from the bottom) */
+#define PG_X0 125
+#define PG_X1 127
+u32 rt_marks D = 0;
+static void page_marks(void *c, int page)
+{
+    static const int lo[2] = {33, 7}, hi[2] = {49, 23};
+    for (int k = 0; k < 2; k++)
+        for (int y = lo[k]; y <= hi[k]; y++)
+            for (int x = PG_X0; x <= PG_X1; x++)
+                if (k == page || x != PG_X0 + 1 || y == lo[k] || y == hi[k])
+                    SET_PIXEL(c, x, y, 1);
+    rt_marks++;
+}
+
+static int strip_dark(void *c, int y0, int y1)  /* the marks' columns hold nothing of the screen's own */
+{
+    for (int y = y0; y <= y1; y++)
+        for (int x = PG_X0; x <= PG_X1; x++)
+            if (px(c, x, y))
+                return 0;
+    return 1;
+}
+
 void rt_fx_hint(void *c)
 {
     extern void *wr_screen_obj;
     if (!c || !wr_screen_obj || !screen_has(FX_PAGE_VT))
         return;
+    /* the page's own canvas: its track box at the left (x 0..14, top-down rows 13..36) and the strip dark */
+    if (px(c, 0, 49) && px(c, 14, 49) && px(c, 7, 50) && px(c, 7, 27) && !px(c, 7, 49) && strip_dark(c, 0, 53))
+        page_marks(c, 0);
     if (px(c, 16, 58) || !px(c, 17, 58) || !px(c, 66, 58) || !px(c, 87, 58) || !px(c, 87, 55)
         || !px(c, 100, 61) || !px(c, 120, 56) || !px(c, 126, 60))
         return;
@@ -654,6 +685,49 @@ void rt_watch(void)
     watch_left = left;
 }
 
+/* v0.645 (owner, 2026-11-27: "Keep the Yes: Routing cue readable when an encoder displays its parameter name and
+ * value"): stock says a page's name in the bar for its countdown (120 UI ticks, two seconds), then the bar is the
+ * pattern's name, and the cue (drawn only beside MASTER FX) went with it: a knob turned a few seconds in showed
+ * its value under its icon with no cue anywhere. While the FX page is up its name stays: the countdown topped up
+ * while the bar says it, and said again (stock's SAY, 0x4005628c: the text into +72, the countdown from
+ * 0x40056266 into +76, the bar redrawn) once the bar is back on the pattern's name. A message stock says
+ * meanwhile (DSP LOAD HIGH, a pattern's copy, a tempo) shows for its own time, then MASTER FX again. Not while
+ * TRACK ROUTING is up (its own bar), nor when stock keeps its messages off (+69) */
+#define SAY ((void (*)(void *, const char *))0x4005628Cu)
+u32 rt_fx_titles D = 0;                         /* MASTER FX said again (the gate's check) */
+u32 rt_fx_kept D = 0;                           /* its countdown topped up */
+static int fx_full D = 0;                       /* the countdown as stock sets it (the most seen) */
+static int is_fx_name(const char *t)
+{
+    static const char want[] = "MASTER FX";
+    for (int k = 0; k < (int)sizeof want; k++)
+        if (!t || t[k] != want[k])
+            return 0;
+    return 1;
+}
+
+void rt_fx_title(void)
+{
+    extern void *wr_screen_obj;
+    if (!wr_screen_obj || !screen_has(FX_PAGE_VT) || (rt_view && screen_holds(rt_view)))
+        return;
+    u8 *o = (u8 *)title_obj();
+    if (!o || o[69])
+        return;
+    int *left = (int *)(o + 76);
+    if (*left > fx_full && *left <= 1000)
+        fx_full = *left;
+    if (*left > 0) {
+        if (is_fx_name(title_text(o)) && fx_full > 8 && *left < fx_full - 4) {
+            *left = fx_full;
+            rt_fx_kept++;
+        }
+        return;
+    }
+    SAY(o, "MASTER FX");
+    rt_fx_titles++;
+}
+
 static void title(void *c)
 {
     static char line[40] D;
@@ -705,6 +779,7 @@ int rt_draw(void *view, void *c)
     for (int t = 0; t < RL_N; t++)
         box_draw(c, t);
     rl_draw(&plan, rt_held, c);
+    page_marks(c, 1);                                   /* v0.645: the FX page's second page */
     if (msg && NOW - msg_at < 1500u) {                  /* a refusal, a second: over the middle */
         /* v0.642: between the rows as they are now (19 .. 35: the boxes 9 rows tall) */
         FILL(c, 33, 21, 94, 33, 0);

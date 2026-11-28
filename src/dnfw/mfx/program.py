@@ -50,6 +50,13 @@ R_A, R_B, R_C, R_D = 0x1F0, 0x1F4, 0x1F8, 0x1FC     # A..D: the filter envelope'
 R_E, R_F, R_G, R_H = 0x1CC, 0x1D0, 0x1C8, 0x204     # E..H: FREQ, RESO, TYPE, the envelope's depth
 R_TRIG = 0x200                          # page 2, H: the filter envelope's RESET, an integer: 0 OFF, 1 ON
 R_DSPFILTER = 0x1DC                     # the record's DSP filter number: written 0
+# v0.645: the stock band filter (BASE / WIDTH, the FLTR page's page 2 E and F) of each voice: engine + 0x12148 +
+# 0x20 v (engine 0x241298), its words 2..5 the coefficients the stock setup (0x1c9281, before the machines render)
+# computes each block from the record's BASE and WIDTH (words 0 and 1 the raw values, 6 and 7 the filter's
+# memory). Read in the SHARC runner, 2026-11-27: BASE 0 / WIDTH 127 give these four, BASE 40 or WIDTH 64 others,
+# and words written over at the end of a block are the setup's again the next
+BW_STATE = 0x2533E0
+BW_OPEN = (0x00000000, 0xBF800000, 0x3F7FD51F, 0x3F7FEA90)          # BASE 0, WIDTH 127: open
 
 DELAY_N = 2048                          # a track's delay line: 2048 float32 (42.7 ms) + a guard word
 BUF_STRIDE = 0x20000                    # a track's room in DDR (dsp.MFX_BUF_DDR + BUF_STRIDE t)
@@ -1008,9 +1015,25 @@ def track(p: Prog, L: Layout) -> None:
         p.if_(0, "NE", 8, start, kind="i")
         p.ldi(0, S["kind"], 2)
         p.if_(0, "EQ", 8, lambda: render(p, L), kind="i")
+    def band_open():
+        """v0.645 (owner, 2026-11-27: "Filter does + delay needs an input knob as well ... use one of the free
+        spots on page 2"): MNM F+D's page 2 E and F are its INP and DSND (dnfw.mfx.pages), the records the stock
+        band filter reads as BASE and WIDTH; its coefficients are put back to BASE 0 / WIDTH 127's here, after
+        the setup and before the chain, so the band filter stays open on such a voice whatever those say, as it
+        was on every MNM F+D track (START_ALL: 0 and 127)"""
+        p.lsh(12, 9, 5)
+        p.iconst(11, BW_STATE + 8)
+        p.iop(12, 11, "+", 12)
+        p.seti(1, 12, "the voice's band filter, its coefficients")
+        for bits in BW_OPEN:
+            p.iconst(0, bits)
+            p.stpost(1, 0)
+
     def handed_on():
         """v0.636: CHORUS, FLANGER, PHASER and REVERB run post-sum now (dnfw.mfx2): here only the stock
-        filter is kept off their tracks; this loop keeps RING MOD"""
+        filter is kept off their tracks; this loop keeps RING MOD. v0.645: and MNM F+D's band filter open"""
+        p.iconst(12, MCHN)
+        p.if_(8, "EQ", 12, band_open, kind="i")
         p.lsh(12, 9, 9)
         p.lsh(13, 9, 5)
         p.iop(12, 12, "+", 13)

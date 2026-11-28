@@ -80,8 +80,10 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, 5, *_mnm.TYPES, _fxm.FX_TYPE, 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID,
-#   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section)
+LIST_NEW = (0, 2, 1, 3, _fxm.FX_TYPE, 5, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID,
+#   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
+#   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
+#   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
 LIST_ALLOC = 0x4004D8E0                 # pea 0x14 -- the vector's storage, 5 longs
 LIST_END = 0x4004D900                   # pea 0x401ddd6c -- the copy's end
 LIST_CAP = 0x4004D906                   # lea %a0@(20),%a0 -- the vector's capacity
@@ -207,6 +209,7 @@ def _long(v: int) -> bytes:
 
 
 SAMPLE_GROUP = 3                        # our synth machines: PERC (5), the Monomachine's (6, 7, 14..)
+FX_GROUP = 5                            # v0.645: the FX machine, a section of its own
 SAMPLER_GROUP = 4                       # the sample machines (8..13), a section of their own
 SAMPLER_FIRST, SAMPLER_LAST = 8, 13
 TYPES_LAST = NEW_TYPES[-1]              # every type 5..TYPES_LAST is a WaveTone clone
@@ -249,6 +252,43 @@ def group_function(assemble) -> bytes:
     if len(code) > len(GROUP_STOCK):
         raise ComposeError(f"the group function grew: {len(code)} > {len(GROUP_STOCK)}")
     return code + bytes(len(GROUP_STOCK) - len(code))
+
+
+# v0.645: the FX machine a section of its own (the owner's order: Swarmer, a divider, FX, a divider, Machinedrum)
+# takes a test the 34 bytes in place have no room for: the function is in the machines chunk (group_fn, SHIMS2),
+# and GROUP_FN jumps to it (its callers jsr there: the return address stays theirs). The same tests as
+# GROUP_SOURCE's, in its order, with FX (type FX_TYPE) -> FX_GROUP between MIDI's and the sample machines'
+GROUP_FN2 = f"""
+| group(type), from {GROUP_FN:#010x} (jmp): the synths 0..3 -> 1, MIDI (4) -> 2, the FX machine
+| ({_fxm.FX_TYPE}) -> {FX_GROUP}, the sample machines {SAMPLER_FIRST}..{SAMPLER_LAST} -> {SAMPLER_GROUP}, every other
+| type from {NEW_TYPE} on -> {SAMPLE_GROUP}, a negative one 0. As GROUP_SOURCE: d0 holds each answer before its
+| test, and every branch follows the instruction that set its flags (moveq before the cmpi, never between).
+group_fn:
+    moveq   #0,%d0
+    move.l  %sp@(4),%d1
+    blt.s   9f
+    moveq   #1,%d0
+    subq.l  #4,%d1
+    bcs.s   9f
+    moveq   #2,%d0
+    tst.l   %d1
+    beq.s   9f
+    moveq   #{FX_GROUP},%d0
+    cmpi.l  #{_fxm.FX_TYPE - 4},%d1
+    beq.s   9f
+    moveq   #{SAMPLER_GROUP},%d0
+    subq.l  #{SAMPLER_FIRST - 4},%d1
+    bcs.s   8f
+    subq.l  #{SAMPLER_LAST - SAMPLER_FIRST + 1},%d1
+    bcs.s   9f
+8:  moveq   #{SAMPLE_GROUP},%d0
+9:  rts
+"""
+
+
+def group_jump(target: int) -> bytes:
+    """GROUP_FN's 34 bytes: jmp TARGET (absolute long), then zeros (never reached)"""
+    return bytes.fromhex("4ef9") + struct.pack(">I", target) + bytes(len(GROUP_STOCK) - 6)
 
 
 TRACK_TYPE_EXIT = 0x4004B81E            # getMachineType(track): its common exit
@@ -396,7 +436,7 @@ canon_valid:
     move.l  %d2,%sp@-
     jmp     %a1@
 """
-SHIM2_LABELS = ("canon_valid",)
+SHIM2_LABELS = ("canon_valid", "group_fn")
 
 # -- 7. getMachineType(track): WaveTone for the UI, the real type for identity ----------
 TRACK_TYPE_READ = 0x4004B816            # mvs.b %a0@(222),%d0 ; bra.s exit
@@ -631,7 +671,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     labels = SHIM_LABELS + SHIM2_LABELS + tuple(f"name_{c}_{t}" for t in named
                                                 for c in ("long", "short")) + ("mdata",)
     table = "\n    .align 2\n" + "\n".join(f"    .long {n}" for n in labels) + "\n"
-    src = SHIMS + SHIMS2 + "\n" + strings + "\n    .align 2\nmdata:\n" + table
+    src = SHIMS + SHIMS2 + GROUP_FN2 + "\n" + strings + "\n    .align 2\nmdata:\n" + table
     blob = assemble(src, base=MCHUNK)
     head = blob[:-4 * len(labels)]
     layout = dict(zip(labels, struct.unpack(f">{len(labels)}I", blob[-4 * len(labels):])))
@@ -665,9 +705,9 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          f"MACHINE SEL list: the vector's capacity, {n} longs", bytes.fromhex("41e80014"))
     edit(LIST_BEGIN, bytes.fromhex("4879") + _long(layout["list"]),
          "MACHINE SEL list: the copy's start", bytes.fromhex("4879") + _long(LIST_STOCK_VA))
-    edit(GROUP_FN, group_function(assemble), f"the MACHINE SEL group: our synth machines ({SAMPLE_GROUP}) "
-         f"and the sample machines ({SAMPLER_GROUP}) are sections of their own, divided off like MIDI",
-         GROUP_STOCK)
+    edit(GROUP_FN, group_jump(layout["group_fn"]), f"the MACHINE SEL group: our synth machines ({SAMPLE_GROUP}), "
+         f"the sample machines ({SAMPLER_GROUP}) and the FX machine ({FX_GROUP}) are sections of their own, divided "
+         f"off like MIDI (v0.645: the function in the machines chunk, group_fn)", GROUP_STOCK)
 
     # 2. the names
     for bound, base, op, col in NAME_SITES:

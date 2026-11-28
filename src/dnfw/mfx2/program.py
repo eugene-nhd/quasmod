@@ -87,6 +87,12 @@ FX_TYPE = _fxm.FX_TYPE
 # PING: OFF sends the voice in with its stereo image kept, ON crosses left and right (ping-pong); both
 # send it whole. DBAS 0 and DWID 127: the loop's filters open
 CHAIN_DTIM, CHAIN_DFB, CHAIN_PING = 308, 326, 324
+# v0.645 (owner, 2026-11-27: "Filter does + delay needs an input knob as well. Just to make it louder use one of the
+# free spots on page 2"): E (record 52, the stock band filter's BASE, frame 320) is INP, F (53, its WIDTH, 322) the
+# delay's send DSND; the band filter itself is held open on these voices (dnfw.mfx.program band_open). Both read so
+# that the values every MNM F+D track has had (START_ALL: BASE 0, WIDTH 127) do what they did: INP 0 is x1, DSND
+# 127 all sent
+CHAIN_INP, CHAIN_DSND = 320, 322
 R_CELLS = (0x1F0, 0x1F4, 0x1F8, 0x1FC, 0x1CC, 0x1D0, 0x1C8, 0x204)     # A..H (dnfw.mfx.program)
 R_TRIG = 0x200
 STATE_STRIDE = 256
@@ -105,6 +111,13 @@ INJ_LIMIT = 0x85                        # an INJ word of 64 and more (exponent 0
 # turned down that far turns the routed audio down with it, and INJ stays within 16 x its input
 TRACKS, TRACK_STRIDE, TRACK_VOL = 0x2554B8, 0x234, 0x228   # dnfw.waverider.voice TRACKS: 16 records
 VOL_FLOOR = 1.0 / 16
+# v0.645 (owner, 2026-11-27, MNM F+D "needs an input knob ... just to make it louder"; measured in the SHARC runner,
+# scripts/emu_fx_load.py R1: a routed ONESHOT came out of its FX track 23.8 dB under its own direct sound): every
+# voice's chain carries a fixed gain besides its VOL, +4 dB (x 0x3fcade01 inline at 0x1c946a) and the DC blocker's
+# -24 dB (its a0, a1 x 0.0625 at the engine's init, 0x1c8cf6): x 0.0991, -20.1 dB, the headroom stock gives sixteen
+# voices (docs/waverider-feasibility.md). What a source sends has been through its own chain; going into a target
+# before that one's chain it went through a second, so each hop lost 20 dB. The hop now undoes it with the VOL
+CHAIN_GAIN = 1.5849000215530396 * 0.0625
 RECIP_SEED = 0x7EF311C3                 # 1/x's first guess, on the bits (three Newton steps: float32's own)
 SLICE = 1024                            # v0.637a: a started effect's DDR room cleared 1,024 words a block (was 4,096:
                                         # some 40,000 cycles of DDR writes in the block the effect was picked in)
@@ -416,31 +429,88 @@ def _run_mc(p: Prog, L: Layout, kind: int) -> None:
     p.if_(0, "EQ", 1, lambda: _run_mc_body(p, L, kind), kind="i")
 
 
-def _chain_knobs(p: Prog, L: Layout) -> None:
-    """v0.638, MCHN: its delay's knobs from page 2 into C D0..D4 (floats 0..127, as dly_prepare reads
-    P0..P4): DTIM the envelope's delay, DSND 0 (PING OFF: the image kept, all sent) or 127 (ON:
-    ping-pong, all sent), DFB key tracking, DBAS 0, DWID 127. R9 the voice. Clobbers R0, R1, R10,
-    R11, R12, I1"""
-    C = L.mc.C
+def _voice_frame(p: Prog) -> None:
+    """R10 = 146 v, the voice's words in the frame (R9 the voice). Clobbers R11"""
     p.lsh(10, 9, 7)
     p.lsh(11, 9, 4)
     p.iop(10, 10, "+", 11)
     p.lsh(11, 9, 1)
     p.iop(10, 10, "+", 11, "146 v: the voice's words in the frame")
-    for word, cell in ((CHAIN_DTIM, "D0"), (CHAIN_DFB, "D2"), (CHAIN_PING, "D1")):
+
+
+def _chain_knobs(p: Prog, L: Layout) -> None:
+    """v0.638, MCHN: its delay's knobs from page 2 into C D0..D4 (floats 0..127, as dly_prepare reads
+    P0..P4): DTIM the envelope's delay, DFB key tracking, DBAS 0, DWID 127; DSND from PING and the send S
+    (v0.645: F, 0..127; the chip's DSND is bipolar about 64, its send (|DSND - 64| / 64)^2): PING OFF (the image
+    kept) 64 - 64 S / 127, ON (ping-pong) 64 + 63 S / 127, each made from 127 - S so that S 127 gives v0.638's 0
+    and 127 exactly. R9 the voice. Clobbers R0, R1, R2, R10, R11, R12, I1"""
+    C = L.mc.C
+    _voice_frame(p)
+    for word, cell in ((CHAIN_DTIM, "D0"), (CHAIN_DFB, "D2")):
         PP.half(p, 0, word, 10)
         p.lsh(0, 0, -8)
         p.iconst(12, 127)
         p.iop(0, 0, "MIN", 12)
-        if cell == "D1":
-            p.ifz(0, "NE", lambda: p.iconst(0, 127))      # ON: DSND 127 (ping-pong); OFF: 0 (image kept)
         p.iconst(12, 0)
         p.float_(0, 0, 12)
         p.st(C[cell], 0)
+    PP.half(p, 2, CHAIN_PING, 10)
+    p.lsh(2, 2, -8, "PING: 0 OFF")
+    PP.half(p, 0, CHAIN_DSND, 10)
+    p.lsh(0, 0, -8)
+    p.iconst(12, 127)
+    p.iop(0, 0, "MIN", 12)
+    p.iop(0, 12, "-", 0, "127 - DSND")
+    p.iconst(12, 0)
+    p.float_(0, 0, 12)
+
+    def ping():
+        p.fconst(1, 63.0 / 127.0)
+        p.fop(0, 0, "*", 1)
+        p.fconst(1, 127.0)
+        p.fop(0, 1, "-", 0, "64 + 63 S / 127")
+
+    def kept():
+        p.fconst(1, 64.0 / 127.0)
+        p.fop(0, 0, "*", 1, "64 - 64 S / 127")
+    p.ifz(2, "NE", ping, kept)
+    p.st(C["D1"], 0)
     p.fconst(0, 0.0)
     p.st(C["D3"], 0)
     p.fconst(0, 127.0)
     p.st(C["D4"], 0)
+
+
+def _inp_chain(p: Prog, L: Layout) -> None:
+    """v0.645, MCHN's INP (page 2's E, the frame's 320, 0..127): the carrier's lanes (W buf) x (1 + INP /
+    127)^2 before the filter: 0 leaves them untouched (every MNM F+D sound before this: BASE 0), 127 x4 (+12
+    dB, the other effects' INP's top). R9 is loaded with the newest voice (X pv). Clobbers R0, R1, R2, R8,
+    R9, R10, R11, R12, I1"""
+    W = L.W
+    p.ld(9, L.X["pv"])
+    _voice_frame(p)
+    PP.half(p, 0, CHAIN_INP, 10)
+    p.lsh(0, 0, -8)
+    p.iconst(12, 127)
+    p.iop(0, 0, "MIN", 12)
+
+    def scale():
+        p.iconst(12, 0)
+        p.float_(0, 0, 12)
+        p.fconst(1, 1.0 / 127.0)
+        p.fop(0, 0, "*", 1)
+        p.fconst(1, 1.0)
+        p.fop(0, 0, "+", 1)
+        p.fop(0, 0, "*", 0, "(1 + INP / 127)^2")
+        p.ld(8, W["buf"])
+        p.seti(1, 8, "the carrier's lanes, L then R")
+
+        def one():
+            p.ldi(2, 0, 1)
+            p.fop(2, 2, "*", 0)
+            p.stpost(1, 2)
+        p.loop_r(10, 64, one, one=12)
+    p.ifz(0, "NE", scale)
 
 
 def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
@@ -606,6 +676,11 @@ def track(p: Prog, L: Layout) -> None:
                 p.iconst(12, MDLY)
                 p.if_(8, "EQ", 12, lambda: p.iconst(0, 1), kind="i")
                 p.ifz(0, "NE", lambda: _inp(p, L))
+                # v0.645: MNM F+D's INP, its own (page 2's E)
+                p.ld(8, W["kind"])
+                p.iconst(12, MCHN)
+                p.if_(8, "EQ", 12, lambda: _inp_chain(p, L), kind="i")
+                p.ld(9, L.X["pv"])
             p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, maybe, kind="i"), kind="i")
         p.ld(8, W["kind"])
         p.iconst(12, OURS[i])
@@ -1239,7 +1314,7 @@ def _inj(p: Prog, L: Layout, i: int, ru: int) -> None:
 
 
 def _hop_gain(p: Prog, d: int, ru: int) -> None:
-    """v0.643: Fd = 0.5 / LANE_LEVEL / max(VOICE Ru's VOL gain, VOL_FLOOR), what a source's (L + R) is
+    """v0.643: Fd = 0.5 / LANE_LEVEL / max(VOICE Ru's VOL gain, VOL_FLOOR) (v0.645: / CHAIN_GAIN), what a source's (L + R) is
     multiplied by on its way into a target's INJ: the lanes back to a voice's units, and the VOL of the voice
     it goes into undone (that voice's chain multiplies by it again). v0.644: Ru is that voice (the records
     are per voice slot); v0.643 passed the track. 1 / x is a guess on the bits, then three Newton steps
@@ -1265,7 +1340,7 @@ def _hop_gain(p: Prog, d: int, ru: int) -> None:
         p.fop(5, 0, "*", 2)
         p.fop(5, 6, "-", 5)
         p.fop(2, 2, "*", 5, "y (2 - x y)")
-    p.fconst(5, 0.5 / LANE_LEVEL)
+    p.fconst(5, 0.5 / LANE_LEVEL / CHAIN_GAIN, "v0.645: and the chain's own fixed gain")
     p.fop(d, 2, "*", 5)
 
 
@@ -1436,6 +1511,33 @@ def _signatures(p: Prog, L: Layout) -> None:
     p.loop(X["k"], 16, one)
 
 
+# v0.645 (owner, 2026-11-27: "When a track is routed to FX, mute its direct output immediately and pass its audio to
+# the destination ... before another trig occurs"): each voice's amp (engine 0x241298 + 0x13508 + 0x2c v, eleven
+# words: [3] its sustain level, [7] its stage (5 idle, 2 attack, 1 decay to the sustain), [10] its level, negated;
+# read in the SHARC runner, 2026-11-27: 2 then 1 after a note, the level -0.36, -0.72, -0.9998 and on toward -0.756,
+# the init sound's sustain). On the FX machine's voice routed audio was the amp's: silent once its note was let go,
+# cut back to the attack by each of its trigs (a dip a trig: the voice a note moved to starts from nothing). The
+# FX machine renders nothing of its own: its amp is now held open, at its sustain, while routed audio comes into
+# it (written each block after the stock setup, before the chain: _amp_hold, from inject)
+AMP_STATE = 0x2547A0
+AMP_HOLD = ((3, 0x3F800000), (7, 1), (10, 0xBF800000))     # sustain 1, decay to it, at it
+
+
+def _amp_hold(p: Prog) -> None:
+    """the amp of voice R9 held open (AMP_HOLD). Clobbers R0, R12, R13, I1"""
+    p.lsh(13, 9, 5)
+    p.lsh(12, 9, 3)
+    p.iop(13, 13, "+", 12)
+    p.lsh(12, 9, 2)
+    p.iop(13, 13, "+", 12, "0x2c v")
+    p.iconst(12, AMP_STATE)
+    p.iop(13, 12, "+", 13)
+    p.seti(1, 13, "the voice's amp")
+    for k, w in AMP_HOLD:
+        p.iconst(0, w)
+        p.sti(k, 1, 0)
+
+
 def inject(p: Prog, L: Layout) -> None:
     """v0.642: at ping.asm's start (dnfw.mfx.program.frame): inside the voices' call (0x1c8ef1), every voice
     rendered, before their chain (filter, BASE/WDTH, amp, overdrive), the scatter (pan, level) and the sends.
@@ -1516,6 +1618,12 @@ def inject(p: Prog, L: Layout) -> None:
                             p.fop(0, 0, "+", 2)
                             p.stpost(1, 0)
                         p.loop_r(10, 32, a1, one=12)
+                        # v0.645: into an FX machine's voice: its amp held open (_amp_hold)
+                        p.ld(9, X["jv"])
+                        PP.raw_type(p, 2)
+                        p.iconst(12, FX_TYPE)
+                        p.ld(9, X["jv"])
+                        p.if_(2, "EQ", 12, lambda: _amp_hold(p), kind="i")
                     p.if_(2, "LT", 12, add, kind="i")
                 p.if_(8, "EQ", 9, same, kind="i")
             p.ifz(0, "NE", go)

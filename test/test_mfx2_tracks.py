@@ -100,18 +100,18 @@ def _tone(f, v=0, a=0.3):
     return [f32(a * math.sin(0.3 * (32 * f + k) + v)) for k in range(32)]
 
 
-def _cycle(mem, render=None, amp=None):
+def _cycle(mem, render=None, amp=None, chain=None):
     """v0.642: one DN2 block as the instrument runs it: the machines' renders (RENDER {voice: 32 floats};
     every other voice's block kept, as a voice nothing renders keeps it: the FX machine, MIDI), ping's start
     (inject: last block's routed audio into its voices), a stand-in for stock's chain and scatter (each voice's
-    block x AMP {voice: gain} (1 else), in place, then x its lane gains into its lanes), our pass, stock's
-    sends, zero_program"""
+    block x AMP {voice: gain} (1 else) x CHAIN (v0.645: the chain's own fixed gain, P2.CHAIN_GAIN, when
+    not given), in place, then x its lane gains into its lanes), our pass, stock's sends, zero_program"""
     for v, xs in (render or {}).items():
         for k in range(32):
             mem.put(BLK + 0x80 * v + 4 * k, bits(f32(xs[k])))
     P2.run_inject(L, mem)
     for v in range(16):
-        g = (amp or {}).get(v, 1.0)
+        g = (amp or {}).get(v, 1.0) * (P2.CHAIN_GAIN if chain is None else chain)
         gl, gr = flt(mem.get(P2.GAIN_L + P2.GAIN_STRIDE * v)), flt(mem.get(P2.GAIN_R + P2.GAIN_STRIDE * v))
         for k in range(32):
             x = f32(flt(mem.get(BLK + 0x80 * v + 4 * k)) * g)
@@ -159,7 +159,7 @@ def test_a_source_goes_into_each_target_and_is_silent_itself():
     want = {}
     for u, g in ((1, 0.25), (2, 1.0), (5, VOL_INIT)):
         k_u = _gain(mem, u)
-        assert abs(k_u * g * P2.LANE_LEVEL / 0.5 - 1) < 1e-5, (u, k_u)
+        assert abs(k_u * g * P2.LANE_LEVEL * P2.CHAIN_GAIN / 0.5 - 1) < 1e-5, (u, k_u)   # v0.645: and the chain's
         want[u] = [f32(f32(flt(src[k]) + flt(src[32 + k])) * k_u) for k in range(32)]
         assert _inj(mem, u) == want[u], u
     assert all(x == 0.0 for x in _lanes(mem, 0)), "the source's lanes reach stock's sends"
@@ -222,11 +222,12 @@ def test_a_serial_chain_keeps_its_level_at_every_hop():
         out, ref = [], []
         for f in range(24):
             mem.put(PP.TRIG_WORD, sum(1 << (16 + v) for v in (0, 1, 2)) if f == 0 else 0)
-            _cycle(mem, {0: _tone(f, 0, 0.5)}, amp=amp)
+            # v0.645: the chain's fixed gain in the stand-in, as on the instrument (each hop lost it until now)
+            _cycle(mem, {0: _tone(f, 0, 0.5)}, amp=amp, chain=P2.CHAIN_GAIN)
             assert all(x == 0.0 for x in _lanes(mem, 0)) and all(x == 0.0 for x in _lanes(mem, 1)), f
             if f >= 8:
                 out += _lanes(mem, 2)[:32]
-                ref += [f32(f32(x * amp[0]) * 0.1096) for x in _tone(f - 2, 0, 0.5)]
+                ref += [f32(f32(x * amp[0] * P2.CHAIN_GAIN) * 0.1096) for x in _tone(f - 2, 0, 0.5)]
         return math.sqrt(sum(x * x for x in out) / len(out)), math.sqrt(sum(x * x for x in ref) / len(ref))
     got, want = run({})
     assert abs(got / want - 1) < 1e-3, (got, want)
@@ -269,7 +270,7 @@ def test_the_fx_machine_is_silent_of_its_own_and_carries_what_is_routed_in():
     _routes(mem, {3: [4]})
     for f in range(4, 8):
         _cycle(mem, {3: _tone(f, 3)})
-    assert max(abs(x) for x in _lanes(mem, 4)) > 1e-3
+    assert max(abs(x) for x in _lanes(mem, 4)) > 1e-4      # (v0.645: the stand-in has the chain's -20 dB)
     assert all(x == 0.0 for x in _lanes(mem, 3))
     assert all(x == 0.0 for x in _block(mem, 4))
 
@@ -602,9 +603,12 @@ def test_routed_audio_never_goes_round_in_a_block_nothing_renders():
         _cycle(mem, {0: _tone(f), 2: own}, amp={1: 0.5})
         mem.put(PP.TRIG_WORD, 0)
         if f:
-            inj = _tone(f - 1)                               # what came in: last block's source, mono
-            assert max(abs(a - 0.5 * b) for a, b in zip(_block(mem, 1), inj)) < 1e-6, f
-            assert max(abs(a - (b + c)) for a, b, c in zip(_block(mem, 2), own, inj)) < 1e-6, f
+            # what came in: last block's source, mono, through its chain (x CHAIN) and back (/ CHAIN: v0.645), so
+            # its render's own; then this block's stand-in chain: x 0.5 x CHAIN on voice 1, x CHAIN on voice 2
+            inj = _tone(f - 1)
+            c = P2.CHAIN_GAIN
+            assert max(abs(a - 0.5 * c * b) for a, b in zip(_block(mem, 1), inj)) < 1e-6, f
+            assert max(abs(a - c * (b + x)) for a, b, x in zip(_block(mem, 2), own, inj)) < 1e-6, f
     assert _x(mem, "nstale") == 5 and _x(mem, "ninj") == 10
 
 
@@ -647,7 +651,7 @@ def test_a_hop_undoes_the_vol_of_the_voice_it_goes_into():
     P2.run_frame(L, mem)
     assert _x(mem, "nrt") == 1 and _x(mem, "injv1") == 6
     k6, k1 = _gain(mem, 6), _gain(mem, 1)
-    assert abs(k6 * 0.25 * P2.LANE_LEVEL / 0.5 - 1) < 1e-5 and k6 != k1
+    assert abs(k6 * 0.25 * P2.LANE_LEVEL * P2.CHAIN_GAIN / 0.5 - 1) < 1e-5 and k6 != k1   # v0.645: and the chain's
     assert _inj(mem, 1) == [f32(f32(flt(src[k]) + flt(src[32 + k])) * k6) for k in range(32)]
 
 
@@ -687,3 +691,28 @@ def test_inp_zero_silences_the_track_in_the_frame(kind):
         assert _x(mem, "nfx") == 1
         out[h] = max(abs(x) for x in _lanes(mem, 2))
     assert out[0.0] == 0.0 and out[0.5] > 1e-3, out
+
+
+def test_routed_audio_holds_an_fx_machines_amp_open():
+    """v0.645 (owner, 2026-11-27: routed audio passed "immediately ... before another trig occurs"): routed audio
+    going into an FX machine's voice holds that voice's amp open (P2.AMP_HOLD: sustain 1, its stage the decay to
+    it, at it), each block it comes in, so the FX track neither goes silent once its note is let go nor dips at
+    each of its trigs; a voice of any other machine keeps its own amp (its envelope gates what comes in)"""
+    vt = list(range(16))
+    mem = _mem(vt, {}, types={4: FXM.FX_TYPE, 5: 0}, silent=tuple(range(16)))
+    _blocks(mem)
+    junk = (0x3F418306, 5, 0xBE000000)
+    for v in (4, 5):
+        for (k, _w), j in zip(P2.AMP_HOLD, junk):
+            mem.put(P2.AMP_STATE + 0x2C * v + 4 * k, j)
+    mem.put(PP.TRIG_WORD, (1 << (16 + 4)) | (1 << (16 + 5)))
+    _routes(mem, {0: [4, 5]})
+    _cycle(mem, {0: _tone(0)})                               # the routes' first block: INJ filled
+    mem.put(PP.TRIG_WORD, 0)
+    P2.run_inject(L, mem)                                     # the next block's ping: it goes in
+    assert _x(mem, "ninj") >= 2
+    got4 = tuple(mem.get(P2.AMP_STATE + 0x2C * 4 + 4 * k) for k, _w in P2.AMP_HOLD)
+    got5 = tuple(mem.get(P2.AMP_STATE + 0x2C * 5 + 4 * k) for k, _w in P2.AMP_HOLD)
+    assert got4 == tuple(w for _k, w in P2.AMP_HOLD)
+    assert got5 == junk
+    assert P2.AMP_STATE == 0x241298 + 0x13508

@@ -126,9 +126,10 @@ def test_the_list_offers_our_machines_then_the_sample_machines_before_midi(appli
     # v0.26: the Monomachine's machines after PERC (6, 7, then 14..)
     from dnfw.mnm import machines as MM
     # v0.19: SLICE before GRID (v0.44..v0.63: BOUNCE/FLEX, 17, after them when listed)
-    # v0.640: the FX machine (21, silent, its own trigs and p-locks) after the Monomachine's
+    # v0.640: the FX machine (21, silent, its own trigs and p-locks) after the Monomachine's; v0.645 (owner):
+    # after Swarmer instead, a section of its own before Machinedrum's
     from dnfw.mfx.fxmachine import FX_TYPE
-    assert types == [0, 2, 1, 3, 5, *MM.TYPES, FX_TYPE, 8, 9, 10, 11, 13, 12, 4]
+    assert types == [0, 2, 1, 3, FX_TYPE, 5, *MM.TYPES, 8, 9, 10, 11, 13, 12, 4]
     n = 4 * len(types)
     assert at(main, CF.LIST_ALLOC, 4) == bytes.fromhex("4878") + n.to_bytes(2, "big")   # v0.19: 14 longs
     assert at(main, CF.LIST_CAP, 4) == bytes.fromhex("41e8") + n.to_bytes(2, "big")
@@ -166,13 +167,27 @@ def test_the_stored_sound_load_keeps_types_5_to_12(applied):
 
 
 def test_the_group_function_gives_the_sample_machines_their_own_section(applied):
-    # run the rewritten 0x40059274 on every type: synths 1, MIDI 2, 5 to 7 3, the sample
-    # machines 8 to 12 4 (v0.13), else 0
+    # run the group function on every type: synths 1, MIDI 2, 5 to 7 3, the sample machines 8 to 12 4 (v0.13),
+    # else 0; v0.645: 0x40059274 jumps to group_fn in the machines chunk, and FX (21) is a section of its own (5)
     main = applied.payloads[3]
-    code = at(main, CF.GROUP_FN, len(CF.GROUP_STOCK))
-    got = {t: _run_group(code, t) for t in (-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 16, 100)}
+    fn = waverider.SPEC["layout"]["group_fn"]
+    assert at(main, CF.GROUP_FN, len(CF.GROUP_STOCK)) == (bytes.fromhex("4ef9") + struct.pack(">I", fn)
+                                                          + bytes(len(CF.GROUP_STOCK) - 6))
+    chunk = waverider.SPEC["machines_chunk"]
+    code = bytes.fromhex(chunk["code"])[fn - chunk["load"]:]
+    got = {t: _run_group(code, t) for t in (-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 16, 20, 21, 22, 100)}
     assert got == {-1: 0, 0: 1, 1: 1, 2: 1, 3: 1, 4: 2, 5: 3, 6: 3, 7: 3, 8: 4, 9: 4, 12: 4,
-                   13: 4, 14: 3, 16: 3, 100: 3}             # v0.19: 13 SLICE; v0.26: 14.. ours (3)
+                   13: 4, 14: 3, 16: 3, 20: 3, 21: 5, 22: 3, 100: 3}   # v0.19: 13 SLICE; v0.26: 14.. ours (3)
+
+
+def test_the_machine_list_puts_fx_between_swarmer_and_machinedrum():
+    # v0.645 (owner: "Swarmer -> spacer -> FX -> spacer -> Machinedrum -> SID, then continue with the existing
+    # order"): MACHINE SEL inserts its divider wherever the group changes, so FX's own group between Swarmer's (1)
+    # and Machinedrum's (3) makes both spacers
+    lst = CF.LIST_NEW
+    i = lst.index(21)
+    assert lst[i - 1] == 3 and lst[i + 1] == 5 and lst[i + 2] == 6
+    assert lst[:4] == (0, 2, 1, 3) and lst[-1] == 4 and lst.count(21) == 1
 
 
 def _run_group(code: bytes, t: int) -> int:
@@ -198,6 +213,11 @@ def _run_group(code: bytes, t: int) -> int:
             c, d1 = d1 < k, (d1 - k) & 0xFFFFFFFF
             z = d1 == 0
             pc += 2
+        elif op == 0x0C81:                                # cmpi.l #imm,%d1 (v0.645): N, Z, C as d1 - imm
+            imm = struct.unpack_from(">I", code, pc + 2)[0]
+            r = (d1 - imm) & 0xFFFFFFFF
+            n, z, c = bool(r & 0x80000000), r == 0, d1 < imm
+            pc += 6
         elif op == 0x4E75:                                # rts
             return d0 & 0xFF
         elif op >> 8 in (0x6D, 0x67, 0x65, 0x63):        # blt, beq, bcs, bls (.s)

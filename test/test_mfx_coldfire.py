@@ -39,7 +39,11 @@ def _cstr(va: int) -> str:
 def test_the_effects_are_five_types_after_stocks_six():
     assert C.NEW_FILTERS == (6, 7, 8, 9, 10, 11, 12, 13) == tuple(range(X.FIRST, X.LAST + 1))   # v0.637: + MNM FILT, MNM DLY; v0.638: MNM F+D
     assert C.LIST_NEW[:6] == C.LIST_STOCK == (0, 1, 4, 3, 5, 2)      # nothing of stock's moved or removed
-    assert C.LIST_NEW[6:] == C.NEW_FILTERS
+    # v0.645 (owner: a spacer between Equalizer and Chorus; MnM Filter and MnM Delay no longer offered, MnM Flt+Dly
+    # is both): the divider row, then the effects but those two, which stay types (loaded, played, named)
+    assert C.LIST_NEW[6] == C.SPACER == -1
+    assert C.LIST_NEW[7:] == C.LISTED == (6, 7, 8, 9, 10, 13)
+    assert X.MFILT not in C.LIST_NEW and X.MDLY not in C.LIST_NEW and X.MCHN in C.LIST_NEW
 
 
 def test_chunk_place():
@@ -54,7 +58,7 @@ def test_chunk_place():
 def test_the_list():
     n = len(C.LIST_NEW)
     got = struct.unpack(f">{n}i", _at(LAY["mfx_list"], 4 * n))
-    assert got == (0, 1, 4, 3, 5, 2, 6, 7, 8, 9, 10, 11, 12, 13)
+    assert got == (0, 1, 4, 3, 5, 2, -1, 6, 7, 8, 9, 10, 13)          # v0.645: the spacer; no MNM FILT, MNM DLY
     assert LAY["mfx_list_end"] == LAY["mfx_list"] + 4 * n
     assert _edit(C.LIST_ALLOC)["new"] == "4878" + f"{4 * n:04x}" and _edit(C.LIST_ALLOC)["stock"] == "48780018"
     assert _edit(C.LIST_CAP)["new"] == "41e8" + f"{4 * n:04x}" and _edit(C.LIST_CAP)["stock"] == "41e80018"
@@ -63,8 +67,9 @@ def test_the_list():
 
 
 def test_the_names():
-    want = {6: ("Chorus", "CHOR"), 7: ("Flanger", "FLNG"), 8: ("Phaser", "PHAS"), 9: ("Ring Mod", "RING"),
-            10: ("Reverb", "REVB"), 11: ("MnM Filter", "MFLT"), 12: ("MnM Delay", "MDLY"), 13: ("MnM Flt+Dly", "MF+D")}
+    want = {6: ("MnM Chorus", "CHOR"), 7: ("MnM Flanger", "FLNG"), 8: ("MnM Phaser", "PHAS"),        # v0.645: MnM
+            9: ("MnM Ring Mod", "RING"), 10: ("MnM Reverb", "REVB"), 11: ("MnM Filter", "MFLT"),
+            12: ("MnM Delay", "MDLY"), 13: ("MnM Flt+Dly", "MF+D")}
     for t, names in want.items():
         lo, sh, third = struct.unpack(">III", _at(LAY["mfx_names"] + 12 * t, 12))
         assert (_cstr(lo), _cstr(sh), third) == (*names, 0)
@@ -105,7 +110,8 @@ def test_every_effect_names_every_cell_it_uses_and_nothing_else_renames_them():
             # v0.638: MNM F+D, FILT's page, then its delay's DTIM DFB PING on page 2
             want = {X.MFILT: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS"),
                     X.MDLY: ("DTIM", "DSND", "DFB", "DBAS", "DWID", "INP"),     # v0.644: INP on H
-                    X.MCHN: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS", "DTIM", "DFB", "PING")}[t]
+                    X.MCHN: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS", "DTIM", "DFB", "PING",
+                             "INP", "DSND")}[t]                      # v0.645: page 2's E and F, INP and DSND
             shown = [names[r][1] for r in PG.PAGE_IDS if r in names and names[r][1] != "-"] \
                 if hasattr(PG, "PAGE_IDS") else [s for _, s in names.values() if s != "-"]
             assert tuple(shown) == want, (t, shown)

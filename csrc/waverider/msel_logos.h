@@ -57,7 +57,18 @@ static const unsigned int MSEL_MD[40] = {
     0x00ffff, 0x000fff, 0x0000ff, 0x00000f
 };
 
-enum { MSEL_L_MNM, MSEL_L_SID, MSEL_L_VO, MSEL_L_FMPLUS, MSEL_L_DIGIPRO, MSEL_L_MD, MSEL_LOGOS };
+/* FX, 30 x 28 (v0.645, owner, 2026-11-27: a new FX logo, then "I need the FX icon to look like this. Scaled
+ * properly", with a picture of an italic fx): the FX machine, which takes the stock filters as well as the
+ * Monomachine's effects, so not the M logo. His picture's glyph (256 x 238) box-filtered to 30 x 28, its
+ * proportions kept, ink where a pixel is 45 % covered; centred in MACHINE SEL's picture area (x 0..46, rows
+ * 7..43, above SYN) */
+static const unsigned int MSEL_FX[30] = {
+    0x6000000, 0xf000000, 0xf000000, 0xf000000, 0xf000000, 0x7000000, 0x7800400, 0x3f80600, 0x1ff8600, 0x0fffe00,
+    0x03fff80, 0x007ffe0, 0x0007ff8, 0x0000ffc, 0x018077e, 0x03c070e, 0x03c070f, 0x03c0f0f, 0x01e0f0f, 0x00f0f0f,
+    0x007ff06, 0x007ff00, 0x00ffe00, 0x03ffc00, 0x07fbe00, 0x0780e00, 0x0700f00, 0x0780700, 0x07c0700, 0x0380700
+};
+
+enum { MSEL_L_MNM, MSEL_L_SID, MSEL_L_VO, MSEL_L_FMPLUS, MSEL_L_DIGIPRO, MSEL_L_MD, MSEL_L_FX, MSEL_LOGOS };
 static const msel_logo_t msel_logos[MSEL_LOGOS] = {
     {4, 17, 40, 20, MSEL_MNM},   /* MNM */
     {4, 16, 40, 21, MSEL_SID},   /* SID */
@@ -65,4 +76,5 @@ static const msel_logo_t msel_logos[MSEL_LOGOS] = {
     {6, 20, 36, 13, MSEL_FMPLUS},   /* FM+ */
     {5, 21, 39, 15, MSEL_DIGIPRO},   /* DigiPRO */
     {4, 19, 40, 16, MSEL_MD},   /* MD */
+    {9, 12, 30, 28, MSEL_FX},   /* FX (v0.645) */
 };
