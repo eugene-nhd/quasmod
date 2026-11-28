@@ -24,9 +24,10 @@ found:
   unit's frame timing modelled (the guard and the effects' deadline decide as on the instrument), alone, into an
   FX track with MNM FILT, then on into REVERB, MNM F+D, a five-effect chain, and with FM Tone tracks playing.
   Found: no frame overrun, no voice left out and no effect block left dry up to the five-effect chain (84 % peak);
-  MNM FILT open equals an exact float filter on the DSP's own coefficients to -93 dB (no crush in the filter);
+  MNM FILT open equals an exact float filter on the DSP's own coefficients to -123 dB, float32 rounding (no crush in the filter);
   the routed copy is exact (one gain, no lag, no doubled or missing block); every DDR write of the effects is in
-  their rooms. And: **routed audio came out about 24 dB under its own direct sound**. Every voice's chain has a
+  their rooms or in the tracks' own blocks (where an FX machine's own sound is silenced; by the program counter,
+  our code only). And: **routed audio came out about 24 dB under its own direct sound**. Every voice's chain has a
   fixed gain besides its VOL (+4 dB, then the DC blocker's -24 dB: x 0.0991, the headroom for sixteen voices);
   a source's audio had been through its own chain and went into the target's before that one's chain: twice.
   The hop now undoes it (dnfw.mfx2.program CHAIN_GAIN): a routed sound plays at its own level, less the FX
@@ -57,12 +58,19 @@ found:
   the records stock's band filter reads as BASE and WIDTH; ping holds that filter open on an MNM F+D voice.
 - **"test the Mono Machine reverb with the routings on Digitakt instruments within (Sampler instruments)"**: S1 a
   ONESHOT into an FX track with REVERB, S2 a ONESHOT and a REPITCH both into it, S3 REVERB in the ONESHOT's own
-  filter slot, S4 S1's route put in and taken out mid-note.
+  filter slot, S4 S1's route put in and taken out mid-note. Run here on this build's section 7 (120 blocks
+  each), all PASS: no frame overrun (peak load S1 0.731, S2 0.797, S3 0.718, S4 0.700); the sample machines
+  silent on their own and heard through the reverb; S1's route one gain (124.72, the hop's), no lag; S2's two
+  sources summed into the reverb's input, each at that same gain (124.72), nothing else in it (-148.5 dB);
+  the reverb's wet there (S1 -23.8, S2 -23.9, S3 -24.6, S4 -21.3 dB of its output no short filter of its input
+  makes; its start-up fade, 93 ms, is set as passed, as on a unit playing for a while); S4 switched in and out
+  mid-note as R1. The harness's REVERB was silent before that (the fade outlasted 120 blocks): a harness fix.
 - **Gate**: four new steps, `fxload-route`, `fxload-chain`, `fxload-sampler`, `fxload-load` (scripts/emu_fx_load.py
   --check): no frame overrun anywhere; no voice left out or effect left dry on the light configurations; R1's
   and S4's switch; MNM FILT exact (-123 dB here: float32's rounding); an FX track's notes moving voice to voice
-  with no silent block (0 here); the sample machines heard only through the reverb, each route one gain. Run
-  here on the final DSP code: R1, C5, C1o PASS.
+  with no silent block (0 here); the sample machines heard only through the reverb, each route one gain (S2:
+  both at once); the reverb's wet there; every DDR write of our pass in its rooms or the tracks' own blocks. Run
+  here on the final DSP code: R1, C5, C1o PASS; S1..S4 PASS (fxload-sampler as the gate runs it).
 - **Not yet**: Monomachine Dynamix (the next build); the sequencer under load (pattern and song mode, note
   edit, the arpeggiator, p-locks) beyond what the gate already checks.
 

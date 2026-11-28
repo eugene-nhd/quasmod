@@ -176,6 +176,7 @@ def frames_for(sound, machines, fxt: dict, extra=None, own=None, once=False, sel
 
 def run(init, sound, machines, name, blocks, timed, counts):
     what, fxt, routes, *more = CONFIGS[name]
+    self_fx = more[2] if len(more) > 2 else None
     L = P2.dsp_layout()
     if callable(routes):                     # a route that changes while the passage plays (R1)
         recs = {}
@@ -196,6 +197,7 @@ def run(init, sound, machines, name, blocks, timed, counts):
                     once=name in ONCE, self_fx=more[2] if len(more) > 2 else None)
     state = init
     rows, lanes_out, lanes_in, inj_seen, writes, coefs = [], [], [], [], {}, []
+    pcs: dict[int, set] = {}
     after_total = [0]
     blk = {"b": 0, "in_pass": False}
 
@@ -237,7 +239,8 @@ def run(init, sound, machines, name, blocks, timed, counts):
         st = r.state
         if blk["b"] == 0:                    # the effects' rooms cleared and started (set up long before)
             from dnfw.perc.dsl import Mem as _Mem, Prog as _Prog
-            for t, (kind, _c) in fxt.items():
+            from dnfw.mfx2 import reverb as _RV
+            for t, (kind, _c) in {**fxt, **(self_fx or {})}.items():
                 room = L.bufs + P2.BUF_STRIDE * t
                 for k in range(P2.CLEAR.get(kind, 0)):
                     m2.poke(st, room + 4 * k, 0)
@@ -249,6 +252,8 @@ def run(init, sound, machines, name, blocks, timed, counts):
                 P2._init(p0, L, kind)
                 for a in sorted(m0.w):
                     m2.poke(st, a, m0.get(a))
+                if kind == P2.REVERB:        # v0.645: past its start-up fade (256 MnM blocks, 93 ms, the wet
+                    m2.poke(st, L.state + P2.STATE_STRIDE * t + 4 * _RV.S["count"], 300)   # muted), as set up long before
         for k, w in enumerate(rec_of(blk["b"])):   # and here, where our pass reads it (as the runner's steps)
             m2.poke(st, L.routes + 4 * k, w)
         blk["in_pass"] = True
@@ -287,11 +292,20 @@ def run(init, sound, machines, name, blocks, timed, counts):
     orig_w = fx._dm_write
     conc = sys.modules["sharc_core.memory"]._concrete_address
 
+    # (v0.645: by our pass's own instructions only, the program counter in mfx2.asm's code: stock's chain writes its
+    # own DDR, 0x804ad000.., and a window by landmarks alone counted those)
+    spec2 = json.loads((R.SHARC / "mfx2.json").read_text(encoding="utf-8"))
+    lo2 = int(spec2["load_sw"], 0) if isinstance(spec2["load_sw"], str) else spec2["load_sw"]
+    hi2 = lo2 + spec2["instruction_offsets"][-1] // 2 + 8
+
     def wr(stt, address, width, value):
-        if blk["in_pass"]:
+        if blk["in_pass"] and lo2 <= stt.pc_sw < hi2:
             a = conc(address)
             if a is not None and a >= 0x80000000:
                 writes[a >> 12] = writes.get(a >> 12, 0) + 1
+                ps = pcs.setdefault(a >> 12, set())
+                if len(ps) < 8:
+                    ps.add(stt.pc_sw)
         return orig_w(stt, address, width, value)
     patched = []
     for mod in list(sys.modules.values()):
@@ -331,9 +345,18 @@ def run(init, sound, machines, name, blocks, timed, counts):
     finally:
         for mod in patched:
             mod._dm_write = orig_w
+    # the tracks' own float blocks (stock's TRACK_BUFFERS, DDR): our pass silences an FX machine's own sound there
+    from dnfw.waverider import voice as _V
+    track_blocks = []
+    for t in range(16):
+        a = conc(m2.word(state.state, _V.TRACK_BUFFERS + 4 * t) or 0)
+        track_blocks.append(f"{a:#x}" if a else None)
     return {"ok": True, "what": what, "rows": rows, "lanes": lanes_out, "lanes_in": lanes_in, "inj": inj_seen,
+            "track_blocks": track_blocks,
             "coefs": coefs,
             "ddr_pages_written": {f"{k << 12:#x}": n for k, n in sorted(writes.items())},
+            "ddr_pcs": {f"{k << 12:#x}": [f"{x:#x}" for x in sorted(v)] for k, v in sorted(pcs.items())},
+            "mfx2_code": [f"{lo2:#x}", f"{hi2:#x}"],
             "wall_s": round(time.perf_counter() - t_start, 1)}
 
 
@@ -386,6 +409,38 @@ def routing_check(st, routes) -> dict:
             out[f"{s_}->{t}"] = {"blocks": len(ratios), "lag_samples": sorted(set(lags)),
                                  "gain_min": round(min(ratios), 4) if ratios else None,
                                  "gain_max": round(max(ratios), 4) if ratios else None}
+    return out
+
+
+def routing_sum(st, routes) -> dict:
+    """v0.645: a target fed by several sources (S2): its INJ against all of them at once, a least-squares gain a
+    source a block ((L + R) / 2 of each at our pass's entry the block before): the gains (each should be the hop's
+    one) and what no such sum explains (a missing, doubled or misplaced block would), in dB under INJ"""
+    into: dict[int, list[int]] = {}
+    for s_, ts in routes.items():
+        for t in ts:
+            into.setdefault(t, []).append(s_)
+    out = {}
+    for t, srcs in into.items():
+        if len(srcs) < 2:
+            continue
+        gains, res, tot = [], 0.0, 0.0
+        for b in range(2, len(st["lanes"]) - 1):
+            xs = [[(l + r) / 2 for l, r in zip(st["lanes_in"][b - 1][s_][:32], st["lanes_in"][b - 1][s_][32:])]
+                  for s_ in srcs]
+            if any(sum(x * x for x in col) < 1e-12 for col in xs):
+                continue
+            y = st["inj"][b][t]
+            a = [[col[n] for col in xs] for n in range(32)]
+            g = _solve(a, y)
+            gains.append(g)
+            res += sum((yy - sum(gg * aa for gg, aa in zip(g, row))) ** 2 for row, yy in zip(a, y))
+            tot += sum(yy * yy for yy in y)
+        out[f"{'+'.join(map(str, srcs))}->{t}"] = {
+            "blocks": len(gains),
+            "gains_min": [round(min(g[k] for g in gains), 4) for k in range(len(srcs))] if gains else None,
+            "gains_max": [round(max(g[k] for g in gains), 4) for k in range(len(srcs))] if gains else None,
+            "residual_db": _db(res, tot) if gains else None}
     return out
 
 
@@ -460,6 +515,11 @@ def switch_check(sw, level=True) -> dict:
     output is silent in every routed block and back in the first unrouted one; the FX track carries it from the
     block after ROUTE_ON (a block a hop) to the block after ROUTE_OFF; its level against the source's own the
     block before, for the blocks the source had sound"""
+    if len(sw) <= ROUTE_OFF + 1:             # too short a run (--blocks) to see the route go: every fact false
+        return {"source silent while routed": False, "source back when unrouted": False,
+                "fx carries it from the next block": False, "fx silent before the route": False,
+                "fx level vs the source's own (dB, median, low, high)": None,
+                "too short": f"{len(sw)} blocks, {ROUTE_OFF + 2} needed"}
     on = [r for r in sw if r["routed"]]
     src_silent = all(r["source_out"] == 0.0 for r in on)
     back = all(r["source_out"] == r["source_in"] for r in sw if not r["routed"])
@@ -556,7 +616,7 @@ def main(argv=None) -> int:
                 c = {"what": what, "ok": True, **loads(tm["rows"]), "artifact": compare(tm, st),
                      "routing": routing_check(st, routes(ROUTE_ON) if callable(routes) else routes),
                      "wall_s": st["wall_s"] + tm["wall_s"],
-                     "ddr_pages_written": st["ddr_pages_written"], "per_block": tm["rows"]}
+                     "ddr_pages_written": st["ddr_pages_written"], "ddr_pcs": st["ddr_pcs"], "mfx2_code": st["mfx2_code"], "track_blocks": st["track_blocks"], "per_block": tm["rows"]}
                 if name == "C1o":
                     c["open_filter_residual"] = residual_open(st)
                     c["exact_filter"] = exact_mfilt(st)
@@ -584,7 +644,11 @@ def main(argv=None) -> int:
                     c["sources_out"] = {s_: sum(x * x for blk in st["lanes"][1:] for x in blk[s_]) for s_ in srcs}
                     c["reverb_out"] = sum(x * x for blk in st["lanes"][2:] for x in blk[FX1])
                     c["reverb_in"] = sum(x * x for blk in st["lanes_in"][2:] for x in blk[FX1])
+                if name in ("S1", "S2", "S4"):
+                    c["reverb_wet"] = effect_residual(st, FX1)
+                c["routing_sum"] = routing_sum(st, routes) if routes else {}
                 if name == "S3":                 # the reverb on the ONESHOT's own lanes: what it changed
+                    c["reverb_wet"] = effect_residual(st, 0)
                     xin = [x for blk in st["lanes_in"][2:] for x in blk[0]]
                     xout = [x for blk in st["lanes"][2:] for x in blk[0]]
                     c["self_in"] = sum(x * x for x in xin)
@@ -630,11 +694,17 @@ LIGHT = ("C0", "C1", "C1o", "C2v", "C3", "C4v", "C5", "R1", "S1", "S2", "S3", "S
 
 def check(cfgs: dict) -> dict:
     f = {}
+    lo, hi = P2.dsp_layout().bufs, P2.dsp_layout().bufs + 16 * P2.BUF_STRIDE
     for name, c in cfgs.items():
         if not c.get("ok"):
             f[f"{name}: ran every block"] = False
             continue
         f[f"{name}: no frame overrun (peak load {c['peak_load']})"] = c["overruns"] == 0
+        # (the rooms, and the tracks' own blocks, 32 floats each, where an FX machine's own sound is silenced)
+        own = {pg for a in c.get("track_blocks", []) if a for pg in (int(a, 16) >> 12, (int(a, 16) + 127) >> 12)}
+        out = [k for k in c.get("ddr_pages_written", {}) if not lo <= int(k, 16) < hi and int(k, 16) >> 12 not in own]
+        f[f"{name}: every DDR write of our pass inside the effects' rooms or the tracks' own blocks "
+          f"({len(c.get('ddr_pages_written', {}))} pages{', outside: ' + ' '.join(out[:4]) if out else ''})"] = not out
         if name in LIGHT:
             f[f"{name}: no voice left out, no effect left dry"] = c["voices_left_out"] == 0 and c["tracks_left_dry"] == 0
         if name == "C1o":
@@ -657,12 +727,24 @@ def check(cfgs: dict) -> dict:
         if name in ("S1", "S2"):
             f[f"{name}: the sample machine(s) heard only through MnM Reverb (their own lanes silent), the reverb "
               f"heard"] = all(v == 0.0 for v in c["sources_out"].values()) and c["reverb_out"] > 1e-9
-            r = c["routing"]
-            f[f"{name}: each sample machine's route a single gain, no lag ({sorted(r)})"] = all(
-                v["blocks"] > 0 and v["gain_min"] == v["gain_max"] and v["lag_samples"] == [0] for v in r.values())
+            if name == "S1":
+                r = c["routing"]
+                f[f"{name}: the sample machine's route a single gain, no lag ({sorted(r)})"] = all(
+                    v["blocks"] > 0 and v["gain_min"] == v["gain_max"] and v["lag_samples"] == [0] for v in r.values())
+            else:                                # two sources summed into one INJ: both at once
+                rs = c.get("routing_sum", {})
+                f[f"{name}: both sample machines' audio in the reverb's input, each at the hop's one gain "
+                  f"({ {k: (v['gains_min'], v['gains_max'], v['residual_db']) for k, v in rs.items()} })"] = bool(rs) and all(
+                    v["blocks"] > 0 and v["residual_db"] is not None and v["residual_db"] < -100.0
+                    and all(abs(mx - mn) <= 1e-3 * abs(mx) for mn, mx in zip(v["gains_min"], v["gains_max"]))
+                    for v in rs.values())
         if name == "S3":
             f[f"S3: MnM Reverb on the ONESHOT's own track changes its sound ({c.get('self_changed_db')} dB) and is heard"] = (
                 c.get("self_out", 0.0) > 1e-9 and c.get("self_changed_db") is not None and c["self_changed_db"] > -40.0)
+        if name in ("S1", "S2", "S3", "S4"):
+            w = c.get("reverb_wet", {})
+            f[f"{name}: the reverb's wet is there (median {w.get('median_db')} dB of its output no short filter of its "
+              f"input makes)"] = w.get("median_db") is not None and w["median_db"] > -30.0
         if name == "S4":
             sc = c["switch_check"]
             f["S4: the route to MnM Reverb put in mid-note: the source silent in that block, the reverb from the next"] = (
