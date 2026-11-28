@@ -123,7 +123,7 @@ found:
   busy share). DSP LOAD HIGH is the meter at 90 or more with nothing left out. What makes the guard leave voices
   out, by `emu_fx_load.py` (the guard's words recorded each block since; `DNFW_FXLOAD_LIMIT` a diagnostic):
   1. **Every slot of our machine types is checked every block, playing or not, against at least 60,000 cycles**
-     (FLOOR, 9 % of a frame; a playing ONESHOT measured 20,000, a stopped one nearly 0). A slot that starts late
+     (FLOOR, 9 % of a frame; a playing ONESHOT measured 20,000). A slot that starts late
      fails every block and is counted every block: C2+6FM's ONESHOT, stopped after its second miss, was still
      counted left out in each of the next eight blocks. So the warning persists with nothing audibly wrong, and a
      voice that is playing really is cut: one silent block (0.67 ms), then stopped for the rest of its note
@@ -137,9 +137,9 @@ found:
   3. **Our voices start late**, after stock's render work (on the unit about a third of the frame, the split
      timer of 2026-09-30, docs/sharc-load.md; in the harness each sounding FM voice moves them about 14,500
      cycles: 6 FM tracks and the ONESHOT is left out, 4 and it is not). Machinedrum and Monomachine voices have
-     less again: LIMIT less 60,000 for every sample voice playing or triggered (RESERVE); with two sample voices
-     and the limit at its floor that leaves them 41,666 cycles, under their own 60,000: they are left out every
-     block.
+     less again: LIMIT less 60,000 for every sample voice playing or triggered (RESERVE, at most 3/4 of LIMIT);
+     with two sample voices and the limit at its floor that leaves them 46,666 cycles (three or more: 41,666),
+     under their own 60,000: they are left out every block.
   4. **The load itself:** stock's DSP is busy about 63 % of every frame whatever plays (docs/sharc-load.md);
      MnM Reverb adds about 6 %, Chorus, Flanger, Phaser, Flt+Dly about 3 % each, MnM Filter about 2 % (harness).
   On the unit: DSP OVERLOAD with a number well under 90, or showing with the sequencer stopped, is 1 and 2, not
