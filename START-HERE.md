@@ -11,7 +11,7 @@ Every entry there has a label (`F-`, `B-`, `O-`, `D-`, `G-`) so notes, commits a
 - **The current build is v0.646**: `DN2mod-v0646.syx`, sha256 `7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2`,
   CLEARED TO FLASH by the full gate on the M4 bench on 2026-11-28 (B-17). It has been tested in the emulators, not
   yet on a unit (O-05).
-- **Source:** tag `v0.646` is the commit the gate tested; branch `v0646` carries it and these notes.
+- **Source:** tag `v0.646` marks the release, on branch `v0646`; after the commit the gate tested, only documents changed.
 - **This line** (v0.631 to v0.646) went its own way after v0.63. The published line (v0.64 HOLD to v0.67 MIDIARP)
   is not in it (F-60 to F-63, O-08).
 - **Open:** `docs/registry/OPEN.md`. The ones that need the unit come first.

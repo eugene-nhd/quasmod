@@ -5,13 +5,19 @@ v0.637. The builds below are private. Of them v0.637 (3d4fb3c1), v0.638 (6883776
 (e384da67) were cleared to flash, v0.638 and v0.639 each by the full gate's 59 steps on 2026-11-24,
 and v0.640 (6a648ede) on 2026-11-25, and v0.642 (bbdbdd23) on 2026-11-26 by the full gate on the owner's
 M4 (the bench, below);
+v0.644 (de026e06) on 2026-11-27 and v0.646 (7b9f0297) on 2026-11-28, both by the full gate on the M4; v0.643 and
+v0.645 went to the owner before the gate, at his word (`-pregate`);
 v0.637a..c were sent untested at the owner's word. The git log (`git log v0.63..v0637`) has every
 step; this is the summary, newest first.
 
 ## v0.646 (2026-11-28): DSP OVERLOAD only for voices that play; a sample voice's floor its own; the bench's QUICK run
 
-NOT CLEARED: built as `DN2mod-v0646-rc3.syx` (sha256 7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2)
-for the owner's M4 bench. rc1 (b1029f02) and rc2 (b24b172d) were this session's steps, never sent: they also held
+CLEARED TO FLASH on the owner's M4 bench, 2026-11-28 06:19 (all 69 steps, 1,153 unit tests, all 12 SHARC runner
+parts on this build's section 7, 0a822dfd...; 99 minutes on 10 cores, seven of the quick run's passes reused). The quick
+run went first: 17 of 17 in 15 minutes, 04:09. Released as `DN2mod-v0646.syx` in `~/Desktop/sharq/DN2mod-v0646/`
+(the build, the changelog since v0.1, the manual, every dependency, and docs/registry), the same file as
+`DN2mod-v0646-rc3.syx` (sha256 7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2), which was built
+for the owner's M4 bench and read NOT CLEARED until that run. rc1 (b1029f02) and rc2 (b24b172d) were this session's steps, never sent: they also held
 the Machinedrum's and the Monomachine's voices to their own cost once they had played, and rc2 failed the runner's
 stress step (below). The DSP code is the only change besides the version.
 
