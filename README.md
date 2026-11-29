@@ -1,3 +1,29 @@
+# MnM FX and Routing Fork
+
+A fork of [De-Pattern/dn2mk2-firmware](https://github.com/De-Pattern/dn2mk2-firmware) carrying its own line of the
+DN2 mk2 mod for the Elektron Digitone II, v0.631 to **v0.646**, on this branch (`mnm-fx-routing`). It shares the
+upstream's history up to v0.63. Unofficial: not made or supported by Elektron.
+
+What this line adds:
+
+- **Six Monomachine effects** in every track's FLTR slot: Chorus, Flanger, Phaser, Ring Mod, Reverb, Flt+Dly
+- **FX TRIG:** each note restarts an effect's sweep, or chokes the reverb's tail
+- **Track routing:** send a track into up to five others, per pattern
+- **The FX machine:** a track that is an effect bus
+- **Trig + D** picks a sample for that trig's lock
+- **FUNC + SYN** opens MACHINE SEL from any page; **STOP twice** cuts every effect's tail
+
+**Building it:** [`patcher/`](patcher/) holds v0.646's build code for the in-browser patcher, laid out as the DN2 Mod
+Patcher reads it. No firmware is in this repository: the patcher builds the `.syx` from your own Elektron files and
+saves it only if it is v0.646's cleared file (sha256 `7b9f0297…`).
+
+**Continuing the work:** [`START-HERE.md`](START-HERE.md), the registries in [`docs/registry/`](docs/registry/), and
+this line's changelog, [`docs/CHANGELOG-v0.63-to-v0.637.md`](docs/CHANGELOG-v0.63-to-v0.637.md) (v0.631 to v0.646).
+
+---
+
+*The upstream project's README follows.*
+
 ```
   ▐█▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█▌
   ██████╗ ███╗   ██╗██████╗

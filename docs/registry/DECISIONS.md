@@ -1,6 +1,6 @@
 # DECISIONS: standing rules and the owner's decisions
 
-The owner is Mark. Each entry says what holds, who decided and when, and where the evidence is. A later decision
+Each entry says what holds, who decided and when, and where the evidence is. A later decision
 that replaces one says so, and the old one is marked SUPERSEDED, never deleted. `CLAUDE.md` is the authority on
 the shipping and publishing rules; this file indexes them with the rest.
 
@@ -23,14 +23,15 @@ the shipping and publishing rules; this file indexes them with the rest.
 |---|---|---|---|
 | D-10 | The firmware, the stock images and their sections, and the Machinedrum, Monomachine and Digitakt II material are Elektron's: never shared. No firmware bytes in the repository; builds live only on the `builds` branch and the owner's Mac. | owner, standing | `docs/HANDOVER.md`, `.gitignore` |
 | D-11 | The claude.ai project's notes hold no firmware addresses. | owner, v0.64x | |
-| D-12 | The public site and its commits are signed De-Pattern, never with the owner's name or email. | owner | `CLAUDE.md` |
-| D-13 | Not every file in the shared folders is DN2mod's. Leave the owner's other folders in `~/Desktop/sharq` alone (`dn2mk2-bench-main`, `Codex-Overrun-Lab`, and anything else not made for DN2mod). | owner, v0.64x | FILES.md |
+| D-12 | The upstream's rule for De-Pattern's site and repository: signed De-Pattern, never with the upstream owner's name or email. This fork is published under its own account (D-38). | upstream (`CLAUDE.md`) | |
+| D-13 | Not every file in the owner's shared folders is DN2mod's: leave the others alone. | owner, v0.64x | |
 
 ## Publishing
 
 | label | what holds | who, when | where |
 |---|---|---|---|
-| D-20 | Every cleared build is published in the same session: `FIRMWARE.md` entry, the `builds` branch, the in-browser patcher (dn2mk2), the Discord announcement (`releases/vX.Y.md`). A release is not published until the patcher serves it. | owner (`CLAUDE.md`; the Pages check, 2026-11-06) | `CLAUDE.md`; not done for this line, O-06 |
+| D-20 | The upstream publishes each cleared build to its `FIRMWARE.md`, its `builds` branch, De-Pattern's patcher site and Discord (`CLAUDE.md`). This line publishes to the fork instead (D-38). | upstream (`CLAUDE.md`) | |
+| D-38 | This line is public as the fork `marky1389/mnm-fx-and-routing-fork`, branch `mnm-fx-routing`: the source and, in `patcher/`, each cleared build's patcher bundle. Never a `.syx`, the stock files, or anything else of Elektron's. | owner, 2026-11-28 | `patcher/README.md` |
 | D-21 | Test builds are versioned `X.Y-tN`, gated like releases, published under TEST and announced only when the owner asks. | owner, 2026-11-14 | `CLAUDE.md` |
 
 ## The instrument

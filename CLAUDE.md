@@ -55,6 +55,10 @@ See `docs/SAFETY.md` for the risks each gate covers.
 
 ## Every cleared build is published
 
+**In this fork** (`marky1389/mnm-fx-and-routing-fork`, branch `mnm-fx-routing`), a cleared build is published
+by its patcher bundle: `python scripts/web_bundle.py BUILD.syx X.Y NAME patcher`, committed and pushed here. Never
+the `.syx` or any of Elektron's files. Steps 2, 3 and 5 below are the upstream's (De-Pattern's).
+
 When a build prints `CLEARED TO FLASH`, in the same session:
 
 1. Give it the next version number and add its entry to `FIRMWARE.md` (top of the table

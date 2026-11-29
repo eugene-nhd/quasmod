@@ -40,13 +40,18 @@ the M4 bench's image; the release folder's `3-dependencies` has every part of it
 | `DN2mod-v0646-package/`, `DN2mod-v0645-package/` | the bench packages: nine parts each, with a README |
 | `DN2mod-v0642/` | the v0.642 release folder: outputs, dependencies, and the source with its history up to v0.642 |
 | `DN2mod-v06NN.syx`, `-pregate.syx`, their READMEs | the earlier builds (BUILDS.md) |
-| `dn2mk2-bench-main/`, `Codex-Overrun-Lab/` and other files | the owner's own; leave them alone (D-13) |
+| other folders and files | the owner's own; leave them alone (D-13) |
 
 Files reach the Mac through the Claude desktop app's connected folder `~/Desktop/sharq`. A file sent that way is at
 most 25 MB, which is why the bench travels as 24,000,000-byte `.part` files. From Claude's side git cannot run
 inside the shared folder (deleting there is not permitted), so git work happens in a copy and is copied in.
 
-## The claude.ai project "digitone 2"
+## On GitHub
 
-`claude/dn2mod-v0646-context.md` is the current context note. `claude/dn2mod-v0645-context.md` is the one before
-it (deleting it from the session was refused). Neither may hold firmware addresses (D-11).
+The fork `marky1389/mnm-fx-and-routing-fork` (forked from `De-Pattern/dn2mk2-firmware`): this line on branch
+`mnm-fx-routing`, its default; the upstream's own history on `main`. `patcher/` holds each cleared build's
+patcher bundle (`builds.json` and `dnfw-vX.Y.zip`), never firmware (D-38).
+
+## The claude.ai project
+
+Its context note may hold no firmware addresses (D-11).

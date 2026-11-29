@@ -17,7 +17,7 @@ it and how that was checked. Labels are never reused.
 
 | label | what | known so far | next step |
 |---|---|---|---|
-| O-06 | **This line is not published.** v0.637 to v0.646 have no `FIRMWARE.md` rows, no `builds` branch entries, no patcher bundles and no Discord posts (D-20). | The sessions that made them had no GitHub access. Their changelog is `docs/CHANGELOG-v0.63-to-v0.637.md`; the builds are on the owner's Mac (BUILDS.md). | A session with GitHub access, once O-08 settles the public number. |
+| O-06 | **Publishing, partly done.** Since 2026-11-28 the source and v0.646's patcher bundle are public on the fork (D-38). Not done: v0.637 to v0.646 in `FIRMWARE.md`, a page that serves the patcher, announcements. | The upstream's own publishing steps (D-20) are De-Pattern's. | When the owner wants a page or more. |
 | O-07 | **The gate's `machines` step takes 99 minutes**, the whole length of a full run on 10 cores. | The bench's summary asks for it to be split (G-35). | Split its sweep across more processes, as `unit` is. |
 | O-08 | **Two lines share v0.63.** The published line (v0.64 HOLD, v0.65 BANKS, v0.66 NXT, v0.67 MIDIARP) and this one (v0.631 to v0.646). Their numbers read alike (v0.64 against v0.640 to v0.646). | Only the published line's packer came into this one (v0.636). | The owner's call: bring the published features in, publish this line under a new number, or both. |
 | O-09 | **Monomachine Dynamix** (its compressor) is not ported. | The other Monomachine effects are (F-10, F-11). | When the owner wants it. `docs/mfx.md`. |

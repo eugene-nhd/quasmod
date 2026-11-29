@@ -14,6 +14,8 @@ Every entry there has a label (`F-`, `B-`, `O-`, `D-`, `G-`) so notes, commits a
 - **Source:** tag `v0.646` marks the release, on branch `v0646`; after the commit the gate tested, only documents changed.
 - **This line** (v0.631 to v0.646) went its own way after v0.63. The published line (v0.64 HOLD to v0.67 MIDIARP)
   is not in it (F-60 to F-63, O-08).
+- **Public:** github.com/marky1389/mnm-fx-and-routing-fork, this branch (`mnm-fx-routing`), with v0.646's patcher
+  bundle in `patcher/` (no firmware, D-38).
 - **Open:** `docs/registry/OPEN.md`. The ones that need the unit come first.
 
 ## Read in this order
@@ -49,8 +51,8 @@ Every entry there has a label (`F-`, `B-`, `O-`, `D-`, `G-`) so notes, commits a
 4. **Check on the M4.** Update the bench (`extras/tools/mkoverlay.py`, in the bench package), then
    `run_m4_quick.command` for a DSP change, then `run_m4.command` for the full gate. The results zip comes back.
 5. **Release only on CLEARED TO FLASH** for that exact file (D-01): a release folder like
-   `~/Desktop/sharq/DN2mod-v0646/` (the build, a README with what to test, the changelog entry), then the
-   publishing steps in `CLAUDE.md` (O-06).
+   `~/Desktop/sharq/DN2mod-v0646/` (the build, a README with what to test, the changelog entry), and its patcher
+   bundle here: `python scripts/web_bundle.py BUILD.syx X.Y NAME patcher`, committed and pushed (D-38).
 6. **Update the registries in the same commit as the change:** the F- row, a new B- row, O- items closed or
    opened, a D- entry for anything the owner decided.
 
