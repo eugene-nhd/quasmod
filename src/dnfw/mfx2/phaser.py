@@ -13,8 +13,6 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
-
 from ..perc.dsl import Prog
 from .chorus import LEVEL, MNM_RATE, KSMOOTH, _floor, _sincos, scale
 
@@ -39,6 +37,7 @@ def warp_poly(rate: float, deg: int = 9) -> list[float]:
         return [0.0, 1.0]
     if rate == 48000.0:
         return list(WARP_48K)
+    import numpy as np          # only here: the build (48 kHz) never needs it, so the in-browser patcher runs without it
     a = np.linspace(-0.9999, 0.9999, 20001)
     t2 = np.tan(np.arctan((1 + a) / (1 - a)) / r)
     c = np.polynomial.chebyshev.chebfit(a, (t2 - 1) / (t2 + 1), deg)

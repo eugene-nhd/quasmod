@@ -1,0 +1,16 @@
+[
+ {
+  "version": "0.646",
+  "name": "MNM-FX-ROUTING",
+  "sha256": "7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2",
+  "zip": "dnfw-v0.646.zip",
+  "inputs": [
+   "dn2",
+   "dt2",
+   "md",
+   "mnm"
+  ],
+  "zip_sha256": "10b320025d87b6a782723bab9447f930038f14bc7726ae2a31318db75aa82d4a",
+  "file": "DN2mod_v0.646_MNM-FX-ROUTING_OS1.11.syx"
+ }
+]
