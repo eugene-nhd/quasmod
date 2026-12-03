@@ -6,10 +6,10 @@ which say what the mod does, what each build is, what is open, what was decided,
 Every entry there has a label (`F-`, `B-`, `O-`, `D-`, `G-`) so notes, commits and conversations can name it:
 "O-03 is fixed in v0.647", "F-13 changed".
 
-## Current test build · December 2, 2026
+## Latest stable release · v0.648
 
-- **0.648 T2 RC7** passed the full M4 emulator gate. The validated image has SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`. Physical-unit checks are listed in [FIRMWARE.md](FIRMWARE.md#v0648-t2-rc7).
-- [Build RC7 from source](docs/BUILD-0.648-t2-rc7.md) or use the [fork patcher](patcher/). Both use your own Elektron inputs.
+- **v0.648** promotes the exact image that passed the full M4 emulator gate as 0.648 T2 RC7. Its on-device build ID is `0.648-t2`. The validated image has SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`. Physical-unit checks are listed in [FIRMWARE.md](FIRMWARE.md#v0648).
+- [Build v0.648 from source](docs/BUILD-0.648-t2-rc7.md) or use the [fork patcher](patcher/). Both use your own Elektron inputs.
 - [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md) · [Build history](docs/registry/BUILDS.md) · [Open issues](docs/registry/OPEN.md).
 
 ## Read in this order

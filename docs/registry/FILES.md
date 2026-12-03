@@ -5,7 +5,7 @@
 | path | what |
 |---|---|
 | `START-HERE.md` | the way in |
-| `docs/BUILD-0.648-t2-rc7.md` | build RC7 from stock inputs and verify its hash |
+| `docs/BUILD-0.648-t2-rc7.md` | build stable v0.648 from stock inputs and verify its hash |
 | `docs/CHANGELOG-0.648-t2-rc7.md` | changes since 0.646 |
 | `bench/rc7/` | source for the full RC7 M4 validator, including its test roster |
 | `CLAUDE.md` | the rules: shipping (D-01) and publishing (D-20) |

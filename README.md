@@ -1,17 +1,19 @@
 # Monomachine FX and routing for Digitone II
 
-This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. Its current test build is **0.648 T2 RC7** on the `mnm-fx-routing` branch. It shares the upstream history through v0.63.
+This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. Its latest stable release is **v0.648** on the `mnm-fx-routing` branch. It shares the upstream history through v0.63.
 
 - **Six Monomachine effects** in the track FLTR slot include Chorus, Flanger, Phaser, Ring Mod, Reverb and Flt+Dly. FX TRIG restarts the modulation sweep or chokes the reverb tail.
 - **Track routing** saves up to five destinations per track with each pattern. An FX machine lets a track serve as an effects bus.
 - **Six Digitakt sample machines** use project sample pools with stereo playback and audition. TRIG + D picks the sample for a step lock.
 - **Panel shortcuts.** FUNC + SYN opens MACHINE SEL and pressing STOP twice cuts effect tails.
 
-RC7 improves the slice editor, sample selection, held-trig parameter locks, page looping and live knob recording. It restores the Monomachine delay-time pitch bend. [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md)
+Version 0.648 improves the slice editor, sample selection, held-trig parameter locks, page looping and live knob recording. It restores the Monomachine delay-time pitch bend. [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md)
 
-**Build RC7** from your own Digitone II, Digitakt II, Machinedrum and Monomachine files using the [fork patcher](patcher/) or the [command-line instructions](docs/BUILD-0.648-t2-rc7.md). The cleared output has SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`.
+**Build v0.648** from your own Digitone II, Digitakt II, Machinedrum and Monomachine files using the [fork patcher](patcher/) or the [command-line instructions](docs/BUILD-0.648-t2-rc7.md). The cleared output has SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`.
 
-[Release record and hardware checks](FIRMWARE.md#v0648-t2-rc7) · [Contributor guide](START-HERE.md) · [Registries](docs/registry/)
+If you installed the cleared **0.648 T2 RC7**, you already have the stable firmware. The unit displays its original build ID, `0.648-t2`.
+
+[GitHub release v0.648](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648) · [Release record and hardware checks](FIRMWARE.md#v0648) · [Contributor guide](START-HERE.md) · [Registries](docs/registry/)
 
 ---
 

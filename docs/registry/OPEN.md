@@ -1,6 +1,6 @@
 # OPEN: what is open, and the next step for each
 
-Current through 0.648 T2 RC7 (2026-12-02). When an item closes, move it to **Closed** with the version that closed
+Current through stable v0.648 (2026-12-02). When an item closes, move it to **Closed** with the version that closed
 it and how that was checked. Labels are never reused.
 
 ## Needs the unit
@@ -11,7 +11,7 @@ it and how that was checked. Labels are never reused.
 | O-02 | **The bitcrush-like artifact** (a sample, into MnM Filter, into Reverb), reported by the owner. | Never reproduced in the emulator. Sample memory is ruled out (v0.644: nothing of ours overlaps the pool, and the build refuses a change that would). The likeliest cause is the guard leaving a voice out (O-01). | On the unit with v0.646: does it still happen, and does DSP OVERLOAD show when it does? |
 | O-03 | **Elektron Transfer does not see the unit** (owner, 2026-11-27 23:11). | Troubleshooting given: USB CONFIG set to USB MIDI, power order, ports, adapters and hubs, other MIDI gear, Transfer 1.9.5 or later. | The owner's answers to that list. |
 | O-04 | **"The level/data knob on an FX track does nothing"** (owner, v0.644). | Not found in the code: LEVEL reaches the FX machine's voice as any track's. | Which track, routed or not, and what plays into it. |
-| O-05 | **Physical unit validation.** | RC7 passed the full M4 run (B-19). | Run the stock regression sequence and [RC7 hardware checks](../../FIRMWARE.md#v0648-t2-rc7). |
+| O-05 | **Physical unit validation.** | RC7 passed the full M4 run (B-19). | Run the stock regression sequence and [v0.648 hardware checks](../../FIRMWARE.md#v0648). |
 
 ## Unfinished work
 

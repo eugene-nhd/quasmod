@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import json
 import pathlib
 import shutil
 import subprocess
@@ -95,6 +96,47 @@ def test_web_bundle_names_as_the_worker_reads_them():
     assert W.worker_version("dnfw-v0.55.zip") == "0.55"
     assert W.worker_version("dnfw-v0.54-t1.zip") == "0.54-t1"
     assert W.worker_version("dnfw-v0.30.1.zip") is None      # (before VERSION: none written)
+
+
+def test_promote_only_the_published_byte_identical_candidate(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("web_bundle", ROOT / "scripts" / "web_bundle.py")
+    packager = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packager)
+    zip_name = "dnfw-v0.55-t2.zip"
+    bundle = b"published patch code"
+    (tmp_path / zip_name).write_bytes(bundle)
+    want = hashlib.sha256(b"cleared firmware").hexdigest()
+    candidate = dict(version="0.55-t2", name="FX-RC", sha256=want, zip=zip_name,
+                     zip_sha256=hashlib.sha256(bundle).hexdigest(), test=True, inputs=["dn2"])
+    older = {"version": "0.54", "name": "FX"}
+    manifest = tmp_path / "builds.json"
+    initial = json.dumps([candidate, older])
+    manifest.write_text(initial)
+    with pytest.raises(ValueError, match="candidate's X.Y"):
+        packager.promote(tmp_path, "0.56", "FX", "0.55-t2", want)
+    with pytest.raises(ValueError, match="cleared candidate"):
+        packager.promote(tmp_path, "0.55", "FX", "0.55-t2", "different")
+    monkeypatch.setattr(packager, "isolated_rebuild", lambda data, version: "wrong image")
+    with pytest.raises(ValueError, match="does not reproduce"):
+        packager.promote(tmp_path, "0.55", "FX", "0.55-t2", want)
+    assert manifest.read_text() == initial
+
+    def rebuild(data, version):
+        assert data == bundle and version == "0.55-t2"
+        return want
+
+    monkeypatch.setattr(packager, "isolated_rebuild", rebuild)
+    packager.promote(tmp_path, "0.55", "FX", "0.55-t2", want)
+    stable, previous = json.loads(manifest.read_text())
+    assert stable == {**{k: v for k, v in candidate.items() if k != "test"}, "version": "0.55",
+                      "name": "FX", "file": "DN2mod_v0.55_FX_OS1.11.syx"}
+    assert previous == older
+    promoted = manifest.read_bytes()
+    packager.promote(tmp_path, "0.55", "FX", "0.55-t2", want)
+    assert manifest.read_bytes() == promoted
+    (tmp_path / zip_name).write_bytes(b"changed bundle")
+    with pytest.raises(ValueError, match="differs from the manifest"):
+        packager.promote(tmp_path, "0.55", "FX", "0.55-t2", want)
 
 
 def test_version_picker_keeps_candidates_separate():

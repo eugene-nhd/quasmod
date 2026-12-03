@@ -63,3 +63,7 @@ The owner restricted the visual revision and its grade to the sample browser ope
 ## D-42 · RC7 fork publication
 
 On December 2, 2026 the owner requested publication of the validated RC7 source to this fork. The fork distributes the build code and instructions. Players supply their own stock inputs and build the SysEx locally.
+
+## D-43 · v0.648 stable
+
+The owner promoted the gate-cleared 0.648 T2 RC7 image to v0.648 stable. The stable release uses the same firmware source, patcher ZIP and SysEx hash recorded for RC7. The patcher shows v0.648 and the instrument displays the embedded build ID `0.648-t2`. [Release record](../../FIRMWARE.md#v0648)

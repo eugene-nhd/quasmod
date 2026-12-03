@@ -4,7 +4,7 @@ Every build of this mod, newest first, with what it adds and what to test after
 flashing it. Each build **contains everything before it**, so you only ever flash the
 newest one. All builds are on stock Digitone II **OS 1.11**.
 
-For this fork’s 0.648 T2 RC7, build the exact file using [the patcher](patcher/) or [the CLI](docs/BUILD-0.648-t2-rc7.md). The rows through v0.63 below describe the upstream archive.
+For this fork’s latest stable release, **v0.648**, build the exact file using [the patcher](patcher/) or [the CLI](docs/BUILD-0.648-t2-rc7.md). The rows through v0.63 below describe the upstream archive.
 
 **Historical upstream downloads:** the `.syx` files are on the **`builds`** branch, one folder per
 version (`builds/vX.Y-NAME/`), each beside its gate record (`.gate.json`). On GitHub,
@@ -36,7 +36,7 @@ Every flash, every version:
 
 | version | date | adds | download | gated |
 |---|---|---|---|---|
-| **v0.648 T2 RC7** | 2026-12-02 | Slice editing and length, sample browser, held-trig locks, live automation and Monomachine DTIM | [Fork patcher](patcher/) | yes |
+| **v0.648 (stable)** | 2026-12-02 | Slice editing and length, sample browser, held-trig locks, live automation and Monomachine DTIM | [Fork patcher](patcher/) | yes |
 | v0.647 | 2026-11-30 | Stereo pool playback and audition, sample lock editing, delay controls and DSP overload diagnostics | Historical RC2 baseline | yes |
 | v0.63 | 2026-11-19 | **FLEX level**: a FLEX take of a track plays at the level heard (+24 dB built in; GAIN 0 = old +24); a FLEX save never normalises | `builds/v0.63-FLEXLEVEL/` | yes |
 | v0.62 | 2026-11-19 | **slice editor**: edits play live, playing a slice selects it, zoom to 128 frames, FUNC + START/END snaps to zero crossings; CREATE SLICE GRID FUNC + E jumps 2..64 | `builds/v0.62-SLICE/` | yes |
@@ -106,11 +106,15 @@ Every flash, every version:
 
 ---
 
-## v0.648 T2 RC7
+<a id="v0648-t2-rc7"></a>
+
+## v0.648
 
 **Digitone II OS 1.11.** The M4 emulator gate cleared `DN2mod-v0648t2-rc7.syx` on December 2, 2026. All 89 checks passed, including the three matrix suites covering 3,332 cases. The validated SysEx is 2,600,352 bytes with SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`.
 
-The test release is listed as **0.648-t2 MNM-FX-ROUTING-RC7**. Build the image from the source in this revision. The checked-in `src/dnfw/mods/waverider_code.json` used by the gate has SHA-256 `835408d213b744dab4a38d52eae07d0d9a1b716b91938a559c1c0d7d02a1185d`. [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md) · [Build and verify](docs/BUILD-0.648-t2-rc7.md)
+The patcher selects **0.648 MNM-FX-ROUTING** as the latest stable release and saves the result as `DN2mod_v0.648_MNM-FX-ROUTING_OS1.11.syx`. This is the same image as cleared RC7. If you already installed that image, you already have v0.648. The unit displays the embedded build ID `0.648-t2`. [Firmware source at 93ed88ff](https://github.com/marky1389/mnm-fx-and-routing-fork/commit/93ed88ff025a67d03f7c554940a63b6d3c1dbb20)
+
+The checked-in `src/dnfw/mods/waverider_code.json` used by the gate has SHA-256 `835408d213b744dab4a38d52eae07d0d9a1b716b91938a559c1c0d7d02a1185d`. [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md) · [Build and verify](docs/BUILD-0.648-t2-rc7.md)
 
 ### Hardware checks
 

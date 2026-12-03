@@ -1,6 +1,6 @@
-# DN2mod 0.648 T2 RC7
+# DN2mod v0.648
 
-Changes since 0.646 on Digitone II.
+Changes since 0.646 on Digitone II. Stable v0.648 includes the fixes cleared in 0.648 T2 RC7.
 
 ## Slice editor
 

@@ -59,6 +59,8 @@ See `docs/SAFETY.md` for the risks each gate covers.
 by its patcher bundle: `python scripts/web_bundle.py BUILD.syx X.Y NAME patcher`, committed and pushed here. Never
 the `.syx` or any of Elektron's files. Steps 2, 3 and 5 below are the upstream's (De-Pattern's).
 
+**Promoting a cleared test build in this fork.** A stable release can use the exact image a test build cleared. Keep its compiled `VERSION` and source identity, publish the stable number in the patcher manifest, and record the embedded version and cleared SHA-256 in `FIRMWARE.md`. The patcher must reproduce that hash. Any change to firmware bytes, including the on-device label, requires a new exact-file gate.
+
 When a build prints `CLEARED TO FLASH`, in the same session:
 
 1. Give it the next version number and add its entry to `FIRMWARE.md` (top of the table
