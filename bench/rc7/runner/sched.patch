@@ -1,0 +1,88 @@
+--- a/sched.py
++++ b/sched.py
+@@ -165,9 +165,19 @@
+ 
+     # -- the steps -------------------------------------------------------------------------------------------
+     def cost(self, sid: str, kind: str) -> tuple[float, float]:
+-        c = self.costs.get(sid) or {}
++        # A new case starts with the measured cost of one using the same emulator.
++        # Its own measured runtime takes precedence on subsequent runs.
++        similar = {"digitakt-src-turns": "samplerdisplay", "grid-gestures": "trigsamp", "grid-dsp": "dtim-wet", "live-record": "seqload", "slice-length-panel": "delayctrl", "slice-length-dsp": "dtim-wet", "dtim-native": "dtim-wet", "dtim-control-audio": "delayctrl"}
++        c = self.costs.get(sid) or self.costs.get(similar.get(sid)) or {}
+         d = DEFAULT[kind]
+-        return float(c.get("wall") or d[0]), float(c.get("peak_mb") or d[1])
++        wall = float(c.get("wall") or d[0])
++        if sid == "slicefine":
++            # RC3 adds a 1,080,317-frame stereo import and deep-pan readbacks to this case.
++            wall = max(wall, 1200.0)
++        if sid == "stroute":
++            # The cleared 0.647 full run spent 8,936.5 s running L, R and stereo.
++            wall = max(wall, 8937.0)
++        return wall, float(c.get("peak_mb") or d[1])
+ 
+     def make(self, sid: str, sj: int, uj: int, mj: int) -> Job:
+         cmd = [*self.gate, "--only", sid]
+@@ -184,8 +194,18 @@
+             slots = 1
+         kind = kind_of(sid)
+         est, peak = self.cost(sid, kind)
++        if sid == "live-record":
++            # Each child owns a separate copy of the instrument. The coordinator
++            # only receives reports; the note and automation pools run in succession.
++            slots = max(1, min(4, self.ncpu, int((self.budget - GATE_MB) // peak)))
++            env["DNFW_LIVE_RECORD_JOBS"] = str(slots)
+         # a step's time limit: a hang must not hold the run (v0.642 rc3's unit step ran 321 min once)
+         limit = 3600.0 if sid == "unit" else min(3 * 3600.0, max(1800.0, 3 * est + 900))
++        if sid == "stroute":
++            limit = max(limit, 2 * est)
++        if sid in ("samplerdisplay", "sample-picker", "sample-ui", "trigsamp", "digitakt-src-turns", "grid-gestures", "slicefine", "live-record", "slice-length-panel", "dtim-control-audio"):
++            # Keep the real panel and OLED cases on their full integration-test timeout.
++            limit = max(limit, 10800.0)
+         if self.dry:
+             limit /= self.dry                        # (a dry run's clock is K times faster)
+         return Job(sid, cmd, env, slots, est, peak, limit, cap=mj if sid == "machines" else 0)
+@@ -367,21 +387,15 @@
+         self.say(f"scheduler: {len(jobs)} steps on {ncpu} cores, {self.budget / 1024:.1f} GB to use "
+                  f"({self.mem_avail_mb() / 1024:.1f} GB free now); machines {mj} parts at once, SHARC {sj}, "
+                  f"unit tests {uj}; longest first" + (f"; DRY RUN (x1/{self.dry:g})" if self.dry else ""))
+-        # the steps of many processes first (unit tests: every core they ask for is free only at the start; machines:
+-        # its power-on takes one), then the quick checks (seconds), then the longest first. rc1 (v0.644) showed why:
+-        # machines, waiting for 5 free cores at once, was passed by short steps for 9 min, and held 5 cores through
+-        # its 8 min power-on on one
+-        # (the longest by what it holds: a step that needs more memory than a core's share holds that many cores'
+-        # worth; the SHARC runner's parts so start early, a few at a time, beside the light ColdFire ones)
+-        share = self.budget / ncpu
+-        pending = sorted(jobs, key=lambda j: (0 if j.slots > 1 or j.cap else 1 if j.sid in QUICK else 2,
+-                                              -j.est * max(1.0, j.mem / share)))
++        # Use the observed cold-run wall time. The normal backfill logic below
++        # keeps free cores busy when the longest pending step cannot fit yet.
++        pending = sorted(jobs, key=lambda job: job.est, reverse=True)
+         retry: list[Job] = []
+         done: dict[str, Job] = {}
+         last_status = 0.0
+         while pending or self.running or retry:
+             if not pending and not self.running and retry:    # the second attempts, when the rest are done
+-                pending, retry = retry, []
++                pending, retry = sorted(retry, key=lambda job: job.est, reverse=True), []
+                 self.say(f"  run again: {', '.join(j.sid for j in pending)}")
+             self.lend()                                        # a lending step's cores first
+             # in order while each fits; the first that does not is promised the time it will (shadow); a later
+--- a/inside.sh
++++ b/inside.sh
+@@ -86,6 +86,16 @@
+   if [ -n "$DRY" ]; then
+     printf 'ship gate: dry run\n\nCLEARED TO FLASH (dry run: no firmware tested)\n' > "$R/gate_full.log"; echo 0 > "$R/gate_full.rc"
+   else
++    # The unit step reserves one slot per pytest worker. Match its exact command
++    # so the full gate can recheck the traced inputs and reuse its pass.
++    unit_jobs=$("$PY" -c 'import json, sys; print(json.load(sys.stdin)["slots"])' < "$R/steps/unit.json")
++    if [[ "$unit_jobs" =~ ^[1-9][0-9]*$ && "$unit_jobs" -le "$NCPU" ]]; then
++      export DNFW_UNIT_JOBS="$unit_jobs"
++    fi
++    live_jobs=$("$PY" -c 'import json, sys; print(json.load(sys.stdin)["slots"])' < "$R/steps/live-record.json")
++    if [[ "$live_jobs" =~ ^[1-4]$ && "$live_jobs" -le "$NCPU" ]]; then
++      export DNFW_LIVE_RECORD_JOBS="$live_jobs"
++    fi
+     "${GATE[@]}" > "$R/gate_full.log" 2>&1
+     echo $? > "$R/gate_full.rc"
+   fi

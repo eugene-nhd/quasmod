@@ -40,6 +40,8 @@ typedef signed char s8;
 #define OWNER ((volatile u32 *)0x80005308u)             /* voice -> track (0x40026a3c) */
 #define VSOUND(v) (*(u8 *volatile *)(0x800052A8u + 4u * (u32)(v)))   /* voice -> sound */
 #define SOUND_TYPE 0xDE
+#define SOUND_FILTER 0xDF
+#define SAMP_KIT (*(u8 *volatile *)0x800052a0u)
 #define FRAMES (*(volatile u32 *)0x4058E8D4u)           /* frames since boot, 1,500 a second */
 #define TEMPO (((volatile u16 *)0x80005E60u)[108])      /* the frame's BPM x 120 */
 #define PATTERN (*(u8 *volatile *)0x42C5A9A0u)          /* the pattern playing */
@@ -97,6 +99,112 @@ s8 sl_lastv[NV] D = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
 u32 sl_started D;                               /* slides begun (a counter for the checks) */
 u32 sl_ticks D;                                 /* frames the tick has run */
 
+/* The original 1.32b host visits the three parameter pages once per eight
+ * 16-sample output blocks (0x24802c, relocated routine 0x01000796).
+ * DSP B sends a 0, 1 and 2 tag for three voices sharing one block. Only
+ * tag zero increments the host counter. Its 7.16 page words move a
+ * quarter of the remaining distance on that tick. At 32 samples/48 kHz
+ * the tick increment is 147/640; the first native update is at sample 16.
+ * Only a live DTIM panel turn arms the override. The stock target and lock
+ * lists retain the instrument's full 8.8 parameter precision. */
+struct dtim_turn {
+    u8 *sound;
+    u16 target;
+    u8 slot, filter;
+    u32 current;
+};
+static struct dtim_turn dtim_turns[NV] D;
+static u32 dtim_active D;
+static u32 dtim_phase D = 560;
+static u8 dtim_lock_slot[NV] D;
+
+static u32 dtim_slot(u8 filter)
+{
+    if (filter == 12) return 71;               /* legacy MnM Delay: ATK */
+    if (filter == 13 || filter == 14) return 70; /* Flt+Dly: EDEL */
+    return 0;
+}
+
+static void dtim_edit(u32 track, u8 *sound, int slot, u16 old, u16 target, int redirected)
+{
+    if ((u32)slot != dtim_slot(sound[SOUND_FILTER]) || slot == 0)
+        return;
+    /* Publish the target and its starting state together; the 32-sample
+     * audio interrupt can preempt the encoder dispatcher. */
+    u32 sr;
+    __asm__ volatile ("move.w %%sr,%0\n\tmove.w #0x2700,%%sr" : "=d"(sr) : : "memory");
+    u32 bit = 1u << track;
+    struct dtim_turn *e = &dtim_turns[track];
+    if (!(dtim_active & bit) || e->sound != sound || e->slot != slot || e->target != old)
+        e->current = (u32)old << 8;
+    e->sound = sound;
+    e->filter = sound[SOUND_FILTER];
+    e->slot = (u8)slot;
+    e->target = target;
+    if (redirected) {
+        /* Legacy page one's FUNC+A writes A directly from the EDEL setter;
+         * stock fans out EDEL only. Deliver A to unlocked voices of this sound. */
+        for (u32 v = 0; v < NV; v++) {
+            u32 i = IDX(v, slot);
+            if (VSOUND(v) == sound && OWNER[v] == track && dtim_lock_slot[v] != slot && SRC[i] == old)
+                SRC[i] = target;
+        }
+    }
+    /* The stock setter repeats this same store on return. Publishing it
+     * here makes the track edit and its override one atomic handoff. */
+    *(volatile u16 *)(sound + 20 + 2*slot) = target;
+    dtim_active |= bit;
+    __asm__ volatile ("move.w %0,%%sr" : : "d"(sr) : "memory", "cc");
+}
+
+static void dtim_tick(void)
+{
+    int tick = dtim_phase >= 640;
+    dtim_phase += 147;
+    if (tick)
+        dtim_phase -= 640;
+    u32 active = dtim_active;
+    if (!active)
+        return;
+    u8 *kit = SAMP_KIT;
+    u32 apply = 0;
+    for (u32 t = 0; t < NV; t++) {
+        u32 bit = 1u << t;
+        if (!(active & bit)) continue;
+        struct dtim_turn *e = &dtim_turns[t];
+        if (!kit || e->sound != kit + 52 + 1163*t || e->sound[SOUND_FILTER] != e->filter ||
+            *(u16 *)(e->sound + 20 + 2*e->slot) != e->target) {
+            dtim_active &= ~bit;
+            continue;
+        }
+        if (tick) {
+            u32 goal = (u32)e->target << 8;
+            e->current = (3*e->current + goal) >> 2;
+            /* Fixed-point ascent can rest 1..3 internal LSB below the
+             * target. Finish the edit at its exact 8.8 value on the wire. */
+            int distance = (int)goal - (int)e->current;
+            if (distance >= -3 && distance <= 3) {
+                e->current = goal;
+                dtim_active &= ~bit;
+            }
+        }
+        apply |= bit;
+    }
+    for (u32 v = 0; apply && v < NV; v++) {
+        u32 t = OWNER[v];
+        if (t >= NV || !(apply & (1u << t))) continue;
+        struct dtim_turn *e = &dtim_turns[t];
+        if (VSOUND(v) != e->sound || dtim_lock_slot[v] == e->slot)
+            continue;
+        u32 i = IDX(v, e->slot);
+        if (SRC[i] == e->target) {
+            /* Stock adds LFOs after this call. The slide capture reads STATE. */
+            OUT[i] = (u16)(e->current >> 8);
+            STATE[i] = e->current << 8;
+        }
+    }
+}
+
 static void capture(u32 t, u32 from_voice)
 {
     for (u32 s = 0; s < NS; s++)
@@ -113,6 +221,7 @@ void sl_pre(u32 v, u32 t)
     if (v >= NV || t >= NV)
         return;
     sl_v[v].n = 0;
+    dtim_lock_slot[v] = 0;
     u32 f = FRAMES;
     if (sl_cap_frame[t] != f) {
         sl_cap_frame[t] = f;
@@ -235,6 +344,16 @@ void sl_apply(u32 v, u8 *list, void *mirror)
     }
     sl_v[v].n = 0;
     sl_apply_stock(v, list, mirror);
+    u8 *sound = VSOUND(v);
+    u32 slot = sound ? dtim_slot(sound[SOUND_FILTER]) : 0;
+    if (slot) {
+        int count = *(int *)(list + 8);
+        for (int j = 0; j < count && j < NS; j++)
+            if (*(u16 *)(list + 20 + 8*j) == slot) {
+                dtim_lock_slot[v] = (u8)slot;
+                break;
+            }
+    }
     trigger(v, t, list);
 }
 
@@ -244,6 +363,7 @@ void sl_apply(u32 v, u8 *list, void *mirror)
 u32 sl_smooth(void *src)
 {
     u32 base = SMOOTHER(src);
+    dtim_tick();
     sl_ticks++;
     u32 w = TEMPO;
     if (w < 1200 || w > 60000)
@@ -428,45 +548,29 @@ int sl_ours_any(const u8 *table, u32 t)
     return 0;
 }
 
-/* ---- the TRIG page: SLD and SLEN in its second page's two empty places ------------------
- *
- * "Retrig Parameters (2/2)" has RTRG VFAD LEN RATE above, two empty places, PTIM and PORT
- * below. Every cell of a stock page is drawn by 0x4006448a(view, canvas, x, y, id) and told
- * to wr_cell (page.c) as it finishes: PTIM (record 34) at (76, 0) means this page is being
- * drawn, so the two places to its left, (24, 0) and (50, 0), get SLD and SLEN, which encoders
- * E and F set. A trig held: its own value (the first held step's), drawn inverted when it is
- * a lock, as stock draws a p-lock; turning sets it on every held step. No trig held: what a
- * trig gets with no lock (OFF, 1 step), and turning does nothing. */
-#define SET_PIXEL ((void (*)(void *, int, int, int))0x40113B90u)   /* (canvas, x, y, on) */
-#define TEXT ((void (*)(void *, u32, int, int, int, const char *, ...))0x4011545Cu)
-#define CENTRED 2
+/* Active track and the stock held-step selection for SAMP and regular sound locks. */
 #define APP ((u32 (*)(void))0x4018A97Au)
 #define TRACK_CTX ((u32 (*)(u32))0x4003EFDEu)
 #define PATTERN_LEN ((u32 (*)(u32))0x4004F896u)
 #define HELD_OBJ (*(u8 *volatile *)0x446478C8u)
 #define BIT_TEST ((u32 (*)(void *, u32))0x4019C40Cu)
-#define PTIM_ID 34
-#define SL_X0 24                                /* encoder E's place; F's is a column on */
-#define SL_COLW 26
-
-u32 sl_page_seen D;                             /* draws of the page (for the checks) */
-static int sl_seen_now D;                       /* drawn in this screen pass */
-int sl_page_up D;                               /* the last screen drawn shows it, nothing over it */
-u8 *sl_ui_table D;                              /* the lock table the last turn wrote (for the checks) */
-extern int smp_overlay_dirty;
-
 struct held {
     u8 *table;
     void *model;
     u32 track, len, first, any;
 };
 
-static int held(struct held *h)
+/* The stock recorder publishes its selected-step bitmap on key down. The
+ * separate long-hold flag at +616 may still be zero on the first D detent.
+ * Use the recorder's own grid-mode predicate (its result is one byte). */
+static int grid_recording(u8 *recorder)
 {
-    u8 *obj = HELD_OBJ;
+    return recorder && (((u32 (*)(void *))0x40055CCAu)(recorder) & 0xFFu);
+}
+
+static int active_lock_table(struct held *h)
+{
     h->any = 0;
-    if (!obj || !obj[616])
-        return 0;
     u32 ctx = TRACK_CTX(APP());
     if (!ctx)
         return 0;
@@ -481,179 +585,309 @@ static int held(struct held *h)
     h->table = (u8 *)((u32 (*)(void *))((*(void ***)model)[10]))(model);
     h->track = t;
     h->len = len;
-    for (u32 s = 0; s < len; s++)
+    return h->table != 0;
+}
+
+static int held(struct held *h)
+{
+    u8 *obj = HELD_OBJ;
+    if (!grid_recording(obj) || !active_lock_table(h))
+        return 0;
+    for (u32 s = 0; s < h->len; s++)
         if (BIT_TEST(obj + 600, s) & 0xFF) {
             h->first = s;
             h->any = 1;
-            return h->table != 0;
+            return 1;
         }
     return 0;
 }
 
-/* v0.40 (owner, on v0.39's page: "match identically the toggle icon from RTRG above SLD ...
- * SLEN should resemble the LEN box above"): each place is drawn as stock's cell routine
- * 0x4006448a draws RTRG and LEN in theirs, through stock's own routines with stock's
- * arguments (measured in the emulator, TRIG page 2: RTRG at (24, 27), LEN at (76, 27), PORT
- * at (102, 0); canvas y up, the label at y, the widget from y + 7):
- *
- * - SLD: RTRG's widget, drawn by stock's widget routine 0x40036560 with RTRG's record (id
- *   0x132; its toggle 0x400bc414 blits the sheet's frame value >> 8 at (x + 1, y + 11)), the
- *   value 0 (OFF) or 0x100 (ON), as RTRG's own;
- * - SLEN: LEN's box, as LEN's widget 0x400cc2b4 draws it (its font 0x40293c64, the text
- *   centred at (x + 9, y + 13), the box (x, y + 7) .. (x + 18, y + 23)): our text, as LEN's
- *   own table has no "1", "1.5" ... (its "1/8" is two steps);
- * - the label as the cell routine draws it (0x40115668, font 0x40291760, centred at x + 9 on
- *   a cleared "XXXX" width: x - 2 .. x + 20);
- * - a lock (a trig's own value): stock's p-lock look, the widget's area inverted, 0x40114842
- *   (x - 3, y + 6, x + 21, y + 24, -1), as the cell routine does for a locked parameter.
- *
- * The place is cleared first (stock's empty place shows a dotted frame there). */
-#define CELL_TEXT ((void (*)(void *, u32, int, int, int, int, u32, u32, const char *))0x40115668u)
-#define CELL_FONT 0x40291760u
-#define CELL_FMT_W 0x402170B9u                  /* "XXXX": the label's width */
-#define FMT_S 0x40219C2Du                       /* "%s" */
-#define FILL ((void (*)(void *, int, int, int, int, int))0x40114842u)   /* (c, x0, y0, x1, y1, mode) */
-#define WIDGET ((void (*)(void *, u32, u32, u32, void *, void *, int, int))0x40036560u)
-#define RTRG_ID 0x132u
-#define BOX_FONT_INIT ((void (*)(void *, u32))0x40115E6Cu)
-#define BOX_FONT_FREE ((void (*)(void *))0x40115CE8u)
-#define BOX_FONT 0x40293C64u
-#define RECT ((void (*)(void *, int, int, int, int, int))0x40114626u)    /* (c, x0, y0, x1, y1, 1) */
+/* The stock active-track p-lock methods used by Slice's CREATE LOCKS.
+ * SAMP's descriptor ID and its frame slot are different. A selector value
+ * is a whole byte in the high byte of the raw stock lock word, with 0=OFF.
+ * Delta zero reads the first held step for the picker, without writing. */
+#define SAMP_GRID_HOLD ((void (*)(void *, u32))0x40055BC4u)
+#define SAMP_LOCK_GET ((u32 (*)(u32,u32,u32))0x40037C52u)
+#define SAMP_LOCK_SET ((u32 (*)(u32,u32,u32,u32))0x40037CB6u)
 
-static void clear(void *c, int x0, int y0, int x1, int y1)
+#define SAMP_LOCK_CLEAR ((u32 (*)(u32,u32,u32))0x40037D22u)
+
+/* One drawer owns only the steps it actually changes. Multiple selected
+ * steps may start with different locks, including no lock (0xffff). */
+struct sample_edit {
+    u8 *table;
+    u32 track, touched[4];
+    u16 before[128], after[128];
+};
+static struct sample_edit samp_edit D;
+static struct {
+    u8 *pattern;
+    u32 selected[4];
+    int active, machine;
+} sample_file D;
+
+static void remember_sample(const struct held *h, u32 step, u16 before, u16 after)
 {
-    for (int x = x0; x <= x1; x++)
-        for (int y = y0; y <= y1; y++)
-            SET_PIXEL(c, x, y, 0);
+    u32 word = step >> 5, bit = 1u << (step & 31u);
+    if (samp_edit.table != h->table || samp_edit.track != h->track) {
+        samp_edit.table = h->table;
+        samp_edit.track = h->track;
+        for (int i = 0; i < 4; i++)
+            samp_edit.touched[i] = 0;
+    }
+    if (!(samp_edit.touched[word] & bit) || before != samp_edit.after[step])
+        samp_edit.before[step] = before;
+    samp_edit.after[step] = after;
+    samp_edit.touched[word] |= bit;
 }
 
-static void label(void *c, int x, int y, const char *name, int locked)
+void smp_held_sample_finish(int cancel)
 {
-    CELL_TEXT(c, CELL_FONT, x + 9, y, 1, 0, CELL_FMT_W, FMT_S, name);
-    if (locked)
-        FILL(c, x - 3, y + 6, x + 21, y + 24, -1);
+    struct held h;
+    if (cancel && samp_edit.table && active_lock_table(&h) && h.table == samp_edit.table && h.track == samp_edit.track) {
+        for (u32 step = 0; step < 128; step++) {
+            if (!(samp_edit.touched[step >> 5] & (1u << (step & 31u))))
+                continue;
+            u16 old = samp_edit.before[step];
+            if (old == samp_edit.after[step] || (u16)SAMP_LOCK_GET(0, SMP_SAMP_ID, step) != samp_edit.after[step])
+                continue;
+            if (old == 0xffffu)
+                SAMP_LOCK_CLEAR(0, SMP_SAMP_ID, step);
+            else
+                SAMP_LOCK_SET(0, SMP_SAMP_ID, old, step);
+        }
+    }
+    samp_edit.table = 0;
 }
 
-/* exported for the emulator check (scripts/emu_slides.py draws both on a canvas of its own,
- * beside stock's RTRG and LEN drawn there by stock's routines) */
-void sl_draw_sld(void *c, int x, int y, int on, int locked)
+/* The musician can release the trigs to navigate files. Only the steps held
+ * at file entry receive the chosen slot, even after an asynchronous load. */
+static int file_machine(u32 track)
 {
-    clear(c, x - 3, y, x + 21, y + 24);
-    WIDGET(0, RTRG_ID, on ? 0x100u : 0u, 0, 0, c, x, y + 7);
-    label(c, x, y, "SLD", locked);
+    u8 *kit = SAMP_KIT;
+    return kit ? kit[52u + 1163u * track + SOUND_TYPE] : -1;
 }
 
-void sl_draw_slen(void *c, int x, int y, u32 i, int locked)
+int smp_held_file_begin(int track)
 {
-    static u32 font[8] D;                       /* the font object (stock's: on its stack) */
-    clear(c, x - 3, y, x + 21, y + 24);
-    BOX_FONT_INIT(font, BOX_FONT);
-    TEXT(c, (u32)font, x + 9, y + 13, CENTRED, (const char *)FMT_S, sl_len_text[i < SL_NLEN ? i : SL_LEN_DEFAULT]);
-    BOX_FONT_FREE(font);
-    RECT(c, x, y + 7, x + 18, y + 23, 1);
-    label(c, x, y, "SLEN", locked);
+    struct held h;
+    if (sample_file.active || !held(&h) || h.track != (u32)track)
+        return 0;
+    for (int i = 0; i < 4; i++)
+        sample_file.selected[i] = 0;
+    for (u32 step = h.first; step < h.len; step++) {
+        if (!(BIT_TEST(HELD_OBJ + 600, step) & 0xffu))
+            continue;
+        u16 raw = (u16)SAMP_LOCK_GET(0, SMP_SAMP_ID, step);
+        remember_sample(&h, step, raw, raw);
+        sample_file.selected[step >> 5] |= 1u << (step & 31u);
+    }
+    /* Earlier edits to trigs already released belong to those trigs. File
+     * cancellation owns only the selection that entered the browser. */
+    for (int i = 0; i < 4; i++)
+        samp_edit.touched[i] &= sample_file.selected[i];
+    sample_file.pattern = PATTERN;
+    sample_file.machine = file_machine(h.track);
+    sample_file.active = 1;
+    return 1;
 }
 
-void sl_cell(void *view, void *canvas, int x, int y, u32 id)
+int smp_held_file_active(void) { return sample_file.active; }
+
+static int file_context(struct held *h)
 {
-    (void)view;
-    if (id != PTIM_ID || x != SL_X0 + 2 * SL_COLW || y != 0)
+    return sample_file.active && PATTERN == sample_file.pattern &&
+        active_lock_table(h) && h->table == samp_edit.table && h->track == samp_edit.track &&
+        file_machine(h->track) == sample_file.machine;
+}
+
+int smp_held_file_valid(void) { struct held h; return file_context(&h); }
+
+int smp_held_file_finish(int value, int cancel)
+{
+    struct held h;
+    if (!sample_file.active)
+        return 0;
+    int valid = file_context(&h);
+    if (value < 1 || value > 127)
+        cancel = 1;
+    if (valid && !cancel) {
+        /* Check all captured steps before assigning any. A separate editor
+         * can change an individual p-lock while the browser owns focus. */
+        for (u32 step = 0; step < 128; step++) {
+            if (!(sample_file.selected[step >> 5] & (1u << (step & 31u))))
+                continue;
+            if (step >= h.len || (u16)SAMP_LOCK_GET(0, SMP_SAMP_ID, step) != samp_edit.after[step]) {
+                cancel = 1;
+                break;
+            }
+        }
+        for (u32 step = 0; !cancel && step < h.len; step++) {
+            if (!(sample_file.selected[step >> 5] & (1u << (step & 31u))))
+                continue;
+            u16 raw = (u16)(value << 8);
+            SAMP_LOCK_SET(0, SMP_SAMP_ID, raw, step);
+            if ((u16)SAMP_LOCK_GET(0, SMP_SAMP_ID, step) != raw)
+                cancel = 1;
+            else
+                samp_edit.after[step] = raw;
+        }
+    }
+    smp_held_sample_finish(valid && cancel);
+    sample_file.active = 0;
+    return valid && !cancel;
+}
+
+int smp_held_sample_step(u32 track, int base, int delta, int opening)
+{
+    struct held h;
+    if (!held(&h) || h.track != track)
+        return -1;
+    u8 *keys = HELD_OBJ + 600;
+    int first = -1;
+    for (u32 step = h.first; step < h.len; ++step) {
+        if (!(BIT_TEST(keys, step) & 0xFF))
+            continue;
+        u16 raw = (u16)SAMP_LOCK_GET(0, SMP_SAMP_ID, step);
+        int slot = raw == 0xFFFFu ? base : raw >> 8;
+        if (!delta && !opening)
+            return slot;
+        int next = opening ? slot : slot + delta;
+        next = next < 0 ? 0 : next > 127 ? 127 : next;
+        /* The first turn opens on the actual slot. Lock an inherited value
+         * immediately, and keep any existing raw lock word exactly as stored. */
+        if ((!opening || raw == 0xffffu) && raw != (u16)(next << 8)) {
+            remember_sample(&h, step, raw, (u16)(next << 8));
+            SAMP_LOCK_SET(0, SMP_SAMP_ID, (u32)next << 8, step);
+        }
+        if (step == h.first) {
+            raw = (u16)SAMP_LOCK_GET(0, SMP_SAMP_ID, step);
+            first = raw == 0xFFFFu ? base : raw >> 8;
+        }
+    }
+    /* Claim the stock held editor after an actual detent. A short release
+     * otherwise toggles the trig off and clears its new lock. The recorder
+     * resets this state itself when the last selected trig is released. */
+    if (first >= 0)
+        SAMP_GRID_HOLD(HELD_OBJ, 1);
+    return first;
+}
+
+/* Set only while the main UI loop dispatches an A..H knob event. A timer
+ * or the last knob timestamp cannot identify the origin of a sound write. */
+static const u8 *panel_turn D = 0;
+
+int sl_panel_dispatch(void *ui, const u8 *event)
+{
+    const u8 *saved = panel_turn;
+    int knob = *(const int *)(event + 12);
+    panel_turn = knob >= 1 && knob <= 8 && *(const int *)(event + 16) != 0 ? event : 0;
+    int result = ((int (*)(void *, const u8 *))0x4002C55Cu)(ui, event);
+    panel_turn = saved;
+    return result;
+}
+
+/* The shared knob scaler can report zero even after several physical detents.
+ * A new held-step lock still needs the parameter page's normal create path.
+ * Its virtual getter returns a negative value for an unassigned step. */
+int sl_first_lock_delta(void *view, unsigned int id)
+{
+    if (!panel_turn || id == 0)
+        return 0;
+    u8 *rec = HELD_OBJ;
+    if (!rec)
+        return 0;
+    const u32 *selected = (const u32 *)(rec + 600);
+    if (!(selected[0] | selected[1] | selected[2] | selected[3]) || !grid_recording(rec))
+        return 0;
+    /* Only the ordinary parameter page's held editor uses this getter ABI. */
+    void **methods = *(void ***)view;
+    if ((u32)methods[0x9c / 4] != 0x40065022u)
+        return 0;
+    int (*can_lock)(void *, u32) = methods[0x8c / 4];
+    if (!(can_lock(view, id) & 0xff))
+        return 0;
+    int (*read_lock)(void *, u32, u32) = methods[0x90 / 4];
+    for (u32 i = 0; i < 4; i++) {
+        if (!selected[i])
+            continue;
+        for (u32 b = 0; b < 32; b++) {
+            if ((selected[i] & (1u << b)) && read_lock(view, id, i * 32 + b) < 0) {
+                int turn = *(const int *)(panel_turn + 16);
+                return turn < 0 ? -1 : 1;
+            }
+        }
+    }
+    return 0;
+}
+
+#include "lock_travel.h"
+extern int smp_quant(u8 *, int, int, u32);
+
+/* Live track edits and held-trig edits can reach the same sound setter. */
+static u32 live_turn_context(const u8 *sound)
+{
+    if (!panel_turn)
+        return 0;
+    u32 ctx = TRACK_CTX(APP());
+    if (!ctx)
+        return 0;
+    u32 t = *(u32 *)(ctx + 60);
+    u8 *kit = *(u8 *volatile *)0x800052A0u;
+    if (!kit || t >= NV || sound != kit + 52 + 1163 * t)
+        return 0;
+    u8 *keys = HELD_OBJ;
+    if (grid_recording(keys)) {
+        for (int k = 0; k < 16; ++k)
+            if (keys[600 + k])
+                return 0;
+    }
+    return ctx;
+}
+
+int sl_live_a_delta(const u8 *sound)
+{
+    return panel_turn && *(const int *)(panel_turn + 12) == 1 && live_turn_context(sound)
+        ? *(const int *)(panel_turn + 16) : 0;
+}
+
+/* Adjust existing locks in the active sequence after this encoder commits an
+ * effective delta. No record is allocated, so patterns with a full lock pool,
+ * hidden steps after the loop end and custom SLIDE/ARP records keep their shape. */
+static void follow_turn(u8 *sound, int slot, int previous, int next, u32 id, int redirected)
+{
+    u32 ctx = previous == next ? 0 : live_turn_context(sound);
+    if (!ctx)
         return;
-    sl_seen_now = 1;
-    sl_page_seen++;
-    struct held h;
-    u32 sld = 0xFFFF, slen = 0xFFFF;
-    if (held(&h)) {
-        sld = sl_lock_get(h.table, h.track, h.first, 0);
-        slen = sl_lock_get(h.table, h.track, h.first, 1);
-    }
-    sl_draw_sld(canvas, SL_X0, 0, sld == 1, sld != 0xFFFF);
-    sl_draw_slen(canvas, SL_X0 + SL_COLW, 0, slen != 0xFFFF ? slen : SL_LEN_DEFAULT, slen != 0xFFFF);
+    u32 t = *(u32 *)(ctx + 60);
+    dtim_edit(t, sound, slot, (u16)previous, (u16)next, redirected);
+    /* In LIVE recording stock writes this turn at the current step. Shifting
+     * the rest of the lane here would also move every earlier recorded value. */
+    u8 *recorder = HELD_OBJ;
+    if (recorder && (((u32 (*)(void *))0x40055DECu)(recorder) & 0xffu))
+        return;
+    void *model = *(void **)(ctx + 44);
+    if (!model || (unsigned int)slot >= NS)
+        return;
+    const int *rec = (const int *)(0x401F7F94u + 60u * id);
+    u8 *table = (u8 *)((u32 (*)(void *))((*(void ***)model)[10]))(model);
+    if (table && sl_follow_record(table, t, slot, previous, next, rec[2], rec[3]))
+        ((void (*)(void *, void *))((*(void ***)model)[4]))(model, 0);
 }
 
-/* wr_screen (page.c), around each draw of the screen: PHASE 0 before, 1 after (COVERED: one
- * of our screens drawn over it) */
-void sl_screen(int phase, int covered)
+int sl_sound_edit(u8 *sound, int slot, int proposed, u32 id)
 {
-    if (!phase)
-        sl_seen_now = 0;
-    else
-        sl_page_up = sl_seen_now && !covered;
-}
-
-/* v0.41 (the owner: "detent the slide length knob as we did with the others"): SLEN, a
- * choice control of 15 steps, four detents a choice as PLAY, MODE, BARS, GRID (fmt.c
- * CHOICE_DETENTS) and the RECORDER's SRC and CHAN (rec.c rec_choice_step). A turn back, or a
- * pause of 2 s, starts the count again; a fast turn's item carries several detents and counts
- * them all. SLD is a switch (the turn's direction sets it) and keeps one detent */
-#define SL_CHOICE_DETENTS 4
-static int slk_acc __attribute__((section(".data"))) = 0;
-static u32 slk_at __attribute__((section(".data"))) = 0;
-
-static int sl_choice_step(int delta)            /* -> the choices to move */
-{
-    u32 now = *(volatile u32 *)0x4058E8D4u;     /* the 1.5 kHz ticks */
-    if (now - slk_at > 3000u || (slk_acc > 0 && delta < 0) || (slk_acc < 0 && delta > 0))
-        slk_acc = 0;
-    slk_at = now;
-    slk_acc += delta;
-    int n = slk_acc / SL_CHOICE_DETENTS;        /* (toward 0: the remainder kept) */
-    slk_acc -= n * SL_CHOICE_DETENTS;
-    return n;
-}
-
-/* an encoder turned (smp_ui_pop): E or F while the page is up -> 1, taken */
-int sl_knob(u32 index, int delta)
-{
-    if ((index != 5 && index != 6) || !sl_page_up)
-        return 0;
-    if (!delta)
-        return 1;
-    struct held h;
-    if (!held(&h))
-        return 1;                               /* no trig held: nothing to set */
-    u8 *obj = HELD_OBJ;
-    u32 k = index == 6;
-    u32 cur = sl_lock_get(h.table, h.track, h.first, k);
-    u32 v;
-    if (!k)
-        v = delta > 0 ? 1 : 0;
-    else {
-        int step = sl_choice_step(delta);       /* v0.41: four detents a choice */
-        if (!step)
-            return 1;
-        int n = (int)(cur != 0xFFFF ? cur : SL_LEN_DEFAULT) + step;
-        v = (u32)(n < 0 ? 0 : n >= SL_NLEN ? SL_NLEN - 1 : n);
-    }
-    for (u32 s = 0; s < h.len; s++)
-        if (BIT_TEST(obj + 600, s) & 0xFF)
-            sl_lock_set(h.table, h.track, s, k, v);
-    sl_ui_table = h.table;
-    /* the pattern changed, as the stock clear tells it (vtable +16, no detail) */
-    ((void (*)(void *, void *))((*(void ***)h.model)[4]))(h.model, 0);
-    smp_overlay_dirty = 1;
-    return 1;
-}
-
-/* v0.50 (impbox: "p-locks on SLD/SLEN cannot be cleared"): E or F pushed while the page is up
- * and a trig is held clears that lock on every held step, stock's gesture for a p-lock.
- * -> 1, taken; 0 (no trig held, another knob) leaves the push to stock */
-int sl_knob_push(u32 index)
-{
-    if ((index != 5 && index != 6) || !sl_page_up)
-        return 0;
-    struct held h;
-    if (!held(&h))
-        return 0;
-    u8 *obj = HELD_OBJ;
-    u32 k = index == 6;
-    for (u32 s = 0; s < h.len; s++)
-        if (BIT_TEST(obj + 600, s) & 0xFF)
-            sl_lock_set(h.table, h.track, s, k, 0xFFFF);
-    sl_ui_table = h.table;
-    ((void (*)(void *, void *))((*(void ***)h.model)[4]))(h.model, 0);
-    smp_overlay_dirty = 1;
-    return 1;
+    const u16 *values = (const u16 *)(sound + 20);
+    int previous = values[slot];
+    /* FUNC+A on filter pages uses record 44 to edit A (45) in smp_quant. */
+    const u32 redirected = 45;
+    int a_slot = id == 44 ? ((const int *)(0x401F7F94u + 60u * redirected))[1] : -1;
+    int old_a = (unsigned int)a_slot < NS ? values[a_slot] : 0;
+    int next = smp_quant(sound, slot, proposed, id);
+    follow_turn(sound, slot, previous, (u16)next, id, 0);
+    if ((unsigned int)a_slot < NS && a_slot != slot)
+        follow_turn(sound, a_slot, old_a, values[a_slot], redirected, 1);
+    return next;
 }
 
 /* ---- v0.40: copy and paste carry SLD/SLEN ----------------------------------------------

@@ -8,7 +8,7 @@ stores at the sample browser's top (csrc/sampler/smp_page.c, MOD_VERSION from th
 renderer's header). Elektron's own OS version string is never touched (Transfer and the
 updater read it).
 
-A build without the file, or with anything but DIGITS.DIGITS in it, fails.
+Test builds append -tN to the numeric version.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ FILE = pathlib.Path(__file__).resolve().parents[2] / "VERSION"
 
 
 class VersionError(ValueError):
-    """VERSION is missing or not DIGITS.DIGITS"""
+    """VERSION is missing or has an invalid release or test number"""
 
 
 def mod_version() -> str:
@@ -29,8 +29,8 @@ def mod_version() -> str:
     except (OSError, UnicodeDecodeError) as e:
         raise VersionError(f"{FILE}: the mod's version file cannot be read ({e}): the build needs it") from None
     v = text.strip()
-    if not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}", v) or text not in (v, v + "\n"):
-        raise VersionError(f"{FILE}: {text!r} is not a version like 0.39 (one line, digits, a dot, digits)")
+    if not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:-t[0-9]{1,3})?", v) or text not in (v, v + "\n"):
+        raise VersionError(f"{FILE}: {text!r} is not a version like 0.39 or 0.54-t1 (one line)")
     return v
 
 

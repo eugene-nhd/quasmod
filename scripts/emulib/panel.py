@@ -48,6 +48,7 @@ class Panel:
         from emu.dtim import restore_timers
 
         self.m = machine
+        self.receiver = machine.m
         self.panel, self.panelin = panel, panelin
         self.profile = symbols.resolve(open(config.main_image(), "rb").read())
         # Capture at `panel_diff` entry, the only moment the front buffer holds
@@ -64,6 +65,16 @@ class Panel:
         # machine was built with digikit's SSI0/eDMA event source (Machine(ssi0_request_hz=..))
         ssi = machine.ev.get("ssi0_dma") if hasattr(machine, "ev") else None
         self.events = (ssi,) if ssi is not None else ()
+
+    def use_uart_priority(self):
+        """Deliver RX only when the guest interrupt controller and CPU admit it."""
+        from unicorn.m68k_const import UC_M68K_REG_SR
+
+        from .panel_irq import PanelReceiver
+
+        self.receiver = PanelReceiver(self.m.m, self.timers.sources[-1],
+                                      self.panelin.RX_VECTOR, UC_M68K_REG_SR)
+        self.events += (self.receiver,)
 
     # --- time ---------------------------------------------------------------
     def settle(self, instructions=SETTLE):
@@ -96,19 +107,19 @@ class Panel:
     # --- input --------------------------------------------------------------
     def tap(self, key, after=SETTLE):
         channel, bit = key
-        self.m.pc = self.panelin.press(self.m.m, self.profile, channel, bit)
+        self.m.pc = self.panelin.press(self.receiver, self.profile, channel, bit)
         self.settle(TAP)
-        self.m.pc = self.panelin.release(self.m.m, self.profile, channel, bit)
+        self.m.pc = self.panelin.release(self.receiver, self.profile, channel, bit)
         return self.settle(after)
 
     def hold(self, key, instructions=SETTLE):
         channel, bit = key
-        self.m.pc = self.panelin.press(self.m.m, self.profile, channel, bit)
+        self.m.pc = self.panelin.press(self.receiver, self.profile, channel, bit)
         return self.settle(instructions)
 
     def let_go(self, key, after=SETTLE):
         channel, bit = key
-        self.m.pc = self.panelin.release(self.m.m, self.profile, channel, bit)
+        self.m.pc = self.panelin.release(self.receiver, self.profile, channel, bit)
         return self.settle(after)
 
     def push_and_turn(self, encoder, delta, times=2, dwell=SETTLE // 2):
@@ -117,7 +128,7 @@ class Panel:
         push = ENCODER_PUSH[encoder]
         self.hold(push, dwell)
         for _ in range(times):
-            self.m.pc = self.panelin.encoder(self.m.m, self.profile, encoder, delta)
+            self.m.pc = self.panelin.encoder(self.receiver, self.profile, encoder, delta)
             self.settle(dwell)
         self.let_go(push, dwell)
 

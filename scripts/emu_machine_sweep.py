@@ -190,6 +190,18 @@ def _range(spec, n):
     return lo, hi
 
 
+def sample_selector_icon(panel, frame):
+    """Compare the completed panel with the seven capsule extents measured on DT2 OS 1.17."""
+    lit = set(panel.panel.lit(frame))
+    observed = {(x, y) for x, y in lit if 6 <= x < 44 and 15 <= y < 40}
+    expected = set()
+    for left, radius in ((8, 7), (13, 9), (18, 5), (23, 7), (28, 3), (33, 2), (38, 1)):
+        for offset in range(4):
+            extent = radius - int(offset in (0, 3))
+            expected.update((left + offset, y) for y in range(27 - extent, 28 + extent))
+    return observed == expected
+
+
 def sweep(a, stock, order, lo=0, hi=None) -> dict:
     """v0.644: picks LO..HI-1 of ORDER (all by default). A shard that starts past the first pick picks the row
     before its first one again (a lead-in, checked as any pick): every change from one row to the next is still
@@ -201,6 +213,10 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
     r.step = "settle"
     r.panel.settle(20_000_000)
     track = r.m.read(ACTIVE, 1)[0]
+    # The constructor uses a separate guest sound so an edited kit remains intact.
+    from emu_encoder_trace import guest
+    fresh_sound = r.m.alloc(1163)
+    atk_slot = 20 + 2 * 81
     picks, ok = [], True
     prev_voices = r.m.read(r.m.long(KIT) + VOICE_SETUP + 5 * track + 1, 1)[0]
     r.step = "MACHINE SEL"
@@ -217,6 +233,10 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
             for _ in range(i):
                 r.panel.tap(DOWN)
         menu = r.frame()
+        sample_icon_matches = True
+        if 8 <= t <= 13:
+            sample_icon_matches = sample_selector_icon(r.panel, menu)
+            r.panel.screen(f"sample-selector-{t}")
         r.panel.tap(YES)
         r.panel.settle(10_000_000)
         got = r.types()[track]
@@ -233,6 +253,12 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
         # Monomachine's, the sample machines) or 2 (the Machinedrum's); a stock pick leaves it
         voices = r.m.read(r.m.long(KIT) + VOICE_SETUP + 5 * track + 1, 1)[0]
         want_v = VOICES_START.get(t)
+        # FR-04: stock preserves a live track's common AMP parameters when its
+        # machine changes. Exercise the sound constructor to check fresh defaults.
+        r.m.write(fresh_sound + atk_slot, bytes.fromhex("3300"))
+        guest(r.m, 0x400E7D4C, fresh_sound, 0, t, 0)
+        row["attack"] = r.m.word(fresh_sound + atk_slot)
+        row["attack_ok"] = t == 4 or row["attack"] == 0  # MIDI has no AMP envelope
         row["voices"] = voices
         row["voices_ok"] = (True if t in VOICES_ANY else
                             voices == want_v if want_v is not None else voices == prev_voices)
@@ -242,14 +268,18 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
             r.panel.screen(f"voice_setup_{t}")
             r.panel.tap(NO)
             r.panel.settle(10_000_000)
-        row["ok"] = got == t and row["menu_closed"] and row["fltr_drawn"] and row["syn_drawn"] and row["voices_ok"]
+        row["sample_icon_matches"] = sample_icon_matches
+        row["ok"] = got == t and sample_icon_matches and row["menu_closed"] and row["fltr_drawn"] and row["syn_drawn"] and row["voices_ok"] and row["attack_ok"]
         ok = ok and row["ok"]
         picks.append(row)
         print(f"  {'ok  ' if row['ok'] else 'FAIL'}  pick {i:2d}: type {t:2d} -> track {track + 1} has {got}"
               f"{'' if row['menu_closed'] else '; the menu did not close'}"
               f"{'' if row['fltr_drawn'] and row['syn_drawn'] else '; a page did not draw'}"
-              f"; VOICES {row['voices'] or 'DYN'}{'' if row['voices_ok'] else ' (WRONG)'}", flush=True)
+              f"; VOICES {row['voices'] or 'DYN'}{'' if row['voices_ok'] else ' (WRONG)'}"
+              f"; FR-04 ATK {row['attack']:#06x}{'' if row['attack_ok'] else ' (WRONG)'}", flush=True)
     facts = {"every row picked, in the list's order": ok and len(picks) == hi - start,
+             "FR-04: fresh audio sounds created for each machine start with AMP ATK zero":
+                 all(p["attack_ok"] for p in picks) and len(picks) == hi - start,
              "v0.640: every machine picked, stock's and ours, starts with VOICE SETUP's VOICES at 1 (v0.645: the FX "
              "machine's not checked, the owner's call)":
                  all(p["voices_ok"] for p in picks) and len(picks) == hi - start,
@@ -278,6 +308,9 @@ def filters(a, stock, order, named, starts=None, lo=0, hi=None) -> dict:
     # never a pick (the cursor steps over it, as over MACHINE SEL's own dividers): the picks are the rest
     order = [t for t in order if t >= 0]
     r = Run(a.snapshot, stock, a.png_dir)
+    # This extended sequence crosses RTOS critical sections. The DMA bytes
+    # arrive immediately, but the panel interrupt cannot preempt a masked task.
+    r.panel.use_uart_priority()
     r.step = "settle"
     r.panel.settle(20_000_000)
     track = r.m.read(ACTIVE, 1)[0]

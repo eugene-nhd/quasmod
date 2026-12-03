@@ -99,6 +99,8 @@ START = {
     # v0.638: FILT's start, then the delay's: DTIM 64 (a beat), DFB 28, PING OFF
     X.MCHN: {ATK: 0, DEC: 127, SUS: 0, REL: 0, FREQ: 0, RESO: 32, TYPE: 64, EDEL: 64, KEYT: 28, BWRT: 0},
 }
+SETS[X.MCHN2] = {**SETS[X.MCHN], BWRT: ("Delay Cutoff", "DCUT"), RSET: ("Delay Resonance", "DRES")}
+START[X.MCHN2] = {**START[X.MCHN], BWRT: 127, RSET: 0, WDTH_ID: 64}
 START_ALL = {RSET: 1, BASE_ID: 0, WDTH_ID: 127, DEPTH: 64}
 
 
@@ -127,12 +129,18 @@ def c_header(last: int = X.LAST) -> str:
 START_IDS = (ATK, DEC, SUS, REL, FREQ, RESO, TYPE, DEPTH, RSET, BASE_ID, WDTH_ID, EDEL, KEYT, BWRT)  # v0.638: + page 2's
 
 
+def defaults(kind):
+    if kind == X.MCHN2:
+        return {**START_ALL, **START[kind]}
+    return {**START[kind], **START_ALL}
+
+
 def start_header(last: int = X.LAST) -> str:
     """mfx_start_ids[] and mfx_start[effect][k]: 0..127 (RSET 0/1), 255 left as the commit set it"""
     filters = sorted(t for t in SETS if t <= last)
     rows = []
     for t in filters:
-        v = {**START[t], **START_ALL}
+        v = defaults(t)
         rows.append("{" + ", ".join(str(v.get(i, 255)) for i in START_IDS) + "}")
     return (f"#define MFX_START_N {len(START_IDS)}\n"
             f"static const unsigned char mfx_start_ids[MFX_START_N] = {{{', '.join(map(str, START_IDS))}}};\n"

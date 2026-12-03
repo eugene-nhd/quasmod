@@ -46,8 +46,9 @@ FILTER_WORD = 180
 CHORUS, FLANGER, PHASER, RINGMOD, REVERB = 6, 7, 8, 9, 10
 MFILT, MDLY = MC.MFILT, MC.MDLY           # v0.637: the Monomachine's FILT and delay (dnfw.mfx2.mnmchain)
 MCHN = MC.MCHN                            # v0.638: FILT then the delay, one voice
-OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN)
-LAST = MCHN
+MCHN2 = MC.MCHN2
+OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN, MCHN2)
+LAST = MCHN2
 # v0.640 (owner, 2026-11-24: "just because Unison is set to 16 means that the Monomachine effects should
 # not have 16 instances of it running. Absolutely not. It should just be one"): one instance a TRACK. The
 # track's voices are summed onto one voice's lanes, its CARRIER, and the effect runs there once; the mixer
@@ -133,7 +134,7 @@ SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12
 # selache's own disassembler agree), so v0.636/v0.637 saved MMASK twice and never gave stock its ASTAT back
 # the lines' words to clear, by effect (+ guard words)
 CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, MDLY: 2 * (MC.N + 1),
-         MCHN: 2 * (MC.N + 1)}
+         MCHN: 2 * (MC.N + 1), MCHN2: 2 * (MC.N + 1)}
 
 
 TABLES_BEFORE_MC = 128 + 64 * 11 + 128      # CHORUS's LP (128), REVERB's (DAMP 320, DEC 384, LP 128)
@@ -152,7 +153,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            # pass left it (a Fletcher pair: a block nothing rendered since is zeroed before the add), the
            # injection loop's words, the injections done
            "injm", *(f"injv{u}" for u in range(16)), *(f"sa{u}" for u in range(16)), *(f"sb{u}" for u in range(16)),
-           "ju", "jn", "jv", "jp", "ninj", "nstale")
+           "ju", "jn", "jv", "jp", "ninj", "nstale",
+           "amp_mask", *(f"amp_sustain{v}" for v in range(16)))
 
 
 class Layout:
@@ -276,7 +278,7 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # length the voices' guard measured (666,667 until it has). Emit only: the runner's clock does not
 # move, so there every effect runs (the model's); its mfx2 step feeds the clock to make one skip.
 EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000, MFILT: 12_000, MDLY: 16_000,
-       MCHN: 28_000}                                          # cycles a voice, x ~2 the instructions
+       MCHN: 28_000, MCHN2: 36_000}                                          # cycles a voice, x ~2 the instructions
 P_DEFAULT = 666_667
 # v0.637d (the owner's unit: with Overbridge's USB connected an effect left no sound, back once the USB
 # was unplugged): v0.637b/c cleared CBUFEN, BDCST1/9 and BR0/8 for the effects' whole run. An interrupt
@@ -393,7 +395,7 @@ def _init(p: Prog, L: Layout, kind: int) -> None:
 
 def _run(p: Prog, L: Layout, kind: int) -> None:
     """two MnM blocks on the track's buffer (I0 its L half); C lines/room from R13 (the track's room)"""
-    if kind in (MFILT, MDLY, MCHN):
+    if kind in (MFILT, MDLY, MCHN, MCHN2):
         _run_mc(p, L, kind)
         return
     mod, lay = {CHORUS: (CH, L.ch), FLANGER: (FL, L.fl), PHASER: (PH, L.ph), REVERB: (RV, L.rv)}[kind]
@@ -426,7 +428,7 @@ def _run_mc(p: Prog, L: Layout, kind: int) -> None:
     p.seti(1, 12)
     p.ldi(0, 0, 1)
     p.iconst(1, MC.MAGIC_BITS)
-    p.if_(0, "EQ", 1, lambda: _run_mc_body(p, L, kind), kind="i")
+    p.if_(0, "EQ", 1, lambda: _run_mc_body(p, L, MCHN if kind == MCHN2 else kind), kind="i")
 
 
 def _voice_frame(p: Prog) -> None:
@@ -448,12 +450,43 @@ def _chain_knobs(p: Prog, L: Layout) -> None:
     _voice_frame(p)
     for word, cell in ((CHAIN_DTIM, "D0"), (CHAIN_DFB, "D2")):
         PP.half(p, 0, word, 10)
-        p.lsh(0, 0, -8)
-        p.iconst(12, 127)
-        p.iop(0, 0, "MIN", 12)
-        p.iconst(12, 0)
-        p.float_(0, 0, 12)
+        # Retain raw lock precision until the MnM DSP table lookup.
+        if word == CHAIN_DTIM:
+            p.iconst(12, -8)
+            p.float_(0, 0, 12)
+            p.fconst(1, 127.0)
+            p.fop(0, 0, "MIN", 1)
+        else:
+            p.lsh(0, 0, -8)
+            p.iconst(12, 127)
+            p.iop(0, 0, "MIN", 12)
+            p.iconst(12, 0)
+            p.float_(0, 0, 12)
         p.st(C[cell], 0)
+    # Type 13 retains its original magnitude and ping-pong lock IDs. Type
+    # 14 has a signed send plus independent cutoff/resonance on page two.
+    def v2():
+        for off, cell in ((CHAIN_DSND, "D1"), (CHAIN_PING, "cutoff"), (318, "resonance")):
+            PP.half(p, 0, off, 10)
+            p.lsh(0, 0, -8)
+            p.iconst(12, 127)
+            p.iop(0, 0, "MIN", 12)
+            if cell == "D1":
+                p.iconst(12, 0)
+                p.float_(0, 0, 12)
+            p.st(C[cell], 0)
+    def v1():
+        _legacy_send(p, C)
+    p.ldi(8, MC.S["kind"], 2)
+    p.iconst(12, MCHN2)
+    p.if_(8, "EQ", 12, v2, v1, kind="i")
+    p.fconst(0, 0.0)
+    p.st(C["D3"], 0)
+    p.fconst(0, 127.0)
+    p.st(C["D4"], 0)
+
+
+def _legacy_send(p, C):
     PP.half(p, 2, CHAIN_PING, 10)
     p.lsh(2, 2, -8, "PING: 0 OFF")
     PP.half(p, 0, CHAIN_DSND, 10)
@@ -475,10 +508,6 @@ def _chain_knobs(p: Prog, L: Layout) -> None:
         p.fop(0, 0, "*", 1, "64 - 64 S / 127")
     p.ifz(2, "NE", ping, kept)
     p.st(C["D1"], 0)
-    p.fconst(0, 0.0)
-    p.st(C["D3"], 0)
-    p.fconst(0, 127.0)
-    p.st(C["D4"], 0)
 
 
 def _inp_chain(p: Prog, L: Layout) -> None:
@@ -528,6 +557,17 @@ def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
         p.iconst(10, 0)
         PP.half(p, 0, 216, 10)                   # the frame's tempo word (BPM x 120)
         p.st(C["tempo"], 0)
+    if kind == MDLY:
+        # The stock unpacker writes the unsigned wire word / 32512 at record A.
+        # Recover its 8.8 value before DTIM rounds to a ROM row.
+        p.ldi(0, R_CELLS[0] // 4, 4)
+        p.fconst(1, 32512.0)
+        p.fop(0, 0, "*", 1)
+        p.fop(0, 0, "MIN", 1)
+        p.fix_by(0, 0, 10)                      # R10 still holds the zero frame offset
+        p.iconst(12, -8)
+        p.float_(0, 0, 12)
+        p.st(C["P0"], 0)
     if kind == MCHN:
         _chain_knobs(p, L)
     for half in (0, 1):
@@ -585,6 +625,9 @@ def track(p: Prog, L: Layout) -> None:
         p.iop(12, 11, "+", 12)
         p.seti(4, 12, "the newest voice's record: 0x2554b8 + 0x234 v")
 
+    shared_chain = p.label("shared_chain")
+    track_end = p.label("track_end")
+
     def ours(kind):
         p.ldi(0, 0, 2)
         p.iconst(12, kind)
@@ -598,7 +641,13 @@ def track(p: Prog, L: Layout) -> None:
                     p.fconst(0, -1.0), p.sti(S["c"], 2, 0), p.sti(S["x1"], 2, 0), p.fconst(0, 0.0),
                     p.sti(S["s"], 2, 0))))
             p.ld(13, W["room"])
-            in_time(p, kind, lambda: (p.ld(13, W["room"]), _run(p, L, kind)))
+            def run_effect():
+                p.ld(13, W["room"])
+                if not p.run and kind in (MCHN, MCHN2):
+                    p.jump("", shared_chain)
+                else:
+                    _run(p, L, kind)
+            in_time(p, kind, run_effect)
 
         def start():
             n = CLEAR[kind]
@@ -679,13 +728,20 @@ def track(p: Prog, L: Layout) -> None:
                 # v0.645: MNM F+D's INP, its own (page 2's E)
                 p.ld(8, W["kind"])
                 p.iconst(12, MCHN)
-                p.if_(8, "EQ", 12, lambda: _inp_chain(p, L), kind="i")
+                p.if_(8, "GE", 12, lambda: _inp_chain(p, L), kind="i")
                 p.ld(9, L.X["pv"])
             p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, maybe, kind="i"), kind="i")
         p.ld(8, W["kind"])
         p.iconst(12, OURS[i])
         p.if_(8, "EQ", 12, lambda: ours(OURS[i]), lambda: dispatch(i + 1), kind="i")
     dispatch(0)
+    if not p.run:
+        # Both chain variants leave the same track state and room pointer.
+        # Their individual admission checks have already run before this branch.
+        p.jump("", track_end)
+        p.place(shared_chain)
+        _run(p, L, MCHN)
+        p.place(track_end)
 
 
 def _sh(p: Prog, d: int, a: int, rn: int) -> None:
@@ -1521,10 +1577,11 @@ def _signatures(p: Prog, L: Layout) -> None:
 # it (written each block after the stock setup, before the chain: _amp_hold, from inject)
 AMP_STATE = 0x2547A0
 AMP_HOLD = ((3, 0x3F800000), (7, 1), (10, 0xBF800000))     # sustain 1, decay to it, at it
+AMP_IDLE_STAGE = 5
 
 
-def _amp_hold(p: Prog) -> None:
-    """the amp of voice R9 held open (AMP_HOLD). Clobbers R0, R12, R13, I1"""
+def _amp_address(p: Prog) -> None:
+    """I1 points to the stock envelope of voice R9. Clobbers R12, R13."""
     p.lsh(13, 9, 5)
     p.lsh(12, 9, 3)
     p.iop(13, 13, "+", 12)
@@ -1532,10 +1589,55 @@ def _amp_hold(p: Prog) -> None:
     p.iop(13, 13, "+", 12, "0x2c v")
     p.iconst(12, AMP_STATE)
     p.iop(13, 12, "+", 13)
-    p.seti(1, 13, "the voice's amp")
+    p.seti(1, 13)
+
+
+def _amp_hold(p: Prog, L: Layout) -> None:
+    """Let this FX carrier pass routed audio through the stock amp for this block."""
+    _amp_address(p)
+    _at(p, 3, L.X["amp_sustain0"], 9)
+    p.ldi(0, 3, 1)
+    p.sti(0, 3, 0)
     for k, w in AMP_HOLD:
         p.iconst(0, w)
         p.sti(k, 1, 0)
+    p.iconst(0, 1)
+    _sh(p, 0, 0, 9)
+    p.ld(8, L.X["amp_mask"])
+    p.iop(8, 8, "OR", 0)
+    p.st(L.X["amp_mask"], 8)
+
+
+def _close_fx_amps(p: Prog, L: Layout) -> None:
+    """An FX carrier has no oscillator. Once its routed audio has passed the stock
+    chain, return its sustain parameter and leave its voice idle. Restoring an
+    earlier envelope level here can resurrect a note released while routed."""
+    p.ld(8, L.X["amp_mask"])
+
+    def some():
+        p.iconst(9, 0)
+
+        def voice():
+            p.iconst(12, 1)
+            p.iop(0, 8, "AND", 12)
+
+            def close():
+                _amp_address(p)
+                _at(p, 3, L.X["amp_sustain0"], 9)
+                p.ldi(0, 0, 3)
+                p.sti(3, 1, 0)
+                p.iconst(0, AMP_IDLE_STAGE)
+                p.sti(7, 1, 0)
+                p.iconst(0, 0)
+                p.sti(10, 1, 0)
+            p.ifz(0, "NE", close)
+            p.lsh(8, 8, -1)
+            p.iconst(12, 1)
+            p.iop(9, 9, "+", 12)
+        p.loop_r(10, 16, voice)
+        p.iconst(0, 0)
+        p.st(L.X["amp_mask"], 0)
+    p.ifz(8, "NE", some)
 
 
 def inject(p: Prog, L: Layout) -> None:
@@ -1547,6 +1649,7 @@ def inject(p: Prog, L: Layout) -> None:
     holds a word of 64 and more or not finite. A block our pass left as it is (no render since: X sa, sb) is
     zeroed first. Then X injm = 0 (a block is injected once, whatever runs after). Uses R0..R13, I1, I3 (ping's
     registers are PERC's, saved at 0x2dde00)"""
+    from ..sampler import machines as SM, stereo as ST
     X = L.X
     p.ld(0, X["injm"])
 
@@ -1568,6 +1671,9 @@ def inject(p: Prog, L: Layout) -> None:
 
                 def same():
                     p.ld(9, X["jv"])
+                    if SM.STEREO:
+                        ST.find_slot(p, 9)
+                        p.st(ST.INJ_SLOT, 0)
                     _at(p, 1, PP.BUFFERS, 9)
                     p.ldi(0, 0, 1)
                     p.st(X["jp"], 0, "the voice's mono block")
@@ -1588,7 +1694,15 @@ def inject(p: Prog, L: Layout) -> None:
                         p.seti(1, 0)
                         p.iconst(0, 0)
                         p.loop_r(10, 32, lambda: p.stpost(1, 0), one=12)
-                    p.if_(8, "EQ", 0, lambda: p.if_(9, "EQ", 1, stale, kind="i"), kind="i")
+                    def maybe_stale():
+                        # The sampler freshly renders or clears both sides of a stereo
+                        # voice every frame, even if its left channel repeats exactly.
+                        if SM.STEREO:
+                            p.ld(11, ST.INJ_SLOT)
+                            p.ifz(11, "LT", stale)
+                        else:
+                            stale()
+                    p.if_(8, "EQ", 0, lambda: p.if_(9, "EQ", 1, maybe_stale, kind="i"), kind="i")
                     p.ld(8, X["ju"])
                     _inj(p, L, 3, 8)
                     p.iconst(2, 0)
@@ -1618,12 +1732,21 @@ def inject(p: Prog, L: Layout) -> None:
                             p.fop(0, 0, "+", 2)
                             p.stpost(1, 0)
                         p.loop_r(10, 32, a1, one=12)
+                        if SM.STEREO:
+                            def add_right():
+                                ST.right_pointer(p, 0, 0)
+                                p.seti(1, 0)
+                                p.ld(8, X["ju"])
+                                _inj(p, L, 3, 8)
+                                p.loop_r(10, 32, a1, one=12)
+                            p.ld(0, ST.INJ_SLOT)
+                            p.ifz(0, "GE", add_right)
                         # v0.645: into an FX machine's voice: its amp held open (_amp_hold)
                         p.ld(9, X["jv"])
                         PP.raw_type(p, 2)
                         p.iconst(12, FX_TYPE)
                         p.ld(9, X["jv"])
-                        p.if_(2, "EQ", 12, lambda: _amp_hold(p), kind="i")
+                        p.if_(2, "EQ", 12, lambda: _amp_hold(p, L), kind="i")
                     p.if_(2, "LT", 12, add, kind="i")
                 p.if_(8, "EQ", 9, same, kind="i")
             p.ifz(0, "NE", go)
@@ -1662,6 +1785,7 @@ def frame(p: Prog, L: Layout) -> None:
     p.st(W["clr"], 0)
     p.st(X["zmask"], 0, "v0.642: no source to zero after the sends yet")
     p.st(X["injm"], 0, "v0.642: nothing routed in yet (ping.asm took last block's)")
+    _close_fx_amps(p, L)
     _voices(p, L)
     _routes(p, L)
     _effects_mask(p, L)

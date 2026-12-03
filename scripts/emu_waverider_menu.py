@@ -69,7 +69,7 @@ sys.path.insert(0, str(HERE))
 
 from emulib.image import differences                           # noqa: E402
 from emulib import bounded                                      # noqa: E402
-from emulib.machine import SNAP, Machine                       # noqa: E402
+from emulib.machine import DIGIKIT, SNAP, SYX, Machine                       # noqa: E402
 from emulib.panel import DOWN, LEFT, NO, RIGHT, UP, YES, Panel  # noqa: E402
 
 FUNC, SRC = (2, 0), (0, 1)             # codes 17 and 2 (code = channel * 8 + bit + 1)
@@ -128,61 +128,13 @@ ROUTE_OFFSET = 0xA5A                     # the frame's per-track routing words (
 TDM_TX, TDM_RX = 0x4E6E0100, 0x4E6DF100
 
 
-def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
-    """the scenario's run: -> what was checked (see the link16: step)"""
-    import random
-    from unicorn import UC_HOOK_CODE
-    # the +Drive, fresh for each scenario; the hooks once per machine
-    shared = link16.__dict__.setdefault("shared", {})
-    disk: dict[int, bytes] = {}
-    io = {"reads": 0, "writes": 0}
-    shared["disk"], shared["io"] = disk, io
-
-    def blk(uc_, address, size, user):
-        try:
-            blk_(address, shared["disk"], shared["io"])
-        except Exception as e:                  # noqa: BLE001 -- kept for the report
-            shared["io"].setdefault("errors", []).append(repr(e)[:200])
-
-    def blk_(address, disk, io):
-        sp = uc.reg_read(K.UC_M68K_REG_A7)
-        sector, n, buf = struct.unpack(">3I", bytes(uc.mem_read(sp + 4, 12)))
-        if address == BLK_READ:
-            io["reads"] += 1
-            data = b"".join(disk.get(sector + k, bytes(512)) for k in range(n // 512))
-            uc.mem_write(buf, data)
-        else:
-            io["writes"] += 1
-            data = bytes(uc.mem_read(buf, n))
-            for k in range(n // 512):
-                disk[sector + k] = data[512 * k:512 * k + 512]
-            if "log" in io:                     # v0.38 (emu_pools.py): every write, in order
-                io["log"].append((sector, data))
-    # the stock driver does not run here: each entry becomes moveq #0,%d0 ; rts, and the
-    # hook does its work first
-    if not shared.get("hooked"):
-        shared["hooked"] = True
-        for va in (BLK_READ, BLK_WRITE):
-            machine.write(va, bytes.fromhex("70004e75"))
-            uc.hook_add(UC_HOOK_CODE, blk, begin=va, end=va)
-    machine.write(BLK_READY, struct.pack(">I", 1))
-    machine.write(BLK_SECTORS, struct.pack(">I", 0x3A00000))   # 29 GiB
-
-    def long(name):
-        return struct.unpack(">I", machine.read(syms[name], 4))[0]
-
-    def call(name, *args):
-        return guest_call(syms[name], *args, limit=50_000_000)
-
-    def returned_d0():
-        return guest_call.returned["d0"]
-
+def sample_link_peer(machine, audio_isr, scenario, SL, SM):
+    """Decode the firmware's TDM blocks and return its DSP-side checksum replies."""
     # the DSP: its pool as words, the commands it took, the status it answers with
     pool: dict[int, int] = {}
     dsp = {"seq": None, "state": 0, "vdone": 0, "vsum": 0, "vsum2": 0, "send": None,
            "sseq": 0, "fast": 0, "slow": 0, "dropped": 0, "cmds": [], "sent_back": 0,
            "ram": 0, "ram_answer": 2 if scenario == "lowram" else 1}
-    rng = random.Random(16)
 
     def status_out():
         h = [SM.STATUS_MAGIC | dsp["state"], (dsp["seq"] or 0) & 0xFFFF, 0, 0, dsp["ram"], 0, 0, 0, 0, 0,
@@ -292,10 +244,66 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
 
     def period():
         tdm_out()
-        guest_call(ISR)
+        audio_isr()
         routing()
         tdm_in()
         status_out()        # the ISR copies the SPI reply over the tail each frame: ours again
+
+    return pool, dsp, route, status_out, period
+
+
+def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
+    """the scenario's run: -> what was checked (see the link16: step)"""
+    import random
+    from unicorn import UC_HOOK_CODE
+    # the +Drive, fresh for each scenario; the hooks once per machine
+    shared = link16.__dict__.setdefault("shared", {})
+    disk: dict[int, bytes] = {}
+    io = {"reads": 0, "writes": 0}
+    shared["disk"], shared["io"] = disk, io
+
+    def blk(uc_, address, size, user):
+        try:
+            blk_(address, shared["disk"], shared["io"])
+        except Exception as e:                  # noqa: BLE001 -- kept for the report
+            shared["io"].setdefault("errors", []).append(repr(e)[:200])
+
+    def blk_(address, disk, io):
+        sp = uc.reg_read(K.UC_M68K_REG_A7)
+        sector, n, buf = struct.unpack(">3I", bytes(uc.mem_read(sp + 4, 12)))
+        if address == BLK_READ:
+            io["reads"] += 1
+            if "read_sizes" in io: io["read_sizes"].append(n)
+            data = b"".join(disk.get(sector + k, bytes(512)) for k in range(n // 512))
+            uc.mem_write(buf, data)
+        else:
+            io["writes"] += 1
+            data = bytes(uc.mem_read(buf, n))
+            for k in range(n // 512):
+                disk[sector + k] = data[512 * k:512 * k + 512]
+            if "log" in io:                     # v0.38 (emu_pools.py): every write, in order
+                io["log"].append((sector, data))
+    # the stock driver does not run here: each entry becomes moveq #0,%d0 ; rts, and the
+    # hook does its work first
+    if not shared.get("hooked"):
+        shared["hooked"] = True
+        for va in (BLK_READ, BLK_WRITE):
+            machine.write(va, bytes.fromhex("70004e75"))
+            uc.hook_add(UC_HOOK_CODE, blk, begin=va, end=va)
+    machine.write(BLK_READY, struct.pack(">I", 1))
+    machine.write(BLK_SECTORS, struct.pack(">I", 0x3A00000))   # 29 GiB
+
+    def long(name):
+        return struct.unpack(">I", machine.read(syms[name], 4))[0]
+
+    def call(name, *args):
+        return guest_call(syms[name], *args, limit=50_000_000)
+
+    def returned_d0():
+        return guest_call.returned["d0"]
+
+    rng = random.Random(16)
+    pool, dsp, route, status_out, period = sample_link_peer(machine, lambda: guest_call(ISR), scenario, SL, SM)
 
     log = []
     out = {"scenario": scenario}
@@ -524,6 +532,158 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         out["ok"] = (loaded and an == 2 and near and len(ons) == 4 and set_rc == 0
                      and order == ["area", "entry"] and back_n == 3 and back == table
                      and out["disk_table"] == table and not route.get("changed"))
+    elif scenario == "stereo":
+        # stereo (v0.54-t1's field reports, docs/stereo-assessment.md): a stereo sample (format 2,
+        # int16 L R) on the +Drive beside a mono one, as after a power cycle. Hits 0 and 2 are on
+        # its L side only, hits 1 and 3 on its R side only. Checked: the loader gives the DSP every
+        # byte of both (4 bytes a frame for the stereo one) and the directory with its format;
+        # SLICE's read runs to its end (v0.54-t1: NO SAMPLE) and finds all four hits (the louder
+        # side); the editor's frames are (L + R) / 2 of the sample's own; the slot says stereo
+        n = 96000
+        hits = [0, 23040, 49024, 71040]     # off-grid attacks, alternating L/R
+        st_l, st_r = [0.0] * n, [0.0] * n
+        for j, h in enumerate(hits):
+            for k in range(6000):
+                (st_l if j % 2 == 0 else st_r)[h + k] = 0.8 * ((k * 37 % 50) / 25 - 1) * (1 - k / 6000)
+        mono_s = [0.3 * ((k % 50) / 25 - 1) for k in range(700)]
+        silence_frames, tiny_frames = 38411, 7
+        # Scan-window edge fixture: initial silence, a hit at the lowest search
+        # frame, one at the exclusive upper limit and one outside the window.
+        edge_signal = [0.0] * n
+        for frame in (640, 21120, 50880, 75072):
+            edge_signal[frame:frame + 128] = [0.7] * 128
+        sounds = [list(zip(st_l, st_r)), mono_s, [0.0] * silence_frames,
+                  [0.0] * tiny_frames, edge_signal]
+        img = SL.pool_bytes(sounds, base, [1.0] * 5, [SM.FMT_I16S] + [SM.FMT_I16] * 4,
+                            ["WIDE", "TRI", "SILENT", "TINY", "EDGES"])
+        img = bytearray(img + bytes((-len(img)) % 512))
+        hdr_dir = bytes(img[:SM.DATA_OFFSET])
+
+        def adler_st(b):
+            a_, b_ = 1, 0
+            for x in b:
+                a_ = (a_ + x) & 0xFFFFFFFF
+                b_ = (b_ + a_) & 0xFFFFFFFF
+            return (b_ << 16 ^ a_) & 0xFFFFFFFF
+        magic, nbytes, ck = 0x444E3251, len(img), adler_st(hdr_dir)
+        disk[STORE_SECTOR] = struct.pack(">5I", magic, 2, nbytes, ck,
+                                         (~magic ^ nbytes ^ ck) & 0xFFFFFFFF).ljust(512, b"\0")
+        for k in range(len(img) // 512):
+            disk[STORE_SECTOR + 1 + k] = bytes(img[512 * k:512 * k + 512])
+        # Stock disk's bank-A working image begins at sector 0x40000. Keep a marker
+        # there as well as the complete mod sample image. Every guest drive write is counted.
+        disk[0x40000] = b"COKi" + bytes(range(254)) * 2
+        original_disk = disk.copy()
+        io["log"] = []
+        # A DSP write beyond loaded sample data must not touch a neighboring bank-A voice.
+        protected_word = (len(img) + 0x1000) // 4
+        pool[protected_word] = 0x91B08CF7
+        periods = 0
+        # (the scenarios run in turn on one machine: the one before leaves the loader done, state 4,
+        # with its own pool; this +Drive and this DSP are new, and the loader starts again once it
+        # sees them. Loaded is state 4 again after that restart, not the state left over)
+        restarted = long("smp_lstate") != 4
+        while periods < 6000:
+            period()
+            call("smp_boot")
+            periods += 1
+            restarted = restarted or long("smp_lstate") != 4
+            if restarted and long("smp_lstate") == 4:
+                break
+        loaded = restarted and long("smp_lstate") == 4
+        frames_wrong, dir_wrong = 0, 0
+        for slot in range(len(sounds)):
+            addr, fr, _r, fmt = struct.unpack_from("<IIfI", img, 8 + 16 * slot)
+            lo = addr - base
+            for k in range(lo // 4, (lo + fr * (4 if fmt & 0xFF == SM.FMT_I16S else 2) + 3) // 4):
+                if pool.get(k) != struct.unpack_from("<I", img, 4 * k)[0]:
+                    frames_wrong += 1
+            for k in range((8 + 16 * slot) // 4, (8 + 16 * slot) // 4 + 4):
+                if pool.get(k) != struct.unpack_from("<I", img, 4 * k)[0]:
+                    dir_wrong += 1
+        call("smp_slot_fmt", 0)
+        fmt0 = returned_d0()
+        call("smp_analyse", 0)
+        an_rc = returned_d0()
+        for _ in range(600):
+            call("smp_boot")
+            call("smp_analysis", 0)
+            if returned_d0() == 2:
+                break
+        an = returned_d0()
+        buf = STACK_TOP - 0x2000
+        call("smp_onsets", buf, 16)
+        nos = returned_d0()
+        ons = list(struct.unpack(f">{nos}I", machine.read(buf, 4 * nos))) if 0 < nos <= 16 else []
+        call("smp_slice_grid", 0, n, buf, 8, 1)
+        grid_count = returned_d0()
+        grid = list(struct.unpack(">8I", machine.read(buf, 32))) if grid_count == 8 else []
+        # Existing onsets must move their nearest boundaries; silence at each
+        # odd eighth must keep its exact nominal position. This is the editor's
+        # production generator operating on the two PCM channels read above.
+        transient_grid = (len(grid) == 8 and grid[1::2] == [12000, 36000, 60000, 84000]
+                          and all(abs(at - hit) <= 64 for at, hit in zip(grid[::2], hits)))
+        f0, nf = hits[1] - 64, 256              # across the second hit's start (R only there)
+        call("smp_frames_read", 0, f0, nf)
+        ptr = returned_d0()
+        got = list(struct.unpack(f"<{nf}h", machine.read(ptr, 2 * nf))) if ptr else []
+        q = lambda x: max(-32768, min(32767, round(x * 32768)))        # noqa: E731
+        want_f = [(q(st_l[f0 + i]) + q(st_r[f0 + i])) >> 1 for i in range(nf)]
+        near = all(any(abs(o - h) <= 400 for o in ons) for h in hits)
+        # Check stale handles after reading an available stereo slot. A rejected read may
+        # never return the previous editor's buffer or queue playback at a stale location.
+        call("smp_frames_read", 5, f0, nf)              # the first unpopulated slot
+        missing_read = returned_d0()
+        call("smp_analyse", 5)
+        missing_analysis = returned_d0() & 0xffffffff
+        call("smp_lib_preview", 37)                    # valid library index with no entry
+        missing_preview = returned_d0() & 0xffffffff
+        call("smp_frames_read", 0, n - 1, 2)
+        over_end = returned_d0()
+        grid_cases = [
+            (2, silence_frames, 18, [silence_frames * i // 18 for i in range(18)]),
+            (3, tiny_frames, 18, list(range(tiny_frames))),
+            (4, n, 4, [640, 21120, 48000, 72000]),
+        ]
+        transient_grid_cases = []
+        for sample_slot, sample_frames, requested, expected in grid_cases:
+            call("smp_analyse", sample_slot)
+            for _ in range(600):
+                call("smp_boot")
+                call("smp_analysis", 0)
+                if returned_d0() == 2:
+                    break
+            analysis_ready = returned_d0() == 2
+            call("smp_slice_grid", sample_slot, sample_frames, buf, requested, 1)
+            count = returned_d0()
+            starts = list(struct.unpack(f">{count}I", machine.read(buf, 4 * count))) if 0 < count <= 64 else []
+            transient_grid_cases.append({"slot": sample_slot, "frames": sample_frames, "count": count,
+                                "starts": starts, "ok": analysis_ready and starts == expected})
+        changed_sectors = [sector for sector, raw in original_disk.items() if disk.get(sector) != raw]
+        added_sectors = [sector for sector in disk if sector not in original_disk]
+        writes = [(sector, len(raw) // 512) for sector, raw in io["log"]]
+        out.update(changed_existing_sectors=changed_sectors[:20], added_sector_count=len(added_sectors),
+                   new_sectors=sorted(added_sectors)[:20], write_ranges=writes[:30], drive_write_count=io['writes'])
+        # A new project initializes its list superblock and two list banks
+        # (pools.c / erase.c PL_SB..PL_END). No write may reach stock bank A,
+        # the header/directory/frames, or any sector outside those list banks.
+        bank_a_written = any(start < 0x48000 and start + count > 0x40000 for start, count in writes)
+        metadata_writes_only = all(0x6d0000 <= start and start + count <= 0x6e0300 for start, count in writes)
+        disk_unchanged = not changed_sectors and not bank_a_written and metadata_writes_only
+        out.update(bank_a_written=bank_a_written, metadata_writes_only=metadata_writes_only,
+                   protected_sectors=len(original_disk))
+        guard_unchanged = pool[protected_word] == 0x91B08CF7
+        out.update(protected_disk_unchanged=disk_unchanged, protected_pool_word_unchanged=guard_unchanged,
+                   missing_read=missing_read, missing_analysis=missing_analysis, missing_preview=missing_preview,
+                   over_end_read=over_end, loaded=loaded, periods=periods, frames_wrong=frames_wrong, dir_wrong=dir_wrong, fmt0=fmt0,
+                   analyse_rc=an_rc, analysis=an, onsets=ons, grid=grid, transient_grid=transient_grid,
+                   transient_grid_cases=transient_grid_cases, frames_read=bool(ptr), frames_same=got == want_f,
+                   frames_sound=max((abs(x) for x in got), default=0), routing_changed=route.get("changed", 0))
+        out["ok"] = (loaded and not frames_wrong and not dir_wrong and fmt0 == SM.FMT_I16S and an_rc == 0 and an == 2
+                     and near and len(ons) == 4 and transient_grid
+                     and all(result["ok"] for result in transient_grid_cases) and bool(ptr) and got == want_f and out["frames_sound"] > 5000
+                     and disk_unchanged and guard_unchanged and missing_read == over_end == 0
+                     and missing_analysis == missing_preview == 0xffffffff and not route.get("changed"))
     elif scenario == "slicebusy":
         # v0.40 (a user: "sometimes EDIT SLICE POINTS or CREATE SLICE GRID returns CANNOT READ
         # IT ... the slices are created on page 2 without the Slice Editor opening ...
@@ -540,7 +700,9 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         # END the next start, neighbours kept a frame wide; UNLINKED as before
         sys.path.insert(0, str(HERE.parent / "tools"))
         from dn2probe import pack7, unpack7     # noqa: PLC0415
-        hits = [0, 50000, 100000, 150000]
+        # The first three interior attacks lead/lag the 16-way boundaries. The
+        # final one lies midway between two boundaries and should move neither.
+        hits = [0, 48960, 100960, 150768, 181250]
         n0, n1 = 200000, 150000                # (n1: TRIM's read, more than a chunk)
         s0 = [0.0] * n0
         for h in hits:
@@ -599,7 +761,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         machine.write(snd_ + 0xDE, bytes([13]))
         machine.write(snd_ + 20 + 2 * rec_[1], struct.pack(">H", (1 + (rec_[2] >> 8)) << 8))
         item = SENTINEL + 0x3000                # (above the call stack)
-        S_OFF, S_MENU, S_GRID, S_WAIT, S_EDIT = 0, 1, 2, 3, 4
+        S_OFF, S_MENU, S_GRID, S_WAIT, S_EDIT, S_REPLACE = 0, 1, 2, 3, 4, 6
 
         def pop(kind, code, flags_or_d):
             it = bytearray(12)
@@ -678,8 +840,14 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 key(10)                         # CREATE SLICE GRID's dialog
                 knob(8, 1 if kind == "grid-on" else -1)
                 key(10)
+                if state() == S_REPLACE:
+                    key(10)
             passes = 0
+            loading_grid = None
             while state() == S_WAIT and passes < limit:
+                if kind == "grid-on" and what == "plain" and long("slc_ns"):
+                    loading_grid = (long("slc_ns"), long("slc_cur"),
+                                    struct.unpack(">III", machine.read(syms["slc_sl"], 12)))
                 if during:
                     during(passes)
                 ui_pass()
@@ -694,12 +862,32 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             call("smp_analysis_slot")
             an_slot = returned_d0()
             wave = an_ == 2 and an_slot == 0 and machine.read(SM.MIRROR + 0x78000, 1024) == hires_want()
+            grid_table = True
+            if kind.startswith("grid-"):
+                frames = long("slc_nfr")
+                count = min(frames, long("slc_grid_n"))
+                grid_table = 0 < got == ns == count <= 64
+                if grid_table:
+                    triples = struct.unpack(f">{3 * got}I", machine.read(buf_, 12 * got))
+                    starts, ends, loops = triples[::3], triples[1::3], triples[2::3]
+                    grid_table = (starts[0] < 2880 and ends == starts[1:] + (frames,)
+                                  and loops == starts and all(a < b for a, b in zip(starts, ends)))
+                    nominal = [frames * i // count for i in range(count)]
+                    if kind == "grid-off":
+                        grid_table = grid_table and list(starts) == nominal
+                    elif what == "plain":
+                        grid_table = grid_table and loading_grid == (count, 0, (0, frames // count, 0))
+                        # 200,000 source frames and 16 requested slices: miss an
+                        # attack by at most one 64-frame energy bin. Missing
+                        # attacks retain the exact grid point.
+                        shifted = {50000: hits[1], 100000: hits[2], 150000: hits[3]}
+                        grid_table = grid_table and all(
+                            abs(at - shifted[target]) <= 64 if target in shifted else at == target
+                            for at, target in zip(starts, nominal))
             fails = (long("slc_fails") if "slc_fails" in syms else 0) - fails0
             r_ = {"what": what, "kind": kind, "menu": opened, "editor": st_ == S_EDIT, "passes": passes,
-                  "ns": ns, "kept": got, "wave": wave, "fails": fails}
-            r_["ok"] = bool(opened and st_ == S_EDIT and fails == 0 and wave
-                            and (kind == "edit" or (ns == got and ns >= 1))
-                            and (kind != "grid-off" or ns == long("slc_grid_n")))
+                  "ns": ns, "kept": got, "wave": wave, "fails": fails, "grid_table": grid_table}
+            r_["ok"] = bool(opened and st_ == S_EDIT and fails == 0 and wave and grid_table)
             if st_ == S_EDIT:
                 key(12)                         # NO: the editor closes (its edit kept)
             elif st_ != S_OFF:
@@ -871,6 +1059,8 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             key(10)
             knob(8, -1)
             key(10)
+            if state() == S_REPLACE:
+                key(10)
             for _ in range(400):
                 if state() != S_WAIT:
                     break
@@ -1390,7 +1580,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         import emu_slicefine                    # noqa: PLC0415
         res = emu_slicefine.run({"machine": machine, "call": call, "long": long, "period": period,
                                  "disk": disk, "syms": syms, "SL": SL, "SM": SM, "base": base, "pool": pool,
-                                 "returned_d0": returned_d0, "item": SENTINEL + 0x3000,
+                                 "returned_d0": returned_d0, "io": io, "count_call": guest_call, "item": SENTINEL + 0x3000,
                                  "scratch": SENTINEL + 0x3400})
         disk.clear()
         out.update(res)
@@ -1727,6 +1917,8 @@ def main() -> int:
                         "record's short-name field (+0x30), with the reading code: where the SYN page's labels come from")
     p.add_argument("--pixel-callers", default=None, metavar="X0,Y0,X1,Y1",
                    help="for every setPixel inside the box, the code addresses on the stack: who draws it")
+    p.add_argument("--verify-panel-detents", action="store_true",
+                   help="require one matching stock UI-queue event for each spin, with UART RX at its guest interrupt priority")
     p.add_argument("--panel-writers", default=None, metavar="X0,Y0,X1,Y1",
                    help="every write to the two panel buffers (0x44622bc8, 0x44622fc8; 16 B a row) "
                         "inside the pixel box, with the code addresses on the stack")
@@ -1747,7 +1939,8 @@ def main() -> int:
     if a.isr_frame:
         INSTR_PER_SEC = 4_680_000              # emu.pit.INSTR_PER_SEC (digikit is on the path once Machine is built)
         isr_flags = dict(ssi0_request_hz=max(1, round(32 * INSTR_PER_SEC / a.isr_frame)), ssi0_legacy_upgrade=True)
-    machine = Machine(a.snapshot, **isr_flags)
+    machine = Machine(a.snapshot, syx=os.environ.get("DT2_SYX", SYX),
+                      digikit=os.environ.get("DNFW_DIGIKIT", DIGIKIT), **isr_flags)
     if a.isr_frame:
         from emu.pit import INSTR_PER_SEC as _ips
         assert _ips == INSTR_PER_SEC, "digikit's instruction clock changed: recalibrate --isr-frame"
@@ -1893,10 +2086,10 @@ def main() -> int:
     counts: dict[str, int] = {}
     frames_at_reset = [0]
     for va in a.count:
-        def counted(uc_, address, size, user):
+        def count_site(uc_, address, size, user):
             key = f"{address:#010x}"
             counts[key] = counts.get(key, 0) + 1
-        uc.hook_add(UC_HOOK_CODE, counted, begin=int(va, 0), end=int(va, 0))
+        uc.hook_add(UC_HOOK_CODE, count_site, begin=int(va, 0), end=int(va, 0))
 
     pixels: dict[str, int] = {}
     if a.pixel_callers:
@@ -2081,6 +2274,22 @@ def main() -> int:
             uc_.reg_write(K.UC_M68K_REG_D0, val & 0xFFFFFFFF)
         uc.hook_add(UC_HOOK_CODE, set_d0, begin=va, end=va)
     panel = Panel(machine, png_dir=str(png_dir))
+    detents = []
+    if a.verify_panel_detents:
+        panel.use_uart_priority()
+        # This image wraps stock queue_receive with smp_ui_pop. Observe the
+        # real record before the browser consumes it and marks it as handled.
+        entry = machine.long(0x4002F180)
+        offset = machine.read(entry, 256).index(bytes.fromhex("4eb940001928"))
+        received = entry + offset + 6
+
+        def record_detent(uc_, address, size, user):
+            ptr = uc_.reg_read(K.UC_M68K_REG_D0)
+            if ptr and machine.read(ptr, 1) == b"\x01":
+                code, delta = struct.unpack(">Ib", machine.read(ptr + 4, 5))
+                detents.append((code, delta))
+
+        uc.hook_add(UC_HOOK_CODE, record_detent, begin=received, end=received)
     # v0.33: what a freeze leaves (the owner's and testers' reports): the firmware's own fault
     # reporter (V%02x M%x P%08x: an exception), memory the CPU touched outside every mapped
     # region, and `alive` checkpoints (frames composed so far, the CPU's PC: a run whose
@@ -2117,24 +2326,23 @@ def main() -> int:
     # per-instruction hook while inside it (the hook is added at the entry and removed at the
     # rte, so the UI's own run stays uncounted and fast); the worst, the mean, and how many
     # ran past F (an overrun: on the unit the next frame's interrupt is late and the UI starves)
-    isr = {"delivered": 0, "cost": [], "overruns": 0, "frames0": machine.long(0x4058E8D4), "in": [0], "h": [None]}
+    isr = {"delivered": 0, "cost": [], "overruns": 0, "frames0": machine.long(0x4058E8D4), "h": None}
     ssi = machine.ev.get("ssi0_dma")
     if ssi is not None:
-        def isr_tick(uc_, address, size, user):
-            isr["in"][0] += 1
+        from emulib.instruction_counter import isr_counter
+        start_count, finish_count = isr_counter(uc)
 
         def isr_enter(uc_, address, size, user):
-            if isr["h"][0] is None:
-                isr["in"][0] = 0
-                isr["h"][0] = uc.hook_add(UC_HOOK_CODE, isr_tick)
+            if isr["h"] is None:
+                isr["h"] = start_count()
 
         def isr_leave(uc_, address, size, user):
-            if isr["h"][0] is not None:
-                uc.hook_del(isr["h"][0])
-                isr["h"][0] = None
+            if isr["h"] is not None:
+                cost = finish_count(isr["h"])
+                isr["h"] = None
                 isr["delivered"] += 1
-                isr["cost"].append(isr["in"][0])
-                if isr["in"][0] > a.isr_frame:
+                isr["cost"].append(cost)
+                if cost > a.isr_frame:
                     isr["overruns"] += 1
         uc.hook_add(UC_HOOK_CODE, isr_enter, begin=ISR, end=ISR)
         uc.hook_add(UC_HOOK_CODE, isr_leave, begin=ISR_RTE, end=ISR_RTE)
@@ -2162,8 +2370,20 @@ def main() -> int:
             panel.push_and_turn(int(enc), int(delta))
         elif step.startswith("spin:"):
             _, enc, delta = step.split(":")
-            machine.pc = panel.panelin.encoder(machine.m, panel.profile, int(enc), int(delta))
+            enc, delta = int(enc), int(delta)
+            detents.clear()
+            machine.pc = panel.panelin.encoder(panel.receiver, panel.profile, enc, delta)
             panel.settle(10_000_000)
+            if a.verify_panel_detents:
+                # PIT2 flushes the accumulator into the main-loop queue. Wait
+                # for that guest event without ever sending a second packet.
+                for _ in range(40):
+                    if detents:
+                        break
+                    panel.settle(1_000_000)
+                if detents != [(enc + 1, delta)]:
+                    raise RuntimeError(f"encoder {enc} delta {delta}: stock queue delivered {detents}")
+                panel.settle(150_000)  # let the browser consume the observed item
         elif step.startswith("press:") or step.startswith("release:"):
             kind, code = step.split(":")
             key = ((int(code) - 1) // 8, (int(code) - 1) % 8)
@@ -2405,6 +2625,9 @@ def main() -> int:
                   "overruns": isr["overruns"]},
               "faults": [{k: (f"{v:#x}" if isinstance(v, int) else sorted(f"{x:#x}" for x in v)[:8] if isinstance(v, set) else v)
                           for k, v in r.items()} for r in getattr(machine.m, "faults", [])[:20]]}
+    if a.verify_panel_detents:
+        from emulib.panel_debounce import verify_rollover
+        result["encoder_rollover"] = verify_rollover(machine, guest_call)
     print(json.dumps(result, indent=1))
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps(result, indent=1) + "\n")

@@ -38,9 +38,10 @@ CHORUS, FLANGER, PHASER, RINGMOD, REVERB = 6, 7, 8, 9, 10
 FIRST = CHORUS
 MFILT, MDLY = 11, 12                    # v0.637: the Monomachine's FILT and its delay (dnfw.mfx2.mnmchain)
 MCHN = 13                               # v0.638: the two in one: FILT, then the delay, on the same voice
-LAST = MCHN                             # the last effect built
+MCHN2 = 14                              # revised Flt+Dly sound/lock interpretation
+LAST = MCHN2                             # the last effect built
 NAMES = {CHORUS: "CHORUS", FLANGER: "FLANGER", PHASER: "PHASER", RINGMOD: "RING MOD", REVERB: "REVERB",
-         MFILT: "MNM FILT", MDLY: "MNM DLY", MCHN: "MNM F+D"}
+         MFILT: "MNM FILT", MDLY: "MNM DLY", MCHN: "MNM F+D", MCHN2: "MNM F+D v2"}
 
 RATE = 48000.0
 BLOCK = 32
@@ -545,6 +546,67 @@ def ring(p: Prog, L: Layout) -> None:
     p.sti(S["osc"], 2, 9)
 
 
+def ring_right(p: Prog, L: Layout) -> None:
+    """Run the existing ring + wet filter on a live stereo slot's right samples.
+    Both channels start with the same oscillator phase. Only the normal left pass
+    commits its advance. Each channel keeps its own two filter integrators."""
+    from ..sampler import stereo as ST
+    p.ld(9, L.C["t"])
+    p.iconst(12, 1)
+    p.iop(9, 9, "-", 12)
+    ST.find_slot(p, 9)
+    def right():
+        p.lsh(12, 0, 4)
+        p.iconst(13, ST.RING_STATE)
+        p.iop(13, 13, "+", 12)
+        p.st(ST.RING_CUR, 13)
+        p.seti(1, 13)
+        ST.right_pointer(p, 0, 0)
+        p.seti(0, 0)
+        p.seti(3, 0)
+        p.ldi(0, S["mix"], 2)
+        p.ifz(0, "EQ", lambda: (p.iconst(0, L.out), p.seti(3, 0)), kind="f")
+        p.ldi(0, S["osc"], 2)
+        p.st(ST.RING_PHASE, 0)
+        p.ld(0, L.C["fresh"])
+        p.ifz(0, "EQ", lambda: (p.ldi(0, 2, 1), p.ifz(0, "NE", lambda: (
+            p.ldi(7, 0, 1), p.ldi(4, 1, 1)))))
+        ring(p, L)
+        p.ld(13, ST.RING_CUR)
+        p.seti(1, 13)
+        p.sti(0, 1, 7)
+        p.sti(1, 1, 4)
+        p.lsh(0, 7, -23)
+        p.lsh(1, 4, -23)
+        p.iconst(12, 255)
+        p.iop(0, 0, "AND", 12)
+        p.iop(1, 1, "AND", 12)
+        p.iop(0, 0, "MAX", 1)
+        p.iconst(12, 0x7F + TOP_BITS)
+        p.if_(0, "LT", 12, lambda: p.iconst(0, 1), lambda: p.iconst(0, 0), kind="i")
+        p.sti(2, 1, 0)
+        p.ld(0, ST.RING_PHASE)
+        p.sti(S["osc"], 2, 0)
+        p.ldi(7, S["lp"], 2)
+        p.ldi(4, S["hp"], 2)
+        p.ld(9, L.C["t"])
+        p.iconst(12, 1)
+        p.iop(9, 9, "-", 12)
+        p.lsh(12, 9, 2)
+        p.iconst(13, PP.BUFFERS)
+        p.iop(13, 13, "+", 12)
+        p.seti(1, 13)
+        p.ldi(0, 0, 1)
+        p.seti(0, 0)
+        p.seti(3, 0)
+        p.ldi(0, S["mix"], 2)
+        p.ifz(0, "EQ", lambda: (p.iconst(0, L.out), p.seti(3, 0)), kind="f")
+        p.ld(11, PP.SAVE + 0x24)
+        p.iconst(12, BLOCK)
+        p.iop(11, 11, "MIN", 12)
+    p.ifz(0, "GE", right)
+
+
 def reverb(p: Prog, L: Layout) -> None:
     """REVERB: the track through two all-passes into four delay lines, each low-passed (DAMP) and
     fed back through a Householder matrix (DEC); GATE cuts it a time after the track's note."""
@@ -873,6 +935,9 @@ def render(p: Prog, L: Layout) -> None:
             p.ld(0, L.C["kind"])
             p.iconst(12, kinds[j])
             p.if_(0, "LE", 12, lambda: EFFECTS[kinds[i]](p, L), lambda: arm(j + 1), kind="i")
+        from ..sampler import machines as SM
+        if SM.STEREO:
+            ring_right(p, L)
         arm(0)
         p.sti(S["lp"], 2, 7)
         p.sti(S["hp"], 2, 4)
@@ -1033,7 +1098,7 @@ def track(p: Prog, L: Layout) -> None:
         """v0.636: CHORUS, FLANGER, PHASER and REVERB run post-sum now (dnfw.mfx2): here only the stock
         filter is kept off their tracks; this loop keeps RING MOD. v0.645: and MNM F+D's band filter open"""
         p.iconst(12, MCHN)
-        p.if_(8, "EQ", 12, band_open, kind="i")
+        p.if_(8, "GE", 12, band_open, kind="i")
         p.lsh(12, 9, 9)
         p.lsh(13, 9, 5)
         p.iop(12, 12, "+", 13)

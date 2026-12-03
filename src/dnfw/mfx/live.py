@@ -376,7 +376,7 @@ def block(v: Voice, kind: int, buf: list[float], rec: dict[int, float], note: fl
     return list(buf) if mix == 0.0 else out
 
 
-HANDED_ON = (X.CHORUS, X.FLANGER, X.PHASER, X.REVERB, X.MFILT, X.MDLY, X.MCHN)
+HANDED_ON = (X.CHORUS, X.FLANGER, X.PHASER, X.REVERB, X.MFILT, X.MDLY, X.MCHN, X.MCHN2)
 
 
 def frame(voices: list[Voice], kinds: list[int], bufs: list[list[float]], recs: list[dict],

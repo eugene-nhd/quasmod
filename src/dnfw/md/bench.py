@@ -44,13 +44,14 @@ def unpack(s: str) -> list[float]:
     return [x * K.Q23 for x in struct.unpack(f"<{len(raw) // 4}i", raw)]
 
 
-_TABLE_MEM: dict[int, dict[int, int]] = {}
+_TABLE_MEM: dict[tuple[int, int, int | None], dict[int, int]] = {}
 
 
 def table_mem(L: K.Layout) -> dict[int, int]:
     """The tables as the DSP holds them: the ROM's from the firmware, and the sine as the
     DSP's own fill computes it (run once here, through the DSL)."""
-    if L.tables not in _TABLE_MEM:
+    key = L.tables, L.T[K.SHIPPED], L.ready
+    if key not in _TABLE_MEM:
         m: dict[int, int] = {}
         data = K.tables_bytes()
         base = L.T[K.SHIPPED]
@@ -63,9 +64,10 @@ def table_mem(L: K.Layout) -> dict[int, int]:
         p = Prog("run", mem=mem)
         for _ in range(K.Z_N // K.Z_PER_BLOCK):
             K.table_fill(p, L)
-        m.update({a: v for a, v in mem.w.items() if L.tables <= a < L.T[K.SHIPPED]})
-        _TABLE_MEM[L.tables] = m
-    return _TABLE_MEM[L.tables]
+        decoded_end = L.tables + K.TABLE_LAYOUT[K.SHIPPED][0]
+        m.update({a: v for a, v in mem.w.items() if L.tables <= a < decoded_end})
+        _TABLE_MEM[key] = m
+    return _TABLE_MEM[key]
 
 
 class Bench:
@@ -76,6 +78,7 @@ class Bench:
         tm = table_mem(self.L)
         self.mem = Mem(lambda a: tm.get(a, 0))
         self.first = True
+        self.poison = None                     # a random.Random: garbage in the P-I scratch before each render
 
     def _prog(self) -> Prog:
         p = Prog("run", mem=self.mem)
@@ -97,16 +100,21 @@ class Bench:
             self.first = False
         if trig:
             self.M.trig(p, self.L)
+        if self.poison is not None:            # v0.75: the P-I block scratch is nobody's between renders
+            for k in range(K.PI_SCRATCH_WORDS):
+                self.mem.put(self.L.pi + 4 * k, self.poison.getrandbits(32))
         self.M.render(p, self.L)
         self.steps = p.steps
         return [struct.unpack("<f", struct.pack("<I", self.mem.get(self.L.state + 4 * (K.OUT0 + k))))[0]
                 for k in range(32)]
 
 
-def run_case(M, case: dict) -> tuple[list[float], list[float]]:
-    """-> (ours, the Machinedrum's), every sample of the case."""
+def run_case(M, case: dict, poison=None) -> tuple[list[float], list[float]]:
+    """-> (ours, the Machinedrum's), every sample of the case. POISON (a random.Random): the
+    P-I block scratch is filled with garbage before every render."""
     ev = {b: (inputs, trig) for b, inputs, trig in case["events"]}
     b = Bench(M)
+    b.poison = poison
     ours = []
     for k in range(case["nblocks"]):
         if k in ev:
@@ -134,10 +142,23 @@ def compare(ours: list[float], theirs: list[float]) -> dict:
 LIKE_LEVEL_DB, LIKE_BAND_DB = 1.0, 3.0
 
 
+# v0.72: EFM's operators with feedback (CB, HH, CY) in float (efm.EXACT): the feedback loop turns
+# a one-LSB difference into a different phase within a few hundred samples, so, like the float TRX
+# hats, they are held by level and octave-band shape; EFM's other machines still by 60 dB SNR
+EFM_FEEDBACK = ("EFM-CB", "EFM-HH", "EFM-CY")
+# v0.72: P-I's metal (RC, CC, HH: pi_rc.py), whose resonators run on trx2.wmul, float since v0.72
+PI_METAL = ("PI-RC", "PI-CC", "PI-HH")
+
+
 def float_filters(name: str) -> bool:
-    """a TRX machine whose filters run in float"""
-    from . import trx2
-    return not trx2.EXACT and name.startswith("TRX-") and name != "TRX-CP"
+    """a machine whose arithmetic runs in float and decorrelates sample for sample: a TRX machine
+    with float filters (v0.51), an EFM machine with operator feedback, or P-I's metal (v0.72)"""
+    from . import efm, trx2
+    if name in EFM_FEEDBACK:
+        return not efm.EXACT
+    if name in PI_METAL:
+        return not trx2.WMUL_EXACT
+    return (not trx2.EXACT or not trx2.WMUL_EXACT) and name.startswith("TRX-") and name != "TRX-CP"
 
 
 def likeness(ours, theirs, rate: float = 44100.0) -> dict:

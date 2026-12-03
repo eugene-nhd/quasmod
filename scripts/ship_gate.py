@@ -130,6 +130,7 @@ from dnfw.waverider import dsp                             # noqa: E402
 
 sys.path.insert(0, str(HERE))
 import gate_cache                                          # noqa: E402
+import gate_sections                                       # noqa: E402
 
 MAIN_BASE = 0x40000400
 # CODE chunks that hold only data, reached through a pointer and never jumped to.
@@ -182,6 +183,27 @@ TESTS = ["test/test_safety.py", "test/test_mods_list.py", "test/test_mods_platfo
          "test/test_mnmchain.py",
          "test/test_mfx2_tracks.py",                        # v0.640: one effect a track, ROUTE AUDIO TO, FX machine
          "test/test_route_layout.py"]                       # v0.640: the routing screen's layout (native build)                           # v0.637: MNM FILT and MNM DLY (dnfw.mfx2.mnmchain)                      # v0.637: DDRW's own host (TIME, BR)
+# v0.647: item regressions remain part of the future exact-file gate.
+TESTS += [
+    "test/test_bug03_lock_delta.py",
+    "test/test_bug03_sound_lock_travel.py",
+    "test/test_bug04_overload_diagnostic.py",
+    "test/test_bug06_oneshot_dsp.py",
+    "test/test_bug07_undo_routes.py",
+    "test/test_bug09_transpose_preview.py",
+    "test/test_bug10_dens_dsp.py",
+    "test/test_fr05_upstream_optimizations.py",
+    "test/test_panel_uart_irq.py",
+    "test/test_md.py",
+    "test/test_v0647_attack_defaults.py",
+    "test/test_v0647_bug01_zoom.py",
+    "test/test_v0647_bug02_lock_keys.py",
+    "test/test_v0647_bug05_dtim.py",
+    "test/test_v0647_bug08_delay.py",
+    "test/test_v0647_fr01_auto_preview.py",
+    "test/test_v0647_fr02_stereo.py",
+    "test/test_v0647_fr03_dtim_snap.py",
+]
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
 # v0.38 (owner, 2026-11-01): the steps by name, for --only and --list, in the order a full run
@@ -209,12 +231,18 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("fxload-sampler", "the Digitakt's sample machines into MnM Reverb, routed and in their own slot (SHARC)"),
        ("fxload-load", "routed FX chains in a fuller project: no frame overrun (SHARC)"),
        ("keepsamp", "SAMP kept across sample machines (ColdFire)"),
+       ("dtimplay", "BUG-05 microtimed DTIM lock playback (ColdFire)"),
+       ("live-record", "live recording of notes and parameter locks across machines (ColdFire)"),
+       ("delayctrl", "BUG-05 / FR-03 DTIM fine input and note divisions (ColdFire)"),
+       ("dtim-wet", "Monomachine DTIM wet pitch, sample counts and instruction budget (SHARC)"),
+       ("dtim-native", "DTIM playback against the original Monomachine DSP"),
+       ("dtim-control-audio", "DTIM from physical encoder through sequencer and rendered audio"),
        ("functurn", "FUNC + turn (ColdFire)"),
        ("aniz", "start-up animation, every frame"),
        ("depack", "the instrument's own depacker on every repacked section"),
        ("recorder", "recorder screen (ColdFire)"),
        ("mnmpages", "Monomachine pages and detents (ColdFire)"),
-       ("playdet", "PLAY two detents a choice (ColdFire)"),
+       ("playdet", "PLAY choice quantization after panel input scaling (ColdFire)"),
        ("stfmt", "stereo format 2 (ColdFire)"),
        ("question", "stock questions and held keys (ColdFire)"),
        ("mnmdefaults", "Monomachine start values (ColdFire)"),
@@ -226,6 +254,14 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("stockname", "stock NAME screen: NO, and its fallback (ColdFire)"),
        ("slice", "SLICE menus and SLICES keys (ColdFire)"),
        ("samplist", "sample list, browser, playhead (ColdFire)"),
+       ("grid-gestures", "PAGE looping and trig parameter locks through the panel (ColdFire)"),
+       ("grid-dsp", "GRID slice selection, playback boundaries and sample output (SHARC)"),
+       ("slice-length-dsp", "SLICE length and note wrapping through rendered sample output (SHARC)"),
+       ("slice-length-panel", "slice count on manual and sequenced note-on frames (ColdFire)"),
+       ("digitakt-src-turns", "Digitakt SRC encoder response and REPITCH parameters (ColdFire)"),
+       ("samplerdisplay", "Digitakt machine SRC pages and stereo slice editor (ColdFire)"),
+       ("sample-ui", "sample transpose badge and file preview actions (ColdFire)"),
+       ("sample-picker", "bank A sample picker, held trigs and multi-select manager through the panel (ColdFire)"),
        ("trigsamp", "trig held + D: the sample list (ColdFire)"),
        ("colsw", "MACHINE SEL columns, SYN held (ColdFire)"),
        ("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)"),
@@ -241,6 +277,8 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("tunerec", "microtuning: each project's tuning record (ColdFire)"),
        ("slicefine", "SLICE editor: live edits, zero-crossing snap, deep zoom, a played slice picked (ColdFire)"),
        ("thres", "THRES on both processors (coupled)"),
+       ("stload", "FR-02 stereo load, analysis and editor frames (ColdFire)"),
+       ("stroute", "FR-02 stereo L/R identity through both processors (coupled)"),
        ("fineswap", "STRT/LEN/LOOP fine records swapped in and out (ColdFire)"),
        ("fineknob", "STRT's knob against stock's fine FREQ (ColdFire)"),
        ("link16", "sample link (ColdFire)"),
@@ -424,7 +462,7 @@ def main() -> int:
         return 2
 
     build_bytes = read_image(a.build)
-    sha = hashlib.sha256(a.build.read_bytes()).hexdigest()
+    sha = hashlib.sha256(a.build.read_bytes() if a.build.suffix.lower() == ".zip" else build_bytes).hexdigest()
     work = pathlib.Path(tempfile.mkdtemp(prefix="ship_gate_", dir=ROOT / "out"
                                          if (ROOT / "out").is_dir() else None))
     logs = work / "logs"
@@ -470,6 +508,10 @@ def main() -> int:
                                "differ between a full and an --only run; import it in the setup")
             ins = gate_cache.inputs(tdir, work, logs)
             ins.update(own_inputs(own))
+            if own is None:
+                # The full gate independently depacks both real images before it
+                # may reuse any verdict that saw a worker's prepared sections.
+                ins["@WORK/gate-image-inputs"] = image_dependency
             gate_cache.store(ROOT, name, key, ins, detail, sha)
         return ok, detail
 
@@ -493,12 +535,18 @@ def main() -> int:
         # setup: everything below runs in a full run and in an --only run alike (the build
         # read, its sections written, every step's commands made), so a step's commands and
         # this script's own inputs are the same in both
-        stock = load(read_image(a.stock))
-        built = load(build_bytes)
-        sec3 = built.container.find(3).unpack()
-        stock3 = stock.container.find(3).unpack()
-        stock7 = stock.container.find(7).unpack()
-        sec7 = built.container.find(7).unpack()
+        stock_bytes = read_image(a.stock)
+        prepared = os.environ.get("DNFW_GATE_SECTIONS")
+        sections = None
+        if only is not None and not wanted("preflight") and prepared:
+            sections = gate_sections.read_prepared(prepared, stock_bytes, build_bytes)
+        if sections is None:
+            stock = load(stock_bytes)
+            sections = (*gate_sections.unpack(stock), *gate_sections.unpack(load(build_bytes)))
+        stock3, stock7, sec3, sec7 = sections
+        image_key = gate_sections.fingerprint(stock_bytes, build_bytes, sections).encode("ascii")
+        (work / "gate-image-inputs").write_bytes(image_key)
+        image_dependency = "f:" + hashlib.sha256(image_key).hexdigest()
         bdir = work / "build"
         bdir.mkdir()
         (bdir / "section_3_MAIN_OS.bin").write_bytes(sec3)
@@ -778,6 +826,14 @@ def main() -> int:
         EMU_ENV = {"DT2_MAIN_IMG": str(pathlib.Path(os.environ["DT2_SECTIONS"]) / "section_3_MAIN_OS.bin"),
                    "DNFW_EMU_FLAGS": '{"weakptr": false}',
                    "DNFW_LOWTRAP": "1"}   # v0.46: every emulator step traps wild reads (emulib/lowtrap.py)
+        # The image-comparison probes use Pillow and the bench's patched
+        # Unicorn/Capstone bindings together. Preserve this environment in
+        # their nested emulator children and in the gate cache keys.
+        ui_python = os.environ.get("DNFW_UI_PYTHON", a.venv)
+        ui_digikit = pathlib.Path(os.environ.get("DNFW_DIGIKIT", ROOT.parent / "digikit"))
+        ui_paths = [str(ROOT / "src"), str(HERE), str(ui_digikit), str(ui_digikit / "tools"),
+                    os.environ.get("DNFW_UI_EMU_PACKAGES"), os.environ.get("PYTHONPATH")]
+        ui_env = {**EMU_ENV, "PYTHONPATH": os.pathsep.join(path for path in ui_paths if path)}
         if "smp_tdm_sent" in lay:
             syms = work / "link16_syms.json"
             syms.write_text(json.dumps({k: v for k, v in lay.items() if k.startswith("smp_")}))
@@ -1098,7 +1154,7 @@ def main() -> int:
             from dnfw.sampler import machines as SMx    # noqa: PLC0415
             hires = hex(SMx.MIRROR + 0x78000)
             pat = bytes((k * 37) % 200 for k in range(1024)).hex()
-            tb = _st.pack(">9I", 0, 30000, 0, 36000, 70000, 40000, 72000, 140000, 72000).hex()
+            tb = _st.pack(">9I", 0, 30000, 0, 36000, 70000, 40000, 70000, 140000, 70000).hex()
             kit = 0x4210C08C
             pk = ",".join(f"poke:{kit + 52 + 1163 * t + 0xDE:#x}:0d,poke:{kit + 52 + 1163 * t + 108:#x}:0000"
                           for t in range(16))
@@ -1110,12 +1166,13 @@ def main() -> int:
                      f"poke:{g['slc_cur']}:00000000,poke:{g['slc_sl']}:{tb},poke:{g['slc_state']}:00000004,"
                      f"wait:6,png:e1,right,wait:5,spin:4:6,wait:5,png:e2,mem:{g['slc_cur']}:4,"
                      f"mem:{g['slc_sl']}:36,"
-                     # v0.26: FUNC + RIGHT splits the picked slice in two, FUNC + LEFT removes it
+                     # FUNC + RIGHT selects the newly split right half; FUNC + LEFT deletes it and selects left.
                      f"press:17,wait:2,right,wait:3,release:17,wait:3,mem:{g['slc_ns']}:4,mem:{g['slc_sl']}:48,"
                      f"press:17,wait:2,left,wait:3,release:17,wait:3,mem:{g['slc_ns']}:4,"
                      # v0.27: FUNC held, E moves the start at its normal step (FUNC + YES's preview between moves)
                      f"mem:{g['slc_cur']}:4,mem:{g['slc_sl']}:36,press:17,wait:2,spin:4:3,wait:5,release:17,wait:3,"
                      f"mem:{g['slc_sl']}:36,"
+                     f"press:17,wait:2,left,wait:3,release:17,wait:3,mem:{g['slc_ns']}:4,mem:{g['slc_sl']}:36,"
                      f"no,wait:6,mem:{g['slc_state']}:4,"
                      # v0.33: YES on the SLICE track's page answers (the menu, or NO SAMPLE ON
                      # SAMP) after MACHINE SEL (FUNC + SRC, NO: its keys' releases never reach the
@@ -1151,8 +1208,8 @@ def main() -> int:
             # slc_pop and slc_poll directly): RIGHT held in the editor (six slices) picks the next slice at
             # once, again after 0.4 s and every 0.08 s (the firmware's clock stepped by hand: it stands
             # still in this emulator), and stops when the key is let go; then a ZOOM detent: the view
-            # drawn narrows a step every 40 ticks, a different screen each step, and the screen it rests
-            # on is, byte for byte, the screen the same view gives with no glide (two seconds undrawn)
+            # drawn tracks the shorter 144-tick transition, with 16-tick redraws, and the screen it rests
+            # on matches the same view reached in one poll after the transition interval.
             held_cmd = None
             if "slc_repeats" in lay:
                 sheld_g = {k: hex(lay[k]) for k in ("slc_repeats", "slc_visn", "slc_vis0", "smp_held_lo")}
@@ -1163,14 +1220,17 @@ def main() -> int:
                     return ",".join([f"poke:{NOWA}:{t:08x}", "wait:4", *more])
                 sheld_steps = (f"wait:2,{pk},tap:2,wait:10,poke:{hires}:{pat},poke:{g['slc_nfr']}:00023280,"
                           f"poke:{g['slc_ns']}:00000006,poke:{g['slc_cur']}:00000000,poke:{g['slc_sl']}:{tb6},"
-                          f"poke:{g['slc_state']}:00000004,wait:6,"
+                          f"poke:{sheld_g['slc_vis0']}:00000000,poke:{lay['slc_view0']:#x}:00000000,"
+                          f"poke:{sheld_g['slc_visn']}:00023280,poke:{g['slc_state']}:00000004,wait:6,"
                           + clk(T0) + f",press:15,wait:4,mem:{g['slc_cur']}:4,mem:{sheld_g['smp_held_lo']}:4,"
                           + ",".join(clk(T0 + d, f"mem:{g['slc_cur']}:4") for d in (560, 620, 700, 760, 850, 900, 1000, 1100))
                           + ",release:15,wait:4," + clk(T0 + 3000, f"mem:{g['slc_cur']}:4")
                           + f",mem:{sheld_g['slc_repeats']}:4,mem:{sheld_g['smp_held_lo']}:4,"
-                          + clk(T1) + f",png:r0,spin:5:1,mem:{sheld_g['slc_visn']}:4,"
-                          + ",".join(clk(T1 + 40 * k, f"mem:{sheld_g['slc_visn']}:4", f"png:g{k}") for k in range(1, 41))
-                          + ",png:r1,spin:5:-1," + clk(T1 + 4000) + ",spin:5:1," + clk(T1 + 8000, "png:s1")
+                          + clk(T1) + f",png:r0,spin:5:16,mem:{sheld_g['slc_visn']}:4,"
+                          + ",".join(clk(T1 + 16 * k, f"mem:{sheld_g['slc_visn']}:4", f"png:g{k}") for k in range(1, 13))
+                          # Both settled frames retain the same transient minimap. The second zoom
+                          # receives its whole transition in one clock advance.
+                          + ",png:r1,spin:5:-16," + clk(T1 + 4000) + ",spin:5:16," + clk(T1 + 4256, "png:s1")
                           + f",mem:{sheld_g['slc_visn']}:4,mem:{sheld_g['slc_vis0']}:4")
                 sheld_js = work / "sliceheld.json"
                 held_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT,
@@ -1185,19 +1245,19 @@ def main() -> int:
                     return [int(v, 16) for k, v in m.items() if k == addr or k.startswith(addr + "@")]
                 cur, held = seq(g["slc_cur"]), seq(sheld_g["smp_held_lo"])
                 vn = seq(sheld_g["slc_visn"])
-                glide, rest = vn[:41], vn[41]          # v0.633: 40 steps (a sixth of the way each)
+                glide, rest = vn[:13], vn[13]
                 shot = {n: pathlib.Path(q).read_bytes() for n, q in r["screens"].items()}
-                mid = [shot[f"g{k}"] for k in range(1, 41)]
+                mid = [shot[f"g{k}"] for k in range(1, 13)]
                 return {"held RIGHT: one slice at once, again after 0.4 s, then every 0.08 s, to the last":
                         cur[:9] == [1, 1, 2, 2, 3, 3, 4, 4, 5],
                         "let go: no more": cur[9] == 5 and seq(sheld_g["slc_repeats"]) == [4]
                         and held[0] >> 15 & 1 == 1 and held[1] >> 15 & 1 == 0,
-                        "ZOOM: the view drawn narrows every step, never past the view set, onto it":
+                        "BUG-01 ZOOM: the view drawn narrows every step, never past the view set, onto it":
                         glide[0] > glide[-1] == 72000 and all(x >= y for x, y in zip(glide, glide[1:]))
-                        and len(set(glide)) >= 15 and 144000 > glide[0] > 72000,
-                        "a different screen each step of the glide": len(set(mid)) >= 15 and shot["r0"] not in mid[1:],
+                        and len(set(glide[:10])) >= 8 and glide[10:] == [72000] * 3 and 144000 >= glide[0] > 72000,
+                        "BUG-01 a different screen each step of the glide": len(set(mid[:9])) >= 7 and shot["r0"] not in mid[1:],
                         "at rest the screen is the one the same view gives with no glide":
-                        shot["r1"] == shot["s1"] == mid[-1] and rest == 72000 and seq(sheld_g["slc_vis0"]) == [72000]}
+                        shot["r1"] == shot["s1"] == mid[-1] and rest == 72000 and seq(sheld_g["slc_vis0"]) == [120000 - (72000 * (120000 * 1024 // 144000) // 1024)]}
 
             def slc_body(tdir):
                 rc, out = run("slice menus", slc_cmd, logs, env=EMU_ENV, trace=tdir)
@@ -1227,8 +1287,13 @@ def main() -> int:
                              "split": int(m[g["slc_ns"]], 16) == 4 and split[3] == table[3]
                              and split[6] == split[3] + (70000 - split[3]) // 2 == split[4]
                              and split[7] == 70000
-                             and split[9:12] == [72000, 140000, 72000],   # slice 3, as it was
-                             "removed": int(m[f"{g['slc_ns']}@4"], 16) == 3,
+                             and split[9:12] == [70000, 140000, 70000],   # slice 3, as it was
+                             "LEFT removes the new right half and returns the selection to the left half":
+                             int(m[f"{g['slc_ns']}@4"], 16) == 3 and int(m[f"{g['slc_cur']}@5"], 16) == 1
+                             and list(_st.unpack(">9I", bytes.fromhex(m[f"{g['slc_sl']}@6"]))) == split[:6] + split[9:],
+                             "second LEFT removes the selected interval and preserves the outer slices":
+                             int(m[f"{g['slc_ns']}@8"], 16) == 2
+                             and list(_st.unpack(">9I", bytes.fromhex(m[f"{g['slc_sl']}@9"])))[:6] == split[:3] + split[9:],
                              "FUNC + E: the normal step": (lambda c, a, b: b[3 * c] - a[3 * c] >= 3 * (0x23280 // 128))(
                                  int(m[f"{g['slc_cur']}@5"], 16),
                                  _st.unpack(">9I", bytes.fromhex(m[f"{g['slc_sl']}@6"])),
@@ -1243,7 +1308,7 @@ def main() -> int:
                     good = all(facts.values()) and busy_ok
                     why = str(facts) + f" notes {notes}" + busy_why
                 return good, ("menu, grid dialog and editor drawn; RIGHT picks slice 2, E moves its start, NO "
-                 "closes; FUNC + RIGHT splits slice 2, FUNC + LEFT removes it; FUNC + E moves at the normal step; KEYBOARD on a SLICE track: each key its own note, stock's (trig 9, 10, 2: 60, 63, 75, as stock OS 1.11 gives), the slice that note's, as the DT2's"
+                 "closes; FUNC + RIGHT selects the new right half, repeated FUNC + LEFT deletes each selection and moves left; FUNC + E moves at the normal step; KEYBOARD on a SLICE track: each key its own note, stock's (trig 9, 10, 2: 60, 63, 75, as stock OS 1.11 gives), the slice that note's, as the DT2's"
                               + ("; v0.40: EDIT SLICE POINTS and CREATE SLICE GRID (TR.DET OFF, ON, after CLEAR) reach the "
                                  "editor every time while the loader, TRIM's read, LOAD TO PROJECT, a preview, refused reads, "
                                  "a take saving and normalising, a project switch are in flight; LINKED START/END move the "
@@ -1260,7 +1325,8 @@ def main() -> int:
             sid = SMx.SLICE_REC
             kit = 0x4210C08C
             get = ",".join(f"call:0x40037c52:0:{sid}:{k},wait:2" for k in (0, 2, 4))
-            steps = (f"wait:3,poke:{kit + 52 + 0xDE:#x}:0c,wait:4,tap:2,wait:6,tap:19,wait:6,tap:25,wait:4,"
+            grid_cell = kit + 52 + 20 + 2 * SMx.RECORDS[SMx.GRID_REC][0]
+            steps = (f"wait:3,poke:{kit + 52 + 0xDE:#x}:0c,poke:{grid_cell:#x}:6000,wait:4,tap:2,wait:6,tap:19,wait:6,tap:25,wait:4,"
                      f"tap:27,wait:4,tap:29,wait:4,tap:19,wait:6,yes,wait:6,png:m,yes,wait:6,"
                      f"mem:{lay['slc_alloc_n']:#x}:4,{get},yes,wait:6,down,wait:3,yes,wait:6,yes,wait:6,{get},"
                      f"no,wait:6,mem:{lay['slc_state']:#x}:4,{get}")
@@ -1280,6 +1346,12 @@ def main() -> int:
             al_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
                       "--snapshot", snap, "--steps", steps, "--png-dir", work / "alloc", "--json", js]
 
+            alloc64_report = work / "alloc64.json"
+            alloc64_cmd = [ui_python, "-u", "scripts/emu_v0647_locks.py", "--id", "GRID-64",
+                           "--main", bdir / "section_3_MAIN_OS.bin", "--stock", work / "stock_section_3_MAIN_OS.bin",
+                           "--snapshot", snap, "--layout", ROOT / "src/dnfw/mods/waverider_code.json",
+                           "--json", alloc64_report, "--png-dir", work / "alloc64"]
+
             def al_body(tdir):
                 rc, out = run("grid allocate", al_cmd, logs, env=EMU_ENV, trace=tdir)
                 why, good = out[-800:], False
@@ -1293,7 +1365,8 @@ def main() -> int:
                              "closed": sts[:1] == [0],
                              # v0.60 (impbox): NO exits and keeps RANDOM's locks, as the DT2 does
                              "RANDOM changed the locks": d0[3:6] != [512, 1024, 1536],
-                             "RANDOM's locks are slices": all(v % 512 == 0 and 512 <= v <= 63 * 512 for v in d0[3:6]),
+                             "RANDOM picks valid fixed slices on the 64-slice grid":
+                             all(v == 0x7f00 or (v % 512 == 0 and 512 <= v <= 63 * 512) for v in d0[3:6]),
                              "NO keeps RANDOM's locks": len(d0) >= 9 and d0[6:9] == d0[3:6]}
                     if letgo:
                         trk = [int(v, 16) for k, v in m.items() if k.split("@")[0] == "0x42431a6c"]
@@ -1308,10 +1381,22 @@ def main() -> int:
                                       "YES off the page opens nothing": sts[7:8] == [0]})
                     good = all(facts.values())
                     why = str(facts) + f" {d0} states {sts}"
-                return good, ("GRID's ALLOCATE SLICE: LINEAR locks slices 1..3 on three placed trigs; RANDOM "
-                              "changes them and NO exits keeping them" + ("; v0.42: open RANDOM lets go on another track and on another "
-                              "page, and YES there opens nothing" if letgo else "") if good else why)
-            later("alloc", "GRID allocate slice locks (ColdFire)", "GRID allocate slice locks (ColdFire)", [al_cmd, sorted(EMU_ENV.items())], al_body)
+                if not good:
+                    return False, why
+                rc, out = run("GRID 64 allocation", alloc64_cmd, logs, env=ui_env, trace=tdir)
+                if rc or not alloc64_report.is_file():
+                    return False, out[-1200:]
+                report = json.loads(alloc64_report.read_text())
+                endpoint = [n << 9 for n in range(1, 64)] + [0x7f00]
+                linear, random = report.get("linear", []), report.get("random", [])
+                main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
+                good = (report.get("id") == "GRID-64" and report.get("passed") is True
+                        and report.get("section3_sha256") == main_hash and linear == endpoint + endpoint[:1]
+                        and len(random) == 65 and 0x7f00 in random and set(random) <= set(endpoint))
+                return good, ("GRID's ALLOCATE SLICE keeps its locks on exit, closes on a track/page change, "
+                              "wraps 65 notes through slices 1..64,1, and RANDOM reaches slice 64" if good else str(report)[-1600:])
+            later("alloc", "GRID allocate slice locks (ColdFire)", "GRID allocate slice locks (ColdFire)",
+                  [al_cmd, alloc64_cmd, [sha], sorted(EMU_ENV.items()), sorted(ui_env.items())], al_body)
 
         # 6f. v0.25: the sample pages' playhead (the DSP's positions, poked as the link would
         # leave them), the DT2-style sample list (it opens on SAMP's change; DOWN moves SAMP,
@@ -1381,12 +1466,16 @@ def main() -> int:
                 ph_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
                           "--snapshot", snap, "--steps", ",".join(ps), "--png-dir", work / "playhead", "--json", phjs]
             st += ["tap:2", "wait:6"]
+            # FUNC + YES enters the store chooser directly from the picker.
+            # The old folder fixtures deliberately exercise folder operations. A
+            # normal YES now opens the flat bank, RIGHT opens RAM folder management.
+            enter_ram_folders = "right" if "smp_fb_bank_view" in lay else "yes"
             # v0.27: SAMP set without a turn (TRACK + PLAY's clear, a load) leaves the list
             # closed; a turn of SAMP (encoder D) opens it
             # (the emulator's encoders do not move a stock page's value, so a turn is the stock
             # setter's own call of smp_quant on SAMP's slot, then the value it writes)
             def turn(v):                        # (and a redraw asked for, as the turn's own would)
-                return [f"call:{lay['smp_quant']:#x}:sound0:{SMx.RECORDS[SMx.SAMP_REC][0]}:{v << 8:#x}",
+                return [f"call:{lay['smp_quant']:#x}:sound0:{SMx.RECORDS[SMx.SAMP_REC][0]}:{v << 8:#x}:{SMx.SAMP_REC}",
                         f"poke:{samp0:#x}:{v:02x}00", f"poke:{lay['smp_overlay_dirty']:#x}:00000001"]
             st += samp_all(3) + [f"poke:{lay['smp_overlay_dirty']:#x}:00000001", "wait:10", "png:l0",
                                  mem(lay["smp_lst_open"])]      # (redrawn: the change is seen, and opens nothing)
@@ -1394,16 +1483,16 @@ def main() -> int:
                                  "wait:8", "png:l2", mem(samp0, 2), "no", "wait:8", "png:l3", mem(samp0, 2),
                                  mem(lay["smp_lst_open"])]
             st += samp_all(2) + ["wait:10"] + turn(3) + ["wait:10", "png:l4", "press:17", "wait:2", "yes", "wait:2", "release:17",
-                                 "wait:8", "yes", "wait:6", "png:b1", mem(lay["smp_fb_open"]), "yes", "wait:8", "png:b2",
+                                 "wait:8", enter_ram_folders, "wait:6", "png:b1", mem(lay["smp_fb_open"]), "yes", "wait:8", "png:b2",
                                  mem(lay["smp_fb_folder"]), "down", "wait:2", "yes", "wait:8", "png:b3t",
                                  mem(samp0, 2), mem(lay["smp_fb_open"]),
                                  "right", "wait:6", "yes", "wait:8", "png:b3",
                                  mem(samp0, 2), mem(lay["smp_fb_open"]), mem(lay["smp_lst_open"])]
             # (v0.33: YES on a sample in PROJECT RAM ticks it, as the DT2's; RIGHT, LOAD TRK assigns)
-            # (v0.31: FUNC + YES opens on the two stores, the cursor on PROJECT RAM: YES enters it)
+            # The standalone manager remembers PROJECT RAM; enter its folder view.
             # the SAMPLE ACTION menu: into "loops", RIGHT on its sample, DELETE, asked, YES
             st += samp_all(3) + ["wait:10"] + turn(2) + ["wait:10", "press:17", "wait:2", "yes", "wait:2", "release:17", "wait:8",
-                                 "yes", "wait:6", "down", "wait:4", "yes", "wait:6", "right", "wait:6", "png:m1", "down", "wait:3",
+                                 enter_ram_folders, "wait:6", "down", "wait:4", "yes", "wait:6", "right", "wait:6", "png:m1", "down", "wait:3",
                                  "down", "wait:3", "yes", "wait:6", "png:m2", "yes", "wait:8", "png:m3",
                                  mem(M + 8 + 16 + 4, 4)]
             # (v0.30: the reach scaled by depth over the loaded samples, held at the ends. The
@@ -1442,7 +1531,7 @@ def main() -> int:
                              "browser opens, a folder entered": int(m[fo], 16) == 1 and int(m[ff], 16) == 0
                              and shots["b1"] != shots["b2"],
                              "v0.33: YES on a sample ticks it: SAMP kept, the browser up":
-                             m[f"{sp}@{7 + o}"] == "0300" and int(m[f"{fo}@{8 + o}"], 16) == 1,
+                             m[f"{sp}@{7 + o}"] == "0200" and int(m[f"{fo}@{8 + o}"], 16) == 1,
                              "RIGHT, LOAD TRK: SAMP, both closed": m[f"{sp}@{9 + o}"] == "0100" and int(m[f"{fo}@{10 + o}"], 16) == 0
                              and int(m[f"{lo}@{11 + o}"], 16) == 0,
                              "DELETE in the SAMPLE ACTION menu empties the slot": m[hex(M + 28)] == "00000000"
@@ -1491,9 +1580,22 @@ def main() -> int:
                     f"poke:{lay['smp_overlay_dirty']:#x}:00000001", "wait:10", "png:t1",
                     mem(lay["smp_lst_open"]), mem(lay["smp_lst_lock"]),
                     "release:25", "wait:10", "png:t2", mem(lay["smp_lst_open"]), mem(lay["smp_lst_lock"])]
+                # BUG-02: reopen, then leave SRC while the trig remains held.
+                ts += ["press:25", "wait:4", f"poke:{lay['smp_knob_at']:#x}:00200000",
+                       f"poke:{lay['smp_knob_code']:#x}:00000004"] + samp_all(7) + [
+                    f"poke:{lay['smp_overlay_dirty']:#x}:00000001", "wait:10",
+                    mem(lay["smp_lst_open"]), mem(lay["smp_lst_lock"]),
+                    "tap:3", "wait:4", mem(lay["smp_lst_open"]), mem(lay["smp_lst_lock"]),
+                    f"poke:{lay['smp_knob_code']:#x}:00000000", "tap:14", "wait:4", mem(lay["smp_knob_code"]),
+                    "release:25", "wait:4"]
                 tsjs = work / "trigsamp.json"
                 ts_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
                           "--snapshot", snap, "--steps", ",".join(ts), "--png-dir", work / "trigsamp", "--json", tsjs]
+
+                picker_check = [ui_python, "-u", "scripts/emu_v0647_picker.py", "--source", ROOT,
+                                "--build", bdir, "--snapshot", snap, "--stock", work / "stock_section_3_MAIN_OS.bin",
+                                "--layout", ROOT / "src/dnfw/mods/waverider_code.json",
+                                "--out", work / "BUG-02-picker"]
 
                 def ts_body(tdir):
                     rc, out = run("trig-held SAMP list", ts_cmd, logs, env=EMU_ENV, trace=tdir)
@@ -1502,16 +1604,24 @@ def main() -> int:
                     r = json.loads(tsjs.read_text())
                     m = r["memory"]
                     lo, lk = hex(lay["smp_lst_open"]), hex(lay["smp_lst_lock"])
-                    seq = [int(m[k], 16) for k in (lo, f"{lo}@{1}", f"{lk}", f"{lo}@{3}", f"{lk}@{4}") if k in m]
+                    def values(addr):
+                        key = hex(addr)
+                        return [int(v, 16) for k, v in m.items() if k == key or k.startswith(key + "@")]
+                    opens, locks = values(lay["smp_lst_open"]), values(lay["smp_lst_lock"])
+                    seq = opens[:2] + locks[:1] + opens[2:3] + locks[1:2]
                     facts = {"control: no trig, no turn, nothing opens": seq[:1] == [0],
                              "a trig held and D turned: the list opens, as a lock's": seq[1:3] == [1, 1],
                              "the trig let go: the list goes": seq[3:5] == [0, 0],
+                             "BUG-02 another page: picker closed and DOWN not translated":
+                             opens[-2:] == [1, 0] and locks[-2:] == [1, 0]
+                             and values(lay["smp_knob_code"]) == [0],
                              "each drawn": len({pathlib.Path(r["screens"][n]).read_bytes() for n in ("t0", "t1", "t2")}) >= 2}
-                    good = all(facts.values())
-                    return good, ("TRIG 1 held + D: the sample list opens as the trig's lock; let go, it closes; "
-                                  "no trig and no turn: nothing" if good else f"{facts} {seq} {m}")
+                    if not all(facts.values()):
+                        return False, f"BUG-02 display checks: {facts} {seq} {m}"
+                    rc, out = run("BUG-02 held SAMP lock and selected row", picker_check, logs, env=ui_env, trace=tdir)
+                    return rc == 0, out[-800:]
                 later("trigsamp", "trig held + D: the sample list (ColdFire)", "trig held + D: the sample list (ColdFire)",
-                      [ts_cmd, sorted(EMU_ENV.items())], ts_body)
+                      [ts_cmd, picker_check, sorted(ui_env.items())], ts_body)
 
             # 6i. v0.29: multi-select in the browser (a user's report: no way to delete all the
             # samples sent in). At the top, FUNC + YES marks every sample of "drum_loops"
@@ -1523,7 +1633,7 @@ def main() -> int:
                 lead = ["wait:6", "tap:2", "wait:6", f"poke:{lay['smp_periods']:#x}:00000000",     # (as 6f: the
                         f"poke:{lay['smp_pos_at']:#x}:00000000", "wait:12", "tap:2", "wait:6"]      # clock set)
                 ms = base + lead + samp_all(3) + [f"poke:{lay['smp_overlay_dirty']:#x}:00000001", "wait:10"] + turn(2) + [
-                    "wait:10", "press:17", "wait:2", "yes", "wait:2", "release:17", "wait:8", "yes", "wait:6",
+                    "wait:10", "press:17", "wait:2", "yes", "wait:2", "release:17", "wait:8", enter_ram_folders, "wait:6",
                     f"call:{fbc:#x}",
                     "press:17", "wait:2", "yes", "wait:2", "release:17", "wait:6", "png:s1", f"call:{fbm:#x}",
                     "down", "wait:4", "right", "wait:6", "png:s2", "yes", "wait:6", f"call:{fbm:#x}",
@@ -1617,7 +1727,7 @@ def main() -> int:
 
             # 6l. v0.31: the browser's two stores and the +Drive's library. A library of three
             # samples (two in INCOMING, one in DRUMS) put in its RAM as lib.c reads it at
-            # power-on; FUNC + YES opens on the two stores, UP to +DRIVE, YES: its folders
+            # power-on; in the standalone manager UP selects +DRIVE, YES opens its folders
             # (2); YES into the first (2 samples); YES ticks one (1 selected); RIGHT, LOAD TO
             # PROJ (the first action), YES: queued (pending); NO: back to +DRIVE's folders;
             # NO: back to the two stores; NO: closed
@@ -1661,9 +1771,12 @@ def main() -> int:
                     # v0.33: MOVE SELECTED, then MOVE HERE (the DT2's 13.6.5): open again (on
                     # +DRIVE now), INCOMING, tick "inc one", RIGHT, MOVE SELECT (the fourth),
                     # NO up to the folders, DOWN twice to DRUMS, RIGHT, MOVE HERE (the third): DRUMS
-                    # then holds two
+                    # then holds two. The previous manager session closed the picker.
+                    "spin:3:1", "wait:6",
                     "press:17", "wait:2", "yes", "wait:2", "release:17", "wait:8", "yes", "wait:6", "yes", "wait:6",
-                    "yes", "wait:4", "right", "wait:4", "down", "wait:2", "down", "wait:2", "down", "wait:2", "yes", "wait:4",
+                    "yes", "wait:4", "right", "wait:4", "down", "wait:2", "down", "wait:2", "down", "wait:2",
+                    # One marked file now has an explicit DESELECT ALL before MOVE SELECTED.
+                    *(["down", "wait:2"] if "smp_fb_bank_view" in lay else []), "yes", "wait:4",
                     "no", "wait:6", "down", "wait:4", "down", "wait:4", "right", "wait:4", "png:mv", "down", "wait:2", "down", "wait:2",
                     "yes", "wait:6", "yes", "wait:6", f"call:{fbc:#x}", "png:mv2"]
                 djs = work / "drive.json"
@@ -1676,7 +1789,7 @@ def main() -> int:
                 nest = "smp_fb_titletext" in lay
                 njs_ = work / "drive_nest.json"
                 dn_cmd = [a.venv, "-u", "scripts/emu_drive_nest.py", "--build", bdir, "--snapshot", snap,
-                          "--json", njs_, "--png-dir", work / "drive_nest"]
+                          "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--json", njs_, "--png-dir", work / "drive_nest"]
 
                 def d_body(tdir):
                     rc, out = run("+drive browser", d_cmd, logs, env=EMU_ENV, trace=tdir)
@@ -1687,7 +1800,7 @@ def main() -> int:
                         d0 = [int(str(c.get("d0")), 0) for c in r.get("direct_calls", [])][2:]   # (the refresh's, the turn's)
                         sh = [pathlib.Path(r["screens"][n]).read_bytes() for n in ("d0", "d1", "d2", "d3", "d4")]
                         S = hex(fbs)
-                        facts = {"opens on the two stores": int(m[S], 16) == 0xFFFFFFFF,
+                        facts = {"standalone manager shows the two stores": int(m[S], 16) == 0xFFFFFFFF,
                                  "UP, YES: +DRIVE, its three folders (v0.33: RECORDED shows, named, though empty)":
                                  int(m[f"{S}@1"], 16) == 1 and d0[0:1] == [3],
                                  "YES: INCOMING's two samples": d0[1:2] == [2],
@@ -1815,7 +1928,8 @@ def main() -> int:
                            "spin:5:-1", mem(cur), "spin:5:-1", mem(cur), "spin:5:-1", mem(cur)]
                     njs = work / "drivenav.json"
                     n_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
-                             "--snapshot", snap, "--steps", ",".join(ns), "--png-dir", work / "drivenav", "--json", njs]
+                             "--snapshot", snap, "--steps", ",".join(ns), "--verify-panel-detents",
+                             "--png-dir", work / "drivenav", "--json", njs]
 
                     def n_body(tdir):
                         rc, out = run("+drive keys, names", n_cmd, logs, env=EMU_ENV, trace=tdir)
@@ -1848,9 +1962,9 @@ def main() -> int:
                             mq_rows = [rows(i) for i in range(3, 20)]          # (0: let go; 1..16: the marquee)
                             name = hh[sel - 1] if sel and 1 <= sel <= 16 else ""
                             seen = {r for rs in mq_rows for r in rs}
-                            top = max(0, min(sel - 2, 17 - 6)) if sel else 0
+                            top = max(0, sel + 1 - 7) if sel else 0  # seven-row directory, moved down from row zero
                             after = rows(20)
-                            ntop = max(0, min(curs[20] - 2, 17 - 6)) if curs[20] is not None else 0
+                            ntop = max(top, curs[20] + 1 - 7) if curs[20] is not None else 0
                             end = len(name) - W
                             # (selected at tick 1000: a second's rest (1500 ticks), a character each 300 to
                             # its end, a second's rest, then from the start again)
@@ -1874,8 +1988,8 @@ def main() -> int:
                                 "DOWN: the next": curs[20] == sel + 1,
                                 "moved off: head...tail again": after[sel - ntop] == ht(hh[sel - 1]),
                                 "the new one from its start": after[curs[20] - ntop] == hh[curs[20] - 1][:W] and offs[20] == 0,
-                                "FUNC + DOWN: a page": curs[21] == min(curs[20] + 6, 16),
-                                "a knob pushed in: a page a detent (two)": curs[22] == 12,
+                                "FUNC + DOWN: a seven-row page": curs[21] == min(curs[20] + 7, 16),
+                                "a knob pushed in: a seven-row page a detent (two)": curs[22] == 14,
                                 "D pushed: +DRIVE still up, in its folder": int(m[hex(lay["smp_fb_open"])], 16) == 1
                                 and int(m[hex(lay["smp_fb_store"])], 16) == 1 and int(m[hex(lay["smp_fb_folder"])], 16) == 2,
                                 "held DOWN in the action menu steps on": i32(mcur, 0) == 4 and int(at(lay["smp_fb_menu"], 0), 16) == 1,
@@ -1972,9 +2086,9 @@ def main() -> int:
                     return False, out[-800:]
                 d0 = [c["d0"] for c in json.loads(pjs.read_text())["direct_calls"]]
                 good = d0 == [0, 32 << 8, 0, 0]
-                return good, ("PLAY: one detent keeps FWD, the second moves on (two a choice); MODE keeps four"
+                return good, ("After panel scaling, one input count keeps FWD, two select FWD loop, and MODE keeps four counts per choice"
                               if good else f"d0 {d0}, want [0, {32 << 8}, 0, 0]")
-            later("playdet", "PLAY two detents a choice (ColdFire)", "PLAY two detents a choice (ColdFire)",
+            later("playdet", "PLAY choice quantization after panel input scaling (ColdFire)", "PLAY choice quantization after panel input scaling (ColdFire)",
                   [pd_cmd, sorted(EMU_ENV.items())], pd_body)
 
             # 6h3. stereo, stage 1 (docs/stereo-assessment.md, "The build, in order"): format 2,
@@ -2252,16 +2366,17 @@ def main() -> int:
                   f"poke:{lay['smp_func_held']:#x}:00000000",
                   f"poke:{lay['smp_load_seen']:#x}:00000000",
                   f"call:{lay['smp_dsp_load']:#x}", "wait:4"]
-            # v0.643 (owner: "Warn if getting close to what is going to cause lag"): at 63 % nothing is said;
-            # at 95 % stock's title bar says DSP LOAD HIGH (95), once (the next not within five seconds)
-            if "smp_load_warns" in lay:
-                ms += [f"mem:{lay['smp_load_warns']:#x}:4", "png:quiet",
-                       f"poke:{lay['smp_load_peak']:#x}:000003b6", f"poke:{lay['smp_load_seen']:#x}:00000fff",
-                       "wait:10", "png:warn", f"mem:{lay['smp_load_warns']:#x}:4", "wait:10",
-                       f"mem:{lay['smp_load_warns']:#x}:4"]
+            # Trigger the three former banners during real UI polls. Count calls to stock's
+            # title-bar setter, independent of OLED animation or message expiry.
+            ms += ["wait:15", "reset-trace", "png:quiet",
+                   f"poke:{lay['smp_load_peak']:#x}:000003b6", f"poke:{lay['smp_load_seen']:#x}:00000fff",
+                   "wait:10", "png:high",
+                   f"poke:{lay['smp_skip_at']:#x}:00001001", "wait:10", "png:skipped",
+                   f"poke:{lay['smp_late_blocks']:#x}:00000001", "wait:10", "png:late"]
             mjs = work / "meter.json"
             m_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
-                     "--snapshot", snap, "--steps", ",".join(ms), "--png-dir", work / "meter", "--json", mjs]
+                     "--snapshot", snap, "--steps", ",".join(ms), "--png-dir", work / "meter", "--json", mjs,
+                     "--count", "0x4005628c", "--count", hex(lay["tn_poll"])]
 
             def m_body(tdir):
                 rc, out = run("load meter", m_cmd, logs, env=EMU_ENV, trace=tdir)
@@ -2273,17 +2388,15 @@ def main() -> int:
                     facts = {"628 permille reads 63 %": d0[:1] == [63],
                              "none in the last second reads -1": d0[1:2] == [-1],
                              "FUNC held draws something else in the tempo's place": shots.get("tempo") != shots.get("load")}
-                    if "smp_load_warns" in lay:
-                        mem = r.get("memory", {})
-                        wk = f"{lay['smp_load_warns']:#x}"
-                        warns = [int(mem.get(k, "ffffffff"), 16) for k in (wk, f"{wk}@1", f"{wk}@2")]
-                        facts["v0.643: at 63 % no warning; at 95 % the bar says DSP LOAD HIGH, once in five seconds"] = (
-                            warns == [0, 1, 1] and shots.get("warn") != shots.get("quiet"))
+                    counts = r["counts"]
+                    facts["UI polls with high load, a skipped voice and a late frame post no title messages"] = (
+                        counts.get(f"{lay['tn_poll']:#010x}", 0) > 0
+                        and counts.get("0x4005628c", 0) == 0
+                        and all(name in shots for name in ("quiet", "high", "skipped", "late")))
                     good = len(d0) == 2 and all(facts.values())
                     why = f"{facts} d0={d0}"
                 return good, ("the DSP load meter: the half second's peak in percent, none when the DSP is "
-                              "silent; drawn in place of the tempo while FUNC is held; v0.643: 90 % or more said in "
-                              "the title bar, once in five seconds" if good else why)
+                              "silent; drawn in place of the tempo while FUNC is held; no DSP warning pop-ups" if good else why)
             later("meter", "DSP load meter (ColdFire)", "DSP load meter (ColdFire)", [m_cmd, sorted(EMU_ENV.items())], m_body)
 
         # 6n2. v0.645 (owner, 2026-11-27: "Use the standalone Digitakt instrument as the baseline. Repeat the same
@@ -2496,7 +2609,7 @@ def main() -> int:
             # v0.637: and each effect's start values (dnfw.mfx.pages START: WID 127, TRIG ON, the band
             # filter open), read from the track's sound after its pick
             mf_start = work / "mfx_start.json"
-            mf_start.write_text(json.dumps({str(t): {str(rid): v for rid, v in {**_mfp.START[t], **_mfp.START_ALL}.items()}
+            mf_start.write_text(json.dumps({str(t): {str(rid): v for rid, v in _mfp.defaults(t).items()}
                                             for t in _mfp.SETS if t in _mfl.NEW_FILTERS}))
             # v0.644: in shards: stock's filters (quick: no knobs turned) in one, the effects two at a time, the
             # last with the first row again (stock's names back)
@@ -2784,6 +2897,11 @@ def main() -> int:
                         *(["--stock"] if k == "stock" else ["--png-dir", work / "slides-png"])]
                        for k in ("build", "stock")]
 
+            cutoff_cmd = [a.venv, "-u", "scripts/emu_v0647_locks.py", "--id", "BUG-03",
+                          "--main", bdir / "section_3_MAIN_OS.bin", "--stock", work / "stock_section_3_MAIN_OS.bin",
+                          "--snapshot", snap, "--layout", ROOT / "src/dnfw/mods/waverider_code.json",
+                          "--json", work / "relative-cutoff.json", "--png-dir", work / "relative-cutoff-png"]
+
             def sl_body(tdir):
                 outs = []
                 for k, cmd in zip(("build", "stock"), sl_cmds):
@@ -2796,35 +2914,23 @@ def main() -> int:
                                     "ours_loaded_rest_sha") if b.get(k) != s.get(k)]
                 if same or not s.get("stock_skips_ours"):
                     return False, f"differs from stock: {same or 'stock did not skip ids 200/201'}"
-                # v0.40: TRIG page 2, our two places (x 21..71, the bottom 25 rows) aside, is
-                # stock 1.11's page pixel for pixel
                 fb, fs = b.get("trig2_frame"), s.get("trig2_frame")
-                if not fb or not fs:
-                    return False, "TRIG page 2: no frame from the build or stock"
-                fb, fs = bytes.fromhex(fb), bytes.fromhex(fs)
-
-                def lit(buf):
-                    return {(x, y) for x in range(128) for y in range(64)
-                            if (buf[(7 - (y // 8)) + 8 * x] >> (y % 8)) & 1}
-                ours = lambda p: 21 <= p[0] <= 71 and p[1] >= 39          # noqa: E731
-                diff = {p for p in lit(fb) ^ lit(fs) if not ours(p)}
-                if diff:
-                    return False, f"TRIG page 2 differs from stock's outside SLD/SLEN: {len(diff)} pixels, e.g. {sorted(diff)[:4]}"
+                if not fb or not fs or len(bytes.fromhex(fs)) != 1024:
+                    return False, "TRIG page 2: missing or incomplete OLED frame"
+                if fb != fs:
+                    return False, "TRIG page 2 differs from the stock OLED frame"
+                rc, out = run("relative cutoff locks", cutoff_cmd, logs, env=EMU_ENV, trace=tdir)
+                if rc != 0:
+                    return False, out[-800:]
                 return True, (f"SLIDE on: FREQ and FDBK ramp over {b['expected_ramp_frames']} frames "
                               f"(1 step at {b['tempo_word_after_isr'] / 120:g} BPM), exact, landing on the "
                               f"locks; {len(b['checks'])} checks; SLIDE off: {len(b['off_shas'])} frames' "
-                              f"arrays and the lock table's SAVE/LOAD identical to stock 1.11; the TRIG page's SLD/SLEN "
-                              f"set through the panel, the held trig staying on after release; v0.40: track copy, "
-                              f"clear and paste carry them exactly as the stock locks, trig copy/paste too, no "
-                              f"SLD/SLEN value in a stock lock; v0.40 review: shift, page paste and both "
-                              f"UNDOs, autocopy driven (site hits {b.get('paths_hits')}), slot 80 harmless, "
-                              f"a paste on a full table keeps every stock lock; v0.40: a SAMP and a SLCE p-lock play their own sample and "
-                              f"slice whatever the track's (SAMP 10 and slice 7 over SAMP 2/5, slice 2/5); "
-                              f"v0.40: SLD drawn as stock's RTRG and SLEN as "
-                              f"stock's LEN pixel for pixel (off/on, unlocked/locked), the page otherwise "
-                              f"stock's")
+                              f"arrays and lock-table SAVE/LOAD identical to stock 1.11; TRIG page 2 matches stock "
+                              f"pixel for pixel; E/F cannot create old slide locks. Existing projects' slides pass "
+                              f"track, page and trig copy, paste and undo, shift, autocopy, and full-table checks. "
+                              f"SAMP and SLCE locks play the selected sample and slice.")
             later("slides", "parameter slides (ColdFire)", "parameter slides (ColdFire)",
-                  [*sl_cmds, sorted(EMU_ENV.items())], sl_body)
+                  [*sl_cmds, cutoff_cmd, sorted(EMU_ENV.items())], sl_body)
 
         # v0.631 (docs/flex-removal.md): FLEX is out, as BOUNCE was in v0.48; this replaced v0.49's
         # flexcore with v0.48's bouncegone (three checks added) and kept that step's other checks
@@ -3048,13 +3154,24 @@ def main() -> int:
                     return False, out[-900:]
                 r = json.loads(res.read_text())
                 facts = r.get("facts", {})
-                good = bool(r.get("ok")) and len(facts) >= 6 and all(facts.values())
+                required = {
+                    "RC4 active read: hardware loading screen and persistent editor footer",
+                    "RC4 FUNC + D snaps only the loop point to a source PCM zero crossing",
+                    "RC4 real intervals: empty to whole, packed right halves, delete leftward and append into a gap",
+                    "RC4 encoder D changes only the selected loop point; the actual DSP table and reopened slot match",
+                    "RC4 deleting the last slice stays empty after save and reopen",
+                    "RC4 imported 64-slice table: add at capacity preserves loops, last removal and refill are exact",
+                    "RC4 overlapping FREE intervals and equal starts: midpoint inserted and selected in order, deletion persists",
+                }
+                if missing := sorted(required.difference(facts)):
+                    return False, f"Missing slice editor cases: {missing}"
+                good = r.get("ok") is True and all(facts.values())
                 return good, ("the slice editor: live edits 0.2 s after the knobs rest, FUNC + END on a zero "
                               "crossing, the view's own frames at deep zoom, a played slice picked, the view's glide, held arrows, all kept" if good else
                               json.dumps({k: v for k, v in facts.items() if not v})[:600] + f" {r.get('detail')}"[:300])
             later("slicefine", "SLICE editor: live edits, zero-crossing snap, deep zoom, a played slice picked (ColdFire)",
                   "SLICE editor: live edits, zero-crossing snap, deep zoom, a played slice picked (ColdFire)",
-                  [sf_cmd, sorted(EMU_ENV.items())], sf_body)
+                  [sf_cmd, [sha], sorted(EMU_ENV.items())], sf_body)
 
         # v0.48 (Error Kit): THRES on the coupled emulator (emu_coupled.py: the ColdFire and the
         # DSP together, block by block): a -34 dB tone on IN; THRES 30 (tick -45 dB) starts the
@@ -3073,6 +3190,46 @@ def main() -> int:
                           f"while armed, it starts without a new ARM")
         later("thres", "THRES on both processors (coupled)", "THRES on both processors (coupled)",
               [th_cmd, sorted(EMU_ENV.items())], th_body)
+
+        # FR-02: keep stereo load and end-to-end identity independently reusable.
+        st_syms = work / "fr02_stereo_syms.json"
+        st_syms.write_text(json.dumps(lay))
+        st_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
+                  "--snapshot", snap, "--steps", f"link16:{st_syms}:stereo", "--png-dir", work / "stload"]
+
+        def st_body(tdir):
+            rc, out = run("FR-02 stereo load", st_cmd, logs, env=EMU_ENV, trace=tdir)
+            res = work / "stload" / "link16_stereo.json"
+            if rc != 0 or not res.exists():
+                return False, "FR-02: " + out[-900:]
+            r = json.loads(res.read_text())
+            grid_cases = r.get("transient_grid_cases", [])
+            checked_slots = {trial.get("slot") for trial in grid_cases if trial.get("ok") is True}
+            if r.get("transient_grid") is not True or not {2, 3, 4} <= checked_slots:
+                return False, "Missing sparse, silent, short or boundary transient-grid pass"
+            return r.get("ok") is True, "FR-02: " + json.dumps(r)[:900]
+        later("stload", "FR-02 stereo load, analysis and editor frames (ColdFire)",
+              "FR-02 stereo load, analysis and editor frames (ColdFire)",
+              [st_cmd, [sha], sorted(EMU_ENV.items())], st_body)
+
+        sr_js = {pl: work / f"stroute_{pl}.json" for pl in ("stereo", "L", "R")}
+        sr_cmds = [[a.coupled_py, "-u", "scripts/emu_coupled_stereo.py", "--build", a.build,
+                    "--stock", a.stock, "--snapshot", snap, "--pool", pl, "--json", sr_js[pl]]
+                   for pl in ("stereo", "L", "R")]
+        sr_cmp = [a.coupled_py, "-u", "scripts/emu_coupled_stereo.py", "--compare",
+                  sr_js["stereo"], sr_js["L"], sr_js["R"]]
+
+        def sr_body(tdir):
+            for pl, cmd in zip(("stereo", "L", "R"), sr_cmds):
+                rc, out = run(f"FR-02 stroute {pl}", cmd, logs, env=EMU_ENV, trace=tdir)
+                if rc != 0 or not sr_js[pl].exists():
+                    return False, "FR-02: " + out[-900:]
+            rc, out = run("FR-02 stroute compare", sr_cmp, logs, env=EMU_ENV, trace=tdir)
+            last = out.strip().splitlines()[-1] if out.strip() else ""
+            return rc == 0 and last.startswith("PASS"), "FR-02: " + out[-900:]
+        later("stroute", "FR-02 stereo L/R identity through both processors (coupled)",
+              "FR-02 stereo L/R identity through both processors (coupled)",
+              [*sr_cmds, sr_cmp, sorted(EMU_ENV.items())], sr_body)
 
         # (v0.631: v0.49's coupled flex step is gone with FLEX; v0.635: v0.55's flexplay and v0.52's
         # FLEX MUTE SRC steps, keyed to symbols no build has had since v0.631, too: docs/flex-removal.md)
@@ -3109,6 +3266,354 @@ def main() -> int:
         later("fineknob", "STRT's knob against stock's fine FREQ (ColdFire)",
               "STRT's knob against stock's fine FREQ (ColdFire)", [fk_cmd, sorted(EMU_ENV.items())], fk_body)
 
+        wet_name = "Monomachine DTIM wet pitch, sample counts and instruction budget (SHARC)"
+        wet_cmd = [sys.executable, "-u", "scripts/verify_dtim_wet.py", a.build.resolve(), work / "dtim-wet"]
+        wet_env = {"DNFW_DIGIKIT_SHARC": str(pathlib.Path(a.digikit_sharc).resolve())}
+
+        def wet_body(tdir):
+            rc, out = run("dtim-wet", wet_cmd, logs, env=wet_env, trace=tdir)
+            return rc == 0, out[-1800:]
+
+        # Include the full input image digest explicitly. A stale pass from another image
+        # may never stand in for executing its own loaded effect, even on a renamed file.
+        later("dtim-wet", wet_name, wet_name, [wet_cmd, [sha, wet_env["DNFW_DIGIKIT_SHARC"]]], wet_body)
+
+        native_name = "DTIM playback against the original Monomachine DSP"
+        native_json = work / "dtim-native.json"
+        native_cmd = [sys.executable, "-u", "scripts/verify_dtim_native.py",
+                      "--build", a.build.resolve(), "--json", native_json]
+
+        def native_body(tdir):
+            rc, message = run("dtim-native", native_cmd, logs, env=wet_env, trace=tdir)
+            if rc or not native_json.is_file():
+                return False, message[-1800:]
+            evidence = json.loads(native_json.read_text())
+            cases = evidence.get("cases", {})
+            required = {"narrow_turn", "wide_turn", "long_turn", "crossover_111",
+                        "crossover_217", "crossover_227", "crossover_270"}
+            reference = ROOT / "test/v0647_reference/dtim_native_motion.json"
+            matches = (evidence.get("section7_sha256") == hashlib.sha256(sec7).hexdigest()
+                       and evidence.get("reference_sha256") == hashlib.sha256(reference.read_bytes()).hexdigest()
+                       == "6bb6c599b9cb409d86bfdc9313209770c2efe66ede594471644c88ed8ea69d7c"
+                       and evidence.get("ok") is True and required <= cases.keys()
+                       and all(row.get("ok") is True and row.get("checks")
+                               and all(row["checks"].get(key) is True for key in ("native_time_and_mode", "rate", "motion", "wet_audio"))
+                               for row in cases.values()))
+            return matches, message[-1800:]
+
+        later("dtim-native", native_name, native_name,
+              [native_cmd, [sha, wet_env["DNFW_DIGIKIT_SHARC"]]], native_body)
+
+
+        # v0.647: real ColdFire control and sequencer paths.
+        delay_js = work / "v0647-delayctrl.json"
+        delay_cmd = [a.venv, "-u", "scripts/emu_v0647_delay_controls.py",
+                     "--build", a.build, "--snapshot", snap, "--json", delay_js]
+
+        def delay_body(tdir):
+            rc, out = run("BUG-05 FR-03 delay controls", delay_cmd, logs, env=EMU_ENV, trace=tdir)
+            if rc or not delay_js.exists():
+                return False, "BUG-05 / FR-03: " + out[-1200:]
+            report = json.loads(delay_js.read_text())
+            facts = report.get("results", [])
+            good = bool(facts) and not report.get("failed_ids") and all(x.get("passed") for x in facts)
+            return good, "BUG-05 / FR-03: " + str(facts)[-1400:]
+        later("delayctrl", "BUG-05 / FR-03 DTIM fine input and note divisions (ColdFire)",
+              "BUG-05 / FR-03 DTIM fine input and note divisions (ColdFire)",
+              [delay_cmd, sorted(EMU_ENV.items())], delay_body)
+
+        grid_name = "GRID slice selection, playback boundaries and sample output (SHARC)"
+        grid_report = work / "grid-dsp.json"
+        grid_cmd = [sys.executable, "-u", "scripts/verify_grid_dsp.py",
+                    "--build", a.build.resolve(), "--json", grid_report]
+
+        def grid_body(tdir):
+            rc, out = run("GRID DSP", grid_cmd, logs, env=wet_env, trace=tdir)
+            if rc or not grid_report.is_file():
+                return False, out[-1200:]
+            report = json.loads(grid_report.read_text())
+            cases = report.get("cases", {})
+            required = {"four_grid_fixed_clamps", "last_slice_fixed", "last_slice_by_note",
+                        "last_slice_forward_loop", "last_slice_reverse_loop", "five_minute_last_frame",
+                        "largest_valid_directory_length", "short_final_slice", "slice_machine_shared_endpoint"}
+            return (report.get("ok") is True and required <= cases.keys()
+                    and all(row.get("checks") and all(row["checks"].values()) for row in cases.values())
+                    and report.get("source_section7_sha256") == hashlib.sha256(sec7).hexdigest()), out[-1200:]
+
+        later("grid-dsp", grid_name, grid_name, [grid_cmd, [sha, wet_env["DNFW_DIGIKIT_SHARC"]]], grid_body)
+
+        gestures_name = "PAGE looping and trig parameter locks through the panel (ColdFire)"
+        gestures_dir = work / "grid-gestures"
+        gestures_cmd = [ui_python, "-u", "scripts/emu_grid_gestures.py", "--sections", bdir,
+                        "--stock-sections", os.environ["DT2_SECTIONS"], "--snapshot", snap,
+                        "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--out", gestures_dir]
+
+        def gestures_body(tdir):
+            rc, out = run("PAGE and trig gestures", gestures_cmd, logs, env=ui_env, trace=tdir)
+            report_file = gestures_dir / "summary.json"
+            if rc or not report_file.is_file():
+                return False, out[-1200:]
+            report = json.loads(report_file.read_text())
+            main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
+            required = ("page_loops", "oneshot-start", "stock-filter-cutoff")
+            return (report.get("passed") is True and all(report.get(name) for name in required)
+                    and report.get("section3_sha256") == main_hash), out[-1200:]
+
+        later("grid-gestures", gestures_name, gestures_name, [gestures_cmd, [sha], sorted(ui_env.items())], gestures_body)
+
+        src_turns_name = "Digitakt SRC encoder response and REPITCH parameters (ColdFire)"
+        src_turns_dir = work / "digitakt-src-turns"
+        src_turns_cmd = [ui_python, "-u", "scripts/emu_digitakt_src_turns.py",
+                         "--stock", work / "stock_section_3_MAIN_OS.bin", "--main", bdir / "section_3_MAIN_OS.bin",
+                         "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--snapshot", snap, "--out", src_turns_dir]
+
+        def src_turns_body(tdir):
+            rc, out = run("Digitakt SRC turns", src_turns_cmd, logs, env=ui_env, trace=tdir)
+            report_file = src_turns_dir / "src-turns.json"
+            if rc or not report_file.is_file():
+                return False, out[-1200:]
+            report = json.loads(report_file.read_text())
+            main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
+            checks = report.get("checks", {})
+            machines = ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE")
+            all_pages = all(any(key.startswith(f"{machine} SRC {page} ") for key in checks)
+                            for machine in machines for page in (1, 2))
+            return (report.get("passed") is True and all_pages and all(checks.values())
+                    and report.get("main_sha256") == main_hash), out[-1200:]
+
+        later("digitakt-src-turns", src_turns_name, src_turns_name,
+              [src_turns_cmd, [sha], sorted(ui_env.items())], src_turns_body)
+
+        sampler_display_cmd = [ui_python, "-u", "scripts/emu_sampler_display.py", "--sections", bdir,
+                               "--stock-sections", os.environ["DT2_SECTIONS"], "--snapshot", snap,
+                               "--out", work / "sampler-display", "--layout", ROOT / "src/dnfw/mods/waverider_code.json"]
+
+        def sampler_display_body(tdir):
+            rc, output = run("sampler display", sampler_display_cmd, logs, env=ui_env, trace=tdir)
+            manifest = work / "sampler-display" / "manifest.json"
+            if rc or not manifest.is_file():
+                return False, output[-1200:]
+            report = json.loads(manifest.read_text())
+            main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
+            if report.get("passed") is not True or report.get("section3_sha256") != main_hash:
+                return False, "Missing display pass on this image"
+            machines = {frame["machine"] for frame in report["frames"]}
+            if machines != {"ONESHOT", "WERP", "STRETCH", "REPITCH", "SLICE", "GRID"}:
+                return False, f"Incomplete SRC display coverage: {sorted(machines)}"
+            reference = report.get("slice_reference", {})
+            if (any(reference.get(tag) != tag for tag in ("footer", "linked", "free"))
+                    or reference.get("opening_position") != 0
+                    or any(type(reference.get(tag)) is not int
+                           for tag in ("start_position", "end_position", "loop_position"))):
+                return False, "Missing hardware editor header and footer checks"
+            gestures = {
+                "empty", "empty-again", "full-1-of-1", "remove-first", "remove-select-left",
+                "split-select-right", "append-in-gap", "shorten-3-of-3",
+                *(f"split-{i}-of-{i}" for i in range(2, 8)),
+                *(f"delete-{i}-of-{i}" for i in range(3, 7)),
+                *(f"append-{i}-of-{i}" for i in range(4, 7)),
+                *(f"delete-through-{i}" for i in range(6)),
+            }
+            if missing := sorted(gestures.difference(report.get("slice_structure", []))):
+                return False, f"Missing physical slice edit gestures: {missing}"
+            sequencer = report.get("sequencer_trigs", {})
+            for state in ("src", "menu", "loading", "editor"):
+                trial = sequencer.get(state, {})
+                operations = [(step.get("step"), step.get("placed")) for step in trial.get("steps", [])]
+                if (operations != [(2, True), (9, True), (16, True), (16, False), (9, False), (2, False)]
+                        or trial.get("page_loop_roundtrip") is not True
+                        or trial.get("preserved_locks_and_length") is not True):
+                    return False, f"Missing sequencer TRIG and PAGE regression pass in {state}"
+            return True, output[-1200:]
+
+        later("samplerdisplay", "Digitakt machine SRC pages and stereo slice editor (ColdFire)",
+              "Digitakt machine SRC pages and stereo slice editor (ColdFire)",
+              [sampler_display_cmd, [sha], sorted(ui_env.items())], sampler_display_body)
+
+        sample_ui_cmd = [ui_python, "-u", "scripts/emu_sample_badge_browser.py", "--build", bdir,
+                         "--snapshot", snap, "--out", work / "sample-ui"]
+
+        def sample_ui_body(tdir):
+            rc, output = run("sample UI", sample_ui_cmd, logs, env=ui_env, trace=tdir)
+            return rc == 0, output[-1200:]
+
+        later("sample-ui", "sample transpose badge and file preview actions (ColdFire)",
+              "sample transpose badge and file preview actions (ColdFire)",
+              [sample_ui_cmd, sorted(ui_env.items())], sample_ui_body)
+
+        picker_out = work / "sample-picker"
+        picker_cmd = [ui_python, "-u", "scripts/emu_sample_picker_flow.py", "--build", bdir,
+                      "--snapshot", snap, "--out", picker_out]
+
+        def picker_body(tdir):
+            rc, output = run("sample picker", picker_cmd, logs, env=ui_env, trace=tdir)
+            if rc:
+                return False, output[-1200:]
+            main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
+            required = {
+                "picker-flow": (
+                    "two nonadjacent marked files copied into separate pool slots",
+                    "YES marks the highlighted RAM sample and advances one row",
+                    "held A waits for 400 ms before selecting",
+                    "first A hold selects one row and waits 80 ms to repeat",
+                    "A release stops repeated selection immediately",
+                    "pushed A turn pages without marking on hold or release",
+                    "+Drive YES 3 advances and retains preceding marks",
+                    "A hold at the final file marks it once and never wraps",
+                ),
+                "picker-empty": ("requested slot PCM copied into the project pool",),
+            }
+            for flow, checks in required.items():
+                trace_file = picker_out / flow / "trace.json"
+                if not trace_file.is_file():
+                    return False, f"{flow} did not produce its trace"
+                report = json.loads(trace_file.read_text())
+                if (report.get("passed") is not True or report.get("faults") != 0
+                        or report.get("main_sha256") != main_hash):
+                    return False, f"{flow} lacks a fault-free pass on this image"
+                for check in checks:
+                    if report.get("checks", {}).get(check) is not True:
+                        return False, f"{flow} did not pass: {check}"
+            return True, output[-1200:]
+
+        later("sample-picker", "bank A sample picker, held trigs and multi-select manager through the panel (ColdFire)",
+              "sample picker", [picker_cmd, [sha], sorted(ui_env.items())], picker_body)
+
+        playback_json = work / "dtimplay.json"
+        calibration = work / "dtim-emac"
+        wrapper = "scripts/emulib/run_emac_checked.sh"
+        emulator = ["bash", wrapper, "--results", calibration, a.venv]
+        playback_cmd = [*emulator, "-u", "scripts/emu_dtim_lock_playback.py", "--build", a.build,
+                        "--stock", a.stock, "--snapshot", snap, "--json", playback_json]
+        calibration_key = []
+        if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio")):
+            # Reproduce the calibration in each fresh work directory before looking for
+            # a reusable playback. The Linux wrapper also compiles and tests its EMAC
+            # correction here. Changed outputs or wrapper code invalidate the pass.
+            rc, result = run("DTIM emulator calibration", [*emulator, "-c", "pass"], logs, env=EMU_ENV)
+            if rc:
+                gate("ColdFire emulator calibration", False, result[-1200:])
+            inputs = [ROOT / wrapper, HERE / "emulib/emac_vectors.py", HERE / "emulib/coldfire_emac.c",
+                      calibration / "native.json"]
+            inputs.extend(path for path in sorted(calibration.iterdir()) if path.name != "native.json")
+            calibration_key = [sha, *[f"{p.name}={hashlib.sha256(p.read_bytes()).hexdigest()}" for p in inputs]]
+
+        def playback_body(tdir):
+            rc, out = run("BUG-05 DTIM playback", playback_cmd, logs, env=EMU_ENV, trace=tdir)
+            if rc or not playback_json.exists():
+                return False, out[-1200:]
+            report = json.loads(playback_json.read_text())
+            return report.get("passed") is True, out[-1200:]
+        later("dtimplay", "BUG-05 microtimed DTIM lock playback (ColdFire)", "BUG-05 playback",
+              [playback_cmd, sorted(EMU_ENV.items()), calibration_key], playback_body)
+
+        from emulib.live_record_machine import verify_report as verify_live_report
+        live_report = work / "live-record.json"
+        live_cmd = [*emulator, "-u", "scripts/emu_live_record.py", "--build", a.build.resolve(),
+                    "--stock", a.stock.resolve(), "--snapshot", snap, "--json", live_report,
+                    "--jobs", os.environ.get("DNFW_LIVE_RECORD_JOBS", "1")]
+        live_name = "live recording of notes and parameter locks across machines (ColdFire)"
+        live_env = {**EMU_ENV, "PYTHONPATH": os.pathsep.join(filter(None, (
+            str(ROOT / "src"), os.environ.get("PYTHONPATH"))))}
+
+        def live_body(tdir):
+            rc, message = run("live-record", live_cmd, logs, env=live_env, trace=tdir)
+            if rc or not live_report.is_file():
+                return False, message[-1200:] or "Missing live-record emulator report"
+            try:
+                report = json.loads(live_report.read_text())
+                verify_live_report(report, sha, hashlib.sha256(sec3).hexdigest())
+            except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                return False, f"Invalid live recording evidence: {exc}"
+            return True, f"{len(report['cases'])} machine and keyboard cases, automation, MIDI and FX passed"
+
+        later("live-record", live_name, live_name, [live_cmd, calibration_key, sorted(live_env.items())], live_body)
+
+        slice_dsp_name = "SLICE length and note wrapping through rendered sample output (SHARC)"
+        slice_dsp_json = work / "slice-length-dsp.json"
+        slice_dsp_cmd = [sys.executable, "-u", "scripts/verify_slice_length.py",
+                         "--build", a.build.resolve(), "--json", slice_dsp_json]
+
+        def slice_dsp_body(tdir):
+            rc, message = run("slice-length-dsp", slice_dsp_cmd, logs, env=wet_env, trace=tdir)
+            if rc or not slice_dsp_json.is_file():
+                return False, message[-1600:]
+            evidence = json.loads(slice_dsp_json.read_text())
+            facts = evidence.get("cases", {})
+            required = {"fixed_one", "fixed_three", "fixed_six", "fixed_clamp", "note_first",
+                        "note_wrap_one", "note_wrap_three", "note_wrap_six", "note_after_wrap",
+                        "note_below_base", "note_wrap_eight_slices", "middle_c_eight_slices",
+                        "middle_c_four_slices", "middle_c_nine_slices", "multiple_wraps",
+                        "negative_wrap_uneven", "zero_slices_play_whole_sample"}
+            valid = (evidence.get("source_section7_sha256") == hashlib.sha256(sec7).hexdigest()
+                     and evidence.get("ok") is True and required <= facts.keys()
+                     and all(case.get("checks") == {"bounds": True, "ordered_pcm": True, "stops": True}
+                             for case in facts.values()))
+            return valid, f"{len(facts)} cases of stored slice boundaries, ordered audio and silence after end"
+
+        later("slice-length-dsp", slice_dsp_name, slice_dsp_name,
+              [slice_dsp_cmd, [sha, wet_env["DNFW_DIGIKIT_SHARC"]]], slice_dsp_body)
+
+        slice_panel_name = "slice count on manual and sequenced note-on frames (ColdFire)"
+        slice_panel_json = work / "slice-length-panel.json"
+        slice_panel_cmd = [*emulator, "-u", "scripts/verify_slice_length_panel.py",
+                           "--build", bdir, "--stock", a.stock.resolve(), "--snapshot", snap,
+                           "--layout", ROOT / "src/dnfw/mods/waverider_code.json",
+                           "--machine", "SLICE", "--machine", "GRID", "--json", slice_panel_json]
+
+        def slice_panel_body(tdir):
+            rc, message = run("slice-length-panel", slice_panel_cmd, logs, env=live_env, trace=tdir)
+            if rc or not slice_panel_json.is_file():
+                return False, message[-2000:]
+            evidence = json.loads(slice_panel_json.read_text())
+            cases = evidence.get("cases", {})
+            if evidence.get("ok") is not True or set(cases) != {"SLICE", "GRID"}:
+                return False, "Required panel playback results are missing"
+            for case in cases.values():
+                manual = case.get("manual", [])
+                sequence = case.get("sequencer", [])
+                locks = case.get("locks", [])
+                if (case.get("main_sha256") != hashlib.sha256(sec3).hexdigest()
+                        or case.get("ok") is not True or case["faults"] or case["halt"]
+                        or [row["length"] for row in manual] != [1, 3, 6, 1]
+                        or not all(row["hits"] and all(hit["wire"] == (row["length"] - 1) << 9 for hit in row["hits"])
+                                   for row in manual)
+                        or len(sequence) < 3 or {hit["step"] for hit in sequence} != {0, 1}
+                        or [(value >> 9) + 1 for value in locks] != [3, 6]
+                        or not all(hit["wire"] == locks[hit["step"]] for hit in sequence)):
+                    return False, "Panel or sequencer frame did not carry the chosen slice count"
+            return True, "Immediate track trigs and sequenced slice-length locks matched"
+
+        later("slice-length-panel", slice_panel_name, slice_panel_name,
+              [slice_panel_cmd, calibration_key, sorted(live_env.items())], slice_panel_body)
+
+        control_audio_name = "DTIM from physical encoder through sequencer and rendered audio"
+        control_audio_json = work / "dtim-control-audio.json"
+        control_audio_cmd = [*emulator, "-u", "scripts/verify_dtim_control_audio.py",
+                             "--build", a.build.resolve(), "--stock", a.stock.resolve(),
+                             "--snapshot", snap, "--layout", ROOT / "src/dnfw/mods/waverider_code.json",
+                             "--json", control_audio_json]
+        control_audio_env = {**live_env, **wet_env}
+
+        def control_audio_body(tdir):
+            rc, message = run("dtim-control-audio", control_audio_cmd, logs, env=control_audio_env, trace=tdir)
+            if rc or not control_audio_json.is_file():
+                return False, message[-1800:]
+            evidence = json.loads(control_audio_json.read_text())
+            cases = evidence.get("cases", [])
+            checks = {"panel": ("both_knob_directions", "native_control_interval", "native_quarter_steps"),
+                      "dsp": ("original_delay_targets", "wet_signal", "wet_bend_both_ways", "wet_pitch")}
+            matches = (evidence.get("ok") is True and evidence.get("build_sha256") == sha
+                       and len(cases) == 3 and {row.get("kind") for row in cases} == {12, 13, 14}
+                       and all(row.get("ok") is True and (row.get("trig_mask", 0) & (1 << row["voice"]))
+                               and all(row.get(domain, {}).get("checks", {}).get(key) is True
+                                       for domain, keys in checks.items() for key in keys)
+                               for row in cases))
+            return matches, message[-1800:]
+
+        later("dtim-control-audio", control_audio_name, control_audio_name,
+              [control_audio_cmd, [sha], sorted(control_audio_env.items()), calibration_key], control_audio_body)
+
         # the setup is done: from here on, nothing may import a module of ours (cached())
         setup_mods |= repo_modules()
 
@@ -3132,8 +3637,8 @@ def main() -> int:
             # workspace. The owner approved ONE exception, for this DSP image only: if they are
             # missing, test_mnm's cases may go unrun when the build's section 7 and the MnM code
             # and its test are byte-identical to v0.39's (source dbbe804), which passed against
-            # the real golden runs. Every other skip still counts: exactly test_mnm's cases plus
-            # the one skip every run has had (EFM-SD's eighth knob) may be skipped, no more
+            # the real golden runs. The EFM-SD eighth control now has a representable
+            # original-chip reference. The exception covers test_mnm alone.
             exc = mnm_exception()
             if isinstance(exc, str):
                 return False, exc
@@ -3144,10 +3649,10 @@ def main() -> int:
             if ok and exc is not None:
                 m = re.search(r"\b(\d+) skipped\b", last)
                 skipped = int(m.group(1)) if m else 0
-                if skipped != exc + 1 or exc != MNM_EXC_REST:
+                if skipped != exc or exc != MNM_EXC_REST:
                     return False, (f"{last} -- under the MnM exception test_mnm must collect exactly "
                                    f"{MNM_EXC_REST} tests (it collected {exc}) and exactly "
-                                   f"{MNM_EXC_REST + 1} may be skipped (those and EFM-SD's eighth knob), "
+                                   f"{MNM_EXC_REST} may be skipped (the archived Monomachine exception), "
                                    f"not {skipped}")
                 last += (f" [owner exception 2026-11-05: the Monomachine golden runs are missing, so "
                          f"test_mnm's 366 golden cases are not collected and its {exc} other tests "

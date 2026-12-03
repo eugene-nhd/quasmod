@@ -41,7 +41,7 @@ self.onmessage = async (e) => {
     // (dnfw/modversion.py: <root>/VERSION), which the bundle does not carry; it is the
     // version in the bundle's own name. A wrong one would change the file, and the page's
     // sha256 check against the cleared build would refuse it.
-    const vm = zipUrl.match(/dnfw-v([0-9]{1,3}\.[0-9]{1,3})\.zip$/);
+    const vm = zipUrl.match(/dnfw-v([0-9]{1,3}\.[0-9]{1,3}(?:-t[0-9]{1,3})?)\.zip$/);
     if (vm) py.FS.writeFile(run + "/VERSION", vm[1] + "\n");
     log("Building (a few minutes; the page stays usable)...");
     py.globals.set("RUN", run);

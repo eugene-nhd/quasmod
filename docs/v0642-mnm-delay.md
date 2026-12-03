@@ -43,3 +43,35 @@ Not done: 2x oversampling.
 
 The SHARC runner holds the DSP's program to this model bit for bit (`step_mfx2`), and the full gate
 passed it on 2026-11-26.
+
+## Live DTIM control in the v0.648 source
+
+The v0.647 fine encoder could move a live sound from 7.000 to 7.004 with a
+detent. Both values select row 7 in the delay ROM, so there is no new delay
+time for the DSP to slide toward. The live DTIM encoder now moves one ROM row
+per detent on MnM Dly and both Flt+Dly versions. The active track's held-trig
+editor still accepts fractional 8.8 words. FUNC plus the encoder still selects
+the next note division. Both live edits and step locks retarget the running
+delay without clearing its history.
+
+The SHARC still uses the original kernel's short and long modes. Within the
+delay line the wet return of a 400 Hz tone moves to 300 Hz as the time grows,
+or 500 Hz as it shrinks. Times longer than the line use the chip's separate
+rate smoothing. At 120 BPM the transition is between DTIM 46 and 47.
+
+### Regression check for the owner's live DTIM request
+
+`dtim-wet` runs the assembled Flt+Dly SHARC routine from the candidate image
+and measures the wet channel before the dry mix. For a 400 Hz signal in short
+mode, the expected source travel per 16 output samples is 12 while lengthening,
+16 at rest, and 20 while shortening. This gives 300, 400, and 500 Hz respectively.
+The delay distance changes by +4, 0, and −4 samples during those intervals.
+Each SHARC call in the fixture produces two such intervals. The long-delay
+mode has separate coverage in `test_mnmchain.py`.
+
+The test compares the maximum interpreted instruction count of each fixed
+fixture with the v0.648-t2 baseline. The fixture measures one Flt+Dly voice.
+The existing load, stereo-routing and on-device checks cover other conditions.
+`delayctrl` separately exercises free turns and FUNC note divisions through
+the emulated encoder dispatcher. The two checks cover the musical gesture
+and the resulting DSP behavior.

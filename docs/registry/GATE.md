@@ -15,6 +15,21 @@ with the same inputs, so its time here is only the check. `ship_gate.py --list` 
   In the cloud, only such targeted runs (D-03).
 - A step's pass is reused only if nothing it read changed (D-05). The verdict and the build's sha256 go to `BUILD.syx.gate.json`.
 
+## Collecting failures on the M4
+
+Run `bash scripts/run_checker.sh` from this checkout on the M4. By default it checks the candidate selected by
+`6-continuing-work/restart-v0647/ship-m4-preview-recheck/approved-recovery.json`, which includes the corrected
+SHARC preview test for the RC2 firmware. To check a subsequent build, pass its
+staged overlay directory as the argument. The runner verifies the bench manifest, reads the candidate's gate
+inventory, schedules the eight preflight checks, and then schedules every remaining check even after a failure.
+The bench keeps its per-step retry and timeout behavior.
+
+The command prints its new directory under `6-continuing-work/checker-runs/`. Open `REPORT.txt` for the candidate
+hash, every check's outcome, and the logs for failures and retries. `bench.log` records live progress. To rebuild
+the report from saved results, run `bash scripts/run_checker.sh --report RUN_DIRECTORY`. Exit 0 means all
+diagnostic checks passed on the first attempt, 1 means findings, and 2 means the run or its evidence is
+incomplete. Only the separate full shipping gate can issue flash clearance.
+
 ## The steps
 
 | label | step | Q | what it checks | minutes | cores |
@@ -93,3 +108,32 @@ with the same inputs, so its time here is only the check. `ship_gate.py --list` 
 
 A feature that adds a check adds it to `ship_gate.py` in the same commit (`CLAUDE.md`), gets the next G- label here,
 and names it in its F- row. A step that grows past a quarter of the run should be split (O-07).
+
+## v0.647 development checks
+
+| Label | Step | Coverage |
+|---|---|---|
+| G-70 | `delayctrl` | Fine DTIM parameter descriptors, restoration after track changes and FUNC musical detents. |
+| G-71 | `stload` | Stereo loader, analysis and sample-editor frames. |
+| G-72 | `stroute` | Channel identity through the stereo playback and mixing paths. |
+| G-73 | `sharc:stereo` | Assembled stereo slots, distinct channel processing, mix hooks and register-level comparisons at stock stereo hook boundaries. |
+| G-74 | `dtimplay` | Held step insertion, unquantized sequencer timing and the actual outbound DTIM frame. |
+| G-75 | `trigsamp` | A placed step, physical picker arrows, and readback of the SAMP lock and highlighted OLED row. Checks multiple held steps, both limits and repeat. |
+
+Per-ID regression and replay commands are in the handoff. Emulator evidence refers to the source and binaries identified in the associated report. Any future flash candidate requires the existing exact-file shipping gate.
+
+FR-02 extends G-67 to decode the linked stereo and preview instructions and verify the stock preview call and delay slots. G-68 compares the preview return state for scalar and SIMD callers with audition off, a mono audition and a stereo audition. G-73 checks the original stock call against each instrumented stage entrance and the stereo mix hooks.
+
+## v0.648 sampler checks
+
+| ID | Step | Evidence |
+| --- | --- | --- |
+| G-76 | `sample-ui` | Compare stock and sample-track transpose badge blink phases. Enter the selected file’s action menu and operate both preview choices. |
+| G-77 | `samplerdisplay` | Capture the six sampler SRC pages and exercise stereo waveforms, markers and the slice editor through the emulated panel. |
+| G-78 | `sample-picker` | Turn D from the SRC page, read the highlighted slot and first visible row, cancel and confirm, reopen the file source and check Quick Assign against the destination track and pool. Exercise seven-row RAM paging, OFF and vacant slots, marked-file deselection and the RAM unload confirmation. |
+
+The existing `machines` sweep compares the sampler selector icon against the measured OS 1.17 pixels. `trigsamp` starts with an empty lock lane. `delayctrl` checks pitch-sweep control with ordinary turns and tempo divisions with FUNC. `meter` checks that warning conditions cause no automatic title messages.
+
+## 0.648 T2 RC7
+
+The December 2 M4 run passed 89 checks. The added matrix suites covered 55 effects and routing cases, 2,970 machine and menu cases, and 307 mixer and effect-control cases. The gate also checked live notes and knob moves, sample length on pads and sequencer trigs, and the Monomachine DTIM pitch bend. The exact RC7 bench source is in `bench/rc7/`. [Build and validation instructions](../BUILD-0.648-t2-rc7.md)

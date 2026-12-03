@@ -1,5 +1,20 @@
 [
  {
+  "version": "0.648-t2",
+  "name": "MNM-FX-ROUTING-RC7",
+  "sha256": "f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9",
+  "zip": "dnfw-v0.648-t2.zip",
+  "inputs": [
+   "dn2",
+   "dt2",
+   "md",
+   "mnm"
+  ],
+  "zip_sha256": "6efe738a7e9d3379f65df8660382a9622b6e4a97a06750a672a4a091dcf8b79f",
+  "file": "DN2mod_v0.648-t2_MNM-FX-ROUTING-RC7_OS1.11.syx",
+  "test": true
+ },
+ {
   "version": "0.646",
   "name": "MNM-FX-ROUTING",
   "sha256": "7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2",

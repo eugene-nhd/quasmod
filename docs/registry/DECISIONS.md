@@ -46,3 +46,20 @@ the shipping and publishing rules; this file indexes them with the rest.
 | D-35 | DPRO-BBOX dropped. | owner, 2026-11-23 19:49: "don't even worry about BBox" | F-71 |
 | D-36 | A p-lock check and the heaviest set-up test for v0.645 were not needed. | owner, 2026-11-27 (rc4) | |
 | D-37 | This line does not carry the published line's HOLD, PROJECT RAM banks, NXT slides or MIDI-track arpeggiator; only its packer came across (v0.636). MIDIARP is a separate mod. Whether to bring them in is open. | as built, 2026-11-19 on | F-60 to F-63, O-08 |
+
+## D-39 · v0.647 validation scope (owner, 2026-11-29)
+
+Base the round on v0.646. The owner authorized read-only upstream research and personal emulator evaluations, with the M4 reserved for the final check. Keep the original project and bank A intact. Negative DSND inverts the wet signal. DTIM takes fine lock values, then discards fractional precision according to the original Monomachine delay table. Deliver source and test evidence, with no flashable build, RC, publication or firmware patcher.
+
+## D-40 · v0.648 sampler evaluation
+
+The owner requested a local emulator walkthrough before a hardware test. Remove automatic DSP warnings, use the stock blinking transpose badge for sampler tracks, keep tempo snapping on FUNC and audible delay movement on ordinary turns. Put Preview and Auto Preview at the bottom of the selected sample’s action menu. Keep relative parameter locks active by default and restore the stock TRIG encoder slots. Evaluate banks B–H separately. The local-evaluation phase preceded the RC7 source release (D-42).
+
+
+## D-41 · Bank A sample browsing
+
+The owner restricted the visual revision and its grade to the sample browser opened from Digitakt sample instruments. Bank A is the only bank. Compare the drawer, font, highlight, menus and navigation against both supplied recordings. Keep the global recorder and machine selector outside this revision. Publication of the cleared RC7 source is recorded in D-42.
+
+## D-42 · RC7 fork publication
+
+On December 2, 2026 the owner requested publication of the validated RC7 source to this fork. The fork distributes the build code and instructions. Players supply their own stock inputs and build the SysEx locally.

@@ -23,6 +23,8 @@
  * from dnfw.waverider.pages.
  */
 #include "wr_gen.h"
+#include "../sampler/slice_select.h"
+#include "transpose_preview.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -219,6 +221,10 @@ static void mfx_names(void)
             mfx_stock_fmt[k] = FORMAT(id);
         FORMAT(id) = on >= 0 ? FORMAT_PLAIN : mfx_stock_fmt[k];
     }
+    extern void mfx_dtim_fine(int filter);
+    extern void mfx_color_controls(int filter);
+    mfx_color_controls(on >= 0 ? mfx_filters[on] : -1);
+    mfx_dtim_fine(on >= 0 ? mfx_filters[on] : -1);
     mfx_on = on;
 }
 
@@ -291,20 +297,14 @@ void wr_screen(void *screen, void *canvas)
     extern int smp_samp_of(int track);
     extern int smp_list_visible(void);
     extern void smp_list_draw(void *canvas);
-    extern void smp_transpose_overlay(void *canvas);
-    extern void sl_screen(int phase, int covered);      /* parameter slides (csrc/slides) */
-    sl_screen(0, 0);
     SCREEN_DRAW(screen, canvas);
     extern int sn_up(void);
     if (sn_up()) {                              /* v0.54: the stock NAME screen: nothing of ours over it */
-        sl_screen(1, 1);
         return;
     }
     extern int tn_visible(void);                /* v0.61: TUNING (csrc/sampler/tune.c) */
     extern void tn_draw(void *canvas);
     extern void tn_kb_draw(void *canvas);
-    smp_transpose_overlay(canvas);
-    sl_screen(1, rec_visible() || slc_visible() || smp_fb_visible() || smp_list_visible() || tn_visible());
     if (tn_visible())
         tn_draw(canvas);
     else if (rec_visible())
@@ -353,13 +353,9 @@ int wr_poll(void *screen)
     extern int smp_overlay_dirty;               /* v0.25: the sample list and the browser */
     extern int slc_state;                       /* v0.25: a SLICE/GRID menu opening or moving */
     static int slc_last __attribute__((section(".data"))) = 0;   /* on is drawn at once, not */
-    {                                           /* v0.640: the pending transpose moved or blinked */
-        extern void *tr_view;
+    {                                           /* BUG-09: the live semitone preview changed */
         static u32 tr_sig __attribute__((section(".data"))) = 0;
-        u32 v = (u32)tr_view, sig = 0;
-        if (v >= 0x40000000u && v < 0x50000000u && !(v & 1u))
-            sig = (u32)*(volatile int *)(v + 540u) << 8 ^ (u32)*(volatile u8 *)(v + 544u) << 1
-                  ^ *(volatile u32 *)(v + 548u) ^ 0x80000000u;
+        u32 sig = tp_signature((u32)screen);
         if (sig != tr_sig) {
             tr_sig = sig;
             if (wr_active() > 0 || mfx_active() >= 0)
@@ -590,10 +586,11 @@ static void smp_picture(void *c, void *view, int kind)
     int w = WR_WIDTH - 8, x0 = WAVE_X + 4, a, b, loop = -1;
     if (kind == SMP_GRID_KIND) {
         int g = smp_get(view, SMP_GRID_ID) / 24, n = smp_grids[g > 4 ? 4 : g];
-        int s = (smp_get(view, SMP_SLICE_ID) >> 1) & (n - 1);
+        int selected = smp_slice_number(smp_get(view, SMP_SLICE_ID));
+        int s = selected > n ? n - 1 : selected > 0 ? selected - 1 : 0;
         int len = (smp_get(view, SMP_SLEN_ID) >> 1) + 1;
         a = s * w / n;
-        b = (s + len) * w / n;
+        b = selected ? (s + len) * w / n : -1;
         for (int j = 0; j <= n && n <= 32; j++)
             px(c, x0 + j * w / n, POS_Y + 2);
     } else if (kind == SMP_WERP_KIND) {         /* the whole sample, its segments ticked */
@@ -622,16 +619,6 @@ static void smp_picture(void *c, void *view, int kind)
         if (pmode == 1 || pmode == 2)               /* REVL, FWDL: the loop point */
             column(c, x0 + loop, POS_Y - 2, POS_Y + 3);
     }
-}
-
-/* Every cell widget of a stock page is drawn by 0x4006448a(view, canvas, x, y, id, ...),
- * and as each one finishes (wr_cell_tail) this is told which: parameter slides draw their
- * marks there. (Until v0.44 it also drew PING's TYPE cell as a name; v0.45: PING removed. The
- * Monomachine effects, v0.632, need nothing here: their TRIG is the stock RSET cell.) */
-void wr_cell(void *view, void *canvas, int x0, int y0, u32 id)
-{
-    extern void sl_cell(void *view, void *canvas, int x, int y, u32 id);
-    sl_cell(view, canvas, x0, y0, id);          /* parameter slides: SLD/SLEN on TRIG page 2 */
 }
 
 void wr_page_draw(void *view, void *canvas)

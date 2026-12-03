@@ -10,6 +10,8 @@ import hashlib
 import importlib.util
 import io
 import pathlib
+import shutil
+import subprocess
 import zipfile
 
 import pytest
@@ -88,6 +90,44 @@ def test_web_bundle_names_as_the_worker_reads_them():
         "web_bundle", pathlib.Path(__file__).resolve().parents[1] / "scripts" / "web_bundle.py")
     W = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(W)
+    worker = (ROOT / "tools" / "web" / "patcher-worker.js").read_text()
+    assert f"zipUrl.match(/{W.WORKER_NAME.pattern}/)" in worker
     assert W.worker_version("dnfw-v0.55.zip") == "0.55"
     assert W.worker_version("dnfw-v0.54-t1.zip") == "0.54-t1"
     assert W.worker_version("dnfw-v0.30.1.zip") is None      # (before VERSION: none written)
+
+
+def test_version_picker_keeps_candidates_separate():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is needed to exercise the patcher UI")
+    page = (ROOT / "tools" / "web" / "patcher.html").read_text()
+    picker = page[page.index("function showVersions("):page.index('fetch("patcher/builds.json"')]
+    script = """
+const assert = require("node:assert/strict");
+const list = [{version: "rc7", test: true}, {version: "stable"}];
+list.forEach(b => Object.assign(b, {name: b.version, sha256: b.version}));
+const groups = [];
+const select = {replaceChildren: () => groups.splice(0), append: g => groups.push(g)};
+const controls = {"#ver": select};
+const $ = id => controls[id] ||= {};
+const document = {createElement: () => ({options: [], append(o) {this.options.push(o)}})};
+class Option {constructor(text, value) {Object.assign(this, {text, value})}}
+const label = b => b.version, cur = () => list.find(b => b.version === select.value);
+let failed, out;
+function ready() {}
+""" + picker + """
+showVersions(list);
+assert.deepEqual(groups.map(g => g.label), ["Stable releases", "Test builds"]);
+assert.deepEqual(groups.map(g => g.options[0].value), ["stable", "rc7"]);
+assert.match(groups[0].options[0].text, /latest/);
+assert.match(groups[1].options[0].text, /TEST/);
+assert.doesNotMatch(groups[1].options[0].text, /latest/);
+for (const version of ["stable", "rc7", "stable"]) {
+  select.value = version;
+  showVersion();
+  assert.equal($("#testWarning").hidden, version !== "rc7");
+  assert.equal($("#save").disabled, true);
+}
+"""
+    subprocess.run([node, "-e", script], check=True)

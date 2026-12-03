@@ -1,0 +1,254 @@
+{
+  "round": "v0.647",
+  "baseline_commit": "5bb51767ed77835e58ac6d3f484462ce6ccddf30",
+  "baseline_firmware_sha256": "7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2",
+  "validation": "Per-ID source and reference suites. Local emulator evidence and its exact scope are recorded in HANDOFF.md.",
+  "items": [
+    {
+      "id": "BUG-01",
+      "status": "implemented",
+      "summary": "Slice zoom moves through sixteen detents per octave with eased live redraw.",
+      "source_tests": [
+        "test/test_v0647_bug01_zoom.py"
+      ],
+      "future_gate_steps": [
+        "slice",
+        "slicefine",
+        "fuzz"
+      ]
+    },
+    {
+      "id": "BUG-02",
+      "status": "implemented",
+      "summary": "Each Up or Down press in the held-trig sample picker moves the selected SAMP locks by one menu row through the stock lock writer. The OLED follows the first held step.",
+      "source_tests": [
+        "test/test_v0647_bug02_lock_keys.py"
+      ],
+      "future_gate_steps": [
+        "trigsamp",
+        "fuzz"
+      ]
+    },
+    {
+      "id": "BUG-03",
+      "status": "implemented",
+      "summary": "Parameter-lock words follow the active track encoder delta within descriptor limits. Held slide lengths retain independent values.",
+      "source_tests": [
+        "test/test_bug03_lock_delta.py",
+        "test/test_bug03_sound_lock_travel.py"
+      ],
+      "future_gate_steps": [
+        "slides"
+      ]
+    },
+    {
+      "id": "BUG-04",
+      "status": "implemented",
+      "summary": "A measured late output frame, a skipped active voice and high measured load have separate warning conditions.",
+      "source_tests": [
+        "test/test_bug04_overload_diagnostic.py"
+      ],
+      "future_gate_steps": [
+        "meter",
+        "fxload-load",
+        "sharc:decode+map+voice+guard"
+      ]
+    },
+    {
+      "id": "BUG-05",
+      "status": "implemented",
+      "summary": "The v0.647 delay accepts fine lock words. Each target uses the original half-up MnM table index.",
+      "source_tests": [
+        "test/test_v0647_bug05_dtim.py"
+      ],
+      "future_gate_steps": [
+        "dtimplay",
+        "delayctrl",
+        "functurn",
+        "sharc:mfx2",
+        "fxload-chain"
+      ]
+    },
+    {
+      "id": "BUG-06",
+      "status": "implemented",
+      "summary": "Repeated ONESHOT reads and decimation reuse invariants. Loop wrap, edge interpolation and PCM are covered.",
+      "source_tests": [
+        "test/test_bug06_oneshot_dsp.py"
+      ],
+      "future_gate_steps": [
+        "sharc:smp",
+        "fxload-sampler",
+        "fxload-load"
+      ]
+    },
+    {
+      "id": "BUG-07",
+      "status": "implemented",
+      "summary": "Pattern clear and stock undo operate on the same selected patterns and route records.",
+      "source_tests": [
+        "test/test_bug07_undo_routes.py"
+      ],
+      "future_gate_steps": [
+        "machines"
+      ]
+    },
+    {
+      "id": "BUG-08",
+      "status": "implemented",
+      "summary": "A versioned Flt+Dly type adds bipolar DSND, inverted negative wet audio, DCUT and DRES. Existing type 13 keeps its original sound.",
+      "source_tests": [
+        "test/test_v0647_bug08_delay.py"
+      ],
+      "future_gate_steps": [
+        "sharc:mfx2",
+        "fxload-chain"
+      ]
+    },
+    {
+      "id": "BUG-09",
+      "status": "implemented",
+      "summary": "The MnM transposition preview reads the live track setting and requests a redraw.",
+      "source_tests": [
+        "test/test_bug09_transpose_preview.py"
+      ],
+      "future_gate_steps": [
+        "mnmpages",
+        "machines",
+        "fuzz"
+      ]
+    },
+    {
+      "id": "BUG-10",
+      "status": "implemented",
+      "summary": "DENS retains oscillator registers across the inner loop.",
+      "source_tests": [
+        "test/test_bug10_dens_dsp.py"
+      ],
+      "future_gate_steps": [
+        "sharc:mnm+frame",
+        "sharc:stress"
+      ]
+    },
+    {
+      "id": "FR-01",
+      "status": "implemented",
+      "summary": "An optional debounced preview follows browser selection.",
+      "source_tests": [
+        "test/test_v0647_fr01_auto_preview.py"
+      ],
+      "future_gate_steps": [
+        "drive",
+        "samplist",
+        "fuzz"
+      ]
+    },
+    {
+      "id": "FR-02",
+      "status": "implemented",
+      "summary": "Stereo import and pool playback retain channel identity across high voices, stereo ringing and audio routing.",
+      "source_tests": [
+        "test/test_v0647_fr02_stereo.py"
+      ],
+      "future_gate_steps": [
+        "stload",
+        "stroute",
+        "sharc:stereo",
+        "sharc:smp",
+        "sharc:stock"
+      ]
+    },
+    {
+      "id": "FR-03",
+      "status": "implemented",
+      "summary": "FUNC and the DTIM knob step through the tempo-synced divisions.",
+      "source_tests": [
+        "test/test_v0647_fr03_dtim_snap.py"
+      ],
+      "future_gate_steps": [
+        "delayctrl",
+        "functurn",
+        "sharc:mfx2"
+      ]
+    },
+    {
+      "id": "FR-04",
+      "status": "implemented",
+      "summary": "The stock sound constructor starts AMP ATK at zero on each track. Ordinary machine changes preserve the current sound.",
+      "source_tests": [
+        "test/test_v0647_attack_defaults.py"
+      ],
+      "future_gate_steps": [
+        "machines",
+        "engine"
+      ]
+    },
+    {
+      "id": "FR-05",
+      "status": "implemented",
+      "summary": "Port Machinedrum arithmetic and P-I scratch improvements. VO-6 keeps the 24-bit quantization needed for close MnM parity.",
+      "source_tests": [
+        "test/test_fr05_upstream_optimizations.py"
+      ],
+      "future_gate_steps": [
+        "sharc:garbage",
+        "sharc:mnm+frame",
+        "sharc:stock",
+        "sharc:decode+map+voice+guard"
+      ]
+    }
+  ],
+  "baseline_source_regressions": {
+    "BASELINE-MNM": [
+      "test/test_mnm.py"
+    ],
+    "BASELINE-MD": [
+      "test/test_md.py"
+    ],
+    "BASELINE-PERC": [
+      "test/test_perc_live.py"
+    ],
+    "BASELINE-DELAY": [
+      "test/test_mnmchain.py"
+    ],
+    "BASELINE-FXROUTE": [
+      "test/test_mfx2_tracks.py"
+    ],
+    "BASELINE-SAMPLE-UI": [
+      "test/test_route_layout.py",
+      "test/test_sampler_relatch.py",
+      "test/test_libtree.py",
+      "test/test_tunings.py"
+    ]
+  },
+  "baseline_impacts": {
+    "BASELINE-MNM": [
+      "BUG-10",
+      "FR-05"
+    ],
+    "BASELINE-MD": [
+      "FR-05"
+    ],
+    "BASELINE-PERC": [
+      "BUG-04",
+      "FR-05"
+    ],
+    "BASELINE-DELAY": [
+      "BUG-05",
+      "FR-03",
+      "BUG-08"
+    ],
+    "BASELINE-FXROUTE": [
+      "BUG-07",
+      "FR-02",
+      "BUG-08"
+    ],
+    "BASELINE-SAMPLE-UI": [
+      "BUG-01",
+      "BUG-02",
+      "BUG-03",
+      "FR-01",
+      "FR-02"
+    ]
+  }
+}

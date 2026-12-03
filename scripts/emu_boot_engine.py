@@ -33,8 +33,7 @@ import pathlib
 import struct
 import sys
 
-sys.path.insert(0, "/mnt/d/01_Code/Z_Personal/digikit-up")
-sys.path.insert(0, "/mnt/d/01_Code/Z_Personal/dn2_firmware/scripts")
+sys.path.insert(0, os.environ.get("DNFW_DIGIKIT", "/mnt/d/01_Code/Z_Personal/digikit-up"))
 
 from emu import dspboot                                       # noqa: E402
 # v0.43: quickboot from this repo's emulib (the path inserted above may hold an older copy)
@@ -60,8 +59,8 @@ LFO4_IDS = [4, 8, 12, 16, 20, 24, 28, 32]          # the reserved p-lock ranks
 MARKS = [0x2A01, 0x2A02, 0x2A03, 0x2A04, 0x2A05, 0x2A06, 0x2A07, 0x2A08]
 EXT_SLOTS, EXT_PARAMS = 256, 8
 
-ROOT = "/mnt/d/01_Code/Z_Personal/dn2_firmware"
-SYX = f"{ROOT}/00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SYX = os.environ.get("DT2_SYX", str(ROOT / "00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx"))
 REPORTER = 0x4011EA6A
 STACK, SCRATCH = 0x46A00000, 0x46A10000       # above BSS end 0x466b74d0
 

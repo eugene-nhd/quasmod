@@ -1,0 +1,354 @@
+{
+  "scope": "Monomachine OS 1.32B kernel A, DSP56300 interpreter, 44100 Hz. Three 16-block gestures, no delay reset. Host seeds line pointer, initial settled delay and rate. Narrow turn starts with empty line and real 400 Hz sample input. Other lines initially contain a 400 Hz sine; all cases feed a 400 Hz signal. Wet samples are read at P:$A9D, after the delay filter. For crossover gestures an independent cosine render gives wet phase advance between samples 261 and 270, during the first moving half-block. All 48 original blocks precede the isolated harness discontinuity at block 49.",
+  "recordsha": {
+    "mnm-a.rec": "7cc91931c7570570311ac026b2c2a3e24cea8d50e95dbbd0c23712275c8d7558",
+    "mnm-ext.rec": "1d5cb010e4f1ca459456a416fa3ad9e970190d6ff8bfa9b105829f1c2700a50a",
+    "digibank.bin": "6c9f537a72d76a0c34a6a88f7880ee5560ac01445160b64202878bc48d00702a"
+  },
+  "cases": {
+    "narrow_turn": {
+      "bpm": 300,
+      "rows": [
+        0,
+        1,
+        0
+      ],
+      "empty": true,
+      "epochs": [
+        {
+          "row": 0,
+          "target": 137.80078125,
+          "rate_target": 1.0,
+          "inc": 1.0,
+          "rate": 1.0,
+          "first_inc": 1.0,
+          "first_rate": 1.0,
+          "step": 0.0,
+          "wet_hz": 400.5,
+          "wet_peak": 0.0103121
+        },
+        {
+          "row": 1,
+          "target": 275.6015625,
+          "rate_target": 1.0,
+          "inc": 0.75,
+          "rate": 1.0,
+          "first_inc": 0.75,
+          "first_rate": 1.0,
+          "step": 4.0,
+          "wet_hz": 299.5,
+          "wet_peak": 0.0103419
+        },
+        {
+          "row": 0,
+          "target": 137.80078125,
+          "rate_target": 1.0,
+          "inc": 1.25,
+          "rate": 1.0,
+          "first_inc": 1.25,
+          "first_rate": 1.0,
+          "step": -4.0,
+          "wet_hz": 500.0,
+          "wet_peak": 0.0102699
+        }
+      ],
+      "trace_sha256": "b89ef8049f8cc021afa76d5c9f482f4bcb457612306d468a8421ea7e830d0e68"
+    },
+    "wide_turn": {
+      "bpm": 120,
+      "rows": [
+        26,
+        42,
+        10
+      ],
+      "empty": false,
+      "epochs": [
+        {
+          "row": 26,
+          "target": 9300.0234375,
+          "rate_target": 1.0,
+          "inc": 1.0,
+          "rate": 1.0,
+          "first_inc": 1.0,
+          "first_rate": 1.0,
+          "step": 0.0,
+          "wet_hz": 400.0,
+          "wet_peak": 0.0400716
+        },
+        {
+          "row": 42,
+          "target": 14811.1484375,
+          "rate_target": 1.0,
+          "inc": 0.75,
+          "rate": 1.0,
+          "first_inc": 0.75,
+          "first_rate": 1.0,
+          "step": 4.0,
+          "wet_hz": 299.75,
+          "wet_peak": 0.0404881
+        },
+        {
+          "row": 10,
+          "target": 3788.8984375,
+          "rate_target": 1.0,
+          "inc": 1.25,
+          "rate": 1.0,
+          "first_inc": 1.25,
+          "first_rate": 1.0,
+          "step": -4.0,
+          "wet_hz": 500.0,
+          "wet_peak": 0.0404787
+        }
+      ],
+      "trace_sha256": "b32a267f874241c2707bd3094dfde4861809de5778e80b7e8b18e58cc7d011bd"
+    },
+    "long_turn": {
+      "bpm": 120,
+      "rows": [
+        70,
+        100,
+        70
+      ],
+      "empty": false,
+      "epochs": [
+        {
+          "row": 70,
+          "target": 16368.0,
+          "rate_target": 0.6697768568992615,
+          "inc": 0.6697768568992615,
+          "rate": 0.6697768568992615,
+          "first_inc": 0.6697768568992615,
+          "first_rate": 0.6697768568992615,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0409201
+        },
+        {
+          "row": 100,
+          "target": 16368.0,
+          "rate_target": 0.4708375334739685,
+          "inc": 0.5077010989189148,
+          "rate": 0.5077010989189148,
+          "first_inc": 0.6498829126358032,
+          "first_rate": 0.6498829126358032,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0403442
+        },
+        {
+          "row": 70,
+          "target": 16368.0,
+          "rate_target": 0.6697768568992615,
+          "inc": 0.6397436857223511,
+          "rate": 0.6397436857223511,
+          "first_inc": 0.5239086747169495,
+          "first_rate": 0.5239086747169495,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0402451
+        }
+      ],
+      "trace_sha256": "195fba6a6c61ce0eb9ff742ab45f5ab251549ea5078cfefcedc457ae538e29d1"
+    },
+    "crossover_111": {
+      "bpm": 111,
+      "rows": [
+        43,
+        44,
+        43
+      ],
+      "empty": false,
+      "epochs": [
+        {
+          "row": 43,
+          "target": 16383.8125,
+          "rate_target": 1.0,
+          "inc": 1.0,
+          "rate": 1.0,
+          "first_inc": 1.0,
+          "first_rate": 1.0,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0412519
+        },
+        {
+          "row": 44,
+          "target": 16368.0,
+          "rate_target": 0.9775027632713318,
+          "inc": 0.9816712737083435,
+          "rate": 0.9816712737083435,
+          "first_inc": 1.247187778353691,
+          "first_rate": 0.9977502226829529,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0402634
+        },
+        {
+          "row": 43,
+          "target": 16383.8125,
+          "rate_target": 1.0,
+          "inc": 0.9966034889221191,
+          "rate": 0.9966034889221191,
+          "first_inc": 0.9835041165351868,
+          "first_rate": 0.9835041165351868,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0401422
+        }
+      ],
+      "trace_sha256": "9a692772d1719bc73c6855daa385399ef1c921de53803ee23a618c1b7896bee4",
+      "cosine_trace_sha256": "23cc9c788a2a83d2c491a861891ace8e91174bfd744227e18d651ad1b7133b13",
+      "first_bend_wet_hz": 496.8102
+    },
+    "crossover_217": {
+      "bpm": 217,
+      "rows": [
+        85,
+        86,
+        85
+      ],
+      "empty": false,
+      "epochs": [
+        {
+          "row": 85,
+          "target": 16377.625,
+          "rate_target": 1.0,
+          "inc": 1.0,
+          "rate": 1.0,
+          "first_inc": 1.0,
+          "first_rate": 1.0,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0411389
+        },
+        {
+          "row": 86,
+          "target": 16368.0,
+          "rate_target": 0.9884397387504578,
+          "inc": 0.9905816316604614,
+          "rate": 0.9905816316604614,
+          "first_inc": 1.2485549598932266,
+          "first_rate": 0.9988439679145813,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0402635
+        },
+        {
+          "row": 85,
+          "target": 16377.625,
+          "rate_target": 1.0,
+          "inc": 0.9982545375823975,
+          "rate": 0.9982545375823975,
+          "first_inc": 0.9915234446525574,
+          "first_rate": 0.9915234446525574,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0401454
+        }
+      ],
+      "trace_sha256": "ad13895096bf6f2fdb714201f0e5f4604a4513097323be0602de1c3237ccf423",
+      "cosine_trace_sha256": "10c8c6e89c6e72ff214e9c5a42f0806e77d1708350f23d2d0a98587f6b3fe5be",
+      "first_bend_wet_hz": 497.33866
+    },
+    "crossover_227": {
+      "bpm": 227,
+      "rows": [
+        89,
+        90,
+        89
+      ],
+      "empty": false,
+      "epochs": [
+        {
+          "row": 89,
+          "target": 16383.515625,
+          "rate_target": 1.0,
+          "inc": 1.0,
+          "rate": 1.0,
+          "first_inc": 1.0,
+          "first_rate": 1.0,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0412519
+        },
+        {
+          "row": 90,
+          "target": 16368.0,
+          "rate_target": 0.9885321855545044,
+          "inc": 0.9906569123268127,
+          "rate": 0.9906569123268127,
+          "first_inc": 1.2485665082931519,
+          "first_rate": 0.9988532066345215,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0402571
+        },
+        {
+          "row": 89,
+          "target": 16383.515625,
+          "rate_target": 1.0,
+          "inc": 0.9982684254646301,
+          "rate": 0.9982684254646301,
+          "first_inc": 0.991591215133667,
+          "first_rate": 0.991591215133667,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0401396
+        }
+      ],
+      "trace_sha256": "27e74d26c27811868b484bafe2425c2c7d48903c318ae636aa308b1ef851468d",
+      "cosine_trace_sha256": "bd41de52c4e2b8694c8f614b12b20d1eb45297a525538cd75c26dd22d8060244",
+      "first_bend_wet_hz": 497.3448
+    },
+    "crossover_270": {
+      "bpm": 270,
+      "rows": [
+        106,
+        107,
+        106
+      ],
+      "empty": false,
+      "epochs": [
+        {
+          "row": 106,
+          "target": 16377.26953125,
+          "rate_target": 1.0,
+          "inc": 1.0,
+          "rate": 1.0,
+          "first_inc": 1.0,
+          "first_rate": 1.0,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0411389
+        },
+        {
+          "row": 107,
+          "target": 16368.0,
+          "rate_target": 0.9907112121582031,
+          "inc": 0.992432177066803,
+          "rate": 0.992432177066803,
+          "first_inc": 1.2488388270139694,
+          "first_rate": 0.9990710616111755,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0404025
+        },
+        {
+          "row": 106,
+          "target": 16377.26953125,
+          "rate_target": 1.0,
+          "inc": 0.9985974431037903,
+          "rate": 0.9985974431037903,
+          "first_inc": 0.9931889176368713,
+          "first_rate": 0.9931889176368713,
+          "step": 0.0,
+          "wet_hz": null,
+          "wet_peak": 0.0402361
+        }
+      ],
+      "trace_sha256": "2ce2d3837114f542d5fd57671e54aa17110fa9ffdf665f2a0b6adf218c69dc77",
+      "cosine_trace_sha256": "117cd2ca3c86b0f56c3980a375e08a3aad6813b29679150c066771fba39afa3b",
+      "first_bend_wet_hz": 497.4488
+    }
+  }
+}

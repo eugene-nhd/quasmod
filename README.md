@@ -1,24 +1,17 @@
-# MnM FX and Routing Fork
+# Monomachine FX and routing for Digitone II
 
-A fork of [De-Pattern/dn2mk2-firmware](https://github.com/De-Pattern/dn2mk2-firmware) carrying its own line of the
-DN2 mk2 mod for the Elektron Digitone II, v0.631 to **v0.646**, on this branch (`mnm-fx-routing`). It shares the
-upstream's history up to v0.63. Unofficial: not made or supported by Elektron.
+This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. Its current test build is **0.648 T2 RC7** on the `mnm-fx-routing` branch. It shares the upstream history through v0.63.
 
-What this line adds:
+- **Six Monomachine effects** in the track FLTR slot include Chorus, Flanger, Phaser, Ring Mod, Reverb and Flt+Dly. FX TRIG restarts the modulation sweep or chokes the reverb tail.
+- **Track routing** saves up to five destinations per track with each pattern. An FX machine lets a track serve as an effects bus.
+- **Six Digitakt sample machines** use project sample pools with stereo playback and audition. TRIG + D picks the sample for a step lock.
+- **Panel shortcuts.** FUNC + SYN opens MACHINE SEL and pressing STOP twice cuts effect tails.
 
-- **Six Monomachine effects** in every track's FLTR slot: Chorus, Flanger, Phaser, Ring Mod, Reverb, Flt+Dly
-- **FX TRIG:** each note restarts an effect's sweep, or chokes the reverb's tail
-- **Track routing:** send a track into up to five others, per pattern
-- **The FX machine:** a track that is an effect bus
-- **Trig + D** picks a sample for that trig's lock
-- **FUNC + SYN** opens MACHINE SEL from any page; **STOP twice** cuts every effect's tail
+RC7 improves the slice editor, sample selection, held-trig parameter locks, page looping and live knob recording. It restores the Monomachine delay-time pitch bend. [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md)
 
-**Building it:** [`patcher/`](patcher/) holds v0.646's build code for the in-browser patcher, laid out as the DN2 Mod
-Patcher reads it. No firmware is in this repository: the patcher builds the `.syx` from your own Elektron files and
-saves it only if it is v0.646's cleared file (sha256 `7b9f0297…`).
+**Build RC7** from your own Digitone II, Digitakt II, Machinedrum and Monomachine files using the [fork patcher](patcher/) or the [command-line instructions](docs/BUILD-0.648-t2-rc7.md). The cleared output has SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`.
 
-**Continuing the work:** [`START-HERE.md`](START-HERE.md), the registries in [`docs/registry/`](docs/registry/), and
-this line's changelog, [`docs/CHANGELOG-v0.63-to-v0.637.md`](docs/CHANGELOG-v0.63-to-v0.637.md) (v0.631 to v0.646).
+[Release record and hardware checks](FIRMWARE.md#v0648-t2-rc7) · [Contributor guide](START-HERE.md) · [Registries](docs/registry/)
 
 ---
 

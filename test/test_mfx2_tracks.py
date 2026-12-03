@@ -48,7 +48,7 @@ def _mem(voice_track, ftype_of_track, types=None, tone=(), silent=()):
         T._put16(mem, PM.FRAME + 148 + 2 * v, (types or {}).get(v, 4))
         rec = PP.RECORDS + PP.RECORD_STRIDE * v
         for off, val in zip(P2.R_CELLS, [64, 90, 60, 100, 64, 64, 40, 64]):
-            mem.put(rec + off, bits(val / 128.0))
+            mem.put(rec + off, T._record_cell(f, off, val))
         mem.put(L.state + P2.STATE_STRIDE * t, f)
         for g in (P2.GAIN_L, P2.GAIN_R):                    # the scatter's lane gains: centred
             mem.put(g + P2.GAIN_STRIDE * v, bits(0.1096))
@@ -531,7 +531,7 @@ def test_stop_twice_cuts_every_tail():
             mem.put(L.state + P2.STATE_STRIDE * t, 0)
         rec = (4, 0x7F, 100, 0x00, 0x7F, 64, 40, 64)              # DTIM 4 (a 64th: 600 samples here), feedback 100
         for off, val in zip(P2.R_CELLS, rec):
-            mem.put(PP.RECORDS + off, bits(val / 128.0))
+            mem.put(PP.RECORDS + off, T._record_cell(P2.MDLY, off, val))
         _routes(mem, {})
         out = []
         for f in range(80):
@@ -701,7 +701,7 @@ def test_routed_audio_holds_an_fx_machines_amp_open():
     vt = list(range(16))
     mem = _mem(vt, {}, types={4: FXM.FX_TYPE, 5: 0}, silent=tuple(range(16)))
     _blocks(mem)
-    junk = (0x3F418306, 5, 0xBE000000)
+    junk = (0x3F418306, 1, 0xBE000000)  # routed after a note had already opened the receiver
     for v in (4, 5):
         for (k, _w), j in zip(P2.AMP_HOLD, junk):
             mem.put(P2.AMP_STATE + 0x2C * v + 4 * k, j)
@@ -716,3 +716,36 @@ def test_routed_audio_holds_an_fx_machines_amp_open():
     assert got4 == tuple(w for _k, w in P2.AMP_HOLD)
     assert got5 == junk
     assert P2.AMP_STATE == 0x241298 + 0x13508
+    # A synth can reuse this FX voice on a stopped Pattern Clear. The stored
+    # sustain belongs to its kit, but the earlier note must not restart there.
+    released = (junk[0], P2.AMP_IDLE_STAGE, 0)
+    P2.run_frame(L, mem)
+    assert tuple(mem.get(P2.AMP_STATE + 0x2C * 4 + 4 * k) for k, _ in P2.AMP_HOLD) == released
+    assert tuple(mem.get(P2.AMP_STATE + 0x2C * 5 + 4 * k) for k, _ in P2.AMP_HOLD) == junk
+    assert not _x(mem, "amp_mask")
+    _routes(mem, {})
+    _cycle(mem)
+    assert tuple(mem.get(P2.AMP_STATE + 0x2C * 4 + 4 * k) for k, _ in P2.AMP_HOLD) == released
+
+
+def test_switched_reverb_measurement_scores_only_time_varying_wet_tail(monkeypatch):
+    """A silent receiver can still emit the reverb's stored audio after disconnection."""
+    monkeypatch.syspath_prepend(str(_pl.Path(__file__).resolve().parents[1] / "scripts"))
+    from emu_fx_load import effect_residual
+
+    impulse = [0.75] + [0.0] * 31
+    silent = [0.0] * 32
+    # Two initial frames, the block receiving the impulse, and four unpowered blocks.
+    dry = [silent, silent, impulse, silent, silent, silent, silent]
+    input_blocks = [[channel * 2] for channel in dry]
+    tail = [math.sin(n / 11.0) * 0.2 for n in range(32)]
+
+    def measure(tail_channel):
+        output = [[channel * 2] for channel in dry[:3] + [tail_channel] * 4]
+        result = effect_residual({"lanes_in": input_blocks, "lanes": output}, 0,
+                                 include_tail_after=2)
+        return result["median_db"]
+
+    assert measure(tail) > -30.0
+    assert measure(silent) < -30.0
+    assert measure([0.2] * 32) < -30.0

@@ -569,7 +569,7 @@ def _solve(a, y):
     return [m[i][n] / m[i][i] if abs(m[i][i]) > 1e-30 else 0.0 for i in range(n)]
 
 
-def effect_residual(st, t, taps=8) -> dict:
+def effect_residual(st, t, taps=8, *, include_tail_after=None) -> dict:
     """an effect's own output against its input (track T's lanes at our pass's entry and where it returns), by
     block and channel: the best TAPS-tap filter (and an offset) from the input to the output taken out, what is
     left is what no short linear filter makes -- added noise, crush, clipping, a misplaced or doubled sample. In
@@ -581,6 +581,15 @@ def effect_residual(st, t, taps=8) -> dict:
             xs = st["lanes_in"][b - 1][t][ch:ch + 32] + st["lanes_in"][b][t][ch:ch + 32]
             ys = st["lanes"][b][t][ch:ch + 32]
             if sum(x * x for x in xs[32:]) < 1e-12:
+                # Once the route is removed, a reverberating track may have *zero*
+                # input and a substantial wet tail. A finite FIR on zero input
+                # can predict only its fitted constant. Include that residual at
+                # the same output-energy floor as an actively driven block.
+                if (include_tail_after is not None and b > include_tail_after
+                        and not any(xs[32 - taps + 1:])):
+                    offset = sum(ys) / len(ys)
+                    res += sum((y - offset) ** 2 for y in ys)
+                    sig += sum(y * y for y in ys)
                 continue
             a = [[xs[32 + n - k] for k in range(taps)] + [1.0] for n in range(32)]
             h = _solve(a, ys)
@@ -663,7 +672,8 @@ def main(argv=None) -> int:
                     c["reverb_out"] = sum(x * x for blk in st["lanes"][2:] for x in blk[FX1])
                     c["reverb_in"] = sum(x * x for blk in st["lanes_in"][2:] for x in blk[FX1])
                 if name in ("S1", "S2", "S4"):
-                    c["reverb_wet"] = effect_residual(st, FX1)
+                    c["reverb_wet"] = effect_residual(
+                        st, FX1, include_tail_after=ROUTE_OFF if name == "S4" else None)
                 c["routing_sum"] = routing_sum(st, routes) if routes else {}
                 if name == "S3":                 # the reverb on the ONESHOT's own lanes: what it changed
                     c["reverb_wet"] = effect_residual(st, 0)

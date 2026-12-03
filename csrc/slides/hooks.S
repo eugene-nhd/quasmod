@@ -4,6 +4,25 @@
 
         .text
 
+| In the stock sound-page encoder handler, d0 is the scaled turn, d2 the
+| descriptor, a2 the page. Only a zero delta needs the held-step lookup.
+        .globl  sl_first_lock_hook
+sl_first_lock_hook:
+        move.l  %d0, %d4
+        bne.s   1f
+        lea     -12(%sp), %sp
+        movem.l %d1/%a0-%a1, (%sp)
+        move.l  %d2, -(%sp)
+        move.l  %a2, -(%sp)
+        jsr     sl_first_lock_delta
+        addq.l  #8, %sp
+        movem.l (%sp), %d1/%a0-%a1
+        lea     12(%sp), %sp
+        move.l  %d0, %d4
+        bne.s   1f
+        jmp     0x400676fa
+1:      jmp     0x400675ce
+
 | 0x40026bac, in the frame ISR's per-voice note block (was: movea.l %d2,%a4 ; move.l
 | 64(%a0),%d0, 6 bytes; now jsr here): d2 the voice, d3 the track. sl_pre(voice, track);
 | every register as it came, then the two instructions replayed (the move sets the flags

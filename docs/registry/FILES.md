@@ -5,6 +5,9 @@
 | path | what |
 |---|---|
 | `START-HERE.md` | the way in |
+| `docs/BUILD-0.648-t2-rc7.md` | build RC7 from stock inputs and verify its hash |
+| `docs/CHANGELOG-0.648-t2-rc7.md` | changes since 0.646 |
+| `bench/rc7/` | source for the full RC7 M4 validator, including its test roster |
 | `CLAUDE.md` | the rules: shipping (D-01) and publishing (D-20) |
 | `VERSION` | the version compiled into the build (bump it, then `scripts/gen_waverider_code.py`) |
 | `FIRMWARE.md` | the release record from v0.1 to v0.63 |
@@ -17,6 +20,7 @@
 | `csrc/` | the ColdFire C code: `waverider/` (pages, MACHINE SEL, routing, MASTER FX), `sampler/` (sample pages, +DRIVE, recorder, slice, tuning, erase, the sample link and the load warnings), `slides/`, `jump/` |
 | `csrc/waverider/sharc/` | the generated DSP assembly (`perc.asm`, `smp.asm`, `mfx2.asm`) |
 | `scripts/` | `ship_gate.py` (the gate), `gen_waverider_code.py`, the ColdFire emulator checks (`emu_*.py`), the SHARC runner checks (`sharc_*.py`) |
+| `scripts/run_checker.sh` | M4 diagnostic launcher. Runs the preflight checks and all remaining scheduled checks, then writes a repair report. See `docs/registry/GATE.md`. |
 | `test/` | the unit tests (`unit`, G-09) |
 | `tools/` | `dn2samples.py` (samples to the instrument), `web/` (the sample tool and the patcher pages) |
 | `releases/` | the Discord announcements |
@@ -55,3 +59,13 @@ patcher bundle (`builds.json` and `dnfw-vX.Y.zip`), never firmware (D-38).
 ## The claude.ai project
 
 Its context note may hold no firmware addresses (D-11).
+
+## v0.647 handoff
+
+`v0647-astra62/` contains one directory per request, the combined source patch, a source-only DN2bench overlay, quick/full launchers, the video and the results referenced by HANDOFF.md. The installer creates a new destination exclusively. The launchers operate on a disposable copy and write results to a fresh directory with a per-run zip.
+
+`scripts/emu_v0647_picker.py` exercises the stock sequencer lock table and the selected OLED row through the restored panel. It runs in the `trigsamp` gate step.
+
+`scripts/emu_sample_picker_flow.py` drives the ordinary bank A picker from the SRC page. The `sample-picker` gate checks the captured display, track assignment and sample pool during the same panel sequence. The emulib helpers picker_pixels.py and sample_manager.py verify the compact drawer artwork and the deeper RAM and +Drive states.
+
+`scripts/sharc_stereo_hook_abi.py` compares the stock and linked SHARC stereo hook states. `scripts/sharc_preview_status.py` checks the recorder preview boundary. The release SHARC runner invokes both from `scripts/sharc_waverider_m5.py`.

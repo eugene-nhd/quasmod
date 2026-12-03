@@ -49,10 +49,7 @@ LOAD = 0x4670C000                 # RAM above BSS, clear of every declared range
 # v0.13: the C page renderer is a CODE chunk of its own, well above the others (it outgrew
 # the room after this assembly, LOAD + 0x600 .. PING's chunk)
 C_LOAD = 0x46AC0000                # clear of the emulator harnesses' stack and scratch (0x46a00000..)
-C_SPAN = 0x30000                   # v0.41: up to the MD graphics, now at 0x46af0000 (v0.29..v0.40: 0x20000,
-                                  # to them at 0x46ae0000, and v0.40's renderer was within 2.5 KB of it;
-                                  # REC trigs took it past). 64 KB until v0.28; all unclaimed RAM above
-                                  # BSS (docs/memory-map.md); the pool's mirror starts at 0x46b00000
+C_SPAN = 0x33400                   # The restored DTIM control also runs in this ColdFire code area.
 C_END = 0x46710000                # the platform runtime starts here
 ACTIVE_TRACK = 0x42431A6C         # byte: the UI's active track, 0..15
 KIT_POINTER = 0x800052A0          # the live kit; sound t at + 52 + 1163 t
@@ -337,7 +334,7 @@ def smp_named(name: str) -> dict[int, tuple[str, str]]:
 
 
 LABELS_OUT = ("is_wr", "wr_count", "wr_page", "wr_label", "wr_icons", "wr_grid", "wr_id9",
-              "wr_cell_tail", "labels", "descriptors")
+              "labels", "descriptors")
 # every stock page cell's widget is drawn by 0x4006448a; its one exit
 CELL_EXIT = 0x400646CA            # movem.l %sp@,%d2-%d7/%a2-%fp ; lea %sp@(80),%sp ; rts
 CELL_EXIT_STOCK = "4cd77cfc4fef00504e75"
@@ -565,7 +562,7 @@ def perc_c_header() -> str:
             + md_c_header())
 
 
-MDUI_LOAD = 0x46AF0000                          # the Machinedrum's screen graphics (dnfw.md.ui; 6.8 KB;
+MDUI_LOAD = C_LOAD + C_SPAN                     # the Machinedrum's screen graphics (dnfw.md.ui; 6.8 KB;
                                                 # v0.41: up 64 KB, past the renderer's larger span)
 assert C_LOAD + C_SPAN <= MDUI_LOAD and MDUI_LOAD + 0x8000 <= 0x46B00000, "renderer, MD graphics, the pool's mirror"
 MD_FX_NIBBLES = 0x31313311                      # AMD-AMF, EQF-EQG, FLTF-FLTW-FLTQ clipped, as the MD's
@@ -583,10 +580,8 @@ def md_c_header() -> str:
             f"static const char perc_what_upper[PERC_N][12] = {{{upper}}};\n")
 
 
-def source(page_draw: int, cell: int) -> str:
-    """The chunk's assembly (GNU as, ColdFire), linked at LOAD. PAGE_DRAW is the C
-    renderer's entry, `wr_page_draw(view, canvas)`; CELL its `wr_cell(view, canvas, x,
-    y, id)`, run as each cell widget of a stock page finishes (parameter slides' marks)."""
+def source(page_draw: int) -> str:
+    """The ColdFire page dispatcher and its machine-specific parameter tables."""
     table = "\n".join(f"    .long {rid}, lab_{rid}" for rid in LABELS)
     strings = "\n".join(f'lab_{rid}: .asciz "{name}"' for rid, name in LABELS.items())
     pages = []
@@ -799,26 +794,6 @@ wr_grid:
     rts
 1:  jsr     {GRID:#010x}
     addq.l  #8,%sp
-    rts
-
-| -- the exit of 0x4006448a, a page's cell widget (view, canvas, x, y, id, ...), at
-| 0x400646ca, now `jmp` here: its own epilogue, then wr_cell(view, canvas, x, y, id)
-| with its d0 and d1 kept, and back to its caller.
-wr_cell_tail:
-    movem.l %sp@,%d2-%d7/%a2-%a6
-    lea     %sp@(80),%sp
-    movea.l %sp,%a1
-    move.l  %d0,%sp@-
-    move.l  %d1,%sp@-
-    move.l  %a1@(20),%sp@-
-    move.l  %a1@(16),%sp@-
-    move.l  %a1@(12),%sp@-
-    move.l  %a1@(8),%sp@-
-    move.l  %a1@(4),%sp@-
-    jsr     {cell:#010x}
-    lea     %sp@(20),%sp
-    move.l  %sp@+,%d1
-    move.l  %sp@+,%d0
     rts
 
 | -- the SYN page draw at 0x40018202 (`moveq #9,%d1 ; cmp.l %d3,%d1 ; bne.s` to the grid

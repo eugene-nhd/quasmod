@@ -6,6 +6,16 @@
 #define SLC_WAVE_COLUMNS 126u
 #define SLC_PEAK_COLUMNS 8192u
 #define SLC_WINDOW_COLUMNS SLC_WAVE_COLUMNS
+/* The stereo overview has the same angular resolution as the mono overview. */
+#define SLC_STEREO_COLUMNS SLC_PEAK_COLUMNS
+#define SLC_RAW_BANKS 6u
+#define SLC_RAW_PAGE 2048u
+#define SLC_MID_COLUMNS 4096u
+#define SLC_MID_BASE 0x94000u
+#define SLC_STEREO_BASE 0x9C000u
+_Static_assert(SLC_MID_BASE + 8u*SLC_MID_COLUMNS <= SLC_STEREO_BASE &&
+               SLC_STEREO_BASE + 4u*SLC_STEREO_COLUMNS <= 0x100000u,
+               "two local envelope banks and one stereo overview fit below library RAM");
 
 /* floor(value * scale / whole), 0 <= value <= whole, scale <= 8192.
  * A remainder accumulator avoids overflow even for a full 32-bit frame count. */
@@ -14,6 +24,7 @@ static inline unsigned int slc_ratio(unsigned int value, unsigned int whole,
 {
     if (!whole || !scale) return 0;
     if (value >= whole) return scale;
+    if (value <= 0xffffffffu / scale) return value * scale / whole;
     unsigned int q = 0, r = 0;
     for (unsigned int bit = 8192u; bit; bit >>= 1) {
         q <<= 1;

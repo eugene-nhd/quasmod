@@ -125,38 +125,65 @@ def raw_type(p: Prog, d: int) -> None:
 
 def mnm_ages(p: Prog, L: M.Layout) -> None:
     """v0.29: every slot's key and Monomachine cost for this block (MNM_KEYS_OFF), and the
-    slots in key order (ORDER_OFF). Clobbers R0-R14, I1."""
+    slots in key order (ORDER_OFF). Clobbers R0-R15, I1, I2, I4."""
     from ..mnm import machines as MNM
     from ..sampler import machines as SMx
     keys = L.md.mnm.scratch + MNM_KEYS_OFF
-    costs = L.md.mnm.scratch + MNM_COSTS_OFF
     p.ld(3, TRIG_WORD)
     p.lsh(3, 3, -16)                           # the slots' note triggers
-    for u in range(16):
-        p.iconst(10, 2 * u)
-        half(p, 2, 148, 10)                    # the slot's machine type, as raw_type
-        p.iconst(4, 0)
-        p.iconst(14, 0)                        # R14: ours (PERC, Monomachine, a sample machine)
-        for typ, k in MNM_TYPES.items():
-            p.iconst(12, typ)
-            p.if_(2, "EQ", 12, lambda c=MNM_COST[MNM.NAMES[k]]: (p.iconst(4, c), p.iconst(14, 1)), kind="i")
-        for typ in (MACHINE_TYPE, *SMx.TYPES):      # v0.44: 8..13 and BOUNCE's 17
-            p.iconst(12, typ)
-            p.if_(2, "EQ", 12, lambda: p.iconst(14, 1), kind="i")
-        p.st(costs + 4 * u, 4)
+    # One scan keeps the hardware slot order. R8 is the slot index, R9 its note bit,
+    # I2 points to that slot's key, and the remaining tables are word offsets from it.
+    # A binary search of the machine type changes the unrolled per-slot comparison
+    # chain into at most four comparisons, including stock and unknown machine types.
+    owned = {typ: 0 for typ in (MACHINE_TYPE, *SMx.TYPES)}
+    owned.update({typ: MNM_COST[MNM.NAMES[k]] for typ, k in MNM_TYPES.items()})
+    starts = sorted({0, *owned, *(typ + 1 for typ in owned)})
+    classes = []
+    for typ in starts:
+        value = (owned.get(typ, 0), int(typ in owned))
+        if not classes or classes[-1][1] != value:
+            classes.append((typ, value))
 
-        def mnm(u=u):
-            rests = L.md.mnm.scratch + RESTS_OFF
-            p.iconst(12, 1 << u)
-            p.iop(12, 3, "AND", 12)
+    def emit_class(lo, hi):
+        if hi - lo == 1:
+            cost, ours = classes[lo][1]
+            p.iconst(4, cost)
+            p.iconst(14, ours)
+            return
+        mid = (lo + hi) // 2
+        p.iconst(12, classes[mid][0])
+        p.if_(2, "LT", 12, lambda: emit_class(lo, mid),
+              lambda: emit_class(mid, hi), kind="i")
+
+    cost_word = (MNM_COSTS_OFF - MNM_KEYS_OFF) // 4
+    rest_word = (RESTS_OFF - MNM_KEYS_OFF) // 4
+    strike_word = (STRIKES_OFF - MNM_KEYS_OFF) // 4
+    p.iconst(8, 0)
+    p.iconst(9, 1)
+
+    def scan():
+        p.lsh(11, 8, 2)
+        p.iconst(12, keys)
+        p.iop(12, 12, "+", 11)
+        p.seti(2, 12)
+        p.lsh(10, 8, 1)
+        half(p, 2, 148, 10)                    # the slot's machine type, as raw_type
+        emit_class(0, len(classes))
+        p.sti(cost_word, 2, 4)
+
+        def mnm():
+            p.iop(12, 3, "AND", 9)
 
             def struck():
                 p.iconst(0, 0)
-                p.st(rests + 4 * u, 0)
-                p.st(L.md.mnm.scratch + STRIKES_OFF + 4 * u, 0)    # v0.36: a new note, no strikes
+                p.sti(rest_word, 2, 0)
+                p.sti(strike_word, 2, 0)    # v0.36: a new note, no strikes
 
             def listen():                      # the block the chain left in its buffer
-                p.ld(0, BUFFERS + 4 * u)
+                p.iconst(12, BUFFERS)
+                p.iop(12, 12, "+", 11)
+                p.seti(4, 12)
+                p.ldi(0, 0, 4)
                 p.seti(4, 0)
                 p.fconst(7, 0.0)
 
@@ -167,30 +194,33 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
                     p.fop(6, 13, "-", 6)
                     p.fop(7, 7, "MAX", 6)
                 p.loop(L.md.mnm.scratch + RANK_N, 32, peak)
-                p.ld(0, rests + 4 * u)
+                p.ldi(0, rest_word, 2)
                 p.fconst(12, MNM_QUIET_LEVEL)
                 p.if_(7, "LT", 12, lambda: (p.iconst(12, 1), p.iop(0, 12, "+", 0)), lambda: p.iconst(0, 0))
-                p.st(rests + 4 * u, 0)
+                p.sti(rest_word, 2, 0)
             p.ifz(12, "NE", struck, listen)
-            p.ld(0, rests + 4 * u)
+            p.ldi(0, rest_word, 2)
             p.iconst(12, MNM_QUIET_BLOCKS)
-            p.if_(0, "GE", 12, lambda: (p.iconst(4, 0), p.st(costs + 4 * u, 4)), kind="i")   # resting: free
-            p.ld(13, keys + 4 * u)
+            p.if_(0, "GE", 12, lambda: (p.iconst(4, 0), p.sti(cost_word, 2, 4)), kind="i")   # resting: free
+            p.ldi(13, 0, 2)
             p.lsh(13, 13, -4)                  # its age last block
             p.iconst(12, MNM_AGE_TOP)
             p.if_(13, "LT", 12, lambda: (p.iconst(12, 1), p.iop(13, 13, "+", 12)), kind="i")
-            p.iconst(12, 1 << u)
-            p.iop(12, 3, "AND", 12)
+            p.iop(12, 3, "AND", 9)
             p.ifz(12, "NE", lambda: p.iconst(13, 0))    # a note this block: the newest
             p.lsh(13, 13, 4)
-            p.iconst(12, u)
-            p.iop(13, 13, "OR", 12)
-            p.st(keys + 4 * u, 13)
+            p.iop(13, 13, "OR", 8)
+            p.sti(0, 2, 13)
 
-        def none(u=u):
-            p.iconst(5, MNM_NONE | u)
-            p.st(keys + 4 * u, 5)
+        def none():
+            p.iconst(5, MNM_NONE)
+            p.iop(5, 5, "OR", 8)
+            p.sti(0, 2, 5)
         p.ifz(14, "NE", mnm, none)
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.lsh(9, 9, 1)
+    p.loop_r(15, 16, scan)
     # the slots in key order: slot u goes to place (how many keys are smaller)
     order = L.md.mnm.scratch + ORDER_OFF
     p.iconst(0, 0)

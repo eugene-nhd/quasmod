@@ -63,6 +63,11 @@ def test_the_voice_plays_the_machinedrums_default_hit_at_48k(name):
         pytest.fail("no reference (docs/md.md)")
     case = MDB.golden(name)["cases"][0]
     assert case["name"] == "default"
+    if name == "EFM-SD":
+        # The eighth MD knob defaults to HPF 16. The DN2 100-step record can reach
+        # 15 and 17, and the nearest representable original capture is HPF 0.
+        # All seven remaining knobs stay at their original default values.
+        case = next(c for c in MDB.golden(name)["cases"] if c["name"] == "p7_HPF_0")
     inputs, start = case["events"][0][1], 0
     if getattr(MM.MACHINES[MM.NAMES.index(name)], "INIT_FIRST", False):
         # v0.24: its first note after the machine is chosen is silent on the MD; the voice
@@ -72,8 +77,7 @@ def test_the_voice_plays_the_machinedrums_default_hit_at_48k(name):
     params = []
     for (_rid, _slot, _lo, top), x in zip(PM.PARAMS, inputs):
         v = _record_value(x >> 7, top)
-        if v is None:
-            pytest.skip(f"knob {x >> 7} is not on a {top}-step record")
+        assert v is not None, (name, case["name"], x >> 7, top)
         params.append(v)
     h = PL.Harness()
     h.set_controls(PM.NAMES.index(name), params)

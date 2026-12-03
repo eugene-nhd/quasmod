@@ -6,6 +6,18 @@ ColdFire's sample manager (`docs/dt2-port-map.md`). This is the first part of pu
 them beside the DN2's own machines: the machines themselves, on the DSP, playing from a
 pool in the DSP's DDR.
 
+## Sample track and browser controls in v0.648
+
+On a sample machine’s SRC page, the left track badge reads **SMP**. Hold TRK and the track trig, then use + or −. The Digitone’s own badge shows the pending signed semitone change and controls its blink. After release it shows the saved transpose using the stock behavior.
+
+On either SRC page, turn D once to open the bank A sample list on the assigned slot. Turn again or use the arrows to move. Six rows are visible. The window scrolls as the highlight crosses an edge. **YES** keeps a populated slot. On an empty A001–A127 slot, **YES** opens Quick Assign for that slot. **NO** during ordinary browsing restores the original sample and waveform. **FUNC + YES** opens the SAMPLES manager at the +DRIVE / PROJECT RAM chooser from any row, including OFF. Entering the manager restores the original track sample.
+
+In **+DRIVE** or **PROJECT RAM**, highlight a sample and press **RIGHT**. **PREVIEW** auditions the selected file. **AUTO-PREVIEW** occupies the final row. The enabled native checkbox has four interior pixels. The left column shows the selection count over SELECTED and uses SAMP for counts of ten or more. Press **YES** to toggle its checkbox. With the option on, returning to the file list and resting on a sample for 120 ms auditions it. The setting defaults to off at startup.
+
+On a held trig, the first D detent immediately creates a missing SAMP lock at the inherited slot. Subsequent turns or arrows edit the held steps. YES on a populated row or NO dismisses a held drawer with the current edits. A D push clears the held SAMP locks. **FUNC + YES** opens the same independent manager and restores the selected trigs’ entry locks. Plain **YES** on an empty row opens Quick Assign for the held steps. Those targets survive trig release. Cancelling that file choice restores their entry values.
+
+From the Quick Assign root, LEFT or a long NO opens the two-store SAMPLES manager. The seven-row Bank A view includes OFF and every sample slot. A selected empty slot has its own stable number. In +DRIVE or PROJECT RAM, use **YES** to mark or unmark each file and **RIGHT** to open the actions for your selection. **LOAD TO PROJECT** imports all marked +Drive files into the pool. Select Unused marks eligible RAM slots. Unload has its own confirmation.
+
 ## What v0.13 has
 
 MACHINE SEL gains a section after PERC, RESONATOR and CZ:

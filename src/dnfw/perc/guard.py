@@ -47,8 +47,10 @@ METER_IDLE = GUARD + 0x30        # last idle packet (dnfw.sampler.program)
 # are counted and flagged when left out (the DSP OVERLOAD the unit shows), struck, stopped or stolen; any other
 # is left out quietly when it does not fit (its buffer zeroed, as before: it is silent). v0.27..v0.645 counted
 # every slot of our types every block, playing or not, so a silent slot late in the frame kept DSP OVERLOAD up.
-# (GUARD + 0x38: free; a first v0.646 build kept a second mask there)
 ACTIVE = GUARD + 0x34
+OUTPUT_START = GUARD + 0x38      # entry and completion of the last completed SPORT page
+OUTPUT_END = GUARD + 0x3C
+FRAME_CYCLES = 666_667           # 32 samples at 48 kHz on the 1 GHz core (docs/sharc-load.md)
 AFTER = 0x2DE12C                 # idle_load.asm: AFTER, cumulative (MARK to the busy stretch's end)
 MARK = 0x2DE124                  # block_count.asm: EMUCLK at our entry
 IDLE_TOTAL = 0x2DE110            # idle_load.asm: the idle task's cycles, cumulative
@@ -74,7 +76,7 @@ MFX_REL = GUARD + 0xE4           # EMUCLK at the effects' end, less MARK (the la
 MFX_POST = GUARD + 0xE8          # the stock's work after the effects, cycles, held at its peak
 MFX_SKIPS = GUARD + 0xEC         # effect tracks left dry for want of time, cumulative
 MFX_DL = GUARD + 0xF0            # this frame's deadline for the effects, cycles after MARK0
-MFX_PAFTER = GUARD + 0xF4        # (v0.637 first build: idle_load's AFTER at the effects' last entry; unused since)
+LATE_BLOCKS = GUARD + 0xF4       # completed SPORT pages whose render exceeded one full audio period
 MFX_ENTRY = GUARD + 0xF8         # v0.637: EMUCLK as the effects began this time: their time is counted from it
 END = GUARD + 0xFC
 WHERE_NONE = 0xFFFF              # the voice's delay lines held nothing non-finite (its state, input or effects did)
@@ -93,8 +95,28 @@ FLOOR_SMP = 30_000
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000
 
 
+def count_completed_output(p) -> None:
+    """Consume the timestamps from the driver's last returned SPORT write exactly once."""
+    p.ld(8, OUTPUT_END)
+    p.ld(9, OUTPUT_START)
+    p.iop(8, 8, "-", 9)
+    p.iconst(9, FRAME_CYCLES)
+    def late():
+        p.ld(10, LATE_BLOCKS)
+        p.iconst(11, 1)
+        p.iop(10, 10, "+", 11)
+        p.st(LATE_BLOCKS, 10)
+    # Treat unsigned elapsed >= 2**31 as late, too. Arithmetic wraps once
+    # across EMUCLK rollover. The pair (0, 0) is the empty, already read state.
+    p.ifz(8, "LT", late, lambda: p.if_(8, "GT", 9, late, kind="i"))
+    p.iconst(9, 0)
+    p.st(OUTPUT_START, 9)
+    p.st(OUTPUT_END, 9)
+
+
 def entry(p) -> None:
     """Once a frame, at PERC's entry: the frame's length, and the limit from it."""
+    count_completed_output(p)
     p.comment("v0.27: the frame's length (MARK0 - the last MARK0) and the limit, 0.6 of it")
     keep = p.label("gkeep")
     ok = p.label("gok")

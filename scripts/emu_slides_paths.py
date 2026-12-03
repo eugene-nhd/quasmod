@@ -82,7 +82,7 @@ class Paths:
         self.tbl = self.P + TABLE_AT
 
     # ---- calls into the firmware from inside the UI's run (the UI's PC and SR put back) ----
-    def call(self, fn, *args):
+    def call(self, fn, *args, until=None):
         from emulib import bounded                                  # noqa: PLC0415 (run from emu_slides)
         K, uc, m = self.K, self.uc, self.m
         regs = [getattr(K, f"UC_M68K_REG_{r}{i}") for r in "DA" for i in range(8)]
@@ -93,14 +93,15 @@ class Paths:
         m.write(sp, struct.pack(">I", sentinel) + b"".join(struct.pack(">I", x & 0xFFFFFFFF) for x in args))
         m.write(sentinel, bytes.fromhex("4e714e71"))
         uc.reg_write(K.UC_M68K_REG_A7, sp)
-        bounded.run(uc, m.m, fn, sentinel, 50_000_000)
+        stop = sentinel if until is None else until
+        bounded.run(uc, m.m, fn, stop, 50_000_000)
         d0, pc = uc.reg_read(K.UC_M68K_REG_D0), uc.reg_read(K.UC_M68K_REG_PC)
         for r, v in zip(regs, saved):
             uc.reg_write(r, v)
         uc.reg_write(K.UC_M68K_REG_PC, pc0)
         uc.reg_write(K.UC_M68K_REG_SR, sr0)
         self.m.pc = pc0
-        if pc != sentinel:
+        if pc != stop:
             raise RuntimeError(f"call {fn:#x} stopped at {pc:#x}")
         return d0
 

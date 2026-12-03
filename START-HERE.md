@@ -1,22 +1,16 @@
 # Start here: continuing DN2mod
 
-DN2mod is a private firmware mod for the Elektron Digitone II, on stock OS 1.11. This file is the way in for
+DN2mod is an unofficial firmware mod for the Elektron Digitone II, on stock OS 1.11. This file is the way in for
 whoever picks the work up next: the owner, or a Claude session. It points to the registries in `docs/registry/`,
 which say what the mod does, what each build is, what is open, what was decided, and what the gate checks.
 Every entry there has a label (`F-`, `B-`, `O-`, `D-`, `G-`) so notes, commits and conversations can name it:
 "O-03 is fixed in v0.647", "F-13 changed".
 
-## Where things stand (2026-11-28)
+## Current test build · December 2, 2026
 
-- **The current build is v0.646**: `DN2mod-v0646.syx`, sha256 `7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2`,
-  CLEARED TO FLASH by the full gate on the M4 bench on 2026-11-28 (B-17). It has been tested in the emulators, not
-  yet on a unit (O-05).
-- **Source:** tag `v0.646` marks the release, on branch `v0646`; after the commit the gate tested, only documents changed.
-- **This line** (v0.631 to v0.646) went its own way after v0.63. The published line (v0.64 HOLD to v0.67 MIDIARP)
-  is not in it (F-60 to F-63, O-08).
-- **Public:** github.com/marky1389/mnm-fx-and-routing-fork, this branch (`mnm-fx-routing`), with v0.646's patcher
-  bundle in `patcher/` (no firmware, D-38).
-- **Open:** `docs/registry/OPEN.md`. The ones that need the unit come first.
+- **0.648 T2 RC7** passed the full M4 emulator gate. The validated image has SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`. Physical-unit checks are listed in [FIRMWARE.md](FIRMWARE.md#v0648-t2-rc7).
+- [Build RC7 from source](docs/BUILD-0.648-t2-rc7.md) or use the [fork patcher](patcher/). Both use your own Elektron inputs.
+- [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md) · [Build history](docs/registry/BUILDS.md) · [Open issues](docs/registry/OPEN.md).
 
 ## Read in this order
 
@@ -26,7 +20,7 @@ Every entry there has a label (`F-`, `B-`, `O-`, `D-`, `G-`) so notes, commits a
 3. `docs/registry/OPEN.md`: what is open, and the next step for each.
 4. `docs/registry/FEATURES.md`: what the mod does, and where each feature's code, checks and notes are.
 5. The feature's own note (FEATURES.md names it) and this line's changelog,
-   `docs/CHANGELOG-v0.63-to-v0.637.md` (it runs from v0.631 to v0.646, newest first).
+   `docs/CHANGELOG-v0.63-to-v0.637.md` (it covers this line through v0.647).
 
 ## The registries
 
@@ -42,7 +36,7 @@ Every entry there has a label (`F-`, `B-`, `O-`, `D-`, `G-`) so notes, commits a
 
 ## Making the next version
 
-1. **Branch** from `v0646` (`git switch -c <feature> v0646`). Read the feature's F- row and its note first.
+1. **Branch** from the desired release commit on `mnm-fx-routing`. Read the feature's F- row and its note first.
 2. **Change, then build.** Bump `VERSION`, run `python3 scripts/gen_waverider_code.py` (the version is compiled
    into the ColdFire code), and build with `dnfw mods apply` (the command is in `docs/registry/FILES.md`). Name
    the build `DN2mod-v0NNN-rcK.syx`.

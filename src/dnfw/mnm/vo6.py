@@ -716,17 +716,23 @@ def _qconsts(p: Prog) -> None:
     p.fconst(14, 0.0)
 
 
+# Keep the Monomachine's 24-bit store even on the faster path. Removing it
+# decorrelates the formant feedback. The reference path is the v0.646 quantizer.
 def _floor(p: Prog, x: int, t: int, u: int) -> None:
-    """Fx = floor(Fx 2^23) / 2^23 (the 56300's a1: a word's value, the limiter's truncation), no
-    branch: trunc, then one LSB down where that went up (Fx - trunc < 0). Clobbers Ft, Fu."""
+    """The limited accumulator's 24-bit word, rounded toward negative infinity."""
     p.fop(t, x, "*", 8)
     p.trunc(t, t)
     p.float_(t, t, 9)
-    p.fop(u, x, "-", t)
-    p.fop(u, u, "*", 11)
-    p.fop(u, u, "MIN", 14)
-    p.fop(u, u, "MAX", 13)
-    p.fop(x, t, "+", u)
+    # Truncation already gives the floor except below zero between grid points.
+    # Keep the original tiny negative correction, including at the float underflow
+    # boundary. Positive and exactly represented values bypass its four ALU ops.
+    def down():
+        p.fop(u, x, "-", t)
+        p.fop(u, u, "*", 11)
+        p.fop(u, u, "MAX", 13)
+        p.fop(t, t, "+", u)
+    p.if_(x, "LT", t, down)
+    p.fpass(x, t)
 
 
 def _bq_body(p: Prog, L: C.Layout) -> None:

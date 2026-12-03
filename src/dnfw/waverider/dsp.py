@@ -106,9 +106,13 @@ MAIN_TAP_BYTES = 0x200
 MD_DELAY_DDR = 0x82200000                    # 16 slots x core.PI_DELAY_STRIDE
 # the sample machines (v0.13, docs/sampler.md): code in L2 after PERC's span, voices and
 # scratch in L1 (Waverider's former loop room), the sample pool in DDR from 64 MB in
-SMP_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN    # 0x200e4000 (v0.59; 0x200e3000 v0.24..v0.58; 0x200d4000 v0.17..v0.23, 0x200d0000 until v0.16)
-SMP_L2_SPAN = 0x6000                         # v0.28: 24 KB (the re-latch took the code past 19 KB; 20 KB v0.18..v0.27, 32 KB until v0.16)
-SMP_SW = 0xB80000 + (SMP_L2_LOAD - 0x20000000) // 2          # 0xbf2000 (v0.59; 0xbf1800 v0.24..v0.58; 0xbea000 v0.17..v0.23)
+# stereo: the sample program is 27 KB with the L and R render (24 KB held it until v0.73), so it
+# moves below PERC, to 0x200b8000 (32 KB), after this fork's stereo state and MFX2Z.
+# PERC starts at 0x200c0000; keep 64 KB clear of the stock image as _check_l2
+# asks. 0x200e4000..0x200ea000, where it was, is free. ON THE UNIT: the first build with code there.
+SMP_L2_LOAD = 0x200B8000                     # (PERC_L2_LOAD + PERC_L2_SPAN = 0x200e4000 v0.59..v0.73)
+SMP_L2_SPAN = 0x8000                         # stereo: 32 KB (24 KB v0.28..v0.73)
+SMP_SW = 0xB80000 + (SMP_L2_LOAD - 0x20000000) // 2          # 0xbdc000 (FR-02)
 PVMIX_L2_LOAD = SMP_L2_LOAD + SMP_L2_SPAN - 0x400           # v0.25: pvmix.asm (wr_pvmix)
 PVMIX_SW = 0xB80000 + (PVMIX_L2_LOAD - 0x20000000) // 2
 SMP_STATE_DM, SMP_STATE_STRIDE = 0x2DEF00, 128  # 16 voices x 128 bytes (v0.15)
@@ -154,6 +158,10 @@ GRAN_STATE_DM, GRAN_STATE_STRIDE = SHFT_STATE_DM + 16 * SHFT_STATE_STRIDE, 128  
 # bookkeeping (keys, costs, the voice order, rests, strikes) stays at MNM_SCRATCH_L2.
 MNM_RENDER_DM = 0x2E5400
 MNM_RENDER_BYTES = 0x1000                                    # to 0x2e6400 (core.RENDER_BYTES used)
+# FR-05: upstream 5085d8a4, shared P-I per-block scratch in proven L1 zero tail.
+# No sample-pool or persistent delay-line address changes.
+PI_SCRATCH_DM = MNM_RENDER_DM + MNM_RENDER_BYTES             # 0x2e6400
+PI_SCRATCH_BYTES = 0x800                                     # to 0x2e6c00
 GRAN_TABLES_DDR = 0x81214000
 GRAN_BUF_DDR, GRAN_BUF_STRIDE = 0x81400000, 0x20000
 # v0.632, the Monomachine effects in the filter slot (dnfw.mfx, docs/mfx.md): their code is
@@ -165,12 +173,14 @@ MFX_STATE_DM, MFX_STATE_STRIDE = SHFT_STATE_DM, 256          # 0x2e3b00
 MFX_SCRATCH_DM = PING_T_DM                                   # 0x2e2500: the words, then 32 floats at +0x40
 MFX_BUF_DDR, MFX_BUF_STRIDE = GRAN_BUF_DDR, GRAN_BUF_STRIDE
 # v0.636, the Monomachine effects ported from its DSP, post-sum (dnfw.mfx2, docs/v0636-mnm-fx-port.md):
-# code in L2 at 0x200aa000 (in the room the units have proven, below PERC's code), entered by a
+# code in L2 at MFX2_L2_LOAD (in the room the units have proven, below PERC's code), entered by a
 # JUMP at sw 0x1C2557; its scratch and 16 x 256 bytes of state in L1 in GRAN's old code room
 # (0x2e2540..0x2e3a00, not assembled since GRAN went); its tables in DDR where PING's were; its lines
 # where the v0.632 effects' were (the old loop keeps only RING MOD, which has none)
-MFX2_L2_LOAD = 0x200AA000                                    # after MAIN_TAP_L2 (0x200a9000 + 0x200)
-MFX2_SW = 0xB80000 + (MFX2_L2_LOAD - 0x20000000) // 2        # 0xbd5000
+# v0.647: 26,492 assembled bytes exceed the former 24 KiB span. Start in
+# the existing free L2 gap after the recorder tap (0x200a9000..0x200a9200).
+MFX2_L2_LOAD = 0x200A9400
+MFX2_SW = 0xB80000 + (MFX2_L2_LOAD - 0x20000000) // 2
 MFX2_SCRATCH_DM = 0x2E2600
 MFX2_STATE_DM = 0x2E2900
 MFX2_BUF_DDR = MFX_BUF_DDR
@@ -203,11 +213,7 @@ MFX2_TRACKS_DM = 0x2E3900                    # v0.640: the tracks' words (512 B;
 # output array (its scratch runs to 0x2e2838): every REVERB block zeroed the track loop's counter and the
 # loop ran on past track 16 (the SHARC runner's mfx2 step, 2026-11-25). Layout now refuses an overlap
 MFX2_MISC_DM = PING_STATE_DM                 # 0x2e1d00
-MFX2_L2_SPAN = 0x6000                        # 24 KB (v0.642: room for the delay's rework; 22 KB v0.640: tracks, routes, the FX machine, resting, ~21.5 KB; 0x5400 v0.638..v0.639,
-                                             # with MNM F+D, ~16.4 KB; 15 KB v0.637; its padding is in
-                                             # the DSP program, which must stay under 1 MiB). Stock's L2 ends at
-                                             # L2_IMAGE_END and it touches nothing above (docs/data/l2-ceiling-2026-10-20.json);
-                                             # PERC's code starts at 0x200C0000
+MFX2_L2_SPAN = 0x6C00                        # ends at the unchanged route-zero entry, 0x200b0000
 MFX2Z_L2_LOAD = MFX2_L2_LOAD + MFX2_L2_SPAN   # v0.642: mfx2z.asm (wr_m2_zero), 0x200b0000
 MFX2Z_L2_SPAN = 0x400
 MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
@@ -226,6 +232,9 @@ COUNT_DM = 0x2DEC00                          # block_count.asm, after idle_load.
 COUNT_SW = COUNT_DM // 2                     # 0x16f600: the entry JUMP's target, which goes on to PERC
 EMARK_DM = 0x2DED00                          # entry_mark.asm: EMUCLK as the handler calls 0x1c2712
 EMARK_SW = EMARK_DM // 2                     # 0x16f680
+OUTPUT_MARK_SW = EMARK_SW + 17               # second routine in entry_mark.asm, after 34 bytes
+OUTPUT_SITE_SW = 0x1C9FDB                    # returned from writing the completed SPORT page
+OUTPUT_STOCK = bytes.fromhex("871500000200") # stock MODIFY(I7, 2) (NW), loader byte order
 L2_LOAD, L2_SW = 0x20000000, 0xB80000        # L2 code: load address 0x20000000 is sw 0xb80000
 
 # stock sites
@@ -330,7 +339,7 @@ def objects() -> dict[str, bytes]:
     spec = _code()
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
-                         "entry_mark", "emark_jump", "lookup_ptr", "fmap_ptr", "ping",
+                         "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "fmap_ptr", "ping",
                          "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock",
                          "mfx2z", "mfx2z_jump", "mfx2z_site_stock")}
 
@@ -505,11 +514,55 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
                 bytes(MNM_DT_BYTES)))
     out.append(("the main mix's tap for the recorder's MAIN, in L2 (zeros; v0.37)", MAIN_TAP_L2,
                 bytes(MAIN_TAP_BYTES)))
+    if _smp_types.STEREO:                       # stereo stage 3: the R pass's code and its data (zeros)
+        from ..sampler import stereo as ST
+        code = stereo_object()
+        room = ST.DATA_L2 - ST.CODE_L2
+        if room - len(code) < 64:
+            raise DspError(f"stereo.asm ({len(code)} bytes) leaves fewer than 64 bytes of its L2 room")
+        out.append(("stereo.asm (the R pass), in L2", ST.CODE_L2, code + bytes(room - len(code))))
+        out.append(("the R pass's state, blocks and saves, in L2 (zeros)", ST.DATA_L2, bytes(ST.DATA_BYTES)))
+    return out
+
+
+def stereo_object() -> bytes:
+    spec = _code()
+    return sharc_object.load_bytes(bytes.fromhex(spec["stereo"]["object_parcels_be"]))
+
+
+def stereo_jumps() -> list[tuple[int, bytes, bytes]]:
+    """(call site sw, the stock CJUMP there, ours): each of the chain's stage calls (ST.SITES),
+    pointed at its stage's wrapper in stereo.asm"""
+    from ..sampler import stereo as ST
+    spec = _code()
+    out = []
+    jumps = spec["stereo_jumps"]
+    if len(jumps) != len(ST.SITES) + 4:
+        raise DspError("the stereo jumps must cover the stage calls and all four hooks")
+    for (site, k), j in zip(ST.SITES, jumps[:len(ST.SITES)]):
+        target = ST.STAGES[k][1]
+        stock = sharc_object.load_bytes(bytes.fromhex(f"180400{target:06x}"))
+        ours = sharc_object.load_bytes(bytes.fromhex(j["object_parcels_be"]))
+        if int(j["at_sw"], 16) != site or len(ours) != len(stock):
+            raise DspError(f"the stereo jump for sw {site:#x} is not one CJUMP there")
+        out.append((site, stock, ours))
+    # stage 4: the sum hook displaces one 48-bit load (the hook performs it)
+    for (site, stock_hex), j in zip(((ST.MID_SITE, "010f804f0000"), (ST.SUM_PRE_SITE, "040f3a418e06"),
+                                     (ST.SUM_POST_SITE, "120f250068b7"), (ST.PAN_SITE, "221420000000")),
+                                    jumps[len(ST.SITES):]):
+        ours = sharc_object.load_bytes(bytes.fromhex(j["object_parcels_be"]))
+        if int(j["at_sw"], 16) != site or len(ours) != 6:
+            raise DspError(f"the stereo sum hook for sw {site:#x} is not one JUMP there")
+        out.append((site, bytes.fromhex(stock_hex), ours))
     return out
 
 
 def _check_l2(stock: bytes, span_list) -> None:
     blocks = [b for b in bootstream.walk(stock).blocks if b.count]
+    ordered = sorted((at, at + len(payload), what) for what, at, payload in span_list)
+    for (lo, hi, name), (next_lo, _next_hi, next_name) in zip(ordered, ordered[1:]):
+        if next_lo < hi:
+            raise DspError(f"FR-02: L2 overlap: {name} and {next_name}")
     for what, at, payload in span_list:
         lo, hi = at, at + len(payload)
         if lo < L2_IMAGE_END + 0x10000 or hi > L2_NOCACHE - 0x10000:
@@ -605,6 +658,9 @@ def placements() -> list[dict]:
             {"what": f"patch: the idle loop's back edge at sw {IDLE_SITE_SW:#x} -> JUMP {IDLE_SW:#x}",
              "load_address": f"{l2_sw_to_load(IDLE_SITE_SW):#010x}", "bytes": len(obj["idle_jump"]),
              "stock": IDLE_SITE_STOCK.hex(), "new": obj["idle_jump"].hex()},
+            {"what": "BUG-04: clock stamp after the driver's SPORT write",
+             "load_address": f"{sw_to_load(OUTPUT_SITE_SW):#010x}", "bytes": 6,
+             "stock": OUTPUT_STOCK.hex(), "new": obj["output_jump"].hex()},
             {"what": f"patch: the driver's call of 0x1c9d3f at sw {PVMIX_SITE_SW:#x} -> JUMP {PVMIX_SW:#x} "
                      "(the recorder's preview, then the same call)",
              "load_address": f"{sw_to_load(PVMIX_SITE_SW):#010x}", "bytes": len(PVMIX_SITE_STOCK),
@@ -731,6 +787,9 @@ def section7(stock: bytes) -> bytes:
         raise DspError("sw 0x1c9fb9 is not the stock `r4 = 0x268438`")
     if bootstream.read_span(stock, sw_to_load(PVMIX_SITE_SW), len(PVMIX_SITE_STOCK)) != PVMIX_SITE_STOCK:
         raise DspError("sw 0x1c9fd2 is not the stock `CJUMP 0x1c9d3f (DB)` and its two pushes")
+    if (len(obj["output_jump"]) != 6 or
+            bootstream.read_span(stock, sw_to_load(OUTPUT_SITE_SW), 6) != OUTPUT_STOCK):
+        raise DspError("BUG-04: the stock SPORT return at 0x1c9fdb must be MODIFY(I7, 2) (NW)")
     if len(obj["pvmix_jump"]) != 6:
         raise DspError("the preview's JUMP is not one 48-bit instruction")
     if len(obj["emark_jump"]) != len(CALL_SITE_STOCK):
@@ -773,9 +832,16 @@ def section7(stock: bytes) -> bytes:
     bootstream.write_span(out, sw_to_load(FMAP_SITE_SW), obj["fmap_ptr"])
     bootstream.write_span(out, l2_sw_to_load(IDLE_SITE_SW), obj["idle_jump"])
     bootstream.write_span(out, sw_to_load(CALL_SITE_SW), obj["emark_jump"])
+    bootstream.write_span(out, sw_to_load(OUTPUT_SITE_SW), obj["output_jump"])
     bootstream.write_span(out, sw_to_load(PVMIX_SITE_SW), obj["pvmix_jump"])
     bootstream.write_span(out, sw_to_load(MFX2_SITE_SW), obj["mfx2_jump"])
     bootstream.write_span(out, sw_to_load(MFX2Z_SITE_SW), obj["mfx2z_jump"])
+    if _smp_types.STEREO:  # FR-02: assert every stock hook before patching
+        for site, stock_call, ours in stereo_jumps():
+            at = sw_to_load(site)
+            if bootstream.read_span(stock, at, len(stock_call)) != stock_call:
+                raise DspError(f"FR-02: stereo hook {site:#x} does not match stock")
+            bootstream.write_span(out, at, ours)
     result = bytes(out)
     walked = bootstream.walk(result)
     if not walked.complete or walked.stopped_at != len(result):

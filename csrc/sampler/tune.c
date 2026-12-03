@@ -464,9 +464,8 @@ static int active(void)
 /* the UI loop (rec_poll): follow the project, write a change once it has settled */
 void tn_poll(void)
 {
-    extern void rt_follow_ui(void), rt_watch(void), smp_load_warn(void);
+    extern void rt_follow_ui(void), rt_watch(void);
     rt_follow_ui();                             /* v0.643: the playing pattern's routes (route.c) */
-    smp_load_warn();                            /* v0.643: the DSP near its limit, said (link.c) */
     rt_watch();                                 /* v0.643: stock's messages on TRACK ROUTING (route.c) */
     if (!ready())
         return;

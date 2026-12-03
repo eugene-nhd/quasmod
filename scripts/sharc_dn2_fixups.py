@@ -13,6 +13,7 @@ either does nothing (the runner steps as usual), runs after the step (a
 post-fix), or replaces the step outright:
 
   G1  SIMD PEy is modelled only in Types 2c and 2a_short (compute) and 14a,
+      (6b_shiftimm included since 2026-11-13: it has no compute field)
       3b and 15a (memory companion). Everything else runs PEx only. We run
       such an instruction twice in SISD: PEy on a copy with R<->S (and the
       other complementary pairs) swapped and the transfer address one
@@ -176,6 +177,16 @@ def as_const(x: float):
     return Const(struct.unpack("<I", struct.pack("<f", x))[0])
 
 
+# G12 applies only in stock's pan stage, where it was measured: there the stores must reach the
+# stereo buffers the sends and the main bus read, as they do on every unit. Applied to every
+# MODIFY without a width (2026-11-28, the v0.76-t1 gate), it moved some twenty other stock sites
+# and two of our L2 routines' addresses that no unit has shown, and the runner's link and MAIN
+# recorder steps then failed exactly alike on the released v0.76 (proven on units): its stock
+# run's voices and its master-mix buffer moved. Every release before was gated, and confirmed on
+# hardware, on the runner as it was there; widening G12 waits for each site's own evidence.
+G12_LO, G12_HI = 0x1C9AE7, 0x1C9B30
+
+
 class Fixups:
     def __init__(self):
         self.counts = collections.Counter()
@@ -191,6 +202,56 @@ class Fixups:
 
     # -- dispatch ------------------------------------------------------------------
     def pre(self, runner, insn):
+        act = self._pre0(runner, insn)
+        fix = self.raw_modify(runner, insn)
+        if fix is None:
+            return act
+        if act is None:
+            return fix
+        if callable(act):
+            return lambda r: (act(r), fix(r))
+        kind, fn = act
+        return (kind, lambda r: (fn(r), fix(r)))
+
+    # -- G12 -----------------------------------------------------------------------------
+    def raw_modify(self, runner, insn):
+        """MODIFY with no width suffix (Type 7a with w = 0 and l = 0, and Type 7b, which has no
+        width bits) adds M as it stands; only "(nw)" (w = 1) scales it by 4. The runner scales
+        both. Stock's pan stage (sw 0x1c9ae7..0x1c9b30) is where it shows: each voice's block x
+        its L and R gain ramps goes to its stereo buffer through `I0 = MODIFY(I1, M4)`, M4 the
+        buffer's byte address from the table at 0x258ee8 (w = 0), while the same loop steps the
+        block-pointer table with `MODIFY(I3, M6) (nw)`, M6 = 1 (w = 1). Scaled, the stores went
+        to 4 x the address and the stereo buffers (0x257ee8 + 0x100 v: what the sends and the
+        main bus read, sw 0x1c179d, 0x1c1fb0) stayed zero in every run (docs/stereo-assessment.md).
+        -> a post step that puts the destination at source + M, or None."""
+        t = insn.type_name
+        if t not in ("7a", "7b"):
+            return None
+        f = insn.fields
+        if t == "7a" and (F(f, "w") or F(f, "l")):
+            return None
+        s = runner.state
+        if not (G12_LO <= s.pc_sw <= G12_HI):
+            return None                             # (only where it was measured: G12_LO's note)
+        if not getattr(s, "assume_nw32", False):
+            return None                             # (the runner scales by 1 already)
+        bank = 8 if F(f, "g") else 0
+        src_low = F(f, "is[2:2]") << 2 | F(f, "is[1:0]")
+        src, dst, m = src_low + bank, (src_low ^ F(f, "idis")) + bank, F(f, "m") + bank
+        length = s.uregs[UREG_CODES["L%d" % src]]
+        i0, m0 = s.uregs[16 + src], s.uregs[32 + m]
+        if not (isinstance(length, Const) and length.value == 0 and isinstance(i0, Const) and isinstance(m0, Const)):
+            return None                             # (a circular buffer, or not known: left as it runs)
+        want, scaled, pc = (i0.value + m0.value) & 0xFFFFFFFF, (i0.value + 4 * m0.value) & 0xFFFFFFFF, s.pc_sw
+
+        def post(r):
+            now = r.state.uregs[16 + dst]
+            if isinstance(now, Const) and now.value == scaled and scaled != want:
+                r.state.uregs[16 + dst] = Const(want)       # (not taken, or run otherwise: left)
+                self.note("MODIFY without a width: M unscaled (G12)", pc)
+        return post
+
+    def _pre0(self, runner, insn):
         t = insn.type_name
         s = runner.state
         in_simd = simd(s)
@@ -198,13 +259,26 @@ class Fixups:
             return None
         f = insn.fields
         pc = s.pc_sw
+        # G1 evaluates each PE in scalar mode. A shared MODE1 read must
+        # see the real PEYEN bit; the native core implements unconditional
+        # 5b register transfers, including a complementary destination.
+        if in_simd and t == "5b_move" and cond_of(f) == 31:
+            src = (F(f, "srcureghigh") << 2 | F(f, "srcureglow[1:1]") << 1
+                   | F(f, "srcureglow[0:0]"))
+            if src == UREG_CODES["MODE1"]:
+                return None
         if in_simd and t not in SIMD_NATIVE and t not in ("17a", "17b"):
             if t in MEM_NO_COMPANION and not self.is_long(t, f):
                 return ("replace", lambda r: self.two_pass(r, insn, memory=True))
             if t in FLOW:
                 if "compute[22:16]" in f:
                     return ("replace", lambda r: self.two_pass(r, insn, flow=True))
-            elif "compute[22:16]" in f or t in ("5a_move", "5b_move"):
+            elif "compute[22:16]" in f or t in ("5a_move", "5b_move") \
+                    or (t == "6b_shiftimm" and cond_of(f) == 31):
+                # (2026-11-13, found by armio's DN2 port: the shift-immediate form carries its
+                # operation in shiftimm fields, not compute, so it ran on PEx only and left Sn
+                # and PEy's status stale; stock's chain hits it at 0x1c948f and 0x1c94a1. A
+                # conditional one keeps G6's path. G11's FEXT mask still runs after, on Rn and Sn)
                 return ("replace", lambda r: self.two_pass(r, insn))
         if t in LOOP_ABORT_FORMS:
             return self.loop_abort(insn, s, pc) if F(f, "a") else None

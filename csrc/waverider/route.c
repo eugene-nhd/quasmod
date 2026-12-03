@@ -254,10 +254,89 @@ void rt_pat_set(int n, const u16 *m)
     rt_busy = 0;
 }
 
+/* OS 1.11 allocates its clear/paste undo control block plus embedded object
+ * together. Its object starts at allocation+16 and ends at allocation+56.
+ * The additional bytes live and die with that exact stock object. */
+struct rt_undo {
+    u32 project;
+    u32 saved[4];
+    u32 revision[128];
+    u16 row[128][RL_N];
+};
+_Static_assert(sizeof(struct rt_undo) + 56 == 0x124c, "pattern undo allocation");
+static u32 route_project D = 1;
+static u32 route_revision[128] D;
+
+void rt_undo_init(void *allocation)
+{
+    struct rt_undo *u = (struct rt_undo *)((u8 *)allocation + 56);
+    u->project = route_project;
+    for (int i = 0; i < 4; ++i)
+        u->saved[i] = 0;
+}
+
+static void replace_routes(int n, const u16 *row)
+{
+    for (int t = 0; t < RL_N; ++t)
+        rt_pat[n][t] = row ? row[t] : 0;
+    if (n == rt_pat_cur) {
+        for (int t = 0; t < RL_N; ++t)
+            rt_mask[t] = rt_pat[n][t];
+        build();
+        planned = 0;
+    }
+    tn_touch();
+}
+
+/* Called only on the sequence-clear branch, after stock clears that row.
+ * Stock clamps its wrapper index to 0..127. Duplicate IDs save only once. */
+void rt_sequence_clear(void *object, int n)
+{
+    struct rt_undo *u = (struct rt_undo *)((u8 *)object + 40);
+    n = n < 0 ? 0 : n > 127 ? 127 : n;
+    u32 bit = 1u << (n & 31);
+    if (u->saved[n >> 5] & bit)
+        return;
+    u->saved[n >> 5] |= bit;
+    rt_busy = 1;
+    int routed = 0;
+    for (int t = 0; t < RL_N; ++t) {
+        u->row[n][t] = rt_pat[n][t];
+        routed |= u->row[n][t];
+    }
+    u->revision[n] = route_revision[n];
+    if (routed)
+        replace_routes(n, 0);
+    rt_busy = 0;
+}
+
+/* OS 1.11 has accepted this selected ID and copied back both the sequence and
+ * kit. Paste and kit-only objects have an empty bitmap. A subsequent routing
+ * edit, or a project change, owns the newer row. */
+void rt_sequence_restore(void *object, int n)
+{
+    struct rt_undo *u = (struct rt_undo *)((u8 *)object + 40);
+    n = n < 0 ? 0 : n > 127 ? 127 : n;
+    u32 bit = 1u << (n & 31);
+    if (u->project != route_project || !(u->saved[n >> 5] & bit))
+        return;
+    u->saved[n >> 5] &= ~bit;
+    if (route_revision[n] != u->revision[n])
+        return;
+    rt_busy = 1;
+    int routed = 0;
+    for (int t = 0; t < RL_N; ++t)
+        routed |= u->row[n][t];
+    if (routed)
+        replace_routes(n, u->row[n]);
+    rt_busy = 0;
+}
+
 /* every pattern's routes M (none, or a project saved before v0.643: its routes in each, as it played
  * them); the playing pattern's taken up again at the next period */
 void rt_pat_reset(const u16 *m)
 {
+    ++route_project;
     u16 k[RL_N];
     valid(m, k);
     rt_busy = 1;
@@ -271,6 +350,7 @@ void rt_pat_reset(const u16 *m)
 /* the playing pattern's routes up now (tune.c, a project loaded: the interrupt may not be running) */
 void rt_pat_resync(void)
 {
+    ++route_project;
     rt_busy = 1;
     int n = rt_pattern();
     if (n >= 0) {
@@ -361,8 +441,11 @@ static const char *toggle_(int s, int t)
 static const char *toggle(int s, int t)
 {
     rt_busy = 1;
+    u32 before = rt_gen;
     const char *why = toggle_(s, t);
     int n = rt_pat_cur;
+    if (n >= 0 && n < 128 && rt_gen != before)
+        ++route_revision[n];
     if (n >= 0 && n < 128)
         for (int u = 0; u < RL_N; u++)
             rt_pat[n][u] = rt_mask[u];

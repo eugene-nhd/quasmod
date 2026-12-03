@@ -13,7 +13,7 @@ import wave
 import pytest
 
 from dnfw.perc import machines as PM
-from dnfw.perc.dsl import flt
+from dnfw.perc.dsl import Prog, bits, flt
 from dnfw.perc.dsl import Mem
 from dnfw.sampler import live as SL
 from dnfw.sampler import machines as SM
@@ -746,6 +746,30 @@ def test_slice_plays_the_samples_own_slices():
     assert abs(min(nz) - 1000 / n) < 0.05 and abs(max(nz) - 1800 / n) < 0.05
     whole = play(2, slices=())                 # v0.23: no slices: the whole sample (v0.19..v0.22: nothing)
     assert abs(min(whole) - 0.0) < 0.05 and abs(max(whole) - 1.0) < 0.05
+
+
+def test_slice_note_wrap_uses_only_existing_markers():
+    # Exact positive multiples of the marker count can round down in the DSP's
+    # reciprocal calculation. A wrong wrap can make every LEN play the whole file.
+    cuts = [(4 * i + 1, 4 * i + 5, 4 * i + 1) for i in range(SM.MAX_SLICES)]
+    frames = cuts[-1][1]
+    h = SL.Harness(0, samples=[[0.0] * frames], rates=[1.0], fmts=[0], slices=[cuts])
+    program = Prog("run", mem=h.mem)
+    program.i[2] = h.L.state
+    h.mem.put(h.L.state + 4 * P.V["frames"], frames)
+    h.mem.put(h.L.state + 4 * P.V["base"], h.mem.get(h.L.pool + 8))
+    h.set(SM.SLICE_REC, 0)
+    for count in range(1, SM.MAX_SLICES + 1):
+        h.mem.put(h.L.state + 4 * P.V["nsl"], count)
+        for note in range(128):
+            length = (1, 3, 6)[note % 3]
+            h.set(SM.SLEN_REC, 2 * (length - 1))
+            h.mem.put(h.L.C["note"], bits(float(note)))
+            P.slice_bounds(program, h.L)
+            first = (note - SM.SLICE_NOTE_BASE) % count
+            last = min(first + length, count) - 1
+            region = tuple(h.mem.get(h.L.state + 4 * P.V[key]) for key in ("lo", "hi"))
+            assert region == (cuts[first][0], cuts[last][1]), (count, note, length, region)
 
 
 def test_the_host_tool_writes_a_wavs_slices(tmp_path):

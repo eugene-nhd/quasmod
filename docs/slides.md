@@ -11,7 +11,37 @@ Code: `csrc/slides/slide.c`, `csrc/slides/hooks.S`, constants and the slot table
 gate's step **"parameter slides (ColdFire)"**. Background reading: `docs/overtone-map.md`
 (how Overtone 1.2 does it; this design follows its shape, not its code or its ids).
 
-## Using it
+## Ordinary parameter locks in v0.648
+
+Release all trigs and turn a track parameter to shift its existing step locks by the
+same effective amount. Each step keeps its distance from the others until it reaches
+the parameter limit. A held trig still edits only the selected steps. The two extra
+TRIG-page encoders were removed. Legacy patterns containing slide lengths still load,
+play and save. To lock a sample, hold a grid-recording trig on the sampler SRC page
+and turn D. Each detent moves one slot, starting at that step’s sample lock or the
+track’s sample. Up and Down also select slots while the picker is open.
+
+The current emulator checks compare all 1,024 OLED bytes of TRIG page 2 against
+stock and turn E and F with a held trig. The sample-picker check drives a physical
+D detent on every sampler machine, saves and reloads the lock table, then applies
+the selected steps to the voice. The cutoff check turns the filter encoder and
+compares all 128 step entries before and after each effective turn.
+
+## Grid recording in 0.648 T2 RC3
+
+Hold PAGE and press TRIG 1–8 to toggle playback of pages 1–8. The lower row,
+TRIG 9–16, toggles the same eight pages. Multiple pages can loop together.
+Tap PAGE by itself to advance the edit page. These controls preserve the
+pattern length and the notes on each step.
+
+Hold a trig and turn a sound parameter's encoder once to create its lock at
+the current value. Subsequent movement edits the held step. With several
+trigs held, each keeps its own value. Releasing a trig removes it from the
+selection. The regression in `scripts/emu_grid_gestures.py` checks the
+playback step map, lock creation, two-step editing and the values applied
+to voices from the saved pattern.
+
+## Slide controls in v0.39 through v0.647
 
 **TRIG page, second page** ("Retrig Parameters (2/2)"): its two empty places, under RTRG
 and VFAD, are now **SLD** (encoder **E**) and **SLEN** (encoder **F**).
@@ -136,8 +166,8 @@ comparison is made both ways). See the gate step's record for the numbers; the f
 - SAVE writes ids 200/201 with a plain track; LOAD brings every record back byte for byte;
   stock's LOAD of the same stored table skips ours and is otherwise identical; a stock
   pattern saves and loads byte-identically on both. Step clear removes the step's SLD/SLEN.
-- The TRIG page driven through the panel: page 2 draws SLD/SLEN, page 1 does not; holding
-  a trig and turning E/F writes the locks; no fault.
+- In v0.39–v0.647, the TRIG panel check drew SLD/SLEN on page 2 and wrote slide locks
+  while holding a trig and turning E/F.
 - v0.40, the drawing (`emu_slides.py`): `sl_draw_sld` / `sl_draw_slen` on a canvas of their
   own against stock's cell routine `0x4006448a` drawing RTRG / LEN (with the page's own view
   and cell) on another, pixel for pixel in the control's area: SLD OFF / ON, unlocked and

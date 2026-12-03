@@ -1,6 +1,6 @@
 # OPEN: what is open, and the next step for each
 
-Newest knowledge as of v0.646 (2026-11-28). When an item closes, move it to **Closed** with the version that closed
+Current through 0.648 T2 RC7 (2026-12-02). When an item closes, move it to **Closed** with the version that closed
 it and how that was checked. Labels are never reused.
 
 ## Needs the unit
@@ -11,7 +11,7 @@ it and how that was checked. Labels are never reused.
 | O-02 | **The bitcrush-like artifact** (a sample, into MnM Filter, into Reverb), reported by the owner. | Never reproduced in the emulator. Sample memory is ruled out (v0.644: nothing of ours overlaps the pool, and the build refuses a change that would). The likeliest cause is the guard leaving a voice out (O-01). | On the unit with v0.646: does it still happen, and does DSP OVERLOAD show when it does? |
 | O-03 | **Elektron Transfer does not see the unit** (owner, 2026-11-27 23:11). | Troubleshooting given: USB CONFIG set to USB MIDI, power order, ports, adapters and hubs, other MIDI gear, Transfer 1.9.5 or later. | The owner's answers to that list. |
 | O-04 | **"The level/data knob on an FX track does nothing"** (owner, v0.644). | Not found in the code: LEVEL reaches the FX machine's voice as any track's. | Which track, routed or not, and what plays into it. |
-| O-05 | **v0.646 has not been tried on a unit.** | Cleared in the emulators (B-17). | The regression check and four tests in `1-build/README.md` of the release folder. |
+| O-05 | **Physical unit validation.** | RC7 passed the full M4 run (B-19). | Run the stock regression sequence and [RC7 hardware checks](../../FIRMWARE.md#v0648-t2-rc7). |
 
 ## Unfinished work
 
@@ -21,7 +21,7 @@ it and how that was checked. Labels are never reused.
 | O-07 | **The gate's `machines` step takes 99 minutes**, the whole length of a full run on 10 cores. | The bench's summary asks for it to be split (G-35). | Split its sweep across more processes, as `unit` is. |
 | O-08 | **Two lines share v0.63.** The published line (v0.64 HOLD, v0.65 BANKS, v0.66 NXT, v0.67 MIDIARP) and this one (v0.631 to v0.646). Their numbers read alike (v0.64 against v0.640 to v0.646). | Only the published line's packer came into this one (v0.636). | The owner's call: bring the published features in, publish this line under a new number, or both. |
 | O-09 | **Monomachine Dynamix** (its compressor) is not ported. | The other Monomachine effects are (F-10, F-11). | When the owner wants it. `docs/mfx.md`. |
-| O-10 | **True stereo output.** Stereo samples play summed to mono; the slice editor's deep zoom and transient finder on a stereo slot. | Recorded at v0.637. | Not started. |
+| O-10 | **Stereo playback and editor follow-up.** | v0.647 implements stereo import, pool audition and playback through four DSP slots. Direct +Drive streaming and the recorder use mono. | Check channel identity on hardware and evaluate deep zoom and transient finding on stereo samples. |
 | O-11 | **MNM FILT's resonance** follows an approximate curve, not the Monomachine's own table. | Recorded at v0.637 and not revisited since. | Check whether MnM Flt+Dly's filter shares it; then use the table. |
 | O-12 | **Digitakt II screens not merged:** the preset pool and the bank tabs. | Recorded at v0.637. | Not started. |
 | O-13 | **Emulator gap:** on a pattern change while playing, the code that points the live kit at the new pattern's kit does not run in the ColdFire emulator. | `scripts/emu_seq_load.py` sets it as the unit does. | Keep in mind when a check involves pattern changes. |
@@ -39,3 +39,15 @@ it and how that was checked. Labels are never reused.
 | Sample bank A "bit crushing": our DSP memory against the sample pool | v0.644 | every region checked; the build refuses an overlap (`dnfw.waverider.dsp.check_runtime_ddr`) |
 | Crashes: a VOICES change with ONE SHOT and banks on track 2; two-hop routing | v0.642 | in the cleared v0.642 (B-13) |
 | The effects dry on the outputs, no Overbridge sound | v0.638 | in the cleared v0.638 (B-09) |
+
+## v0.647 development evidence
+
+BUG-04 exercises O-01 with late audio frames, skipped voices and high-load controls. Hardware deadline margin and the owner's original multi-track project still need unit measurements. FR-02 implements the four-slot upstream stereo path for imported samples and the pool. The upstream direct +Drive stream and recorder use mono. Tests, operating limits and hardware checks are in the item's NOTES. O-05 tracks physical unit verification.
+
+## v0.648 sampler evaluation
+
+| Item | Evidence | Remaining work |
+| --- | --- | --- |
+| O-16 · Note on stopped pattern clear | A receiver that had played before routing retained a partly open envelope after a real note-off. Changing to a synth at clear produced about the same peak as a deliberate note. Returning the temporary carrier to idle removed this signal in the assembled SHARC control. The ColdFire clear gesture emitted no new note when paused or stopped. | Verify the original hardware case and distinguish a new note from a wet tail or a discontinuity during routing changes. |
+
+O-15 is closed by owner decision D-41. The sample picker exposes bank A only.

@@ -158,7 +158,7 @@ def label_pixels(text: str | None = None) -> set[tuple[int, int]]:
     x0, y0 = W - 1 - width, H - 1 - gh
     out = set()
     for i, ch in enumerate(text):
-        rows = font["glyphs"][ch]
+        rows = font["glyphs"][ch.upper()]
         for r, row in enumerate(rows):
             for c, bit in enumerate(row):
                 if bit == "1":

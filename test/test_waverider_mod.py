@@ -416,10 +416,14 @@ def test_v039_the_mod_version_comes_from_VERSION_and_fails_when_bad(tmp_path, mo
     from dnfw import modversion as M
     v = M.mod_version()
     assert v == (M.FILE.read_text().strip()) and M.c_define() == f'#define MOD_VERSION "{v}"\n'
-    for bad in ("", "v0.39", "0.39 beta", "0.39\n\n", "1"):
-        f = tmp_path / "VERSION"
+    f = tmp_path / "VERSION"
+    f.write_text("0.648-t12\n")
+    monkeypatch.setattr(M, "FILE", f)
+    assert M.mod_version() == "0.648-t12"
+    from dnfw import bootanim
+    assert bootanim.label_pixels() == bootanim.label_pixels("MOD 0.648-T12")
+    for bad in ("", "v0.39", "0.39 beta", "0.39\n\n", "1", "0.648-t", "0.648-t1-t2"):
         f.write_text(bad)
-        monkeypatch.setattr(M, "FILE", f)
         with pytest.raises(M.VersionError):
             M.mod_version()
     monkeypatch.setattr(M, "FILE", tmp_path / "missing")

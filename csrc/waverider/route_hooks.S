@@ -36,6 +36,42 @@ rt_menu_first:
         movea.l 8(%a0), %a6                     | ... and its append (vtable +8), in a6
         rts
 
+| Both factory users (clear and paste) get the extended object. Run its
+| original constructor with both arguments, then initialize the trailing map.
+        .globl rt_undo_ctor
+rt_undo_ctor:
+        move.l  8(%sp),-(%sp)
+        move.l  8(%sp),-(%sp)
+        jsr     0x401981ca
+        jsr     rt_undo_init
+        addq.l  #8,%sp
+        rts
+
+| The original clear call through a5. At this site a4 points at this ID,
+| fp-16 holds the live undo object, and the caller discards the return.
+        .globl rt_clear_call
+rt_clear_call:
+        move.l  8(%sp),-(%sp)
+        move.l  8(%sp),-(%sp)
+        jsr     0x4003b47e
+        addq.l  #8,%sp
+        move.l  (%a4),-(%sp)
+        move.l  -16(%fp),-(%sp)
+        jsr     rt_sequence_clear
+        addq.l  #8,%sp
+        rts
+
+| After the accepted ID's two copies, before the wrapper notifications.
+| D6 is the ID, fp-8 the object; restore the displaced kit cursor increment.
+        .globl rt_restore_call
+rt_restore_call:
+        move.l  %d6,-(%sp)
+        move.l  -8(%fp),-(%sp)
+        jsr     rt_sequence_restore
+        addq.l  #8,%sp
+        addi.l  #0x5d71,%d4
+        rts
+
         .section .rodata
 rt_name_text:
         .asciz  "ROUTE AUDIO TO"

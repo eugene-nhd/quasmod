@@ -1,0 +1,447 @@
+{
+ "alloc": {
+  "peak_mb": 252.6,
+  "slots": 1,
+  "wall": 580.8
+ },
+ "aniz": {
+  "peak_mb": 162.4,
+  "slots": 1,
+  "wall": 154.4
+ },
+ "boot": {
+  "peak_mb": 434.5,
+  "slots": 1,
+  "wall": 1785.8
+ },
+ "code-fresh": {
+  "peak_mb": 120.4,
+  "slots": 1,
+  "wall": 38.1
+ },
+ "coldfire": {
+  "peak_mb": 284.2,
+  "slots": 1,
+  "wall": 18.0
+ },
+ "colsw": {
+  "peak_mb": 188.3,
+  "slots": 1,
+  "wall": 486.3
+ },
+ "delayctrl": {
+  "peak_mb": 229.9,
+  "slots": 1,
+  "wall": 592.4
+ },
+ "depack": {
+  "peak_mb": 120.6,
+  "slots": 1,
+  "wall": 439.1
+ },
+ "digitakt-src-turns": {
+  "peak_mb": 194.2,
+  "slots": 1,
+  "wall": 1025.0
+ },
+ "drive": {
+  "peak_mb": 350.5,
+  "slots": 1,
+  "wall": 3128.2
+ },
+ "drivenav": {
+  "peak_mb": 209.6,
+  "slots": 1,
+  "wall": 453.2
+ },
+ "dsp-identity": {
+  "peak_mb": 120.1,
+  "slots": 1,
+  "wall": 6.0
+ },
+ "dtim-native": {
+  "peak_mb": 134.3,
+  "slots": 1,
+  "wall": 158.4
+ },
+ "dtim-wet": {
+  "peak_mb": 134.4,
+  "slots": 1,
+  "wall": 78.1
+ },
+ "dtimplay": {
+  "peak_mb": 267.8,
+  "slots": 1,
+  "wall": 488.5
+ },
+ "engine": {
+  "peak_mb": 218.4,
+  "slots": 1,
+  "wall": 414.5
+ },
+ "erase": {
+  "peak_mb": 1048.2,
+  "slots": 1,
+  "wall": 1415.4
+ },
+ "fineknob": {
+  "peak_mb": 181.4,
+  "slots": 1,
+  "wall": 1881.9
+ },
+ "fineswap": {
+  "peak_mb": 187.3,
+  "slots": 1,
+  "wall": 178.3
+ },
+ "flexgone": {
+  "peak_mb": 229.3,
+  "slots": 1,
+  "wall": 290.4
+ },
+ "functurn": {
+  "peak_mb": 179.3,
+  "slots": 1,
+  "wall": 38.1
+ },
+ "fuzz": {
+  "peak_mb": 779.7,
+  "slots": 1,
+  "wall": 2970.0
+ },
+ "fxload-chain": {
+  "peak_mb": 969.3,
+  "slots": 1,
+  "wall": 2895.9
+ },
+ "fxload-load": {
+  "peak_mb": 1091.9,
+  "slots": 1,
+  "wall": 835.0
+ },
+ "fxload-route": {
+  "peak_mb": 961.7,
+  "slots": 1,
+  "wall": 2577.4
+ },
+ "fxload-sampler": {
+  "peak_mb": 997.3,
+  "slots": 1,
+  "wall": 2901.9
+ },
+ "grid-dsp": {
+  "peak_mb": 121.5,
+  "slots": 1,
+  "wall": 72.1
+ },
+ "grid-gestures": {
+  "peak_mb": 270.0,
+  "slots": 1,
+  "wall": 462.6
+ },
+ "hooks": {
+  "peak_mb": 205.1,
+  "slots": 1,
+  "wall": 254.5
+ },
+ "hwrules": {
+  "peak_mb": 131.6,
+  "slots": 1,
+  "wall": 18.1
+ },
+ "jump": {
+  "peak_mb": 189.3,
+  "slots": 1,
+  "wall": 2088.5
+ },
+ "kbrec": {
+  "peak_mb": 187.3,
+  "slots": 1,
+  "wall": 278.5
+ },
+ "keepsamp": {
+  "peak_mb": 186.7,
+  "slots": 1,
+  "wall": 162.4
+ },
+ "link16": {
+  "peak_mb": 628.5,
+  "slots": 1,
+  "wall": 426.3
+ },
+ "link16-dead": {
+  "peak_mb": 287.6,
+  "slots": 1,
+  "wall": 240.6
+ },
+ "live-record": {
+  "peak_mb": 1626.9,
+  "slots": 4,
+  "wall": 4726.0
+ },
+ "lpq": {
+  "peak_mb": 188.4,
+  "slots": 1,
+  "wall": 108.2
+ },
+ "machines": {
+  "peak_mb": 229.4,
+  "slots": 1,
+  "wall": 6340.0
+ },
+ "matrix-fx-routing": {
+  "peak_mb": 144.0,
+  "slots": 1,
+  "wall": 382.5
+ },
+ "matrix-machines-menus": {
+  "peak_mb": 416.4,
+  "slots": 1,
+  "wall": 4605.8
+ },
+ "matrix-mix-controls": {
+  "peak_mb": 199.1,
+  "slots": 1,
+  "wall": 738.9
+ },
+ "meter": {
+  "peak_mb": 193.5,
+  "slots": 1,
+  "wall": 144.4
+ },
+ "mnmdefaults": {
+  "peak_mb": 186.9,
+  "slots": 1,
+  "wall": 174.2
+ },
+ "mnmpages": {
+  "peak_mb": 216.1,
+  "slots": 1,
+  "wall": 268.5
+ },
+ "multisel": {
+  "peak_mb": 224.9,
+  "slots": 1,
+  "wall": 418.3
+ },
+ "overbridge": {
+  "peak_mb": 462.4,
+  "slots": 1,
+  "wall": 18.0
+ },
+ "playdet": {
+  "peak_mb": 178.5,
+  "slots": 1,
+  "wall": 46.1
+ },
+ "pools": {
+  "peak_mb": 278.1,
+  "slots": 1,
+  "wall": 220.5
+ },
+ "preflight": {
+  "peak_mb": 145.4,
+  "slots": 1,
+  "wall": 32.1
+ },
+ "question": {
+  "peak_mb": 253.9,
+  "slots": 1,
+  "wall": 326.3
+ },
+ "rebuild": {
+  "peak_mb": 232.1,
+  "slots": 1,
+  "wall": 94.2
+ },
+ "recflow": {
+  "peak_mb": 186.8,
+  "slots": 1,
+  "wall": 196.6
+ },
+ "recorder": {
+  "peak_mb": 177.9,
+  "slots": 1,
+  "wall": 264.5
+ },
+ "rectext": {
+  "peak_mb": 168.4,
+  "slots": 1,
+  "wall": 362.9
+ },
+ "sample-picker": {
+  "peak_mb": 461.2,
+  "slots": 1,
+  "wall": 1301.3
+ },
+ "sample-ui": {
+  "peak_mb": 317.9,
+  "slots": 1,
+  "wall": 1089.1
+ },
+ "samplerdisplay": {
+  "peak_mb": 349.9,
+  "slots": 1,
+  "wall": 3196.3
+ },
+ "samplist": {
+  "peak_mb": 215.7,
+  "slots": 1,
+  "wall": 780.9
+ },
+ "seqload": {
+  "peak_mb": 1016.0,
+  "slots": 1,
+  "wall": 1537.6
+ },
+ "sharc": {
+  "estimated": "from the rc1 run's measured steps",
+  "peak_mb": 1900.0,
+  "wall": 1800
+ },
+ "sharc:chords": {
+  "peak_mb": 1650.2,
+  "slots": 1,
+  "wall": 368.6
+ },
+ "sharc:decode+map+voice+guard": {
+  "peak_mb": 3977.4,
+  "slots": 1,
+  "wall": 354.9
+ },
+ "sharc:garbage": {
+  "peak_mb": 1376.0,
+  "slots": 1,
+  "wall": 278.5
+ },
+ "sharc:link+rec+mainrec+pvmix+tdm": {
+  "peak_mb": 2099.8,
+  "slots": 1,
+  "wall": 831.0
+ },
+ "sharc:mfx": {
+  "peak_mb": 1832.1,
+  "slots": 1,
+  "wall": 268.5
+ },
+ "sharc:mfx2": {
+  "peak_mb": 1722.8,
+  "slots": 1,
+  "wall": 422.3
+ },
+ "sharc:mnm+frame": {
+  "peak_mb": 1155.0,
+  "slots": 1,
+  "wall": 302.4
+ },
+ "sharc:recwhole": {
+  "peak_mb": 901.4,
+  "slots": 1,
+  "wall": 1037.3
+ },
+ "sharc:smp": {
+  "peak_mb": 1299.0,
+  "slots": 1,
+  "wall": 280.6
+ },
+ "sharc:stereo": {
+  "peak_mb": 1279.3,
+  "slots": 1,
+  "wall": 340.9
+ },
+ "sharc:stock": {
+  "peak_mb": 3674.4,
+  "slots": 1,
+  "wall": 218.3
+ },
+ "sharc:stress": {
+  "peak_mb": 1256.4,
+  "slots": 1,
+  "wall": 342.8
+ },
+ "sharc:wipe": {
+  "peak_mb": 1460.7,
+  "slots": 1,
+  "wall": 66.1
+ },
+ "slice": {
+  "peak_mb": 264.3,
+  "slots": 1,
+  "wall": 967.1
+ },
+ "slice-length-dsp": {
+  "peak_mb": 121.5,
+  "slots": 1,
+  "wall": 154.4
+ },
+ "slice-length-panel": {
+  "peak_mb": 431.3,
+  "slots": 1,
+  "wall": 678.7
+ },
+ "slicefine": {
+  "peak_mb": 421.9,
+  "slots": 1,
+  "wall": 985.0
+ },
+ "slides": {
+  "peak_mb": 452.4,
+  "slots": 1,
+  "wall": 1721.7
+ },
+ "stfmt": {
+  "peak_mb": 174.4,
+  "slots": 1,
+  "wall": 36.1
+ },
+ "stload": {
+  "peak_mb": 264.1,
+  "slots": 1,
+  "wall": 94.2
+ },
+ "stockname": {
+  "peak_mb": 178.0,
+  "slots": 1,
+  "wall": 234.4
+ },
+ "stroute": {
+  "peak_mb": 958.6,
+  "slots": 1,
+  "wall": 7400.9
+ },
+ "symbols": {
+  "peak_mb": 122.4,
+  "slots": 1,
+  "wall": 6.0
+ },
+ "thres": {
+  "peak_mb": 1595.2,
+  "slots": 1,
+  "wall": 184.6
+ },
+ "trigsamp": {
+  "peak_mb": 1100.7,
+  "slots": 1,
+  "wall": 1978.4
+ },
+ "tune": {
+  "peak_mb": 195.2,
+  "slots": 1,
+  "wall": 206.6
+ },
+ "tunerec": {
+  "peak_mb": 230.5,
+  "slots": 1,
+  "wall": 30.1
+ },
+ "unit": {
+  "peak_mb": 712.3,
+  "slots": 6,
+  "wall": 1508.0
+ },
+ "unused": {
+  "peak_mb": 178.8,
+  "slots": 1,
+  "wall": 44.1
+ }
+}

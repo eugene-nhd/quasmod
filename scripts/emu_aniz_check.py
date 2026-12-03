@@ -26,7 +26,7 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DIGIKIT = pathlib.Path("/mnt/d/01_Code/Z_Personal/digikit-up")
+DIGIKIT = pathlib.Path(os.environ.get("DNFW_DIGIKIT", "/mnt/d/01_Code/Z_Personal/digikit-up"))
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(DIGIKIT / "tools"))
 sys.path.insert(0, str(DIGIKIT))
@@ -37,7 +37,7 @@ from dnfw.firmware.load import load                           # noqa: E402
 from dnfw.mods import bootscreen, platform                    # noqa: E402
 
 SNAP = DIGIKIT / "out/snapshots/dn2-1.11/boot400M.snap"
-SYX = ROOT / "00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx"
+SYX = os.environ.get("DT2_SYX", ROOT / "00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx")
 if "DT2_SECTIONS" in os.environ:          # the stock MAIN OS the emulator runs (not the .aplib)
     os.environ.setdefault("DT2_MAIN_IMG", os.path.join(os.environ["DT2_SECTIONS"], "section_3_MAIN_OS.bin"))
 LIMIT = 80_000_000            # the intro's 175 frames come at about four per 1M

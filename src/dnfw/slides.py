@@ -160,7 +160,6 @@ def c_header(stock: bytes) -> str:
                         for M in MD.MACHINES)
     fx = words(sum(1 << x for x in PERC_FX_SLOTS))
     units = ", ".join(str(u) for u in SLEN_UNITS)
-    texts = ", ".join(f'"{t}"' for t in SLEN_TEXT)
     return (f"\n/* parameter slides (dnfw.slides) */\n#ifdef SLIDE_C\n"
             f"#define SL_ID_SLD {ID_SLD}\n#define SL_ID_SLEN {ID_SLEN}\n"
             f"#define SL_RAM_SLD {RAM_SLD}\n#define SL_RAM_SLEN {RAM_SLEN}\n#define SL_TAG {RAM_TAG}\n"
@@ -169,7 +168,6 @@ def c_header(stock: bytes) -> str:
             f"static const unsigned int sl_shared[4] = {words(shared)};\n"
             f"static const unsigned int sl_machine[4][4] = {{\n {rows}}};\n"
             f"static const unsigned short sl_units[{len(SLEN_UNITS)}] = {{{units}}};\n"
-            f"static const char *const sl_len_text[{len(SLEN_TEXT)}] = {{{texts}}};\n"
             f"#define SL_PERC_TYPE {PERC_TYPE}\n#define SL_PERC_TYPE_SLOT {PERC_TYPE_SLOT}\n"
             f"#define SL_PERC_N {len(MD.MACHINES)}\n"
             f"static const unsigned char sl_perc_slot[8] = {{{', '.join(map(str, PERC_SLOTS))}}};\n"

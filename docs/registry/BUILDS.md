@@ -7,6 +7,8 @@ Paths on the Mac are under `~/Desktop/sharq/`. Builds before v0.63 are in `FIRMW
 
 | label | version | date | verdict | sha256 | on the Mac | what it is |
 |---|---|---|---|---|---|---|
+| B-19 | 0.648 T2 RC7 | 2026-12-02 | **cleared** | `f00ae5e8585a05d0` | `DN2mod-v0648t2-rc7.syx` | slice editor and playback, sample browser, live locks and Monomachine DTIM |
+| B-18 | v0.647 | 2026-11-30 | **cleared** (rc2) | `45da2611c63c1ee2` | private M4 recovery run, `cleared/DN2mod-v0647-rc2.syx` | stereo import, audition and routing, sample lock editing, Flt+Dly and load diagnostics |
 | B-17 | v0.646 | 2026-11-28 | **cleared** (rc3) | `7b9f0297cc40bec5` | `DN2mod-v0646/1-build/DN2mod-v0646.syx` | DSP OVERLOAD only for voices that play; sample voices drop out less |
 | B-16 | v0.645 | 2026-11-27 | pre-gate (rc4, 68 of 69 steps; owner's call) | `e6792bbf2dc13cbf` | `DN2mod-v0645-pregate.syx` | routed audio at its own level; FX page marks; MACHINE SEL and FLTR reordered |
 | B-15 | v0.644 | 2026-11-27 | **cleared** (rc2) | `de026e06793be71a` | `DN2mod-v0644.syx` | routes per pattern; INP; DSP load warnings; sample memory guard |
@@ -27,6 +29,10 @@ Paths on the Mac are under `~/Desktop/sharq/`. Builds before v0.63 are in `FIRMW
 
 ## Adding a build
 
-Give it the next label (B-18 ...), whatever its verdict: a build the owner received is a row. Fill the sha256 from
+Give it the next label (B-20 ...), whatever its verdict: a build the owner received is a row. Fill the sha256 from
 the file itself, and the verdict from its `.gate.json` (or "pre-gate" with the owner's words and date in
 `DECISIONS.md`). `docs/CHANGELOG-v0.63-to-v0.637.md` carries the full entry.
+
+## v0.647 development validation
+
+The handoff contains source, patches, tests and emulator evidence. Target sections assembled for local validation belong to the disposable bench. B-17 records the preceding v0.646 release. B-18 records the full gate result on RC2.

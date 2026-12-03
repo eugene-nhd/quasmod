@@ -20,6 +20,7 @@
  * Canvas: 128 x 64, y counting up from the bottom (the MD's own convention too).
  */
 #include "wr_gen.h"
+#include "transpose_preview.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -112,24 +113,6 @@ static int slen(const char *s, int n)
     return k;
 }
 
-/* v0.34: FUNC held, within two seconds of the DSP's output guard wiping a voice: "V" + the
- * voice (1..16, as VOICE SETUP counts; 'A'..'G' for 10..16 in three characters) + where its
- * memory first went non-finite: D its delay lines, S its stream, X neither (the input or the
- * effects) -> 1; else 0. docs/timing-model.md: the unit says what poisons a voice */
-static int blown_text(char *b)
-{
-    extern int smp_blown_recent(void);
-    extern volatile u32 smp_blown_info, smp_blown_where;
-    if (!smp_blown_recent())
-        return 0;
-    u32 t = smp_blown_info & 15u, w = smp_blown_where;
-    b[0] = 'V';
-    b[1] = t < 9 ? (char)('1' + t) : (char)('A' + t - 9);
-    b[2] = w == 0xFFFFu ? 'X' : (w & 0x8000u) ? 'D' : 'S';
-    b[3] = 0;
-    return 1;
-}
-
 static int fmt_int(char *b, int v, int sign)
 {
     int n = 0;
@@ -176,34 +159,29 @@ static void track_marks(void *view, int *tr, int *ko)
  * transposed (v0.636), the transpose at the header's right, as stock's box shows it, and
  * TRK:nn moved left of it; the keyboard's octave, when not the middle one, as "KB+1" just over
  * the box (rows 34..38: the tempo's are 41..48) */
-/* v0.640: the transpose FUNC + [+]/[-] is setting (applied when FUNC lets go), as stock's box shows it:
- * its main view (mfx_hooks.S tr_view, the one whose +152 is our page's +104) holds it at +540 while
- * its flag (+544) is up, blinking with +548; -> 1 and *tr when it is, 0 else */
-extern void *tr_view;
-static int pending_trans(void *view, int *tr, int *shown)
+/* BUG-09: use the live stock MainScreenView, not tr_view (a draw-hook
+ * capture), and the semitone preview's own fields. +540/+544 belong to the
+ * FUNC state and did not follow TRK + TRIG + [+]/[-]. Keep both preview
+ * modes legible; the TRK mode takes precedence while its flag is active. */
+static int pending_trans(void *view, int *tr)
 {
-    u32 v = (u32)tr_view, p = *(const u32 *)((const u8 *)view + 104);
-    if (v < 0x40000000u || v >= 0x50000000u || (v & 1u) || *(const u32 *)(v + 152u) != p)
+    extern void *wr_screen_obj;
+    unsigned int context = *(const u32 *)((const u8 *)view + 104);
+    if (context < 0x40000000u || context >= 0x50000000u || (context & 3u))
         return 0;
-    if (!*(const volatile u8 *)(v + 544u))
-        return 0;
-    *tr = *(const volatile int *)(v + 540u);
-    *shown = *(const volatile u32 *)(v + 548u) != 0;
-    return 1;
+    return tp_pending((u32)wr_screen_obj, context, tr);
 }
 
 static void kit_box(void *view, void *c, const char *family, int flen)
 {
-    int t = UI_TRACK, tr, ko, shown = 1;
+    int t = UI_TRACK, tr, ko;
     track_marks(view, &tr, &ko);
-    if (pending_trans(view, &tr, &shown) && !shown)
-        tr = 0;                                 /* the blink's off half */
+    int preview = pending_trans(view, &tr);
     fill(c, 2, 18, 45, 31, 1);
-    (void)shown;
     char b[8] = {'T', 'R', 'K', ':', 0, 0, 0, 0};
     b[4] = (char)('0' + (t + 1) / 10);
     b[5] = (char)('0' + (t + 1) % 10);
-    if (tr) {
+    if (tr || preview) {
         char d[6];
         int n = fmt_int(d, tr, 1), w = text_w(SMALL, d, n);
         text(c, SMALL, 4, 25, b, 6, 0);
@@ -361,20 +339,15 @@ int md_page_draw(void *view, void *c, int page, int type)
         b[n++] = '.';
         b[n++] = (char)('0' + (bpm120 % 120u) / 12u);
         b[n] = 0;
-        extern int smp_skipped_any(void);       /* v0.30: the DSP left a voice out for time */
         extern int smp_func_held, smp_dsp_load(void);
         int ld = smp_func_held ? smp_dsp_load() : -1;
-        if (ld >= 0 && blown_text(b)) {         /* v0.34: a voice the guard just wiped: V<n><where> */
-            text(c, BIG, 1, 41, b, 3, 1);
-        } else if (ld >= 0) {                   /* v0.32: FUNC held: the DSP's load, percent */
+        if (ld >= 0) {                   /* v0.32: FUNC held: the DSP's load, percent */
             char d[6];
             int m = fmt_int(d, ld > 999 ? 999 : ld, 0);
             d[m++] = '%';
             d[m] = 0;
             text(c, BIG, 1, 41, d, m, 1);
-        } else if (smp_skipped_any())
-            text(c, BIG, 1, 41, "CPU", 3, 1);
-        else if (bpm120 >= 1200u)
+        } else if (bpm120 >= 1200u)
             text(c, BIG, 1, 41, b, n, 1);
     }
     /* the level bar: the track's LEVEL */
@@ -532,20 +505,15 @@ static void mnm_left(void *view, void *c, const char *family, const char *fam_sh
         b[n++] = '.';
         b[n++] = (char)('0' + (bpm120 % 120u) / 12u);
         b[n] = 0;
-        extern int smp_skipped_any(void);       /* v0.30: the DSP left a voice out for time */
         extern int smp_func_held, smp_dsp_load(void);
         int ld = smp_func_held ? smp_dsp_load() : -1;
-        if (ld >= 0 && blown_text(b)) {         /* v0.34: a voice the guard just wiped: V<n><where> */
-            text(c, BIG, 1, 41, b, 3, 1);
-        } else if (ld >= 0) {                   /* v0.32: FUNC held: the DSP's load, percent */
+        if (ld >= 0) {                   /* v0.32: FUNC held: the DSP's load, percent */
             char d[6];
             int m = fmt_int(d, ld > 999 ? 999 : ld, 0);
             d[m++] = '%';
             d[m] = 0;
             text(c, BIG, 1, 41, d, m, 1);
-        } else if (smp_skipped_any())
-            text(c, BIG, 1, 41, "CPU", 3, 1);
-        else if (bpm120 >= 1200u)
+        } else if (bpm120 >= 1200u)
             text(c, BIG, 1, 41, b, n, 1);
     }
     text(c, SMALL, 33, 48, "LEV", 3, 1);
@@ -683,8 +651,8 @@ int fx_page_draw(void *view, void *c)
  * choice (RSET OFF/ON, BW.RT); the value for the name while the page key is held, a p-locked
  * control lit, as on the Monomachine's pages. The left: the track and the effect, MNM, FX > it. */
 static const char *const mfx_box[] = {"CHORUS", "FLANGER", "PHASER", "RINGMOD", "REVERB", "FILTER", "DELAY",
-                                      "FLT+DLY"};                                          /* v0.638 */
-static const char *const mfx_mach[] = {"CHOR", "FLNG", "PHAS", "RING", "REVB", "MFLT", "MDLY", "MF+D"};   /* v0.637 */
+                                      "F+D V1", "FLT+DLY"};                                          /* v0.638 */
+static const char *const mfx_mach[] = {"CHOR", "FLNG", "PHAS", "RING", "REVB", "MFLT", "MDLY", "MF+D", "MF+D"};   /* v0.637 */
 _Static_assert(sizeof mfx_box / sizeof *mfx_box == MFX_SETS, "mfx_box: one an effect");
 _Static_assert(sizeof mfx_mach / sizeof *mfx_mach == MFX_SETS, "mfx_mach: one an effect");
 static const unsigned char mfx_ids[2][8] = {{45, 46, 47, 48, 36, 37, 38, 49},     /* A..D, E..H */
@@ -706,14 +674,14 @@ int mfx_page_draw(void *view, void *c, int fx, int page)
             continue;                           /* unused by the effect: left out */
         int col = s & 3, row = s >> 2;
         int x0 = 48 + 20 * col, ny = row ? NAME_B : NAME_A, ky = row ? KNOB_B : KNOB_A;
-        int choice = id == MFX_RSET || id == MFX_BWRT;
+        int choice = mfx_filters[fx] != 14 && (id == MFX_RSET || id == MFX_BWRT);
         u8 fl;
         char vb[12], nb[8];
         vb[0] = 0;
         if (choice || smp_values_held()) {      /* the value as stock words it (the record's own) */
             ((void (*)(int, char *))(*(void **)(0x401F7F94u + 60u * id + 0x34u)))(GET_VALUE(view, id, &fl), vb);
             vb[5] = 0;
-            if (id == MFX_BWRT) {               /* stock words it "Pre Filter" / "Post Filter" (its
+            if (id == MFX_BWRT && choice) {               /* stock words it "Pre Filter" / "Post Filter" (its
                                                  * formatter, run in the emulator), and the Machinedrum's
                                                  * small font has no lower case: "P" was all it drew;
                                                  * v0.638: MNM F+D's PING (type 13) is OFF / ON */
@@ -775,16 +743,25 @@ int mfx_page_draw(void *view, void *c, int fx, int page)
 
 u32 mfx_filter_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
 {
+    extern void mfx_color_controls(int filter);
     int was = track < 16 && MF_KIT ? MF_FILTER_OF(track) : -1;
+    if (track >= 16 || !MF_KIT)
+        return FILTER_COMMIT(model, track, type, a, b);
+    /* The stock commit itself reads descriptor defaults. Use the target
+     * format before entering it, including when returning to a stock filter. */
+    mfx_color_controls((int)type);
     u32 r = FILTER_COMMIT(model, track, type, a, b);
-    if (track >= 16 || !MF_KIT || MF_FILTER_OF(track) != (int)type || was == (int)type)
-        return r;
+    unsigned active_track = UI_TRACK;
+    int active_filter = MF_KIT && active_track < 16 ? MF_FILTER_OF(active_track) : -1;
     int fx = -1;
-    for (int k = 0; k < MFX_SETS; k++)
-        if (mfx_filters[k] == (int)type)
-            fx = k;
-    if (fx < 0)
+    if (MF_KIT && MF_FILTER_OF(track) == (int)type && was != (int)type)
+        for (int k = 0; k < MFX_SETS; k++)
+            if (mfx_filters[k] == (int)type)
+                fx = k;
+    if (fx < 0) {
+        mfx_color_controls(active_filter);
         return r;
+    }
     u32 owner = MF_UI_OWNER();
     for (int j = 0; owner && j < MFX_START_N; j++) {
         u32 v = mfx_start[fx][j], id = mfx_start_ids[j];
@@ -796,6 +773,7 @@ u32 mfx_filter_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
         if (ps)
             MF_SET_VALUE(ps, id, w, track, 0, 0, 1);
     }
+    mfx_color_controls(active_filter);
     return r;
 }
 
@@ -813,6 +791,19 @@ u32 mfx_filter_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
 #define MSEL_CURSOR_TYPE ((int (*)(void *))0x4005B162u)
 #define MSEL_STOCK_PICTURE ((void (*)(void *, void *, int, int, int))0x401157FCu)
 
+/* The Digitakt II uses the same seven-bar sample icon for all six SRC machines.
+ * Extents measured in both MACHINE SEL sequences in the owner's OS 1.17 capture. */
+static const unsigned int sample_icon_cols[] = {
+    0x0fff8, 0x1fffc, 0x1fffc, 0x0fff8, 0,
+    0x3fffe, 0x7ffff, 0x7ffff, 0x3fffe, 0,
+    0x03fe0, 0x07ff0, 0x07ff0, 0x03fe0, 0,
+    0x0fff8, 0x1fffc, 0x1fffc, 0x0fff8, 0,
+    0x00f80, 0x01fc0, 0x01fc0, 0x00f80, 0,
+    0x00700, 0x00f80, 0x00f80, 0x00700, 0,
+    0x00200, 0x00700, 0x00700, 0x00200
+};
+static const msel_logo_t sample_icon = {8, 18, 34, 19, sample_icon_cols};
+
 /* -> the logo, or 0. Constant indexes only: an 8-byte stride indexed at run time is a 68020
  * addressing mode the V4e lacks (cbuild refuses it) */
 static const msel_logo_t *msel_logo_of(void *view)
@@ -821,6 +812,7 @@ static const msel_logo_t *msel_logo_of(void *view)
     int t = MSEL_CURSOR_TYPE(view);
     if (col == 0)
         switch (t) {
+        case 8: case 9: case 10: case 11: case 12: case 13: return &sample_icon;
         case 5: return &msel_logos[MSEL_L_MD];                      /* MACHINEDRUM (v0.634) */
         case 6: return &msel_logos[MSEL_L_SID];                     /* SID 6581 */
         case 7: case 14: case 15: return &msel_logos[MSEL_L_DIGIPRO];   /* DPRO WAVE, DDRW, DENS */
@@ -829,7 +821,7 @@ static const msel_logo_t *msel_logo_of(void *view)
         case 21: return &msel_logos[MSEL_L_FX];                      /* v0.645: FX, its own (v0.640: the M) */
         default: return 0;
         }
-    if (col == 1 && t >= 6 && t <= 13)                              /* CHORUS .. REVERB, MNM FILT, DLY, F+D */
+    if (col == 1 && t >= 6 && t <= 14)                              /* CHORUS .. REVERB, MNM FILT, DLY, F+D */
         return &msel_logos[MSEL_L_MNM];
     return 0;
 }

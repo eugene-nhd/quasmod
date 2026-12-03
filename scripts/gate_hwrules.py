@@ -43,12 +43,21 @@ def ranges() -> list[tuple[int, int, str]]:
            (dsp.EMARK_SW, dsp.EMARK_SW + len(obj["entry_mark"]) // 2, "entry_mark.asm")]
     if "mfx2" in obj:                    # v0.637d: the post-sum effects (v0.636) were never in the check
         out.append((dsp.MFX2_SW, dsp.MFX2_SW + len(obj["mfx2"]) // 2, "mfx2.asm"))
+    if "mfx2z" in obj:
+        end = dsp.MFX2Z_SW + len(obj["mfx2z"]) // 2
+        out.append((dsp.MFX2Z_SW, end, "mfx2z.asm"))
+        out.append((dsp.MFX2Z_SITE_SW - 48, dsp.MFX2Z_SITE_SW + 48, "round the routing source-zero hook"))
     for name, sw in (("the entry JUMP", dsp.ENTRY_SW), ("the machine lookup's base", dsp.LOOKUP_SITE_SW),
                      ("the filter map's base", dsp.FMAP_SITE_SW),          # v0.632
                      ("the idle loop's back edge", dsp.IDLE_SITE_SW), ("the handler's call", dsp.CALL_SITE_SW),
-                     ("the driver's call of the mix", dsp.PVMIX_SITE_SW),
+                     ("the driver's call of the mix", dsp.PVMIX_SITE_SW), ("the output mark", dsp.OUTPUT_SITE_SW),
                      ("the effects' JUMP between the voices and the mixer (v0.638)", dsp.MFX2_SITE_SW)):
         out.append((sw - 48, sw + 48, f"round {name}"))
+    from dnfw.sampler import stereo as ST, machines as SM
+    if SM.STEREO:
+        out.append((ST.CODE_SW, ST.CODE_SW + len(dsp.stereo_object()) // 2, "FR-02 stereo.asm"))
+        out.extend((site - 48, site + 48, f"FR-02 stereo hook {site:#x}")
+                   for site, _stock, _ours in dsp.stereo_jumps())
     return out
 
 

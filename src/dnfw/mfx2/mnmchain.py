@@ -39,7 +39,7 @@ import math
 from ..perc.dsl import Prog
 from .chorus import LEVEL, MNM_RATE
 
-MFILT, MDLY, MCHN = 11, 12, 13           # v0.638: MCHN, FILT then the delay on one voice (dnfw.mfx2.program)
+MFILT, MDLY, MCHN, MCHN2 = 11, 12, 13, 14           # v0.638: MCHN, FILT then the delay on one voice (dnfw.mfx2.program)
 # v0.642 (owner, 2026-11-25: "The Monomachine's delay does not sound DSP-accurate ... Don't fake it"): the delay
 # is now the Monomachine's own (its kernel A, P:$982..$B4C, research chain.lst; docs/v0642-mnm-delay.md): a
 # line of 16,384 words a channel at 44.1 kHz (LEN here: the same 0.3715 s at 48 kHz), the delay D moved toward
@@ -66,13 +66,14 @@ S = {"kind": 0, "env": 2, "stage": 3, "lp1L": 4, "lp2L": 5, "hp1L": 6, "hp2L": 7
      "ph": 12, "hpL": 13, "lpL": 14, "hpR": 15, "lpR": 16, "dtim": 17, "aL": 18, "aR": 19, "an": 20,
      # v0.642, the Monomachine's delay: D, R, the last word written (W), the high pass's last inputs, the
      # input's one-pole, the last line inputs (the decimation's), a started flag (0: D and R from the target)
-     "D": 21, "R": 22, "W": 23, "ypL": 24, "ypR": 25, "inL": 26, "inR": 27, "liL": 28, "liR": 29, "up": 30}
+     "D": 21, "R": 22, "W": 23, "ypL": 24, "ypR": 25, "inL": 26, "inR": 27, "liL": 28, "liR": 29, "up": 30, "dql1": 31, "dql2": 32, "dqr1": 33, "dqr2": 34,
+     "time_key": 35, "time_target": 36, "rate_target": 37}
 C_NAMES = (["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"]
            + ["gl", "kl", "gh", "kh", "a1l", "a2l", "a3l", "a1h", "a2h", "a3h", "v", "snd", "fb", "chb", "chl",
               "x", "t1", "i", "cnt", "bufL", "bufR", "pp", "tempo"]
            + ["D0", "D1", "D2", "D3", "D4"]                    # v0.638: MCHN's delay knobs (its page 2)
            + ["T", "RT", "rs", "inc", "ghp", "cin", "snd2", "invR", "Rn", "pos", "wl", "wr", "dl", "dr",
-              "il", "ir", "cur", "pp2"])                         # v0.642: the delay's block words
+              "il", "ir", "cur", "pp2", "cutoff", "resonance", "color"])                         # v0.642: the delay's block words
 DLY_CELLS = ("P0", "P1", "P2", "P3", "P4")                     # MNM DLY's: DTIM DSND DFB DBAS DWID (dly_prepare's I4)
 CHAIN_DLY_CELLS = ("D0", "D1", "D2", "D3", "D4")                # MCHN's
 
@@ -101,7 +102,7 @@ def tables(words) -> list[float]:
     atk = [_w24(v) * s for v in words(0x141800, 128)]
     dec = [_w24(v) * s for v in words(0x141A00, 128)]
     kq = [2.0 - 1.85 * (q / 127.0) ** 0.75 for q in range(128)]
-    return g + atk + dec + kq + dly_coefs(words) + [MAGIC]
+    return g + atk + dec + kq + dly_coefs(words) + list(words(0x144C49, 128)) + [MAGIC]
 
 
 def dly_coefs(words) -> list[float]:
@@ -121,7 +122,7 @@ def dly_coefs(words) -> list[float]:
 # not these) leave the track dry rather than run on whatever the memory holds
 MAGIC = 1234.5625                               # exact in float32: 0x449A5200
 MAGIC_BITS = 0x449A5200
-TABLE_WORDS = G_WORDS + 128 * 3 + 258 + 1        # G, ATK, DEC, KQ; v0.642 the delay's 258 coefficients; MAGIC
+TABLE_WORDS = G_WORDS + 128 * 3 + 258 + 128 + 1  # G, ATK, DEC, KQ, delay coefficients, DTIM reciprocals, MAGIC
 
 
 class Layout:
@@ -135,7 +136,8 @@ class Layout:
         self.dec = self.atk + 4 * 128
         self.kq = self.dec + 4 * 128
         self.dco = self.kq + 4 * 128               # v0.642: the delay's coefficients (dly_coefs)
-        self.magic = self.dco + 4 * 258
+        self.dtim_rates = self.dco + 4 * 258
+        self.magic = self.dtim_rates + 4 * 128
 
 
 def _tab(p: Prog, d: int, base: int, idx: int, n: int) -> None:
@@ -334,80 +336,101 @@ def dly_prepare(p: Prog, L: Layout) -> None:
     while D is at DMAX. The read starts D behind the first word this block writes; the one-poles' words; the
     send squared, the feedback; 1 / R for the decimation."""
     C = L.C
+    from ..perc.machines import _recip_inline
     p.ld(0, C["tempo"])
     p.ifz(0, "EQ", lambda: p.iconst(0, 14400))
-    p.iconst(12, 0)
-    p.float_(0, 0, 12)                         # F0 the tempo word, BPM x 120
-    from ..perc.machines import _recip_inline
-    _recip_inline(p, 1, 0, 13)                 # F1 = 1 / the tempo word
     p.ldi(2, 0, 4, "DTIM")
+    # P:$985..$992 rounds the lock half up before addressing the two ROM tables.
     p.fconst(3, 0.5)
     p.fop(2, 2, "+", 3)
-    p.trunc(9, 2)                              # its index: the knob rounded
-    p.iconst(12, 127)
-    p.iop(9, 9, "MIN", 12)
-    p.iconst(12, 0)
-    p.iop(9, 9, "MAX", 12)
-    p.iconst(12, 1)
-    p.iop(9, 12, "+", 9)                       # n + 1
-    p.iconst(12, 0)
-    p.float_(2, 9, 12)                         # F2 = n + 1
-    p.fconst(3, 5_400_000.0)                   # (n + 1)/64 beat in 48 kHz samples: (n + 1) 45000 / BPM
-    p.fop(3, 3, "*", 2)
-    p.fop(3, 3, "*", 1)                        # F3 = T
-    p.fconst(4, 1.0)                           # F4 = RT
-    p.fconst(5, THRESH)
+    p.trunc(2, 2)
+    # Both frame decoders clamp DTIM to 0..127 before this call.
+    p.lsh(8, 0, 7)
+    p.iop(8, 8, "OR", 2)
+    p.ldi(9, S["time_key"], 2)
 
-    def long():
-        # the chip's rate: 4 x $21D10 x Tick x floor($7FFFFF / (n + 1)) / 2^48, Tick = 24 BPM = the word / 5
-        _recip_inline(p, 6, 2, 13)             # F6 = 1 / (n + 1)
-        p.fconst(7, 4.0 * 0x21D10 / 5.0 * (0x7FFFFF / 2.0 ** 48))
-        p.fop(7, 7, "*", 0)
-        p.fop(4, 7, "*", 6)                    # RT
-        p.fconst(7, 1.0)
-        p.fop(4, 4, "MIN", 7)
-        p.fconst(3, DMAX)
-    p.if_(3, "GE", 5, long, kind="f")
+    def retarget():
+        p.sti(S["time_key"], 2, 8)
+        # The frame supplies BPM*120. The 56300 uses an integer tick (BPM*24).
+        # For any unsigned frame word, SSF with ceil(2^31/5) divides it by five.
+        p.iconst(8, 2)
+        p.iop(0, 8, "+", 0)
+        p.iconst(8, 0x1999999A)
+        p.mul_ssf(0, 0, 8)
+        p.iconst(10, 1)
+        p.iop(0, 0, "MAX", 10)
+        p.iconst(12, 0)
+        p.float_(6, 0, 12)
+        _recip_inline(p, 1, 6, 13)
+        p.iconst(12, 23)
+        p.fix_by(1, 1, 12)
+        # Convert the nearest quotient to floor($800000 / tick).
+        p.mul_ssi(8, 0, 1)
+        p.iconst(9, 0x800000)
+        p.if_(8, "GT", 9, lambda: p.iop(1, 1, "-", 10), kind="i")
+        # P:$982..$9A1 truncates the tempo product BEFORE multiplying by row+1.
+        # SSF returns the high signed fractional word, i.e. floor(a*b / 2^31).
+        p.lsh(1, 1, 5)
+        p.iconst(12, 0x791FD0 << 8)
+        p.mul_ssf(1, 1, 12)
+        p.iconst(12, -8)
+        p.float_(1, 1, 12)
+        p.iop(3, 10, "+", 2)
+        p.iconst(12, 0)
+        p.float_(3, 3, 12)
+        p.fop(3, 3, "*", 1)                    # original line distance at 44.1 kHz
+        p.fconst(5, 16384.0)
+        p.fconst(6, RATIO)
+        p.fop(1, 3, "*", 6)
+        p.fconst(4, 1.0)
+
+        def long():
+            # Floor(4*$21D10*tick*X:$144C49[row] / 2^24), the native Q24 rate.
+            # The threshold above bounds tick to 7750 in this branch.
+            p.lsh(8, 2, 2)
+            p.iconst(9, L.dtim_rates)
+            p.iop(8, 9, "+", 8)
+            p.seti(1, 8)
+            p.ldi(4, 0, 1)
+            p.iconst(12, 8)
+            p.fix_by(4, 4, 12)
+            p.iconst(7, 2 * 0x21D10)
+            p.mul_ssi(7, 0, 7)
+            p.mul_ssf(4, 7, 4)
+            p.iconst(12, -24)
+            p.float_(4, 4, 12)
+            p.fconst(1, DMAX)
+        p.if_(3, "GE", 5, long, kind="f")
+        p.sti(S["time_target"], 2, 1)
+        p.sti(S["rate_target"], 2, 4)
+
+    p.if_(8, "NE", 9, retarget, kind="i")
+    p.ldi(3, S["time_target"], 2)
+    p.ldi(4, S["rate_target"], 2)
     p.st(C["T"], 3)
     p.st(C["RT"], 4)
-    # started: D and R from the target at once (no glide in at the start)
+    # Start at the requested time and rate, retaining the line on subsequent turns.
     p.ldi(0, S["up"], 2)
 
     def first():
-        p.ld(0, C["T"])
-        p.sti(S["D"], 2, 0)
-        p.ld(0, C["RT"])
-        p.sti(S["R"], 2, 0)
+        p.sti(S["D"], 2, 3)
+        p.sti(S["R"], 2, 4)
         p.iconst(0, 1)
         p.sti(S["up"], 2, 0)
     p.ifz(0, "EQ", first)
-    # D toward T (F5 the new D, F6 its read's speed code)
     p.ldi(4, S["D"], 2)
-    p.ld(3, C["T"])
-    p.fpass(5, 4)
-    p.fconst(6, 0.5)
-
-    def up():
-        p.fop(7, 3, "-", 4)
-        p.fconst(8, STEP)
-        p.fop(7, 7, "MIN", 8)
-        p.fop(5, 4, "+", 7)
-        p.fconst(6, 0.375)
-
-    def down():
-        p.fop(7, 3, "-", 4)
-        p.fconst(8, -STEP)
-        p.fop(7, 7, "MAX", 8)
-        p.fop(5, 4, "+", 7)
-        p.fconst(6, 0.625)
-    p.if_(4, "LT", 3, up, lambda: p.if_(4, "GT", 3, down, kind="f"), kind="f")
     p.ldi(7, S["R"], 2)
+    p.fpass(5, 4)
+    p.fconst(6, 1.0)
     p.fconst(8, 1023.0 / 1024.0)
 
-    def hold():                                # R not yet 1: D and the speed as they were
-        p.fpass(5, 4)
-        p.fconst(6, 0.5)
-    p.if_(7, "LT", 8, hold, kind="f")
+    def glide():
+        p.fop(9, 3, "-", 4)
+        _clamp(p, 9, -STEP, STEP, 8)
+        p.fop(5, 4, "+", 9)
+        p.if_(4, "LT", 3, lambda: p.fconst(6, 0.75), kind="f")
+        p.if_(4, "GT", 3, lambda: p.fconst(6, 1.25), kind="f")
+    p.if_(7, "GE", 8, glide, kind="f")
     # R toward RT, while D (as it was) is at its longest
     p.fconst(8, DMAX - 0.001)
 
@@ -421,23 +444,18 @@ def dly_prepare(p: Prog, L: Layout) -> None:
     p.sti(S["R"], 2, 7)
     p.sti(S["D"], 2, 5)
     p.st(C["Rn"], 7)
-    p.fop(6, 6, "+", 6)
     p.fop(6, 6, "*", 7)
-    p.st(C["inc"], 6, "the read's step: 2 x code x R")
+    p.st(C["inc"], 6, "the read speed times R")
     # the read's start: the block's first word (W + R) less floor(D), held to 0..LEN
     p.ldi(0, S["W"], 2)
     p.fop(0, 0, "+", 7)
-    p.fconst(1, 1.0 / 256.0)                   # (the target's float: 11624.999 is the chip's 11625)
-    p.fop(1, 5, "+", 1)
-    _floor(p, 9, 1)
+    _floor(p, 9, 5)
     p.iconst(12, 0)
     p.float_(1, 9, 12)
     p.fop(0, 0, "-", 1)
     p.fconst(1, float(LEN))
-    p.fconst(2, 0.0)
-    p.if_(0, "LT", 2, lambda: p.fop(0, 0, "+", 1), kind="f")
-    p.if_(0, "LT", 2, lambda: p.fop(0, 0, "+", 1), kind="f")
-    p.if_(0, "GE", 1, lambda: p.fop(0, 0, "-", 1), kind="f")
+    # 0 <= W < LEN, 0 < R <= 1, and 1 <= floor(D) < LEN for every frame tempo.
+    p.ifz(0, "LT", lambda: p.fop(0, 0, "+", 1), kind="f")
     p.st(C["rs"], 0)
     p.st(C["pos"], 0)
     _recip_inline(p, 0, 7, 13)
@@ -490,11 +508,46 @@ def dly_prepare(p: Prog, L: Layout) -> None:
     p.fconst(1, 1.0 - 2.0 ** -23)
     p.fop(0, 0, "MIN", 1)
     p.fop(0, 0, "*", 0)
+    # Flt+Dly v2 adds a polarity-inverted wet send for negative DSND.
+    # The original MnM and sounds saved with the old type keep unsigned gain.
+    p.ldi(8, S["kind"], 2)
+    p.iconst(9, MCHN2)
+    def signed_send():
+        p.ld(1, C["snd"])
+        p.ifz(1, "LT", lambda: (p.fconst(1, -1.0), p.fop(0, 0, "*", 1)), kind="f")
+    p.if_(8, "EQ", 9, signed_send, kind="i")
     p.st(C["snd2"], 0)
     p.ldi(0, 2, 4, "DFB")
     p.fconst(1, 1.0 / 64.0)
     p.fop(0, 0, "*", 1)
     p.st(C["fb"], 0)
+    p.iconst(0, 0)
+    p.st(C["color"], 0)
+    def color_prepare():
+        # A fully open, unresonant extra filter is a bit-exact bypass.
+        p.ld(8, C["cutoff"])
+        p.ld(9, C["resonance"])
+        p.iconst(0, 127)
+        p.iop(0, 0, "-", 8)
+        p.iop(0, 0, "OR", 9)
+        p.st(C["color"], 0)
+        def coefficients():
+            # G holds every second MnM cutoff index. 6.25 steps per dial
+            # unit use the measured table up to index 1586 at full travel.
+            p.lsh(10, 8, 2)
+            p.lsh(11, 8, 1)
+            p.iop(10, 10, "+", 11)
+            p.lsh(11, 8, -2)
+            p.iop(8, 10, "+", 11)
+            _tab(p, 0, L.g, 8, G_WORDS)
+            p.st(C["gl"], 0)
+            _tab(p, 0, L.kq, 9, 128)
+            p.st(C["kl"], 0)
+            _svf_coefs(p, L, "gl", "kl", ("a1l", "a2l", "a3l"))
+        p.ifz(0, "NE", coefficients)
+    p.ldi(8, S["kind"], 2)
+    p.iconst(9, MCHN2)
+    p.if_(8, "EQ", 9, color_prepare, kind="i")
 
 
 def _rd(p: Prog, L: Layout, buf: str, d: int) -> None:
@@ -558,6 +611,13 @@ def dly_block(p: Prog, L: Layout) -> None:
             p.fop(5, 5, "*", 6)
             p.fop(4, 4, "+", 5)
             p.sti(lpw, 2, 4)
+            p.ld(8, C["color"])
+            def color_echo():
+                p.ld(0, C[outk])
+                key = "dq" + side.lower()
+                _svf_one(p, L, "l", S[key + "1"], S[key + "2"], False)
+                p.st(C[outk], 0)
+            p.ifz(8, "NE", color_echo)
             # out: the dry and the echo
             p.ld(8, C["t1"])
             p.seti(3, 8)
@@ -589,10 +649,23 @@ def dly_block(p: Prog, L: Layout) -> None:
             p.fop(7, 7, "*", 5)
 
             def pingpong():
-                p.fop(3, 0, "+", 2)
-                p.fconst(4, 0.5)
-                p.fop(0, 3, "*", 4)                # L's line: the voice's (L + R) / 2
-                p.fconst(2, 0.0)                   # R's: none of the dry
+                def legacy_fold():
+                    p.fop(3, 0, "+", 2)
+                    p.fconst(4, 0.5)
+                    p.fop(0, 3, "*", 4)
+                    p.fconst(2, 0.0)
+
+                def cross_send():
+                    # DSP56300 P:$A22..$A29 exchanges the read pointers.
+                    # Crossing the inputs AND feedback gives that first
+                    # swapped stereo repeat without discarding the side signal.
+                    p.fpass(3, 0)
+                    p.fpass(0, 2)
+                    p.fpass(2, 3)
+
+                p.ldi(3, S["kind"], 2)
+                p.iconst(4, MCHN2)
+                p.if_(3, "EQ", 4, cross_send, legacy_fold, kind="i")
                 p.fpass(3, 6)
                 p.fpass(6, 7)
                 p.fpass(7, 3)                      # the echoes cross: L's into R's line, R's into L's

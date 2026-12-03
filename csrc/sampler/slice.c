@@ -4,11 +4,11 @@
  *                                CREATE LINEAR LOCKS, CREATE RANDOM LOCKS (v0.25)
  *   YES on a GRID track's page    ALLOCATE SLICE: CREATE LINEAR / RANDOM LOCKS, NO cancels (v0.25)
  *   CREATE SLICE GRID            SLICES (E) 2..64 (FUNC + E: 2/4/8/16/32/64), TR.DET (H) off/on; YES makes them, NO cancels
- *                                (TR.DET: a slice at each transient, as many as SLICES at most)
+ *                                (TR.DET moves grid boundaries to nearby attacks)
  *   EDIT SLICE POINTS            the sample's waveform with its slices; LEFT/RIGHT pick one,
- *                                E START, H END, D LOOP, F ZOOM (FUNC + F: the height), G POS;
- *                                FUNC + YES adds a slice where the view is, FUNC + NO removes
- *                                the picked one; NO leaves, keeping the edit
+ *                                A LINK/FREE, E START, H END, D LOOP, F ZOOM (FUNC + F: height), G POS;
+ *                                FUNC + RIGHT adds and selects a slice on the right, FUNC + LEFT removes
+ *                                the selection and moves left; FUNC + YES previews, NO leaves and saves
  *
  * The slices are kept in the pool's slice area (link.c's smp_slices_set): on the +Drive,
  * and in the DSP at once; the SLICE machine plays them (dnfw.sampler.program.slice_bounds).
@@ -16,6 +16,9 @@
  * (link.c's smp_analyse), a chunk a UI pass.
  */
 #include "wr_gen.h"
+#include "slice_select.h"
+#include "slice_zoom.h"
+#include "slice_view.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -23,6 +26,10 @@ typedef unsigned char u8;
 
 #define SET_PIXEL ((void (*)(void *, int, int, int))0x40113B90)
 #define LABEL_FONT 0x40291760u
+#define MENU_TEXT ((void (*)(void *, u32, int, int, int, const char *, ...))0x4011545Cu)
+#define MENU_SMALL 0x44507EF8u
+#define MENU_NARROW 0x44507EE0u
+#define MENU_LARGE 0x44507EB0u
 #define LABEL_TEXT ((void (*)(void *, u32, int, int, int, int, const char *, const char *, ...))0x40115668u)
 #define LABEL(c, x, y, fmt, ...) LABEL_TEXT((c), LABEL_FONT, (x), (y), 1, 0, 0, fmt, __VA_ARGS__)
 #define FRAMES (*(volatile u32 *)0x4058E8D4u)
@@ -45,22 +52,27 @@ typedef unsigned char u8;
 #define F_PRESS 0x01
 #define F_RELEASE 0x10
 enum { K_YES = 10, K_UP = 11, K_NO = 12, K_LEFT = 13, K_DOWN = 14, K_RIGHT = 15, K_FUNC = 17,
-       K_REC = 19, K_STOP = 21 };
+       K_REC = 19, K_PAGE = 22, K_TRIG_FIRST = 25, K_TRIG_LAST = 40 };
 
 extern u32 smp_slot_frames(int k, int *i16);
 extern int smp_analyse_ui(int k);
 extern int smp_analysis(int *pct);
 extern int smp_analysis_slot(void);
 extern void smp_analyse_cancel(void);
-extern const u8 *smp_hires(void);
-extern int smp_onsets(u32 *out, int most);
+extern const signed char *smp_hires_low(void);
+extern const signed char *smp_hires_high(void);
+extern int smp_slice_grid(int slot, u32 frames, u32 *out, int count, int snap);
 extern int smp_slices_get(int k, u32 *t);
+extern const u8 *smp_slices(int k, int *n);
 extern int smp_slices_set(int k, const u32 *t, int n);
 extern int smp_area_ok(void);
 extern const u8 *smp_frames_read(int k, u32 f0, u32 n);   /* v0.62: the sample's own frames (link.c) */
+extern const u8 *smp_slice_page_read(int slot, u32 start, u32 frames, int *channels, u32 bank);
+extern const signed char *smp_stereo_overview(int slot);
+extern const u8 *smp_envelope_read(int slot, u32 start, u32 frames, int *channels);
 #define FINE_MAX 8192u
 
-enum { S_OFF, S_MENU, S_GRID, S_WAIT, S_EDIT, S_ALLOC };   /* v0.25: ALLOC, GRID's ALLOCATE SLICE */
+enum { S_OFF, S_MENU, S_GRID, S_WAIT, S_EDIT, S_ALLOC, S_REPLACE };
 int slc_state __attribute__((section(".data"))) = S_OFF;
 int slc_page_seen __attribute__((section(".data"))) = 0;   /* smp_page.c: 1 a SLICE page is up, 2 GRID's */
 /* v0.42 (NiKo, v0.40: "CREATE RANDOM LOCKS ... stays over the other layers when I'm switching
@@ -99,21 +111,45 @@ static u32 msg_at __attribute__((section(".data"))) = 0;
 u32 slc_sl[3 * SLMAX] __attribute__((section(".data")));
 int slc_ns __attribute__((section(".data"))) = 0;
 int slc_cur __attribute__((section(".data"))) = 0;
-static int zoom __attribute__((section(".data"))) = 0;      /* 0..zmax(): the view is frames >> zoom */
+int slc_focus_point __attribute__((section(".data"))) = -1;  /* start, end or loop most recently edited */
+static u32 map_until __attribute__((section(".data"))) = 0; /* frame clock, transient zoom overview */
+static int zoom __attribute__((section(".data"))) = 0;      /* 16 detents per octave, bounded by zmax() */
 /* v0.62 (impbox: "finer zoom"): the zoom goes on until the view is 128 frames (v0.23..v0.61:
  * a 32nd of the sample at most); once the view is FINE_MAX frames or fewer, the sample's own
  * frames are read for it and drawn above and below the middle (the fine waveform's 1,024
  * columns are coarser than the screen there) */
 static u32 fv_slot __attribute__((section(".data"))) = 0xFFFFFFFFu, fv_f0 __attribute__((section(".data"))) = 0;
 u32 slc_fv_n __attribute__((section(".data"))) = 0;            /* the frames read for the view (0 none) */
-int slc_fv_lo[126] __attribute__((section(".data")));
-int slc_fv_hi[126] __attribute__((section(".data")));
+/* These derived pixels have no initial value until fine_view publishes its
+ * slot, origin and span. Export actual linker addresses for the emulator while
+ * keeping their storage in the display mirror instead of in the firmware. */
+#define SLC_PIXEL_BASE 0xA4000
+#define SLC_ASM_VALUE_(x) #x
+#define SLC_ASM_VALUE(x) SLC_ASM_VALUE_(x)
+extern int slc_fv_lo[126], slc_fv_hi[126];
+extern short slc_fv_stereo[4][126];
+__asm__(".globl slc_fv_lo, slc_fv_hi, slc_fv_stereo\n"
+        ".set slc_fv_lo, " SLC_ASM_VALUE(SMP_MIRROR) " + " SLC_ASM_VALUE(SLC_PIXEL_BASE) "\n"
+        ".set slc_fv_hi, slc_fv_lo + 504\n"
+        ".set slc_fv_stereo, slc_fv_hi + 504\n");
+_Static_assert(sizeof(slc_fv_lo) == 504 && sizeof(slc_fv_hi) == 504 &&
+               SLC_STEREO_BASE + 4u*SLC_STEREO_COLUMNS <= SLC_PIXEL_BASE &&
+               SLC_PIXEL_BASE + 1008u + sizeof(slc_fv_stereo) <= 0x100000u,
+               "raw pixel extrema fit above the stereo overview and below library RAM");
 #define fv_n slc_fv_n
 #define fv_lo slc_fv_lo
 #define fv_hi slc_fv_hi
 u32 slc_fine_views __attribute__((section(".data"))) = 0;      /* (the gate counts) */
-static int fine_was __attribute__((section(".data"))) = 0;
+/* The page tag is published only after its complete sector read returns. */
+static const u8 *raw_page[SLC_RAW_BANKS] __attribute__((section(".data")));
+static u32 raw_tag[SLC_RAW_BANKS] __attribute__((section(".data")));
+static int tile_channels __attribute__((section(".data"))) = 0;
+static void forget_pages(void)
+{
+    for (u32 i = 0; i < SLC_RAW_BANKS; i++) raw_page[i] = 0;
+}
 extern int smp_overlay_dirty;
+extern int smp_modal_views(void *canvas);
 /* v0.62 (impbox): the edit plays as it is made: two tenths of a second after the last change it
  * goes to the DSP (and the +Drive), so a trig or a key plays the slice as edited without YES */
 static u32 live_at __attribute__((section(".data"))) = 0;
@@ -129,18 +165,11 @@ static int vzoom __attribute__((section(".data"))) = 0;     /* 0..3: the height 
 u32 slc_view0 __attribute__((section(".data"))) = 0;        /* the view's first frame (v0.62: the gate reads it) */
 #define view0 slc_view0
 static int dirty __attribute__((section(".data"))) = 0;
-/* v0.631 (owner: "It cannot be snappy. It needs to zoom in with ease"): the view drawn glides to
- * the view set. ZOOM, POS and a newly picked slice set zoom and view0 at once, as before (every
- * step, limit and edit works on those); what is drawn is vis0 / visn, which move a GLIDE_PART of
- * the way there every GLIDE_TICKS (37 a second, the playhead's redraw rate) and land on it exactly
- * once they are within a column of it: an ease-out. v0.633 (owner: "the smooth value should be way
- * higher and slower"): a sixth of the way a step, not half: a ZOOM detent eases over about 0.7 s
- * (26 steps), not 0.2 s (7), a jump of many views over about a second. At rest the picture
- * is v0.62's, pixel for pixel. While it glides nothing is read from the +Drive: the columns
- * come from the last fine read where it covers them (the picture scales, then sharpens when
- * the view rests and its own frames are read) and from the overview elsewhere */
-#define GLIDE_TICKS 40u
-#define GLIDE_PART 6                    /* v0.633: 1/6 of the way a step (v0.631: 1/2) */
+/* BUG-01: sixteen target spans per octave, and a bounded smoothstep transition.
+ * Geometry and all 126 waveform columns advance together. The padded PCM window
+ * avoids disk reads between adjacent detents. */
+#define GLIDE_TICKS 16u
+static struct slc_glide_state glide __attribute__((section(".data"))) = {0, 0, 0, 0, 0};
 u32 slc_vis0 __attribute__((section(".data"))) = 0;         /* the view drawn: its first frame */
 u32 slc_visn __attribute__((section(".data"))) = 0;         /* and its frames (0: not yet set) */
 #define vis0 slc_vis0
@@ -198,8 +227,22 @@ static int track_slot(void)                     /* the active track's sample, if
 static void on(void *c, int x, int y) { if (x >= 0 && x < 128 && y >= 0 && y < 64) SET_PIXEL(c, x, y, 1); }
 static void off(void *c, int x, int y) { if (x >= 0 && x < 128 && y >= 0 && y < 64) SET_PIXEL(c, x, y, 0); }
 static void hline(void *c, int x0, int x1, int y, int dot) { for (int x = x0; x <= x1; x++) if (!dot || !((x - x0) & 1)) on(c, x, y); }
-static void vline(void *c, int x, int y0, int y1, int dot) { for (int y = y0; y <= y1; y++) if (!dot || !((y - y0) & 1)) on(c, x, y); }
-static void clear(void *c, int x0, int y0, int x1, int y1) { for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) off(c, x, y); }
+static void vline(void *c, int x, int y0, int y1, int dot)
+{
+    const int *canvas = (const int *)c;
+    if (x < 0 || x >= canvas[1] || y0 < 0 || y1 >= canvas[2] || y0 > y1) return;
+    u32 *col = (u32 *)canvas[4] + x * canvas[3];
+    u32 pattern = !dot ? ~0u : (y0 & 1) ? 0x55555555u : 0xaaaaaaaau;
+    for (int w = y0 >> 5; w <= y1 >> 5; w++) {
+        u32 low = w == (y0 >> 5) ? ~0u >> (y0 & 31) : ~0u;
+        u32 high = w == (y1 >> 5) ? ~0u << (31 - (y1 & 31)) : ~0u;
+        col[w] |= low & high & pattern;
+    }
+}
+static void clear(void *c, int x0, int y0, int x1, int y1)
+{
+    ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, x0, y0, x1, y1, 0);
+}
 static void box(void *c, int x0, int y0, int x1, int y1)
 {
     hline(c, x0 + 1, x1 - 1, y0, 0); hline(c, x0 + 1, x1 - 1, y1, 0);
@@ -208,14 +251,10 @@ static void box(void *c, int x0, int y0, int x1, int y1)
 
 static void popup(void *c, int x0, int y0, int x1, int y1)   /* a framed box over the page */
 {
-    clear(c, x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+    /* The stock canvas fills one clipped rectangle. Grid redraws used to call
+     * SET_PIXEL once per pixel, including 5,985 calls just to clear its box. */
+    ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, x0 - 1, y0 - 1, x1 + 1, y1 + 1, 0);
     box(c, x0, y0, x1, y1);
-}
-
-static void secs(void *c, int x, int y, u32 f)
-{
-    u32 ms = f / 48u;
-    LABEL(c, x, y, "%d.%d%dS", (int)(ms / 1000u), (int)(ms / 100u % 10u), (int)(ms / 10u % 10u));
 }
 
 /* -- v0.25: slices to the placed trigs, as the DT2's CREATE LINEAR / RANDOM LOCKS --------- */
@@ -262,8 +301,7 @@ static int track_slices(void)                    /* the active track's slices: G
     int k = track_slot();
     if (k < 0)
         return 0;
-    static u32 t3[3 * SLMAX] __attribute__((section(".data")));
-    return smp_slices_get(k, t3);
+    return smp_slices_get(k, 0);
 }
 
 /* RANDOM 0: slice 1, 2, 3 .. on the note trigs in order (wrapping round the slices);
@@ -274,8 +312,8 @@ static int alloc_locks(int random)
     int n = track_slices();
     if (!tr || n <= 0)
         return 0;
-    if (n > 63)
-        n = 63;                                 /* SLICE's top: slice 63 */
+    if (n > SLMAX)
+        n = SLMAX;
     int len = PTRACK_LEN(tr);
     if (len > STEPS)
         len = STEPS;
@@ -295,25 +333,49 @@ static int alloc_locks(int random)
             sl = (int)(lk_rand % (u32)n) + 1;
         } else
             sl = j % n + 1;
-        LOCK_SET(0, SMP_SLICE_ID, (u32)(2 * sl) << 8, (u32)k);
+        LOCK_SET(0, SMP_SLICE_ID, (u32)smp_slice_raw(sl) << 8, (u32)k);
         j++;
     }
     slc_alloc_n = j;
     return j;
 }
 
+/* OLED bitmap rows grow upward. XOR both wave and background in the selected span. */
+static void invert_band(void *c, int x0, int x1, int y0, int y1)
+{
+    const int *canvas = (const int *)c;
+    u32 *bits = (u32 *)canvas[4];
+    if (x0 < 0) x0 = 0;
+    if (x1 >= canvas[1]) x1 = canvas[1] - 1;
+    if (y0 < 0 || y1 >= canvas[2] || y1 < y0) return;
+    for (int word = y0 >> 5; word <= (y1 >> 5); word++) {
+        int low = word == (y0 >> 5) ? (y0 & 31) : 0;
+        int high = word == (y1 >> 5) ? (y1 & 31) : 31;
+        u32 mask = (0xffffffffu >> low) & (0xffffffffu << (31 - high));
+        for (int x = x0; x <= x1; x++) bits[x * canvas[3] + word] ^= mask;
+    }
+}
+
+/* The DT2's list/dialog frame has square corners. */
+static void menu_frame(void *c, int x0, int y0, int x1, int y1)
+{
+    popup(c, x0, y0, x1, y1);
+    on(c, x0, y0); on(c, x1, y0); on(c, x0, y1); on(c, x1, y1);
+}
+
 static void menu_draw(void *c)
 {
-    popup(c, 12, 1, 115, 61);
+    /* OS 1.17 shows four commands at once, with the current row reversed.
+     * Scroll to retain the fork's CLEAR SLICE GRID command below those four. */
+    menu_frame(c, 21, 7, 107, 55);
     static const char *items[MENU_N] = {"EDIT SLICE POINTS", "CREATE SLICE GRID", "CREATE LINEAR LOCKS",
                                         "CREATE RANDOM LOCKS", "CLEAR SLICE GRID"};
-    for (int k = 0; k < MENU_N; k++) {
-        int y = 51 - 9 * k;
-        if (k == menu_sel)
-            box(c, 15, y - 2, 112, y + 6);
-        LABEL(c, 64, y, "%s", items[k]);
+    int first = menu_sel >= 4 ? menu_sel - 3 : 0;
+    for (int row = 0; row < 4; row++) {
+        int y = 42 - 8 * row, item = first + row;
+        MENU_TEXT(c, MENU_NARROW, 64, y, 2, "%s", items[item]);
+        if (item == menu_sel) invert_band(c, 26, 102, y - 1, y + 5);
     }
-    LABEL(c, 64, 4, "%s", "YES:OPEN  NO:CLOSE");
 }
 
 static void alloc_draw(void *c)                 /* GRID's, as the DT2 draws it */
@@ -331,15 +393,17 @@ static void alloc_draw(void *c)                 /* GRID's, as the DT2 draws it *
 
 static void grid_draw(void *c)
 {
-    popup(c, 10, 8, 117, 56);
-    LABEL(c, 64, 47, "%s", "CREATE SLICE GRID");
-    LABEL(c, 38, 37, "%s", "SLICES");
-    LABEL(c, 38, 27, "%d", slc_grid_n);
-    LABEL(c, 38, 19, "%s", "(E)");
-    LABEL(c, 90, 37, "%s", "TR.DET");
-    LABEL(c, 90, 27, "%s", grid_tr ? "ON" : "OFF");
-    LABEL(c, 90, 19, "%s", "(H)");
-    LABEL(c, 64, 10, "%s", "Y:CONFIRM  N:CANCEL");
+    /* Stock OS1.17 0x400196b6: native font roles, columns and baselines. */
+    menu_frame(c, 18, 1, 110, 61);
+    MENU_TEXT(c, MENU_SMALL, 64, 50, 2, "CREATE SLICE GRID");
+    MENU_TEXT(c, MENU_SMALL, 44, 39, 2, "SLICES");
+    MENU_TEXT(c, MENU_SMALL, 84, 39, 2, "TR.DET");
+    MENU_TEXT(c, MENU_LARGE, 44, 27, 2, "%d", slc_grid_n);
+    MENU_TEXT(c, MENU_LARGE, 84, 27, 2, "%s", grid_tr ? "ON" : "OFF");
+    MENU_TEXT(c, MENU_SMALL, 44, 20, 2, "(E)");
+    MENU_TEXT(c, MENU_SMALL, 84, 20, 2, "(H)");
+    MENU_TEXT(c, MENU_NARROW, 44, 9, 2, "Y:CONFIRM");
+    MENU_TEXT(c, MENU_NARROW, 84, 9, 2, "N:CANCEL");
 }
 
 static void wait_draw(void *c)
@@ -354,16 +418,12 @@ static void wait_draw(void *c)
 
 static u32 view_n(void)
 {
-    u32 v = slc_nfr >> zoom;
-    return v < 128u ? (slc_nfr < 128u ? slc_nfr : 128u) : v;
+    return slc_zoom_span(slc_nfr, (u32)zoom);
 }
 
-static int zmax(void)                           /* v0.62: the deepest zoom: a view of 128 frames */
+static int zmax(void)
 {
-    int z = 0;
-    while (z < 16 && (slc_nfr >> (z + 1)) >= 128u)
-        z++;
-    return z;
+    return (int)slc_zoom_max(slc_nfr);
 }
 
 static int gliding(void)                        /* the view drawn is not yet the view set */
@@ -371,44 +431,32 @@ static int gliding(void)                        /* the view drawn is not yet the
     return vis0 != view0 || visn != view_n();
 }
 
-static void view_snap(void)                     /* the view drawn is the view set, at once */
+static void view_snap(void)
 {
     vis0 = view0;
     visn = view_n();
-    vis_at = FRAMES - GLIDE_TICKS;              /* (a glide's first step comes at once) */
+    glide.from0 = glide.to0 = vis0;
+    glide.fromn = glide.ton = visn;
+    glide.start = FRAMES;
+    vis_at = FRAMES;
 }
 
-static u32 glide_to(u32 from, u32 to, u32 near)
-{
-    int d = (int)(to - from);
-    int m = d < 0 ? -d : d;
-    int st = d / GLIDE_PART;
-    if ((u32)m <= near || !st)
-        return to;
-    return from + (u32)st;
-}
-
-static void glide_poll(void)                    /* (the UI loop's edit_poll) */
+static void glide_poll(void)
 {
     u32 now = FRAMES, tn = view_n();
-    if (!visn || !gliding() || (int)(now - vis_at) > 3000) {
-        view_snap();                            /* at rest; or the first view; or two seconds
-                                                 * undrawn (another screen over it): no glide */
+    if (!visn || !gliding() || now - vis_at > 3000u) {
+        view_snap();
         return;
     }
-    u32 n = (now - vis_at) / GLIDE_TICKS;
-    if (!n)
+    slc_glide_retarget(&glide, now, view0, tn, &vis0, &visn);
+    if (now - vis_at < GLIDE_TICKS)
         return;
     vis_at = now;
-    if (n > 4u)
-        n = 4u;                                 /* a slow pass catches up, a step a tick missed */
-    u32 near = tn / 126u;                       /* a column of the view set */
-    while (n--) {
-        visn = glide_to(visn, tn, near);
-        vis0 = glide_to(vis0, view0, near);
-    }
-    if (vis0 + visn > slc_nfr)                  /* never past the sample's end */
-        vis0 = slc_nfr > visn ? slc_nfr - visn : 0u;
+    u32 e = slc_ease(now - glide.start);
+    visn = slc_lerp(glide.fromn, glide.ton, e);
+    vis0 = slc_lerp(glide.from0, glide.to0, e);
+    if (visn > slc_nfr) visn = slc_nfr;
+    if (vis0 > slc_nfr - visn) vis0 = slc_nfr - visn;
     slc_glides++;
     smp_overlay_dirty = 1;
 }
@@ -416,37 +464,163 @@ static void glide_poll(void)                    /* (the UI loop's edit_poll) */
 /* v0.62: the view's own frames, read when they are few enough, each column's lowest and highest */
 static int fine_ready(void)                     /* the cache is this view's */
 {
-    return slot >= 0 && fv_slot == (u32)slot && fv_f0 == view0 && fv_n == view_n();
+    return slot >= 0 && fv_slot == (u32)slot && fv_f0 == vis0 && fv_n == visn;
 }
 
-static int fine_view(void)                      /* (the UI loop's edit_poll, never the draw) */
+static int fine_view(void)
 {
-    u32 v = view_n();
-    if (slot < 0 || v > FINE_MAX || v < 126u)
-        return 0;
-    if (fine_ready())
-        return 1;
-    const u8 *p = smp_frames_read(slot, view0, v);
-    if (!p)
-        return 0;
+    u32 v = visn;
+    if (slot < 0 || !v || v > FINE_MAX || fine_ready()) return 0;
+    u32 first_page = vis0 / SLC_RAW_PAGE;
+    u32 last_page = (vis0 + v - 1u) / SLC_RAW_PAGE;
+    int filled = 0;
+    for (u32 page = first_page; page <= last_page; page++) {
+        u32 bank = page % SLC_RAW_BANKS;
+        if (raw_page[bank] && raw_tag[bank] == page) continue;
+        if (filled) return 0;
+        u32 start = page * SLC_RAW_PAGE, count = slc_nfr - start;
+        if (count > SLC_RAW_PAGE) count = SLC_RAW_PAGE;
+        /* A partial device error might change this bank's previous bytes. */
+        raw_page[bank] = 0;
+        const u8 *pcm = smp_slice_page_read(slot, start, count, &tile_channels, bank);
+        if (!pcm) return 0;
+        raw_tag[bank] = page;
+        raw_page[bank] = pcm;
+        filled = 1;
+    }
+    int channels = tile_channels;
     for (u32 x = 0; x < 126u; x++) {
         u32 a = x * v / 126u, b = (x + 1u) * v / 126u;
         if (b <= a)
             b = a + 1u;
         int lo = 32767, hi = -32768;
-        for (u32 i = a; i < b && i < v; i++) {
-            int s16 = (short)(p[2u * i] | p[2u * i + 1u] << 8);
-            if (s16 < lo) lo = s16;
-            if (s16 > hi) hi = s16;
+        int lmin = 32767, lmax = -32768, rmin = 32767, rmax = -32768;
+        u32 pos = vis0 + a, end = vis0 + b;
+        while (pos < end) {
+            u32 bank = (pos / SLC_RAW_PAGE) % SLC_RAW_BANKS;
+            u32 offset = pos % SLC_RAW_PAGE;
+            u32 count = SLC_RAW_PAGE - offset;
+            if (count > end - pos) count = end - pos;
+            const u8 *frame = raw_page[bank] + 2u * (u32)channels * offset;
+            for (u32 j = 0; j < count; j++, frame += 2*channels) {
+                int sample = (short)(frame[0] | frame[1] << 8);
+                if (channels == 2) {
+                    int right = (short)(frame[2] | frame[3] << 8);
+                    if (sample < lmin) lmin = sample;
+                    if (sample > lmax) lmax = sample;
+                    if (right < rmin) rmin = right;
+                    if (right > rmax) rmax = right;
+                    sample = (sample + right) >> 1;
+                }
+                if (sample < lo) lo = sample;
+                if (sample > hi) hi = sample;
+            }
+            pos += count;
         }
         fv_lo[x] = lo;
         fv_hi[x] = hi;
+        if (channels == 2) {
+            slc_fv_stereo[0][x] = (short)lmin; slc_fv_stereo[1][x] = (short)lmax;
+            slc_fv_stereo[2][x] = (short)rmin; slc_fv_stereo[3][x] = (short)rmax;
+        }
     }
     fv_slot = (u32)slot;
-    fv_f0 = view0;
+    fv_f0 = vis0;
     fv_n = v;
     slc_fine_views++;
     return 1;
+}
+
+/* Mid-zoom windows cover several screen widths at a fixed power-of-two bin
+ * size. Fill the inactive bank incrementally. Pan and zoom always sample a
+ * single complete source for both channels and all 126 columns. */
+#define MID_BANK(i) ((signed char (*)[SLC_MID_COLUMNS])(SMP_MIRROR + SLC_MID_BASE + (i)*4u*SLC_MID_COLUMNS))
+#define MID_READ_FRAMES 1024u
+struct mid_window { u32 start, count, shift; };
+static struct mid_window mid_pending __attribute__((section(".data")));
+struct mid_window slc_mid_info __attribute__((section(".data")));
+signed char (*slc_mid_data)[SLC_MID_COLUMNS] __attribute__((section(".data"))) = 0;
+u32 slc_mid_reads __attribute__((section(".data"))) = 0;
+u32 slc_mid_views __attribute__((section(".data"))) = 0;
+static u32 mid_done __attribute__((section(".data"))) = 0;
+
+static int mid_covers(const struct mid_window *w, u32 start, u32 span)
+{
+    return span <= w->count && start >= w->start && start - w->start <= w->count - span;
+}
+
+static void mid_poll(void)
+{
+    u32 span = visn, start = vis0;
+    if (slot < 0 || span <= FINE_MAX || !slc_nfr) return;
+    u32 coarse_width = (slc_nfr - 1u) / SLC_PEAK_COLUMNS + 1u;
+    if (span / SLC_WAVE_COLUMNS >= 4u * coarse_width) return;
+    u32 shift = 0;
+    while ((span >> shift) > 2048u) shift++;
+    int fits = slc_mid_data && mid_covers(&slc_mid_info, start, span)
+                   && slc_mid_info.shift <= shift;
+    if (fits && (!slc_mid_info.start || start - slc_mid_info.start >= span / 4u)
+             && (slc_mid_info.start + slc_mid_info.count == slc_nfr ||
+                 slc_mid_info.start + slc_mid_info.count - (start + span) >= span / 4u)) {
+        mid_pending.count = 0;
+        return;
+    }
+    if (!mid_covers(&mid_pending, start, span) || mid_pending.shift != shift) {
+        u32 count = SLC_MID_COLUMNS << shift;
+        if (count > slc_nfr) count = slc_nfr;
+        u32 guard = (count - span) / 2u;
+        u32 first = start > guard ? start - guard : 0;
+        if (first > slc_nfr - count) first = slc_nfr - count;
+        /* Preserve the same bin boundaries on either side of a pan refill. */
+        u32 mask = (1u << shift) - 1u;
+        if (first + count == slc_nfr) first = (first + mask) & ~mask;
+        else first &= ~mask;
+        if (count > slc_nfr - first) count = slc_nfr - first;
+        mid_pending.start = first;
+        mid_pending.count = count;
+        mid_pending.shift = shift;
+        mid_done = 0;
+    }
+    u32 n = mid_pending.count - mid_done;
+    if (n > MID_READ_FRAMES) n = MID_READ_FRAMES;
+    int channels;
+    const u8 *p = smp_envelope_read(slot, mid_pending.start + mid_done, n, &channels);
+    if (!p) return;
+    slc_mid_reads++;
+    signed char (*dst)[SLC_MID_COLUMNS] = slc_mid_data == MID_BANK(0) ? MID_BANK(1) : MID_BANK(0);
+    u32 block = 1u << mid_pending.shift;
+    u32 i = 0;
+    while (i < n) {
+        u32 offset = mid_done + i, bin = offset >> mid_pending.shift;
+        u32 inside = offset & (block - 1u);
+        int llo = inside ? dst[0][bin] : 127, lhi = inside ? dst[1][bin] : -128;
+        int rlo = inside ? dst[2][bin] : 127, rhi = inside ? dst[3][bin] : -128;
+        u32 end = i + block - inside;
+        if (end > n) end = n;
+        for (; i < end; i++, p += channels * 2) {
+            int l = (signed char)p[1];
+            if (l < llo) llo = l;
+            if (l > lhi) lhi = l;
+            if (channels == 2) {
+                int r = (signed char)p[3];
+                if (r < rlo) rlo = r;
+                if (r > rhi) rhi = r;
+            }
+        }
+        dst[0][bin] = (signed char)llo; dst[1][bin] = (signed char)lhi;
+        dst[2][bin] = (signed char)rlo; dst[3][bin] = (signed char)rhi;
+    }
+    mid_done += n;
+    if (mid_done == mid_pending.count) {
+        volatile struct mid_window *published = &slc_mid_info;
+        published->start = mid_pending.start;
+        published->count = mid_pending.count;
+        published->shift = mid_pending.shift;
+        slc_mid_data = dst;
+        slc_mid_views++;
+        mid_pending.count = 0;
+        smp_overlay_dirty = 1;
+    }
 }
 
 /* v0.62 (impbox): FUNC + START / END: the point to the nearest zero crossing (a frame whose sign
@@ -486,104 +660,171 @@ static int fx(u32 f)                            /* a frame's column in the view 
     u32 v = visn;
     if (f < vis0 || f > vis0 + v)
         return -1;
-    return 1 + (int)((u32)((f - vis0) >> 4) * 125u / ((v >> 4) + 1u));
+    return (int)slc_ratio(f - vis0, v, SLC_WAVE_COLUMNS);
+}
+
+/* Markers stay dotted even against a loud waveform or an inverted selection.
+ * y=7..47 on the upward-growing canvas is physical row 56..16. */
+static void boundary_line(void *c, int x)
+{
+    if (x < 0 || x > 126) return;
+    const int *canvas = (const int *)c;
+    u32 *col = (u32 *)canvas[4] + x * canvas[3];
+    u32 first = ~0u >> 7, last = ~0u << 16;
+    col[0] = (col[0] & ~first) | (0x55555555u & first);
+    col[1] = (col[1] & ~last) | (0x55555555u & last);
+}
+
+static void marker_tab(void *c, int boundary, int start)
+{
+    if (boundary < 0) return;
+    int x = start ? boundary - 5 : boundary;
+    x = x < 0 ? 0 : x > 122 ? 122 : x;
+    clear(c, x, 40, x + 5, 46);
+    hline(c, x, x + 5, 40, 0);
+    hline(c, x, x + 5, 46, 0);
+    vline(c, x, 41, 45, 0);
+    vline(c, x + 5, 41, 45, 0);
+    vline(c, x + (start ? 2 : 3), 42, 44, 0);
+    on(c, x + (start ? 3 : 2), 43);
+}
+
+static void editor_labels(void *c, int show_viewport)
+{
+    /* The narrower header font leaves room for all three independently
+     * aligned fields, even when the frame number is eight digits long. */
+    MENU_TEXT(c, MENU_NARROW, 2, 58, 0, "<");
+    MENU_TEXT(c, MENU_NARROW, 8, 58, 0, "SLICE");
+    if (slc_ns) {
+        const u32 *selected = slc_sl + 3 * slc_cur;
+        u32 hundredths = (selected[1] - selected[0]) / 480u;
+        MENU_TEXT(c, MENU_NARROW, 30, 58, 0, "%02d/%02d", slc_cur + 1, slc_ns);
+        MENU_TEXT(c, MENU_NARROW, 64, 58, 0, "%u.%02us", hundredths / 100u, hundredths % 100u);
+        u32 frame = slc_focus_point < 0 ? 0u : selected[slc_focus_point];
+        int x = 122;
+        for (u32 n = frame; n >= 10u; n /= 10u) x -= 4;
+        MENU_TEXT(c, MENU_NARROW, x, 58, 0, "%u", frame);
+    } else {
+        MENU_TEXT(c, MENU_NARROW, 30, 58, 0, "--/--");
+    }
+    MENU_TEXT(c, MENU_NARROW, 54, 58, 0, ">");
+    invert_band(c, 0, 126, 57, 63);
+    off(c, 0, 63); off(c, 126, 63); off(c, 0, 57); off(c, 126, 57);
+
+    if (show_viewport) {
+        int left = slc_ratio(vis0, slc_nfr, 127u);
+        int right = slc_ratio(vis0 + visn, slc_nfr, 127u);
+        for (int x = left; x < right || x == left; x++)
+            vline(c, x, 50 + (1 - (x & 1)), 54, 1);
+    } else {
+        int a = slc_linked ? 15 : 11, b = slc_linked ? 15 : 19;
+        vline(c, a - 2, 51, 53, 0); on(c, a - 3, 52);
+        vline(c, b + 2, 51, 53, 0); on(c, b + 3, 52);
+        vline(c, a, 50, 54, 1); vline(c, b, 50, 54, 1);
+        MENU_TEXT(c, MENU_SMALL, 48, 50, 2, "---");
+        MENU_TEXT(c, MENU_SMALL, 82, 50, 2, "---");
+        MENU_TEXT(c, MENU_SMALL, 112, 50, 2, "LOOP");
+    }
+    MENU_TEXT(c, MENU_SMALL, 16, 0, 2, "START");
+    MENU_TEXT(c, MENU_SMALL, 49, 0, 2, "ZOOM");
+    MENU_TEXT(c, MENU_SMALL, 81, 0, 2, "POS");
+    MENU_TEXT(c, MENU_SMALL, 112, 0, 2, "END");
 }
 
 static void edit_draw(void *c)
 {
     clear(c, 0, 0, 127, 63);
-    /* the top: < SLICE 01/08 > and the slice's length; LOOP on the right */
-    /* v0.40: LINKED / UNLINKED (knob A), at the top left as the DT2's: two links joined,
-     * or apart */
-    box(c, 0, 57, 4, 61);
-    if (slc_linked)
-        box(c, 3, 57, 7, 61);
-    else
-        box(c, 5, 57, 9, 61);
-    LABEL(c, 40, 57, "< SLICE %d%d/%d%d >", (slc_cur + 1) / 10, (slc_cur + 1) % 10, slc_ns / 10, slc_ns % 10);
-    if (slc_ns)
-        secs(c, 84, 57, slc_sl[3 * slc_cur + 1] - slc_sl[3 * slc_cur]);
-    /* v0.30: D is the preview's play mode, drawn as the DT2's PLAY icons (owner): an arrow
-     * to a bar, once; an arrow round a loop, looping */
-    hline(c, 106, 116, 59, 0);
-    on(c, 115, 58); on(c, 115, 60); on(c, 114, 57); on(c, 114, 61);
-    if (pv_loop) {
-        vline(c, 106, 56, 59, 0);
-        hline(c, 106, 120, 56, 0);
-        vline(c, 120, 56, 59, 0);
-        hline(c, 117, 120, 59, 0);
-    } else
-        vline(c, 118, 56, 62, 0);
-    hline(c, 0, 127, 54, 0);
+    if (!visn) view_snap();
+    editor_labels(c, gliding() || (int)(map_until - FRAMES) > 0);
     /* the waveform */
     /* v0.40: the waveform only when the read is this sample's, done (else HIRES may hold
      * another slot's: TRIM's, or a read that failed) */
-    const u8 *hr = smp_analysis(0) == 2 && smp_analysis_slot() == slot ? smp_hires() : 0;
-    int yc = 31, h = 20;
-    if (!visn)
-        view_snap();                            /* (drawn before the first poll) */
+    int analysed = smp_analysis(0) == 2 && smp_analysis_slot() == slot;
+    const signed char *low = analysed ? smp_hires_low() : 0;
+    const signed char *high = analysed ? smp_hires_high() : 0;
+    const signed char *stereo = smp_stereo_overview(slot);
+    int yc = 27, h = 19;
     u32 v = visn;
-    int glide = gliding();
-    /* v0.631: while the view glides, a column inside the last fine read is drawn from it (its
-     * nearest column there), as long as the view is no more than twice as wide as that read */
-    int scaled = glide && slot >= 0 && fv_slot == (u32)slot && fv_n && v <= 2u * fv_n;
+    int exact = fine_ready();
+    int local = !exact && slc_mid_data && mid_covers(&slc_mid_info, vis0, v)
+                          && (v >> slc_mid_info.shift) >= SLC_WAVE_COLUMNS;
     for (int x = 1; x <= 126; x++) {
-        int k = -1;                             /* the fine read's column for this one, or none */
-        u32 f0;
-        if (!glide) {
-            if (fine_ready())                   /* v0.62: the frames themselves, signed */
-                k = x - 1;
-            f0 = vis0 + (u32)(x - 1) * (v / 126u);
-        } else {
-            f0 = vis0 + (u32)(x - 1) * (v / 126u) + (u32)(x - 1) * (v % 126u) / 126u;
-            if (scaled && f0 >= fv_f0 && f0 - fv_f0 < fv_n)
-                k = (int)((f0 - fv_f0) * 126u / fv_n);
+        int k = x - 1;
+        if (local) {
+            u32 offset = vis0 - slc_mid_info.start;
+            u32 first = offset + slc_partition(v, (u32)k, SLC_WAVE_COLUMNS);
+            u32 end = offset + slc_partition(v, (u32)k + 1u, SLC_WAVE_COLUMNS);
+            u32 lo_bin = first >> slc_mid_info.shift;
+            u32 hi_bin = (end > first ? end - 1u : first) >> slc_mid_info.shift;
+            for (int side = 0; side < (stereo ? 2 : 1); side++) {
+                int lo = 127, hi = -128;
+                for (u32 bin = lo_bin; bin <= hi_bin; bin++) {
+                    if (slc_mid_data[side*2][bin] < lo) lo = slc_mid_data[side*2][bin];
+                    if (slc_mid_data[side*2+1][bin] > hi) hi = slc_mid_data[side*2+1][bin];
+                }
+                int half = stereo ? 9 : h, center = stereo ? (side ? 17 : 37) : yc;
+                lo = lo * (half << vzoom) / (stereo ? 127 : 128);
+                hi = hi * (half << vzoom) / (stereo ? 127 : 128);
+                vline(c, x, center + (lo < -half ? -half : lo > half ? half : lo),
+                            center + (hi > half ? half : hi < -half ? -half : hi), 0);
+            }
+            continue;
         }
-        if (k >= 0) {
-            int lo = (fv_lo[k] * h << vzoom) / 32768, hi = (fv_hi[k] * h << vzoom) / 32768;
+        if (stereo || (exact && tile_channels == 2)) {
+            for (int plane = 0; plane <= 2; plane += 2) {
+                int lo, hi;
+                if (exact) {
+                    lo = slc_fv_stereo[plane][k] / 256;
+                    hi = slc_fv_stereo[plane + 1][k] / 256;
+                } else {
+                    slc_cache_bounds(stereo + plane * SLC_STEREO_COLUMNS, stereo + (plane + 1) * SLC_STEREO_COLUMNS,
+                                     slc_nfr, SLC_STEREO_COLUMNS, vis0, v, (u32)(x - 1), &lo, &hi);
+                }
+                int center = plane ? 17 : 37;
+                int gain = 9 * (1 << vzoom);
+                lo = lo * gain / 127; hi = hi * gain / 127;
+                vline(c, x, center + (lo < -9 ? -9 : lo > 9 ? 9 : lo),
+                      center + (hi > 9 ? 9 : hi < -9 ? -9 : hi), 0);
+            }
+            continue;
+        }
+        if (exact) {
+            int lo = (fv_lo[k] * (h << vzoom)) / 32768, hi = (fv_hi[k] * (h << vzoom)) / 32768;
             lo = lo < -h ? -h : lo > h ? h : lo;
             hi = hi < -h ? -h : hi > h ? h : hi;
             vline(c, x, yc + lo, yc + hi, 0);
             continue;
         }
-        u32 col = slc_nfr ? (f0 >> 6) * 1024u / ((slc_nfr >> 6) + 1u) : 0;
-        int a = (hr && col < 1024u ? hr[col] : 0) * h << vzoom;
-        a /= 255;
-        if (a > h) a = h;
-        vline(c, x, yc - a, yc + a, 0);
+        int lo, hi;
+        slc_wave_bounds(low, high, slc_nfr, vis0, v, (u32)k, &lo, &hi);
+        lo = lo * (h << vzoom) / 128;
+        hi = hi * (h << vzoom) / 128;
+        vline(c, x, yc + (lo < -h ? -h : lo > h ? h : lo),
+              yc + (hi > h ? h : hi < -h ? -h : hi), 0);
     }
-    /* the slices: each start a line with its number's box at the top; the picked one's
-     * span lit, start and end solid; its loop point dotted */
-    for (int k = 0; k < slc_ns; k++) {
-        int xs = fx(slc_sl[3 * k]);
-        if (xs >= 0) {
-            vline(c, xs, yc - h - 1, yc + h + 1, k != slc_cur);
-            if (k == slc_cur) {
-                for (int yy = yc + h - 4; yy <= yc + h + 1; yy++)
-                    hline(c, xs, xs + 5, yy, 0);
-            }
-        }
-    }
+    box(c, 0, 6, 127, 48);
     if (slc_ns) {
-        int xe = fx(slc_sl[3 * slc_cur + 1]), xl = fx(slc_sl[3 * slc_cur + 2]);
-        if (xe >= 0) {
-            vline(c, xe, yc - h - 1, yc + h + 1, 0);
-            hline(c, xe - 3, xe, yc - h - 1, 0);
+        const u32 *selected = slc_sl + 3 * slc_cur;
+        u32 end = vis0 + visn;
+        if (selected[1] > vis0 && selected[0] < end) {
+            int a = selected[0] < vis0 ? 1 : fx(selected[0]) + 1;
+            int b = selected[1] > end ? 126 : fx(selected[1]) - 1;
+            invert_band(c, a, b, 8, 46);
         }
-        if (xl >= 0)
-            vline(c, xl, yc - h, yc + h, 1);
+        for (int i = 0; i < slc_ns; i++) {
+            const u32 *s = slc_sl + 3 * i;
+            boundary_line(c, fx(s[0]));
+            if (i + 1 == slc_ns || s[1] != s[3]) boundary_line(c, fx(s[1]));
+        }
+        if (selected[2] != selected[0] && selected[2] != selected[1])
+            boundary_line(c, fx(selected[2]));
+        marker_tab(c, fx(selected[0]), 1);
+        marker_tab(c, fx(selected[1]), 0);
     }
-    /* v0.30: where the preview is (owner: the track's playhead, drawn here before, drifted
-     * with whatever the track was doing): the frames since it started, 32 a 1.5 kHz tick,
-     * from the slice's start; wrapping round the slice when it loops, gone at its end */
     if (pv_on && slc_ns) {
-        u32 *sl = &slc_sl[3 * slc_cur], len = sl[1] > sl[0] ? sl[1] - sl[0] : 1u;
-        u32 run = (FRAMES - pv_at) * 32u;
-        int xp = -1;
-        if (pv_loop)
-            run %= len;
-        if (run < len)
-            xp = fx(sl[0] + run);
+        u32 *sl = &slc_sl[3 * slc_cur];
+        u32 frame = slc_preview_frame(sl[0], sl[1], sl[2], pv_loop, (FRAMES - pv_at) * 32u);
+        int xp = frame == 0xffffffffu ? -1 : fx(frame);
         if (xp >= 2 && xp <= 125)
             for (int yy = yc - h - 1; yy <= yc + h + 1; yy++) {   /* cleared either side, so */
                 off(c, xp - 1, yy);                              /* it reads over the wave */
@@ -591,25 +832,38 @@ static void edit_draw(void *c)
                 off(c, xp + 1, yy);
             }
     }
-    hline(c, 0, 127, 9, 0);
-    LABEL(c, 13, 1, "%s", "START");
-    LABEL(c, 47, 1, "%s", "ZOOM");
-    LABEL(c, 80, 1, "%s", "POS");
-    LABEL(c, 113, 1, "%s", "END");
     if (msg && FRAMES - msg_at < 2250u) {
         popup(c, 24, 26, 103, 38);
         LABEL(c, 64, 29, "%s", msg);
     }
 }
 
-void slc_draw(void *c)
+/* Keep the mode dispatch in executable branches. A five-entry inline
+ * displacement table interleaves data and opcodes in this routine. */
+__attribute__((optimize("no-jump-tables"))) void slc_draw(void *c)
 {
     if (slc_state == S_MENU)
         menu_draw(c);
     else if (slc_state == S_GRID)
         grid_draw(c);
-    else if (slc_state == S_WAIT)
+    else if (slc_state == S_REPLACE) {
+        grid_draw(c);
+        popup(c, 12, 18, 115, 45);
+        MENU_TEXT(c, MENU_NARROW, 64, 33, 2, "CURRENT SLICE POINTS WILL");
+        MENU_TEXT(c, MENU_NARROW, 64, 23, 2, "BE REPLACED. PROCEED? Y/N");
+    }
+    else if (slc_state == S_WAIT && wait_go) {
+        clear(c, 0, 0, 127, 63);
+        editor_labels(c, 0);
+        MENU_TEXT(c, MENU_NARROW, 64, 30, 2, "LOADING WAVEFORM...");
+    } else if (slc_state == S_WAIT) {
+        /* The progress box floats over the dialog that requested the read. */
+        if (wait_for == S_GRID)
+            grid_draw(c);
+        else
+            menu_draw(c);
         wait_draw(c);
+    }
     else if (slc_state == S_EDIT)
         edit_draw(c);
     else if (slc_state == S_ALLOC)
@@ -618,6 +872,7 @@ void slc_draw(void *c)
         popup(c, 20, 26, 107, 38);
         LABEL(c, 64, 29, "%s", msg);
     }
+    smp_modal_views(c);
 }
 
 /* -- the work ---------------------------------------------------------------------------- */
@@ -632,24 +887,17 @@ static void from_starts(const u32 *st, int n)    /* each to the next start, the 
     }
 }
 
-static void make_grid(void)
+static void prepare_grid(int detect)
 {
     u32 st[SLMAX];
-    int n = slc_grid_n;
-    if (grid_tr) {
-        n = smp_onsets(st, slc_grid_n);
-        if (n < 1) {
-            st[0] = 0;
-            n = 1;
-        }
-    } else {
-        for (int k = 0; k < n; k++)
-            st[k] = (u32)((slc_nfr / (u32)n) * (u32)k);
-    }
+    int n = smp_slice_grid(slot, slc_nfr, st, slc_grid_n, detect);
     from_starts(st, n);
-    if (smp_slices_set(slot, slc_sl, slc_ns) == 0)
-        note(grid_tr ? "SLICED AT HITS" : "GRID MADE");
-    else
+}
+
+static void make_grid(void)
+{
+    prepare_grid(grid_tr);
+    if (smp_slices_set(slot, slc_sl, slc_ns) != 0)
         note("COULD NOT SAVE");
 }
 
@@ -657,18 +905,18 @@ static void edit_open(void)
 {
     slc_ns = smp_slices_get(slot, slc_sl);
     slc_cur = 0;
+    slc_focus_point = -1;
     zoom = 0;
+    map_until = FRAMES;
     vzoom = 0;
     view0 = 0;
     dirty = 0;
-    if (!slc_ns) {                                  /* none yet: one slice, the whole sample */
-        u32 z = 0;
-        from_starts(&z, 1);
-        dirty = 1;
-    }
     for (u32 v = 0; v < 16; v++)                /* v0.62: the notes sounding now are not "played" */
         pl_note[v] = CTL_FRAME[1u + v];
     fv_slot = 0xFFFFFFFFu;
+    forget_pages();
+    slc_mid_data = 0;
+    mid_pending.count = 0;
     live_at = 0;
     erpt_code = 0;
     view_snap();                                /* v0.631: the editor opens on its view, no glide */
@@ -741,7 +989,15 @@ static void wait_try(void)                      /* start the read, if the slot c
     if (wait_for == S_GRID && !grid_tr && !wait_made) {
         make_grid();                            /* even slices need no read: made now */
         wait_made = 1;
+    } else if (wait_for == S_GRID && grid_tr) {
+        /* Show the requested grid while the waveform loads. Its final attack
+         * positions are saved only when the analysis completes. */
+        prepare_grid(0);
+    } else if (wait_for == S_EDIT) {
+        slc_ns = smp_slices_get(slot, slc_sl);
     }
+    slc_cur = 0;
+    slc_focus_point = -1;
 }
 
 static void start_analysis(int then)
@@ -754,6 +1010,9 @@ static void start_analysis(int then)
         return;
     }
     wait_for = then;
+    slc_ns = 0;
+    slc_cur = 0;
+    slc_focus_point = -1;
     wait_go = 0;
     wait_made = 0;
     wait_again = 0;
@@ -785,10 +1044,16 @@ static void edit_poll(void)
             }
         }
     }
-    glide_poll();                               /* v0.631: the view drawn, a step nearer the view set */
-    if (!gliding() && fine_view() && !fine_was)
-        smp_overlay_dirty = 1;                  /* drawn as soon as it is read (at rest: never mid-glide) */
-    fine_was = fine_ready();
+    u32 previous_start = vis0, previous_span = visn;
+    glide_poll();
+    mid_poll();
+    if (fine_view()) smp_overlay_dirty = 1;
+    else if (visn <= FINE_MAX && slot >= 0 && !fine_ready()) {
+        /* The next viewport is still filling. Keep waveform and markers on
+         * the complete preceding frame, including across the zoom threshold. */
+        vis0 = previous_start;
+        visn = previous_span;
+    }
     /* the edit to the DSP (and the +Drive) once the knobs rest */
     if (dirty && live_at && (int)(FRAMES - live_at) > 300 && slot >= 0
         && smp_slices_set(slot, slc_sl, slc_ns) == 0) {
@@ -841,7 +1106,8 @@ void slc_poll(void)
             slc_state = S_OFF;
         }
         slc_letgo++;
-    } else if ((slc_state == S_ALLOC || slc_state == S_MENU || slc_state == S_GRID) && !page_up()) {
+    } else if ((slc_state == S_ALLOC || slc_state == S_MENU || slc_state == S_GRID ||
+                slc_state == S_REPLACE) && !page_up()) {
         lk_kept = 0;
         slc_state = S_OFF;
         slc_letgo++;
@@ -905,6 +1171,8 @@ static void edit_knob(int idx, int d)
 {
     if (!slc_ns && idx != 6 && idx != 7)
         return;
+    if (!d || idx == 2 || idx == 3 || idx > 8) return;
+    smp_overlay_dirty = 1;
     u32 *s = &slc_sl[3 * slc_cur], *e = s + 1, *l = s + 2;
     /* v0.40, LINKED: the neighbour that touches this slice (the previous one's end at this
      * start, the next one's start at this end) moves with it; each keeps a frame at least */
@@ -914,11 +1182,14 @@ static void edit_knob(int idx, int d)
     case 1:                                                       /* A: LINKED / UNLINKED (v0.40) */
         slc_linked = d < 0;
         return;
-    case 4:                                                       /* D: the preview's mode (v0.30) */
-        pv_loop = d > 0;
-        (void)l;
-        return;
+    case 4:                                                       /* D LOOP */
+        move(l, d, *s, *e - 1u);
+        if (func)
+            snap_zero(l, *s, *e - 1u);
+        slc_focus_point = 2;
+        break;
     case 5:                                                       /* E START */
+        slc_focus_point = 0;
         move(s, d, pe ? s[-3] + 1u : 0u, *e - 1u);
         if (func)                               /* v0.62: FUNC: to the nearest zero crossing */
             snap_zero(s, pe ? s[-3] + 1u : 0u, *e - 1u);
@@ -931,9 +1202,18 @@ static void edit_knob(int idx, int d)
     case 6:                                                       /* F ZOOM; FUNC: the height */
         if (func)
             vzoom = vzoom + d < 0 ? 0 : vzoom + d > 3 ? 3 : vzoom + d;
-        else
+        else {
+            u32 old = view_n(), marker = slc_ns ? *s : view0;
+            u32 anchor = marker >= view0 && marker - view0 <= old ? marker : view0 + old / 2u;
             zoom = zoom + d < 0 ? 0 : zoom + d > zmax() ? zmax() : zoom + d;
-        follow_view();
+            u32 span = view_n();
+            if (span != old) {
+                u32 offset = slc_partition(span, slc_ratio(anchor - view0, old, 1024u), 1024u);
+                view0 = anchor > offset ? anchor - offset : 0u;
+                if (view0 > slc_nfr - span) view0 = slc_nfr - span;
+            }
+            map_until = FRAMES + 1500u;
+        }
         return;
     case 7: {                                                     /* G POS */
         if (func && slc_ns) {                   /* v0.26, FUNC + G: the whole slice moves, */
@@ -946,16 +1226,20 @@ static void edit_knob(int idx, int d)
                 *s = *s + a + len <= slc_nfr ? *s + a : slc_nfr - len;
             *e = *s + len;
             *l = *s + lo;
+            slc_focus_point = 0;
             follow_view();
             dirty = 1;
+            live_at = FRAMES | 1u;
             return;
         }
+        map_until = FRAMES + 1500u;
         u32 v = view_n(), m = slc_nfr > v ? slc_nfr - v : 0u, st2 = v / 16u ? v / 16u : 1u;
         u32 a = st2 * (u32)(d < 0 ? -d : d);
         view0 = d < 0 ? (view0 > a ? view0 - a : 0u) : (view0 + a < m ? view0 + a : m);
         return;
     }
     case 8:                                                       /* H END */
+        slc_focus_point = 1;
         move(e, d, *s + 1u, ns ? ns[1] - 1u : slc_nfr);
         if (func)                               /* v0.62: FUNC: to the nearest zero crossing */
             snap_zero(e, *s + 1u, ns ? ns[1] - 1u : slc_nfr);
@@ -981,6 +1265,8 @@ static void slice_preview(int on)
 {
     if (on && slc_ns && slot >= 0) {
         u32 *sl = &slc_sl[3 * slc_cur];
+        int mode = SOUND_VALUE(SOUND(slc_open_track), SMP_PLAY_ID) / 32;
+        pv_loop = mode == 1 || mode == 2;
         smp_command(CMD_PREVIEW, (u32)slot, sl[0], sl[1], (u32)pv_loop);   /* v0.30: and its mode */
         pv_on = 1;
         pv_at = FRAMES;
@@ -990,11 +1276,6 @@ static void slice_preview(int on)
     }
 }
 
-/* the slice editor's keys, as the DT2's (its manual, A.2.5 USING THE SLICE EDITOR):
- * LEFT / RIGHT the previous / next slice; FUNC + RIGHT splits the current slice in two (the
- * others as they were); FUNC + LEFT removes it (the audio stays); FUNC + YES previews it
- * while held; YES or NO closes the editor. v0.25's FUNC + YES added a slice at the view's
- * middle, which could land out of sight, and FUNC + NO removed one. */
 static void pick_step(u32 code)                 /* LEFT / RIGHT: the slice before, the one after */
 {
     if (code == K_LEFT && slc_cur > 0) {
@@ -1009,43 +1290,62 @@ static void pick_step(u32 code)                 /* LEFT / RIGHT: the slice befor
 static void edit_key(u32 code, int chord)
 {
     int fn = chord || func;
-    if (code == K_RIGHT && fn) {                 /* split the current slice in two */
-        if (slc_ns == 0 && slc_nfr > 1u) {        /* none yet: the whole sample is one */
-            slc_sl[0] = 0;
-            slc_sl[1] = slc_nfr;
-            slc_sl[2] = 0;
-            slc_ns = 1;
-            slc_cur = 0;
-        }
-        if (slc_ns > 0 && slc_ns < SLMAX) {
-            u32 *c = &slc_sl[3 * slc_cur];
-            u32 st = c[0], en = c[1];
-            if (en > st + 1u) {
-                u32 mid = st + (en - st) / 2u;
-                for (int k = slc_ns; k > slc_cur + 1; k--)     /* room after the current */
-                    for (int w = 0; w < 3; w++)
-                        slc_sl[3 * k + w] = slc_sl[3 * (k - 1) + w];
-                c[1] = mid;
-                if (c[2] >= mid)
-                    c[2] = st;
-                slc_sl[3 * (slc_cur + 1)] = mid;
-                slc_sl[3 * (slc_cur + 1) + 1] = en;
-                slc_sl[3 * (slc_cur + 1) + 2] = mid;
-                slc_ns++;
-                follow_view();
+    smp_overlay_dirty = 1;
+    if (code == K_RIGHT && fn) {
+        if (!slc_nfr || slc_ns == SLMAX)
+            return;
+        u32 start = 0, end = slc_nfr;
+        if (slc_ns) {
+            u32 *current = slc_sl + 3 * slc_cur;
+            u32 limit = slc_cur + 1 < slc_ns ? current[3] : slc_nfr;
+            u32 length = current[1] - current[0];
+            if (!length)
+                return;
+            if (current[1] < limit) {
+                /* Fill free audio on the right with up to one current slice's length. */
+                start = current[1];
+                end = limit - start < length ? limit : start + length;
+            } else {
+                /* Touching intervals: split the selected audio and select its right half. */
+                if (length < 2)
+                    return;
+                end = current[1];
+                start = current[0] + length / 2u;
+                current[1] = start;
+                if (current[2] >= start)
+                    current[2] = current[0];
             }
-        }
-        dirty = 1;
-    } else if (code == K_LEFT && fn) {           /* remove the current slice */
-        if (slc_ns > 0) {
-            for (int k = slc_cur; k + 1 < slc_ns; k++)
+            /* FREE endpoints may overlap. Keep starts chronological even
+             * when the midpoint lies beyond one or more neighbouring starts. */
+            slc_cur++;
+            while (slc_cur < slc_ns && slc_sl[3 * slc_cur] < start)
+                slc_cur++;
+            for (int i = slc_ns; i > slc_cur; i--)
                 for (int w = 0; w < 3; w++)
-                    slc_sl[3 * k + w] = slc_sl[3 * (k + 1) + w];
-            slc_ns--;
-            if (slc_cur >= slc_ns)
-                slc_cur = slc_ns > 0 ? slc_ns - 1 : 0;
-            dirty = 1;
+                    slc_sl[3*i + w] = slc_sl[3*(i-1) + w];
         }
+        u32 *added = slc_sl + 3 * slc_cur;
+        added[0] = added[2] = start;
+        added[1] = end;
+        slc_ns++;
+        dirty = 1;
+        live_at = FRAMES | 1u;
+        follow_view();
+    } else if (code == K_LEFT && fn) {
+        if (!slc_ns)
+            return;
+        /* The selected slice disappears; its left neighbour becomes current.
+         * Other start, end and loop positions stay put, including across gaps. */
+        for (int i = slc_cur + 1; i < slc_ns; i++)
+            for (int w = 0; w < 3; w++)
+                slc_sl[3*(i-1) + w] = slc_sl[3*i + w];
+        slc_ns--;
+        if (slc_cur > 0)
+            slc_cur--;
+        if (slc_ns)
+            follow_view();
+        dirty = 1;
+        live_at = FRAMES | 1u;
     } else if (code == K_LEFT || code == K_RIGHT) {
         pick_step(code);
         erpt_code = code;                       /* v0.631: held, it goes on (edit_poll) */
@@ -1125,9 +1425,10 @@ int slc_pop(u8 *it)
         return 0;
     }
     if (slc_state == S_WAIT) {                  /* nothing while it reads, but NO leaves (v0.33: */
-        /* v0.40 review: the transport (RECORD, PLAY, STOP: 19..21) is stock's while the menu
-         * waits (up to 2 minutes), as it is under stock's own menus; v0.33..v0.40 swallowed it */
-        if (it[0] == IT_KEY && code >= K_REC && code <= K_STOP)
+        /* Reading a long sample can span many pattern cycles. Pass both edges
+         * of transport, PAGE and note keys to the same stock handlers as EDIT. */
+        if (it[0] == IT_KEY && ((code >= K_REC && code <= K_PAGE) ||
+                                (code >= K_TRIG_FIRST && code <= K_TRIG_LAST)))
             return 0;
         if (press && code == K_NO) {            /* a read that never ends must not hold every key) */
             if (wait_go)                        /* v0.40: (only ours: not TRIM's while waiting) */
@@ -1138,6 +1439,8 @@ int slc_pop(u8 *it)
         return it[0] == IT_KEY || it[0] == IT_KNOB;
     }
     if (it[0] == IT_KNOB) {
+        if (smp_modal_views(0))                 /* the covered dialog keeps its values */
+            return 0;
         int d = (signed char)it[8];
         if (code < 1 || code > 9)
             return 0;
@@ -1161,6 +1464,8 @@ int slc_pop(u8 *it)
                 slc_grid_n = slc_grid_n + d < 2 ? 2 : slc_grid_n + d > 64 ? 64 : slc_grid_n + d;
             else if (code == 8)
                 grid_tr = d > 0;
+            if (code == 5 || code == 8)
+                smp_overlay_dirty = 1;
         } else if (slc_state == S_EDIT) {
             edit_knob((int)code, d);
         }
@@ -1176,6 +1481,9 @@ int slc_pop(u8 *it)
             slice_preview(0);
         return 1;
     }
+    /* Redraw both the SRC page and its window on the next stock display tick. */
+    if (slc_state == S_MENU || slc_state == S_ALLOC)
+        smp_overlay_dirty = 1;
     int chord = func;
     if (slc_state == S_ALLOC) {
         if (code == K_UP || code == K_DOWN)
@@ -1219,13 +1527,27 @@ int slc_pop(u8 *it)
             slc_state = S_OFF;
         }
     } else if (slc_state == S_GRID) {
-        if (code == K_NO)
+        if (code == K_UP || code == K_DOWN) {
+            if (code == K_UP && slc_grid_n < 64) slc_grid_n++;
+            if (code == K_DOWN && slc_grid_n > 2) slc_grid_n--;
+            smp_overlay_dirty = 1;
+        } else if (code == K_NO)
             slc_state = S_OFF;
         else if (code == K_YES) {
-            /* the transients need the sample read; v0.40: even slices too wait for it to be
-             * readable (made as its read starts, wait_try), then on to the editor */
-            start_analysis(S_GRID);
+            /* The directory knows the count even when its PCM is still on disk. */
+            int existing = 0;
+            smp_slices(slot, &existing);
+            if (existing) {
+                slc_state = S_REPLACE;
+                smp_overlay_dirty = 1;
+            } else
+                start_analysis(S_GRID);
         }
+    } else if (slc_state == S_REPLACE) {
+        if (code == K_NO)
+            slc_state = S_OFF;
+        else if (code == K_YES)
+            start_analysis(S_GRID);
     } else if (slc_state == S_EDIT) {
         edit_key(code, chord);
     }
@@ -1258,5 +1580,12 @@ u32 slc_keynotes(u32 kbd, u32 *vec, u32 k)
 
 /* TRIAL (v0.633 port, not final): the handoff's link.c calls these; their real bodies come with
  * the slice editor's port (docs: dn2mod-v0633-plan.md 1a) */
-void slc_pool_quiesce(void) { }
-void slc_sample_replaced(int k) { (void)k; }
+void slc_sample_replaced(int k)
+{
+    if (k >= 0 && k != slot) return;
+    forget_pages();
+    slc_mid_data = 0;
+    mid_pending.count = 0;
+    fv_slot = 0xffffffffu; fv_n = 0;
+}
+void slc_pool_quiesce(void) { slc_sample_replaced(-1); }

@@ -129,6 +129,8 @@ LOAD_TYPE_STOCK = bytes.fromhex("102b00f42200")
 
 # v0.640: ROUTE AUDIO TO's hooks (csrc/waverider/route.c, route_hooks.S)
 ROUTE_SITES = (
+    (0x4019823E, "4eb9401981ca", "rt_undo_ctor", "initialize the pattern undo object's route snapshot"),
+    (0x400407E8, "068400005d71", "rt_restore_call", "restore this selected sequence's route row on stock undo"),
     # v0.642 (owner: ROUTE AUDIO TO "should be the first option ... Just move Play Mode and everything below it
     # down one"): the hook moved from the builder's end (0x400b963e) to just before its first TRACK item (PLAY
     # MODE): `movea.l (a4),a0 ; movea.l 8(a0),a6`, the append's look-up, becomes a jsr (rt_menu_first)
@@ -550,23 +552,6 @@ JUMP_GUARDS = (                          # what the shims jump back to and rely 
     (0x400DA41C, "42b942c5aaac", "v0.40: stock's tick 2 clears the arming (why jmp_tick never takes tick 1)"),
     (0x400DA52A, "4a01660003d4", "v0.40: ... and its ticks past 2 go to 0x400da902 (tst.b %d1 ; bne.w)"),
 )
-# v0.40, parameter slides' SLD/SLEN drawn as stock draws RTRG and LEN (csrc/slides/slide.c,
-# sl_draw_sld / sl_draw_slen): the stock routines called, and the cell routine's and LEN
-# widget's own calls whose arguments they copy
-SLIDE_DRAW_GUARDS = (
-    (0x40036560, "4fefffec48d7007c", "slides: the widget routine (id, value, ..., canvas, x, y)"),
-    (0x400BC414, "4feffff4202f0014", "slides: RTRG's toggle widget (its sheet's frame value >> 8)"),
-    (0x40115668, "4e56ff44", "slides: the cell's label text routine"),
-    (0x40114842, "4fefffd4", "slides: the fill / invert routine (the p-lock look)"),
-    (0x40115E6C, "206f0004", "slides: the box font's set-up"),
-    (0x40115CE8, "206f0004", "slides: ... and its release"),
-    (0x40114626, "4fefffd4", "slides: the box's rectangle"),
-    (0x400CC2CE, "41f9402a0f48487940293c64", "slides: LEN's box: its table and font 0x40293c64"),
-    (0x400CC2EE, "2f04487940219c2d48780002486b0006486a00092f022f034eb94011545c",
-     "slides: LEN's box text: centred (2) at (x + 9, y + 6)"),
-    (0x40064630, "487940219c2d4879402170b942a7487800012f0a486b00094879402917602f03",
-     "slides: the cell's label: font 0x40291760 at (x + 9, y), 'XXXX' wide"),
-)
 # v0.22, the RECORDER as a screen of its own (csrc/sampler/rec.c): the UI loop's queue
 # receive (every key and knob item passes it first), its draw of the screen (the recorder
 # over it), and the main key handler's FUNC + VOICE (stock: unison on/off) opening it
@@ -646,7 +631,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     if len(cimage) > pages.C_SPAN:
         raise ComposeError(f"the page renderer ({len(cimage)} B) is larger than its {pages.C_SPAN:#x}")
     ptable = "\n    .align 2\n" + "\n".join(f"    .long {n}" for n in pages.LABELS_OUT) + "\n"
-    pblob = assemble(pages.source(csyms["wr_page_draw"], csyms["wr_cell"]) + ptable, base=pages.LOAD)
+    pblob = assemble(pages.source(csyms["wr_page_draw"]) + ptable, base=pages.LOAD)
     asm = pblob[:-4 * len(pages.LABELS_OUT)]
     if pages.LOAD + len(asm) > PAGES_END:
         raise ComposeError(f"the pages assembly ({len(asm)} B) runs past {PAGES_END:#010x}")
@@ -659,6 +644,11 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
         _need(content, va, old, what)
         content[va - BASE:va - BASE + len(new)] = new
         edits.append(Edit(va, old, new, what))
+
+    # FR-04: a default only. Existing sound/project values are never rewritten.
+    from .defaults import attack_default_edit
+    atk_va, atk_old, atk_new = attack_default_edit(content)
+    edit(atk_va, atk_new, "FR-04: AMP ATK default 8.00 -> 0.00 on new/reset sounds", atk_old)
 
     # the machines chunk (RAM, MCHUNK): the shims, the names, the name table, the
     # attribute rows, the list -- what W5 kept in three caves, for two machines now
@@ -749,9 +739,8 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "the SYN page's label fetch: Waverider's labels for a Waverider track (M7)", LABEL_STOCK)
     edit(GRID_SITE, bytes.fromhex("4eb9") + _long(playout["wr_grid"]) + bytes.fromhex("4e714e71"),
          "the SYN page draw: Waverider's own page for a Waverider track (M8.1)", GRID_STOCK)
-    edit(pages.CELL_EXIT, bytes.fromhex("4ef9") + _long(playout["wr_cell_tail"]) + bytes.fromhex("4e714e71"),
-         "a stock page cell's widget (0x4006448a): its exit through wr_cell_tail, which draws "
-         "parameter slides' marks (v0.45: no longer PING's TYPE)", bytes.fromhex(pages.CELL_EXIT_STOCK))
+    _need(content, pages.CELL_EXIT, bytes.fromhex(pages.CELL_EXIT_STOCK),
+          "TRIG and other stock page cells keep their original renderer")
     edit(pages.ID9_SITE, bytes.fromhex("4eb9") + _long(playout["wr_id9"]),
          "the SYN page draw: a CZ track's third page (id 9 to the draw) to wr_grid, not "
          "WaveTone's page-3 grid", bytes.fromhex(pages.ID9_STOCK))
@@ -763,6 +752,19 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(POLL_SITE, bytes.fromhex("4eb9") + _long(csyms["wr_poll"]),
          "the UI loop's redraw test: wr_poll asks for a redraw while a modulation marker on "
          "Waverider's page would move, then answers as stock", POLL_STOCK)
+
+    # The stock panel task rolls its clock back 4096 ticks. Its nine encoder
+    # push-release timestamps must move to that epoch before UART RX resumes.
+    _need(content, 0x4011F6D0, bytes.fromhex("0c8000000fff6f180680fffff000"),
+          "the panel tick wraps at 4096")
+    _need(content, 0x4011F6E4, bytes.fromhex("203cfffff000d1b946675810"),
+          "stock also rebases its key-repeat timestamp")
+    _need(content, 0x4011FC4A, bytes.fromhex("41f9445a0d9c"), "encoder-push release timestamps")
+    _need(content, 0x401F3800, b"".join(_long(i) for i in range(1, 10)),
+          "the nine physical encoders use adjacent timestamps")
+    edit(0x4011F6DE, bytes.fromhex("4eb9") + _long(csyms["smp_panel_clock_wrap"]),
+         "panel clock rollover keeps the encoder release debounce in the same epoch",
+         bytes.fromhex("23c0466758b0"))
 
     # v0.22: the RECORDER's screen -- its keys and knobs, its draw, FUNC + VOICE
     _need(content, UI_POP_SITE - 6, bytes.fromhex("48794059d214"), "the UI loop pushes its queue")
@@ -859,9 +861,6 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(TDM_SITE, bytes.fromhex("4eb9") + _long(csyms["smp_tdm_hook"]) + bytes.fromhex("4e71"),
          "the SSI audio ISR after its transmit fill: smp_tdm writes the sample link's packet "
          "into TDM slots 8..15 and reads the DSP's from slots 14..15", TDM_STOCK)
-
-    for va, want, why in SLIDE_DRAW_GUARDS:
-        _need(content, va, bytes.fromhex(want), why)
 
     # DIRECT JUMP (csrc/jump, docs/jump.md): off unless PTN + YES turns it on
     for va, want, why in JUMP_GUARDS:
@@ -965,11 +964,50 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     # TRIG ON, the band filter open (md_page.c mfx_filter_commit)
     edit(MACHSEL_FCOMMIT_SITE, bytes.fromhex("4eb9") + _long(csyms["mfx_filter_commit"]),
          "MACHINE SEL's FLTR commit: an effect starts at its own values (mfx_filter_commit)", MACHSEL_FCOMMIT_STOCK)
-    for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit"):
+    for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit", "mfx_page_shown"):
         layout[name] = csyms[name]
     # v0.640: ROUTE AUDIO TO (owner, 2026-11-24/25; csrc/waverider/route.c): SETUP's TRACK section gets
     # the item (the menu builder's end), and TRACK LAYERING's view, made by it, is drawn, keyed and lit
     # by route.c (its vtable's draw, key and LED slots, and the LED interface's thunk)
+    # Grid recording's fresh TRIG branch. PAGE normally promotes from a bare
+    # tap to its overlay after a delay. Recognize the actual chord immediately
+    # and disarm the pending bare-PAGE tap before either key can be released.
+    # Both rows then use the native page-loop mask and sequencer update.
+    grid_page_chord = assemble("""
+    grid_trig:
+        movea.l 0x78(%a2), %a0
+        tst.b   0x44(%a0)
+        bne.s   page_loop
+        pea     22.w
+        jsr     0x4011f7e4
+        addq.l  #4, %sp
+        tst.b   %d0
+        beq.w   grid_trig+0xb4
+    page_loop:
+        moveq   #1, %d0
+        movea.w %d0, %a4
+        movea.l 0x78(%a2), %a0
+        move.b  %d0, 0x44(%a0)
+        clr.b   0x88(%a2)
+        subi.l  #25, %d4
+        andi.l  #7, %d4
+        addi.l  #33, %d4
+        bra.w   grid_trig+0x72
+    """, base=0x4006BEDC)
+    page_original = bytes.fromhex(
+        "206a0078122800443841670000a82f2a00804eb940046bfe2f2a007424004e93"
+        "2f0224040682ffffffe72f004eb94003b30e4fef0010220006810000000f6a06"
+        "0681")
+    if len(grid_page_chord) != len(page_original):
+        raise ComposeError("grid PAGE chord branches no longer fit the verified stock region")
+    edit(0x4006BEDC, grid_page_chord, "PAGE plus either trig row toggles playback pages", page_original)
+    edit(0x400675C8, bytes.fromhex("4ef9") + _long(csyms["sl_first_lock_hook"]),
+         "initialize an unassigned held-step lock on the first encoder detent",
+         bytes.fromhex("28006700012e"))
+    edit(0x4002F256, bytes.fromhex("4eb9") + _long(csyms["sl_panel_dispatch"]), "scope sound lock edits to the panel's encoder dispatch", bytes.fromhex("4eb94002c55c"))
+    edit(0x40198228, bytes.fromhex("4878124c"), "space in the pattern undo object for its routes", bytes.fromhex("48780038"))
+    edit(0x400465A8, bytes.fromhex("4bf9") + _long(csyms["rt_clear_call"]), "route row after stock sequence clear",
+         bytes.fromhex("4bf94003b47e"))
     for va, stock_hex, sym, what in ROUTE_SITES:
         edit(va, bytes.fromhex("4eb9") + _long(csyms[sym]), what, bytes.fromhex(stock_hex))
     for va, stock, sym, what in ROUTE_SLOTS:
@@ -979,9 +1017,8 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     from . import cpage as _cpage
     for name in _cpage.ROUTE_ENTRIES:
         layout[name] = csyms[name]
-    for name in ("sl_ui_table", "sl_page_up", "sl_page_seen", "sl_knob", "sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
-                 "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks", "sl_pasted", "sl_tclip", "sl_paste",
-                 "sl_draw_sld", "sl_draw_slen"):
+    for name in ("sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
+                 "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks", "sl_pasted", "sl_tclip", "sl_paste"):
         layout[name] = csyms[name]
     layout.update(playout)
     # W2: where the C renderer's code ends (its rodata and data follow): the ship gate
@@ -992,8 +1029,8 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "smp_retries", "smp_saved", "smp_boot", "smp_save_recording", "smp_save_mark", "smp_load", "smp_lstate",
                  "rec_overlay", "rec_src", "rec_dest", "smp_ram", "rec_phase", "trim_slot",
                  "trim_n", "trim_s", "trim_e", "nm_cur", "nm_text", "slc_state", "slc_page_seen", "slc_seen_draw", "slc_letgo", "slc_open_track",
-                 "smp_analyse", "smp_analysis", "smp_onsets", "smp_slices_set", "smp_slices_get",
-                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "sl_knob_push", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from", 
+                 "smp_analyse", "smp_analysis", "smp_onsets", "smp_slice_grid", "smp_slices_set", "smp_slices_get",
+                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
                  "jmp_on", "jmp_armed", "jmp_pending", "jmp_count", "jmp_last", "jmp_loaded", "jmp_dirty",
                  "jmp_reads", "jmp_writes", "jmp_to", "jmp_from", "jmp_key", "jmp_poll", "jmp_forced",
                  # v0.38: per-project pools
@@ -1006,7 +1043,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "smp_er_nchecks", "smp_er_job", "smp_er_start", "smp_er_poll",
                  "smp_er_retries", "smp_er_waits", "smp_er_resume",   # v0.41
                  # v0.40: the slice menus' wait, LINKED points, the playhead's redraw (gate: slice, samplist)
-                 "slc_pop", "slc_poll", "slc_stock_asked", "slc_fails", "slc_linked", "smp_norm_state",
+                 "slc_pop", "slc_poll", "slc_draw", "slc_stock_asked", "slc_fails", "slc_linked", "smp_norm_state",
                  "smp_pl_quiesce", "smp_analysis_slot", "smp_slot_frames", "smp_slot_fmt", "smp_lst_lock", "smp_knob_code", "wr_draws", "smp_pos_in", "smp_playhead",
                  # v0.40: folders inside folders
                  "smp_lib_fpar", "smp_fb_titletext", "smp_fb_delete"):   # the sample link's state (v0.15)

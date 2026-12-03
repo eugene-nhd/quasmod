@@ -323,8 +323,7 @@ def faults(machine):
 
 
 def browser(machine, panel, lay, SMx):
-    """the sample list, then FUNC + YES: the browser on its two stores (the gate's drive
-    step's own key sequence, ship_gate.py 6l)"""
+    """Reach the two-store manager through the panel's current sample assignment flow."""
     from emulib.panel import YES
     put = lambda va, v: machine.write(va, struct.pack(">I", v))          # noqa: E731
     seen = report.setdefault("lead_in", [])
@@ -357,7 +356,7 @@ def browser(machine, panel, lay, SMx):
         machine.write(KIT + 52 + SOUND_STRIDE * t + 0x6A, bytes([3, 0]))
     put(lay["smp_overlay_dirty"], 1)
     panel.settle(10_000_000)
-    guest_call(machine, lay["smp_quant"], KIT + 52, SMx.RECORDS[SMx.SAMP_REC][0], 2 << 8)   # SAMP turned: the list
+    guest_call(machine, lay["smp_quant"], KIT + 52, SMx.RECORDS[SMx.SAMP_REC][0], 2 << 8, SMx.SAMP_REC)
     machine.write(KIT + 52 + 0x6A, bytes([2, 0]))
     put(lay["smp_overlay_dirty"], 1)
     panel.settle(10_000_000)
@@ -466,7 +465,7 @@ def run_ui(a, lay, SMx):
           merged == want, f"{[[hex(x) if isinstance(x, int) else x for x in m] for m in merged]}")
     order = [s for s, _ in trims[:36]]
     check("headers first: the pool's, the lists' region, the settings, the library's headers, then the frames",
-          order[0] == POOL0 and order[1] == PL0 and SET in order[:36] and LIB0 in order[:36]
+          len(trims) >= 39 and order[0] == POOL0 and order[1] == PL0 and SET in order[:36] and LIB0 in order[:36]
           and trims[35] == (LIB0, LIB_DATA - LIB0) and trims[36] == (HI, HI_END - HI)
           and trims[37] == (XA, XA_END - XA) and trims[38][0] == POOL0 + 1,
           str([hex(x) for x in order[:3]]))

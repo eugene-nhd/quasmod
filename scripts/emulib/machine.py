@@ -10,12 +10,13 @@ manifest guard refuses -- which is the guard working, and worth leaving alone.
 
 from __future__ import annotations
 
+import os
 import struct
 import sys
 
-DIGIKIT = "/mnt/d/01_Code/Z_Personal/digikit-up"
+DIGIKIT = os.environ.get("DNFW_DIGIKIT", "/mnt/d/01_Code/Z_Personal/digikit-up")
 ROOT = "/mnt/d/01_Code/Z_Personal/dn2_firmware"
-SYX = f"{ROOT}/00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx"
+SYX = os.environ.get("DT2_SYX", f"{ROOT}/00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx")
 SNAP = "/root/dn2-snapshots/Digitone_II_OS1.11/ui1200M.snap"
 
 STACK, SCRATCH = 0x46A00000, 0x46A10000
@@ -36,7 +37,6 @@ class Machine:
         # DNFW_EMU_FLAGS='{"weakptr": false}': a snapshot made by digikit's own
         # `emu.checkpoint` on a clone whose weak-pointer site is Digitakt II's
         import json
-        import os
         settings.update(json.loads(os.environ.get("DNFW_EMU_FLAGS", "{}")))
         settings.update(flags)
         if defer_timers:

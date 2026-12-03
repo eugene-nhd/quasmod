@@ -4,7 +4,9 @@ Every build of this mod, newest first, with what it adds and what to test after
 flashing it. Each build **contains everything before it**, so you only ever flash the
 newest one. All builds are on stock Digitone II **OS 1.11**.
 
-**Download:** the `.syx` files are on the **`builds`** branch, one folder per
+For this fork’s 0.648 T2 RC7, build the exact file using [the patcher](patcher/) or [the CLI](docs/BUILD-0.648-t2-rc7.md). The rows through v0.63 below describe the upstream archive.
+
+**Historical upstream downloads:** the `.syx` files are on the **`builds`** branch, one folder per
 version (`builds/vX.Y-NAME/`), each beside its gate record (`.gate.json`). On GitHub,
 switch the branch selector from `main` to `builds`, open the version's folder, click
 the `.syx`, then **Download raw file**. They are kept off `main` so that the code
@@ -34,6 +36,8 @@ Every flash, every version:
 
 | version | date | adds | download | gated |
 |---|---|---|---|---|
+| **v0.648 T2 RC7** | 2026-12-02 | Slice editing and length, sample browser, held-trig locks, live automation and Monomachine DTIM | [Fork patcher](patcher/) | yes |
+| v0.647 | 2026-11-30 | Stereo pool playback and audition, sample lock editing, delay controls and DSP overload diagnostics | Historical RC2 baseline | yes |
 | v0.63 | 2026-11-19 | **FLEX level**: a FLEX take of a track plays at the level heard (+24 dB built in; GAIN 0 = old +24); a FLEX save never normalises | `builds/v0.63-FLEXLEVEL/` | yes |
 | v0.62 | 2026-11-19 | **slice editor**: edits play live, playing a slice selects it, zoom to 128 frames, FUNC + START/END snaps to zero crossings; CREATE SLICE GRID FUNC + E jumps 2..64 | `builds/v0.62-SLICE/` | yes |
 | v0.61 | 2026-11-19 | **microtuning**: KB SETUP's H is TUNE; a tuning per project (11 factory, 8 USER), switched per track; TUNING and EDIT pages | `builds/v0.61-MICROTUNING/` | yes |
@@ -101,6 +105,46 @@ Every flash, every version:
 | v0.1 | 2026-10-06 | Waverider: a wavetable machine in MACHINE SEL | none (superseded) | before the gate |
 
 ---
+
+## v0.648 T2 RC7
+
+**Digitone II OS 1.11.** The M4 emulator gate cleared `DN2mod-v0648t2-rc7.syx` on December 2, 2026. All 89 checks passed, including the three matrix suites covering 3,332 cases. The validated SysEx is 2,600,352 bytes with SHA-256 `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9`.
+
+The test release is listed as **0.648-t2 MNM-FX-ROUTING-RC7**. Build the image from the source in this revision. The checked-in `src/dnfw/mods/waverider_code.json` used by the gate has SHA-256 `835408d213b744dab4a38d52eae07d0d9a1b716b91938a559c1c0d7d02a1185d`. [Changes since 0.646](docs/CHANGELOG-0.648-t2-rc7.md) · [Build and verify](docs/BUILD-0.648-t2-rc7.md)
+
+### Hardware checks
+
+1. Adjust slice count and transient sensitivity in Create Slice Grid. The waveform stays visible. In Slice Edit, scroll, zoom, add on the right and remove the selected slice.
+2. Trigger the same slice from a pad and a sequencer step. LEN 1 plays a single slice. LEN 3 plays that slice and the next two when available.
+3. Loop two pages with PAGE + TRIG, set different locks on two steps, then record several knob positions with REC + PLAY. Listen for the distinct values on playback.
+4. Sweep DTIM on a repeating note. Lengthening should bend the repeats down, shortening should bend them up, and reversing the knob during a bend should continue from the current delay time.
+
+Physical-unit verification remains open. The sample browser supports project bank A. Stereo playback applies to imported pool samples. Direct +Drive streaming and the recorder still use mono.
+
+## v0.647 — MNM-FX-ROUTING
+
+The M4 full shipping gate cleared `DN2mod-v0647-rc2.syx` on 2026-11-30. This entry records the RC2 baseline for the 0.648 series.
+
+- SHA-256 `45da2611c63c1ee296402886cc57fd2bd46446789bc1b4595bac0120d1a6f85e`
+- Release source commit `98facc8e482a755459b29e25d5f0befce2f1c999`
+- Gate record `DN2mod-v0647-rc2.syx.gate.json` accompanies the owner's cleared file.
+- The 15 fixes and feature requests are indexed in [the v0.647 item list](docs/v0647-items.json).
+
+Imported stereo samples retain their left and right channels through pool playback, pool audition and routing. The sample picker moves held SAMP locks by one displayed row per press. Slice zoom has finer detents and redraws as it moves. The new Flt+Dly type adds bipolar send and delay-filter controls. Existing type 13 retains its previous sound. The delay accepts fine DTIM locks, and FUNC with the encoder selects tempo divisions. ONESHOT and DENS reduce redundant processing. The DSP warning conditions distinguish high load, skipped voices and late output frames.
+
+### Checks on the instrument
+
+Use a disposable project and samples outside protected bank A. Run the stock regression sequence above as well.
+
+1. Load separate left-only and right-only samples into the pool. Audition each, sequence it and route it through an FX track. Check the matching output channel, then try a mono sample.
+2. Hold two trigs with different SAMP locks. Move one row in either direction. Check both lock values and the OLED highlight for the first held step. Try both list limits.
+3. Zoom into a short slice and move its boundary. Toggle browser auto-preview and verify that scrolling and stopping on a selection produce the expected audition.
+4. Compare an older Flt+Dly sound with the new version. Try positive and negative DSND, DCUT and DRES, then add a fine DTIM lock and select divisions with FUNC. Check playback after changing tracks.
+5. Clear and undo a pattern with routed tracks. Reload the disposable project and check its routes. On a copy of a dense sample-and-FX pattern, listen for voice loss or audio breakup and record which DSP warning appeared.
+
+### Known limits
+
+Stereo processing has four slots. Direct +Drive streaming and the recorder use mono. Physical audio I/O, interrupt timing, and the owner's dense-project dropout and bitcrush reports remain hardware checks (O-01, O-02). Hardware results are pending.
 
 ## v0.63 — FLEXLEVEL (FLEX takes at the level you hear; a FLEX save never normalises)
 

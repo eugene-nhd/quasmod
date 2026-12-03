@@ -1,3 +1,15 @@
+# 0.648 T2 RC7 · December 2, 2026
+
+[Changes since 0.646](CHANGELOG-0.648-t2-rc7.md) · [Validation and hardware checks](../FIRMWARE.md#v0648-t2-rc7)
+
+# v0.647 — MNM-FX-ROUTING (2026-11-30)
+
+The M4 full gate cleared RC2, SHA-256 `45da2611c63c1ee296402886cc57fd2bd46446789bc1b4595bac0120d1a6f85e`. Preview preserves processor state across the stock audio-output routine. The corrected preview test checks the saved register values and writes around the reserved memory. See `docs/v0647-items.json` for the full list of 15 changes and `FIRMWARE.md` for the file, source revision, known limits and hardware checks.
+
+## Historical source preparation (2026-11-29)
+
+No build or test run. Changes and remaining gaps are indexed in `docs/v0647-items.json`; per-ID notes accompany the handoff. The generated code is still v0.646, no file is cleared, and this entry is not a release. New source addresses, arithmetic ports, stereo paths and UI behavior require M4 validation and an eventual exact-file full gate.
+
 # Changelog, v0.63 FLEXLEVEL to v0.646
 
 v0.63 FLEXLEVEL (CLEARED TO FLASH 2026-11-19, b73f2179) is the last build gated on this line before

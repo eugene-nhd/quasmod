@@ -35,7 +35,7 @@ smp_quant_hook:
         move.l  %d3, -(%sp)
         move.l  %d2, -(%sp)
         move.l  %d0, -(%sp)
-        jsr     smp_quant
+        jsr     sl_sound_edit
         lea     16(%sp), %sp
         move.l  %d0, %d3
         movem.l (%sp), %d0-%d1/%a1
@@ -282,3 +282,37 @@ smp_src_mono:
 .Lsrc_geometry:
         .zero 28
         .long 25,8,96,32
+
+        .text
+        .balign 2
+        .globl smp_panel_clock_wrap
+        .type smp_panel_clock_wrap,@function
+| Stock rolls its panel clock by 4096 ticks but leaves the separate timestamps
+| for the nine encoder-push releases in the old epoch. Publish the new clock
+| and rebase those stamps atomically with respect to the panel UART interrupt.
+| A stamp at least 40 ticks old has fully passed stock's release guard.
+smp_panel_clock_wrap:
+        lea     -16(%sp), %sp
+        movem.l %d1-%d3/%a0, (%sp)
+        move.w  %sr, %d1
+        move.w  #0x2700, %sr
+        move.l  %d0, 0x466758b0
+        lea     0x445a0d9c, %a0
+        moveq   #9, %d2
+.Lpanel_stamp:
+        move.l  (%a0), %d3
+        cmp.l   #4056, %d3
+        blt.s   .Lpanel_expired
+        sub.l   #4096, %d3
+        bra.s   .Lpanel_store
+.Lpanel_expired:
+        moveq   #-40, %d3
+.Lpanel_store:
+        move.l  %d3, (%a0)+
+        subq.l  #1, %d2
+        bne.s   .Lpanel_stamp
+        move.w  %d1, %sr
+        movem.l (%sp), %d1-%d3/%a0
+        lea     16(%sp), %sp
+        rts
+        .size smp_panel_clock_wrap,.-smp_panel_clock_wrap

@@ -315,12 +315,19 @@ class PIML:
         p.if_(0, "GE", 12, stop, kind="i")
 
         # -- the modes' coefficients ------------------------------------------------------
-        def tword(d, k):
-            p.ld(d, T + 4 * k)
-            to_word(p, d, d)
-        for i in range(8):
+        # I0 walks the eight entries in the first table. Its two sibling
+        # tables have the same eight-mode order. I2 walks coefficient triples, leaving the caller's output pointer I4 intact.
+        p.iconst(0, T)
+        p.seti(0, 0)
+        p.ld(0, C["mdb"])
+        p.iconst(12, 4 * (K.S0 + M.COEF))
+        p.iop(0, 12, "+", 0)
+        p.seti(2, 0)
+
+        def coefficients():
             p.iconst(3, 0)
-            tword(4, i)
+            p.ldpost(4, 0)
+            to_word(p, 4, 4)
             s(p, 5, M.FE)
             xmul(p)                                     # w = T38 fe
             p.ipass(5, 2)
@@ -339,11 +346,13 @@ class PIML:
             p.iop(2, 12, "+", 2)
             clamp(p, 2)
             ss(p, M.CS, 2)                              # cs: 1 - w^2 + w^4 / 6
-            tword(4, 16 + i)
+            p.ldi(4, 15, 0)
+            to_word(p, 4, 4)
             w(p, 5, 7)
             xmul(p)
             ss(p, M.E8, 2)                              # e8 = T48 HARD
-            tword(4, 8 + i)
+            p.ldi(4, 7, 0)
+            to_word(p, 4, 4)
             w(p, 5, 4)
             xmul(p)                                     # e0 = T40 DEC
             p.ipass(4, 2)
@@ -360,7 +369,7 @@ class PIML:
             clamp(p, 2)
             p.iconst(12, -23)
             p.float_(0, 2, 12)
-            ss(p, M.COEF + 3 * i + 1, 0)                # k1 = 2 c cs - 1
+            p.sti(1, 2, 0)                # k1 = 2 c cs - 1
             s(p, 4, M.CC)
             p.iconst(12, 0)
             p.iop(6, 12, "-", 4)
@@ -371,7 +380,8 @@ class PIML:
             clamp(p, 2)
             p.iconst(12, -23)
             p.float_(0, 2, 12)
-            ss(p, M.COEF + 3 * i, 0)                    # k2 = -c^2
+            p.stpost(2, 0)                    # k2 = -c^2
+            p.ldpost(0, 2)                              # advance past the stored k1
             s(p, 4, M.CC)
             s(p, 5, M.CS)
             p.lsh(5, 5, 1)
@@ -385,7 +395,9 @@ class PIML:
             clamp(p, 2)
             p.iconst(12, -23)
             p.float_(0, 2, 12)
-            ss(p, M.COEF + 3 * i + 2, 0)                # g = 2 e8 (2 c cs - 1 - c^2)
+            p.stpost(2, 0)                # g = 2 e8 (2 c cs - 1 - c^2)
+
+        p.loop(C["n3"], 8, coefficients)
 
         # -- the sum: the excitation's first sample, then each mode on top ---------------
         p.ld(0, C["mdb"])
@@ -398,12 +410,20 @@ class PIML:
         p.stpost(5, 1)
         p.fconst(1, 0.0)
         p.loop(C["n2"], 31, lambda: p.stpost(5, 1))
-        for i in range(8):
-            s(p, 5, M.COEF + 3 * i)
-            s(p, 6, M.COEF + 3 * i + 1)
-            s(p, 7, M.COEF + 3 * i + 2)
-            s(p, 8, M.RES + 2 * i)                      # a (48-bit, a float)
-            s(p, 9, M.RES + 2 * i + 1)                  # x1: the word before
+        p.ld(0, C["mdb"])
+        p.iconst(12, 4 * (K.S0 + M.COEF))
+        p.iop(1, 12, "+", 0)
+        p.seti(1, 1)                              # I1 walks coefficients during the mode sum
+        p.iconst(12, 4 * (K.S0 + M.RES))
+        p.iop(1, 12, "+", 0)
+        p.seti(0, 1)
+
+        def render_mode():
+            p.ldpost(5, 1)
+            p.ldpost(6, 1)
+            p.ldpost(7, 1)
+            p.ldi(8, 0, 0)                      # a (48-bit, a float)
+            p.ldi(9, 1, 0)                  # x1: the word before
             floor23(p, 10, 8, 13, 14)                   # xw: a's word (stored limited)
             K.sat(p, 10)
             p.ld(0, C["mdb"])
@@ -429,14 +449,17 @@ class PIML:
                 K.sat(p, 14)
                 p.stpost(2, 14)
                 K.sat(p, 10)                            # x1 takes it through the limiter
-            p.loop(C["n2"], 32, mode)
+            # The mode body leaves R15 free. Count samples in the core.
+            p.loop_r(15, 32, mode)
             # stored as the firmware stores it: A1 through the limiter, A0 as it is
             floor23(p, 11, 8, 13, 14)
             p.fop(13, 8, "-", 11)                       # A0
             K.sat(p, 11)
             p.fop(8, 11, "+", 13)
-            ss(p, M.RES + 2 * i, 8)
-            ss(p, M.RES + 2 * i + 1, 9)
+            p.stpost(0, 8)
+            p.stpost(0, 9)
+
+        p.loop(C["n3"], 8, render_mode)
 
         # -- the amplitude: floor(env / 2), env *= W2 a block -------------------------------
         s(p, 5, M.AMP)

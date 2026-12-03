@@ -17,7 +17,9 @@
  * labels at y 27 and 0.
  */
 #include "wr_gen.h"
+#include "slice_select.h"
 #include "slice_view.h"
+#include "sample_actions.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -41,10 +43,8 @@ extern int smp_values_held(void);                /* v0.35: SYN held long: the pa
 #define SMP_MAIN_VIEW (*(volatile u32 *)0x44647980u)
 #define SMP_UI_TRACK ((u32 (*)(u32))0x4003EFDEu)
 #define SMP_UI_TRANSPOSE ((int (*)(u32))0x40050A1Eu)
-#define SMP_UI_KEY_HELD ((int (*)(u32))0x4011F7E4u)
 #define SMP_UI_WORD(a) (*(volatile u32 *)(a))
 #define SMP_UI_BYTE(a) (*(volatile u8 *)(a))
-#define SMP_UI_RECT ((void (*)(void *, int, int, int, int, int))0x40114842u)
 
 #define CELL_X(k) (21 + 26 * (k))         /* v0.20: the DT2's centres, 33 + 26 k (its own screen, measured) */
 #define TOP_Y 34
@@ -154,28 +154,79 @@ static int sin256(int x)
  * the emulator, digikit): a cell is 26 wide, centred at X + 12; a widget 17 rows tall from
  * Y; its label 7 below, in the 4 x 5 label font. */
 
-/* the play-mode icon (PLAY, and WERP's MODE): FWD |->|, REV |<-|, the loops a loop */
-static void w_play(void *c, int x, int y, int mode)
+/* Registered OS 1.17 SRC symbols, read from the supplied 128 x 64 panel capture.
+ * Each bit is one pixel. The first row is the top and bit zero is the left edge. */
+static void icon_rows(void *c, int x, int top, const u32 *rows, int height)
 {
-    int cx = x + 12, cy = y + 8, x0 = cx - 8, x1 = cx + 8;
-    if (mode == 3 || mode == 0) {
-        vline(c, x0, y + 2, y + 14, 0);
-        vline(c, x1, y + 2, y + 14, 0);
-        int fwd = mode == 3;                    /* PLAY_MODES: REV, REVL, FWDL, FWD */
-        hline(c, fwd ? x0 : x0 + 2, fwd ? x1 - 2 : x1, cy, 0);
-        int tip = fwd ? cx + 4 : cx - 4, d = fwd ? 1 : -1;
-        vline(c, tip, cy - 2, cy + 2, 0);
-        vline(c, tip + d, cy - 1, cy + 1, 0);
-    } else {                                    /* a loop of arrows, F or R beside it */
-        int lx = cx - 7;
-        hline(c, lx + 2, lx + 8, cy + 4, 0);
-        hline(c, lx + 2, lx + 8, cy - 4, 0);
-        vline(c, lx, cy - 2, cy + 2, 0);
-        vline(c, lx + 10, cy - 2, cy + 2, 0);
-        on(c, lx + 1, cy + 3); on(c, lx + 9, cy + 3); on(c, lx + 1, cy - 3); on(c, lx + 9, cy - 3);
-        int ax = mode == 2 ? lx + 7 : lx + 3, d = mode == 2 ? -1 : 1;
-        on(c, ax + d, cy + 5); on(c, ax + d, cy + 3);
-        LABEL(c, lx + 15, cy - 2, "%c", mode == 2 ? 'F' : 'R');
+    for (int row = 0; row < height; row++) {
+        u32 bits = rows[row];
+        for (int col = x; bits; col++, bits >>= 1)
+            if (bits & 1u) on(c, col, top - row);
+    }
+}
+
+static const u32 play_full[4][15] = {
+    {0, 0x10001, 0x10001, 0x10001, 0x10001, 0x10011, 0x10019, 0x1fffd, 0x10019, 0x10011, 0x10001, 0x10001, 0x10001, 0x10001, 0},
+    {0x80, 0xc0, 0x7ee, 0x8c1, 0x881, 0x1c801, 0x14801, 0xc801, 0x14801, 0x14801, 0x811, 0x831, 0x77e, 0x30, 0x10},
+    {0x10, 0x30, 0x77e, 0x831, 0x811, 0x1c801, 0x4801, 0x1c801, 0x4801, 0x4801, 0x881, 0x8c1, 0x7ee, 0xc0, 0x80},
+    {0, 0x10001, 0x10001, 0x10001, 0x10001, 0x11001, 0x13001, 0x17fff, 0x13001, 0x11001, 0x10001, 0x10001, 0x10001, 0x10001, 0},
+};
+
+static const u32 play_mini[4][9] = {
+    {0, 0x10001, 0x10011, 0x10019, 0x1fffd, 0x10019, 0x10011, 0x10001, 0},
+    {0x80, 0xc0, 0x1c7ee, 0x148c1, 0xc891, 0x14831, 0x1477e, 0x30, 0x10},
+    {0x10, 0x30, 0x1c77e, 0x4831, 0x1c891, 0x48c1, 0x47ee, 0xc0, 0x80},
+    {0, 0x10001, 0x11001, 0x13001, 0x17fff, 0x13001, 0x11001, 0x10001, 0},
+};
+
+static const u32 segment_mode_full[4][13] = {
+    {0x4001, 0, 0x4001, 0, 0x4011, 0x18, 0x5ffd, 0x18, 0x4011, 0, 0x4001, 0, 0x4001},
+    {0x4001, 0x100, 0x4181, 0xfd8, 0x5185, 0x1104, 0x4005, 0xe24, 0x5265, 0xef8, 0x5261, 0x1220, 0x4001},
+    {0x4001, 0x40, 0x40c1, 0xdf8, 0x50c5, 0x1044, 0x5005, 0x1104, 0x5185, 0xfd8, 0x4181, 0x100, 0x4001},
+    {0x4001, 0, 0x4001, 0, 0x4401, 0xc00, 0x5ffd, 0xc00, 0x4401, 0, 0x4001, 0, 0x4001},
+};
+
+static const u32 segment_mode_mini[4][5] = {
+    {0x1c801, 0x14008, 0xcbfd, 0x14008, 0x14801},
+    {0x1c841, 0x141e8, 0xca45, 0x14204, 0x149f9},
+    {0x1c821, 0x4178, 0x1ca25, 0x4204, 0x49f9},
+    {0x1c801, 0x4100, 0x1cbfd, 0x4100, 0x4801},
+};
+
+static const u32 segment_full[3][13] = {
+    {0x3fce, 0x401f, 0x509f, 0x401f, 0x3fce, 0, 0, 0, 0x7742, 0x4443, 0x7722, 0x1412, 0x7717},
+    {0x39ce, 0x43e1, 0x53e5, 0x43e1, 0x39ce, 0, 0, 0, 0x7242, 0x1343, 0x7222, 0x5212, 0x7717},
+    {0x39fe, 0x7c01, 0x7c85, 0x7c01, 0x39fe, 0, 0, 0, 0x1d08, 0x150c, 0x1c88, 0x1448, 0x1c5c},
+};
+
+static const u32 segment_mini[3][5] = {
+    {0x208, 0xa0, 0x2e8, 0xa0, 0x208},
+    {0x404, 0x110, 0x5f4, 0x110, 0x404},
+    {0x1001, 0x404, 0x17fd, 0x404, 0x1001},
+};
+
+static const u32 bars_full[4][12] = {
+    {0x7fff, 0x7fff, 0x7fff, 0, 0, 0, 0, 0x80, 0xc0, 0x80, 0x80, 0x1c0},
+    {0x7f7f, 0x7f7f, 0x7f7f, 0, 0, 0, 0, 0x1c0, 0x100, 0x1c0, 0x40, 0x1c0},
+    {0x7777, 0x7777, 0x7777, 0, 0, 0, 0, 0x140, 0x140, 0x1c0, 0x100, 0x100},
+    {0x5555, 0x5555, 0x5555, 0, 0, 0, 0, 0x1c0, 0x140, 0x1c0, 0x140, 0x1c0},
+};
+
+static const u32 bars_mini[4][3] = {
+    {0x7fff, 0x7fff, 0x7fff},
+    {0x7f7f, 0x7f7f, 0x7f7f},
+    {0x7777, 0x7777, 0x7777},
+    {0x5555, 0x5555, 0x5555},
+};
+
+static void w_play(void *c, int x, int y, int mode, int compact, int segment)
+{
+    if (segment) {
+        if (compact) icon_rows(c, x + 4, y + 6, segment_mode_mini[mode], 5);
+        else icon_rows(c, x + 5, y + 14, segment_mode_full[mode], 13);
+    } else {
+        if (compact) icon_rows(c, x + 4, y + 8, play_mini[mode], 9);
+        else icon_rows(c, x + 4, y + 15, play_full[mode], 15);
     }
 }
 
@@ -196,12 +247,14 @@ static void glyph_in(void *c, int x, int y, char ch, int xa, int xb)   /* a glyp
         }
 }
 
-static void w_bipolar(void *c, int x, int y, int word, u32 id)
+static void w_bipolar(void *c, int x, int y, int word, u32 id, int compact)
 {
-    int cx = x + 12, x0 = cx - 10, x1 = cx + 10, y0 = y + 1, y1 = y + 15;
+    int cx = x + 12, x0 = cx - 10, x1 = cx + 10, y0 = y + !compact, y1 = y + (compact ? 8 : 15);
     box(c, x0, y0, x1, y1, 0);
-    vline(c, cx, y1 - 2, y1 - 1, 0);
-    vline(c, cx, y0 + 1, y0 + 2, 0);
+    if (!compact) vline(c, cx, y1 - 2, y1 - 1, 0);
+    else SET_PIXEL(c, cx, y1, 0);
+    if (!compact) vline(c, cx, y0 + 1, y0 + 2, 0);
+    else SET_PIXEL(c, cx, y0, 0);
     const int *r = RECORD(id);
     int d = word - (r[2] + r[3]) / 2;           /* from the middle, in 1/256 semitone */
     int s0 = (d >> 8) - 11;
@@ -212,32 +265,32 @@ static void w_bipolar(void *c, int x, int y, int word, u32 id)
         int px = cx + (q + (q >= 0 ? 128 : -128)) / 256;
         if (s % 12 == 0) {
             int n = s / 12;
-            glyph_in(c, px - 1, y + 6, (char)('0' + (n < 0 ? -n : n)), x0 + 1, x1 - 1);
+            glyph_in(c, px - 1, y + (compact ? 2 : 6), (char)('0' + (n < 0 ? -n : n)), x0 + 1, x1 - 1);
             if (n < 0)
-                glyph_in(c, px - 5, y + 6, '-', x0 + 1, x1 - 1);
+                glyph_in(c, px - 5, y + (compact ? 2 : 6), '-', x0 + 1, x1 - 1);
         } else if (s % 3 == 0 && px > x0 && px < x1)
-            SET_PIXEL(c, px, y + 6, 1);
+            SET_PIXEL(c, px, y + (compact ? 2 : 6), 1);
     }
 }
 
-static void w_empty(void *c, int x, int y)
+static void w_empty(void *c, int x, int y, int compact)
 {
     int cx = x + 12;                            /* the DT2's empty place: a dotted square */
     for (int k = -7; k <= 7; k += 2) {
         on(c, cx + k, y);
-        on(c, cx + k, y + 16);
+        on(c, cx + k, y + (compact ? 8 : 16));
     }
-    for (int r = 1; r <= 15; r += 2) {
+    for (int r = 1; r < (compact ? 8 : 16); r += 2) {
         on(c, cx - 8, y + r);
         on(c, cx + 8, y + r);
     }
 }
 
-static void w_samp(void *c, int x, int y, int slot)
+static void w_samp(void *c, int x, int y, int slot, int compact)
 {
     /* the DT2's SAMP: a box 22 x 15, its left seven columns filled with the bank letter
      * cut out, the slot's number on the right */
-    int cx = x + 12, x0 = cx - 10, x1 = cx + 10, y0 = y + 1, y1 = y + 15;
+    int cx = x + 12, x0 = cx - 10, x1 = cx + 10, y0 = y + !compact, y1 = y + (compact ? 8 : 15);
     hline(c, x0 + 1, x1 - 1, y0, 0);
     hline(c, x0 + 1, x1 - 1, y1, 0);
     vline(c, x1, y0 + 1, y1 - 1, 0);
@@ -247,10 +300,10 @@ static void w_samp(void *c, int x, int y, int slot)
     for (int r = 0; r < 5; r++)
         for (int b = 0; b < 3; b++)
             if (bank[r] & (4 >> b))
-                SET_PIXEL(c, x0 + 2 + b, y + 10 - r, 0);
+                SET_PIXEL(c, x0 + 2 + b, y + (compact ? 6 : 10) - r, 0);
     if (slot == 0) {                            /* OFF: two dashes */
-        glyph(c, cx + 0, y + 6, '-', 1);
-        glyph(c, cx + 4, y + 6, '-', 1);
+        glyph(c, cx + 0, y + (compact ? 2 : 6), '-', 1);
+        glyph(c, cx + 4, y + (compact ? 2 : 6), '-', 1);
         return;
     }
     char d[4];
@@ -260,7 +313,7 @@ static void w_samp(void *c, int x, int y, int slot)
     d[n++] = '0' + slot % 10;
     int gx = cx + 2 - 2 * (n - 1);
     for (int k = 0; k < n; k++)
-        glyph(c, gx + 4 * k, y + 6, d[k], 1);
+        glyph(c, gx + 4 * k, y + (compact ? 2 : 6), d[k], 1);
 }
 
 /* v0.47: the RECORDER's INTO, smaller than SAMP's (the owner: "shorter and slightly less
@@ -337,9 +390,9 @@ static void w_fader(void *c, int x, int y, int v, int top)
     hline(c, x0 + 1, x1 - 1, y + 16, 0);
     vline(c, x0, y + 1, y + 15, 0);
     vline(c, x1, y + 1, y + 15, 0);
-    on(c, cx - 2, y + 14);
-    on(c, cx + 2, y + 14);
-    int h = top ? (v * 13 + top - 1) / top : 0;
+    vline(c, cx - 2, y + 2, y + 14, 1);
+    vline(c, cx + 2, y + 2, y + 14, 1);
+    int h = top ? v * 13 / top : 0;
     if (h > 13) h = 13;
     if (h > 0)
         fill(c, cx - 2, y + 2, cx + 2, y + 1 + h);
@@ -348,36 +401,22 @@ static void w_fader(void *c, int x, int y, int v, int top)
 /* a level as the DT2's ONESHOT shows it on its bottom row: a pill, filled to the value */
 static void w_pill(void *c, int x, int y, int v, int top)
 {
-    int x0 = x + 1, x1 = x + 22, y0 = y + 1, y1 = y + 6;
+    int x0 = x + 4, x1 = x + 20, y0 = y, y1 = y + 4;
     box(c, x0, y0, x1, y1, 0);
     int w = v * (x1 - x0 - 3) / (top ? top : 1);
-    fill(c, x0 + 2, y0 + 2, x0 + 2 + w, y1 - 2);
+    if (v) fill(c, x0 + 2, y0 + 2, x0 + 1 + w, y1 - 2);
 }
 
-static void w_seg(void *c, int x, int y, int n)
+static void w_seg(void *c, int x, int y, int idx, int compact)
 {
-    /* the DT2's segment icon: a filled dot between two brackets, then 1/n */
-    int cx = x + 12, cy = y + 12;
-    fill(c, cx - 1, cy - 1, cx + 1, cy + 1);
-    on(c, cx - 2, cy); on(c, cx + 2, cy); on(c, cx, cy + 2); on(c, cx, cy - 2);
-    vline(c, cx - 5, cy - 1, cy + 1, 0); on(c, cx - 4, cy + 2); on(c, cx - 4, cy - 2);
-    vline(c, cx + 5, cy - 1, cy + 1, 0); on(c, cx + 4, cy + 2); on(c, cx + 4, cy - 2);
-    if (n > 1)
-        TEXT(c, FONT, cx, y + 1, CENTRED, "1/%d", n);
-    else
-        TEXT(c, FONT, cx, y + 1, CENTRED, "1");
+    if (compact) icon_rows(c, x + 6, y + 4, segment_mini[idx], 5);
+    else icon_rows(c, x + 5, y + 14, segment_full[idx], 13);
 }
 
-static void w_bars(void *c, int x, int y, int idx, const char *text)
+static void w_bars(void *c, int x, int y, int idx, int compact)
 {
-    /* the DT2's BARS icon: 1, 2 or 4 blocks (v0.18: BARS 1, 2, 4, 8; 8 is four too) */
-    int n = idx == 0 ? 1 : idx == 1 ? 2 : 4;
-    int w = 12;
-    int gap = n > 1 ? 2 : 0, each = (w - gap * (n - 1)) / n;
-    int x0 = x + 12 - w / 2;
-    for (int k = 0; k < n; k++)
-        fill(c, x0 + k * (each + gap), y + 11, x0 + k * (each + gap) + each - 1, y + 13);
-    TEXT(c, FONT, x + 12, y + 1, CENTRED, "%s", text);
+    if (compact) icon_rows(c, x + 5, y + 13, bars_mini[idx], 3);
+    else icon_rows(c, x + 5, y + 13, bars_full[idx], 12);
 }
 
 static int steps_index(int v, const unsigned char *steps)
@@ -391,27 +430,58 @@ static int steps_index(int v, const unsigned char *steps)
 /* v0.22, GRID's and SLICE's own widgets, as the DT2 draws them: SLCE a keyboard while
  * NOTE picks the slice, else the slice's number; LEN the slices it plays on, under a
  * bracket; GRID a grid of four squares (its count is in the header as it turns) */
+/* 5 x 9 numeric glyphs used for the selected slice and slice length. */
+static void slice_number(void *c, int cx, int y, int n)
+{
+    static const u8 digits[10][9] = {
+        {14, 17, 17, 17, 21, 17, 17, 17, 14},
+        {4, 12, 20, 4, 4, 4, 4, 4, 31},
+        {14, 17, 1, 1, 14, 16, 16, 16, 31},
+        {14, 17, 1, 1, 6, 1, 1, 17, 14},
+        {2, 6, 10, 10, 18, 31, 2, 2, 2},
+        {31, 16, 16, 16, 30, 1, 1, 17, 14},
+        {6, 8, 16, 16, 30, 17, 17, 17, 14},
+        {31, 1, 1, 2, 2, 2, 4, 4, 4},
+        {14, 17, 17, 17, 14, 17, 17, 17, 14},
+        {14, 17, 17, 17, 15, 1, 1, 2, 12},
+    };
+    int count = n >= 10 ? 2 : 1;
+    int left = cx - (count == 2 ? 5 : 2);
+    for (int digit = 0; digit < count; digit++) {
+        const u8 *glyph = digits[count == 2 && !digit ? n / 10 : n % 10];
+        for (int row = 0; row < 9; row++)
+            for (int col = 0; col < 5; col++)
+                if (glyph[row] & (16 >> col)) on(c, left + digit * 6 + col, y + 8 - row);
+    }
+}
+
 static void w_slce(void *c, int x, int y, int s)
 {
     int cx = x + 12;
     if (s <= 0) {                               /* NOTE: three white keys, two black */
-        box(c, cx - 7, y + 3, cx + 7, y + 13, 0);
-        vline(c, cx - 2, y + 4, y + 12, 0);
-        vline(c, cx + 2, y + 4, y + 12, 0);
-        fill(c, cx - 4, y + 8, cx - 3, y + 12);
-        fill(c, cx + 3, y + 8, cx + 4, y + 12);
+        fill(c, cx - 5, y + 3, cx - 4, y + 13);
+        fill(c, cx + 4, y + 3, cx + 5, y + 13);
+        vline(c, cx, y + 3, y + 13, 0);
+        vline(c, cx - 3, y + 3, y + 7, 0);
+        vline(c, cx + 3, y + 3, y + 7, 0);
+        vline(c, cx - 1, y + 3, y + 7, 0);
+        vline(c, cx + 1, y + 3, y + 7, 0);
         return;
     }
-    LABEL(c, cx, y + 6, "%d", s);
+    vline(c, cx - 8, y + 1, y + 15, 1);
+    on(c, cx - 6, y + 15); on(c, cx - 6, y + 13);
+    hline(c, cx - 6, cx - 5, y + 14, 0);
+    slice_number(c, cx, y + 3, s);
 }
 
 static void w_slen(void *c, int x, int y, int n)
 {
     int cx = x + 12;
-    hline(c, cx - 7, cx + 7, y + 13, 0);        /* the bracket |----| */
-    vline(c, cx - 7, y + 11, y + 15, 0);
-    vline(c, cx + 7, y + 11, y + 15, 0);
-    LABEL(c, cx, y + 4, "%d", n);
+    hline(c, cx - 7, cx + 7, y + 14, 1);
+    vline(c, cx - 8, y + 13, y + 15, 0);
+    vline(c, cx + 8, y + 13, y + 15, 0);
+    on(c, cx - 7, y + 14); on(c, cx + 7, y + 14);
+    slice_number(c, cx, y + 3, n);
 }
 
 /* v0.25: GRID's icon as the DT2 draws it: the slice count as a grid of cells (2: 2 x 1,
@@ -422,14 +492,11 @@ static void w_gridicon(void *c, int x, int y, int n)
     while (cols * rows < n) {
         if (cols <= rows) cols *= 2; else rows *= 2;
     }
-    int w = 16 / cols, h = 16 / rows, x0 = cx - 8, y0 = y;
+    int w = 16 / cols, h = 16 / rows, x0 = cx - 7, y0 = y + 1;
     for (int r = 0; r < rows; r++)
         for (int k = 0; k < cols; k++) {
             int a = x0 + k * w, b = y0 + r * h;
-            if (w > 2 && h > 2)
-                fill(c, a, b, a + w - 2, b + h - 2);
-            else
-                on(c, a, b);
+            fill(c, a, b, a + w - 2, b + h - 2);
         }
 }
 
@@ -489,7 +556,7 @@ static void cell(void *c, void *view, int kind, u32 id, int x, int y, int labell
     const char *label = id ? NAME_SHORT(id) : "";
     int sliced = kind == SMP_GRID_KIND || kind == SMP_SLICE_KIND;
     if (sliced && id == SMP_SLICE_ID)
-        w_slce(c, x, y, v >> 1);                /* 0 NOTE, 1..63 */
+        w_slce(c, x, y, smp_slice_number(v));
     else if (sliced && id == SMP_SLEN_ID)
         w_slen(c, x, y, (v >> 1) + 1);
     else if (kind == SMP_GRID_KIND && id == SMP_GRID_ID) {
@@ -498,14 +565,14 @@ static void cell(void *c, void *view, int kind, u32 id, int x, int y, int labell
     }
     else if (w == W_BIPOLAR) {
         u8 bflag;
-        w_bipolar(c, x, y, GET_VALUE(view, id, &bflag), id);
+        w_bipolar(c, x, y, GET_VALUE(view, id, &bflag), id, !labelled);
     }
     else if (w == W_PLAY)
-        w_play(c, x, y, v * 4 / 128 > 3 ? 3 : v * 4 / 128);
+        w_play(c, x, y, v * 4 / 128, !labelled, id == SMP_MODE_ID);
     else if (w == W_EMPTY)
-        w_empty(c, x, y);
+        w_empty(c, x, y, !labelled);
     else if (w == W_SAMP)
-        w_samp(c, x, y, v);
+        w_samp(c, x, y, v, !labelled);
     else if (w == W_KNOB) {
         /* LOOP's pointer dotted while PLAY does not loop, as the DT2 draws it */
         int mode = kind == SMP_KIND0 && id == SMP_LOOP_ID ? value(view, SMP_PLAY_ID, 0) * 4 / 128 : 1;
@@ -517,20 +584,9 @@ static void cell(void *c, void *view, int kind, u32 id, int x, int y, int labell
         else
             w_fader(c, x, y, v, top);
     } else if (w == W_SEG)
-        w_seg(c, x, y, 32 >> steps_index(v, smp_seg_steps));    /* v0.18: a segment, 1/32 .. 1/8 */
-    else if (w == W_BARS) {
-        if (kind == SMP_GRID_KIND && id == SMP_GRID_ID) {
-            static char g[4] __attribute__((section(".data")));
-            int gi = v / 24, n = smp_grids[gi > 4 ? 4 : gi];
-            g[0] = n >= 10 ? '0' + n / 10 : '0' + n;
-            g[1] = n >= 10 ? '0' + n % 10 : 0;
-            g[2] = 0;
-            w_bars(c, x, y, gi * 2, g);
-        } else {
-            int bi = steps_index(v, smp_bars_steps);
-            w_bars(c, x, y, bi, smp_bars[bi]);
-        }
-    }
+        w_seg(c, x, y, steps_index(v, smp_seg_steps), 0);    /* v0.18: a segment, 1/32 .. 1/8 */
+    else if (w == W_BARS)
+        w_bars(c, x, y, steps_index(v, smp_bars_steps), 0);
     extern int smp_values_held(void);
     if (labelled && id && shows(cell_i)) {      /* v0.35: SYN held (v0.48: or just turned): the value, as the record's */
         char vb[32];                            /* formatter writes it for the header (O14) */
@@ -541,7 +597,7 @@ static void cell(void *c, void *view, int kind, u32 id, int x, int y, int labell
     } else if (labelled && id)
         LABEL(c, x + 12, y - 7, "%.4s", label);
     if (locked(view, id))
-        invert(c, x - 1, y - 8, x + 24, y + 19);
+        invert(c, x - 1, labelled ? y - 8 : y - 1, x + 24, labelled ? y + 19 : y + 9);
 }
 
 /* v0.20: RESONATOR's and CZ's first pages (page.c), as the Elektron grid: eight knobs at
@@ -576,6 +632,7 @@ void smp_knob_page(void *view, void *c, const unsigned short *ids, const char *c
  * CY; 0 drawn if the slot is off or empty (a flat dotted line) */
 #define SRC_WAVE_COLUMNS 96
 extern const signed char *smp_src_contours(int);
+extern int smp_slot_fmt(int);
 extern void smp_src_mono(void *, const signed char *);
 static void waveform(void *c, int slot, int x0, int cy)
 {
@@ -583,7 +640,15 @@ static void waveform(void *c, int slot, int x0, int cy)
      * loaded says so, rather than showing a wave that does not play */
     const signed char *contours = slot >= 1 ? smp_src_contours(slot - 1) : 0;
     if (contours) {
-        smp_src_mono(c, contours);
+        if (smp_slot_fmt(slot - 1) == 2) {
+            for (int i = 0; i < SRC_WAVE_COLUMNS; i++) {
+                /* OS 1.17 SRC stereo centers are 16 pixels apart in its 96 x 32 strip. */
+                vline(c, x0 + i, cy + 8 + contours[i] * 7 / 127,
+                      cy + 8 + contours[SRC_WAVE_COLUMNS + i] * 7 / 127, 0);
+                vline(c, x0 + i, cy - 8 + contours[2*SRC_WAVE_COLUMNS + i] * 7 / 127,
+                      cy - 8 + contours[3*SRC_WAVE_COLUMNS + i] * 7 / 127, 0);
+            }
+        } else smp_src_mono(c, contours);
         return;
     }
     const u8 *ov = slot >= 1 ? smp_overview(slot - 1) : 0;
@@ -621,14 +686,14 @@ static void waveform(void *c, int slot, int x0, int cy)
     }
 }
 
-/* a marker over the strip: a solid line (start, end) or a dotted one (loop) */
-static void marker(void *c, int x, int cy, int dotted)
+/* The stock dotted marker XORs the trace so it stays legible through a peak. */
+static void marker(void *c, int x, int cy, int phase)
 {
-    vline(c, x, cy - SMP_WAVE_AMP - 2, cy + SMP_WAVE_AMP + 2, dotted);
-    if (!dotted) {
-        on(c, x - 1, cy + SMP_WAVE_AMP + 2);
-        on(c, x + 1, cy + SMP_WAVE_AMP + 2);
-    }
+    const int *cv = (const int *)c;
+    u32 *bits = (u32 *)cv[4];
+    if (x < 0 || x >= cv[1]) return;
+    for (int y = cy - 16 + phase; y <= cy + 15; y += 2)
+        bits[x * cv[3] + (y >> 5)] ^= 0x80000000u >> (y & 31);
 }
 
 /* v0.25: the playhead, as the DT2 draws it over the strip: a double line where the voice
@@ -706,7 +771,7 @@ static int smp_box_ram(u32 a, u32 bytes)
 /* The preview is a signed semitone count in MainScreenView. For a saved value,
  * query the currently bound track just as MainScreenView does. Stock takes over
  * the SMP label area throughout the preview and for any nonzero saved value. */
-static int smp_read_transpose(int *value, int *stock_owned)
+static int smp_stock_track_badge(void)
 {
     extern void *wr_screen_obj;
     u32 main = SMP_MAIN_VIEW;
@@ -714,11 +779,8 @@ static int smp_read_transpose(int *value, int *stock_owned)
         || SMP_UI_WORD(main) != 0x401E02E0u  /* MainScreenView, constructor 0x40060f78 */
         || SMP_UI_WORD(main + 44u) != (u32)wr_screen_obj)
         return 0;
-    if (SMP_UI_BYTE(main + 545u)) {
-        *value = (int)SMP_UI_WORD(main + 536u);
-        *stock_owned = 1;
+    if (SMP_UI_BYTE(main + 545u))
         return 1;
-    }
     u32 context = SMP_UI_WORD(main + 152u);
     if (!smp_box_ram(context, 64u))
         return 0;
@@ -726,9 +788,7 @@ static int smp_read_transpose(int *value, int *stock_owned)
     if (!smp_box_ram(track, 44u))
         return 0;
     /* The stock getter returns a byte in d0; its upper bits are unspecified. */
-    *value = (signed char)SMP_UI_TRANSPOSE(track);
-    *stock_owned = *value != 0;
-    return 1;
+    return (signed char)SMP_UI_TRANSPOSE(track) != 0;
 }
 
 static void smp_box_draw(void *c, int filled)
@@ -748,58 +808,15 @@ static void smp_box_draw(void *c, int filled)
                 SET_PIXEL(c, 2 + 4 * k + b, 48 - r, (g[k][r][b] == '#') != filled);
 }
 
-static u32 smp_transpose_frame __attribute__((section(".data"))) = 0xFFFFFFFFu;
-static int smp_transpose_value __attribute__((section(".data"))) = 0;
-
-/* Restore the machine label now and remember the transpose for this draw.
- * MainScreenView paints the white title bar after drawing the SRC widgets. */
+/* Stock draws the track transpose and both phases of its blink in the left
+ * badge. Only substitute SMP for the normal SYN badge. */
 static void smp_transpose_prepare(void *c)
 {
-    int transpose, stock_owned;
-    if (!smp_read_transpose(&transpose, &stock_owned)) {
+    if (!smp_stock_track_badge())
         smp_box_draw(c, pixel(c, 2, 48));
-        return;
-    }
-
-    int filled = pixel(c, 2, 48);
-    if (stock_owned) {
-        /* The held TRK state supplies the background when stock text covers
-         * the normal background probe at (2,48). */
-        filled = SMP_UI_KEY_HELD(16u) != 0;
-        SMP_UI_RECT(c, 1, 43, 13, 49, filled);
-    }
-    smp_box_draw(c, filled);
-    smp_transpose_value = transpose;
-    smp_transpose_frame = wr_draws;
-}
-
-/* Draw only over an SRC page composed this frame. Reading the value directly
- * keeps it legible through preview blinking and displays zero at rest. */
-void smp_transpose_overlay(void *c)
-{
-    if (smp_transpose_frame != wr_draws)
-        return;
-    SMP_UI_RECT(c, 106, 55, 126, 62, 0);
-    TEXT(c, 0x44507EB8u, 126, 56, 4, "%+d", smp_transpose_value);   /* right aligned */
-    SMP_UI_RECT(c, 106, 55, 126, 62, -1);
 }
 
 /* a small icon for WERP's waveform page, as the DT2 draws its bottom row there */
-static void mini_seg(void *c, int x, int y)
-{
-    vline(c, x + 6, y + 1, y + 5, 0);
-    vline(c, x + 17, y + 1, y + 5, 0);
-    hline(c, x + 6, x + 17, y + 3, 0);
-}
-
-static void mini_mode(void *c, int x, int y, int mode)
-{
-    vline(c, x + 5, y + 1, y + 5, 0);
-    hline(c, x + 5, x + 14, y + 3, 1);
-    on(c, x + 13, y + 4); on(c, x + 13, y + 2);
-    TEXT(c, FONT, x + 18, y, CENTRED, "%c", mode == 0 || mode == 1 ? 'R' : 'F');
-}
-
 /* v0.25: the sample list as the DT2's (its manual 9.7): turning SAMP brings it up over the
  * right of the page, and it stays: SAMP (or UP / DOWN) moves through the slots -- the
  * track plays the one outlined, so its [TRIG] previews it -- YES keeps it, NO puts SAMP
@@ -810,6 +827,14 @@ extern const char *smp_long_name(int k);
 extern int smp_folder_count(void);
 extern const char *smp_folder_name(int f);
 extern int smp_folder_of(int k);
+#define PICKER_ROWS 6
+static int picker_first __attribute__((section(".data"))) = 0;
+
+static void picker_reset(int slot)
+{
+    picker_first = slot >= PICKER_ROWS ? slot - PICKER_ROWS + 1 : 0;
+}
+
 #define LIST_IDLE 30000u                         /* FRAMES (~1500 a second): 20 s untouched, it closes */
 int smp_lst_open __attribute__((section(".data"))) = 0;
 int smp_lst_orig __attribute__((section(".data"))) = 0;   /* SAMP when it came up */
@@ -932,8 +957,8 @@ static void mq_follow(u32 key, const char *n, int w)
 /* v0.636 (owner: holding a trig on the Digitone and turning D, "my rotating encoder D is
  * supposed to show a submenu similar to the sample selection"): with a [TRIG] held, a turn of
  * SAMP (D) sets that trig's lock, stock's way, and brings the list up over the page as the DT2
- * does, the lock's sample outlined. It follows the turns, takes no keys (UP, DOWN, YES and NO
- * are the held trig's, stock's), and goes when the trig is let go: the lock stays as turned */
+ * does, the lock's sample outlined. BUG-02: UP/DOWN edit the held sample locks
+ * one picker row per press; YES/NO retain stock's held-trig behavior. Let go: the lock list closes. */
 int smp_lst_lock __attribute__((section(".data"))) = 0;
 
 int smp_list_up(void *view)
@@ -947,8 +972,11 @@ void smp_list_hold(void)
     smp_overlay_dirty = 1;
 }
 
+extern void smp_held_sample_finish(int cancel);
 void smp_list_close(void)
 {
+    if (smp_lst_lock)
+        smp_held_sample_finish(0);
     smp_lst_open = 0;
     smp_lst_lock = 0;
     smp_overlay_dirty = 1;
@@ -969,27 +997,127 @@ static void num3(char *o, int k)
     o[3] = 0;
 }
 
-static void scrollbar(void *c, int x, int y0, int y1, int at, int n)
-{
-    vline(c, x, y0, y1, 1);
-    if (n <= 1)
-        return;
-    int h = y1 - y0 + 1, th = h / 6 < 3 ? 3 : h / 6;
-    int ty = y1 - (h - th) * at / (n - 1) - th + 1;
-    fill(c, x - 1, ty, x + 1, ty + th - 1);
-}
-
 static u32 lst_seen_at __attribute__((section(".data"))) = 0;    /* the page under it, last drawn */
+static u32 lst_seen_draw __attribute__((section(".data"))) = 0xFFFFFFFFu; /* BUG-02: actual screen generation */
 
 u32 smp_samp_turned __attribute__((section(".data"))) = 0x80000000u;   /* when SAMP was last turned (fmt.c) */
 static int list_trk __attribute__((section(".data"))) = -1;     /* the track it last saw */
 static int list_kind __attribute__((section(".data"))) = -1;    /* and its machine */
 
-static void sample_list(void *c, void *view, int slot, int kind)
+static int src_gesture __attribute__((section(".data"))) = -1;
+
+void smp_src_reset_travel(void)
 {
-    (void)c;
+    src_gesture = -1;
+}
+
+/* The stock knob accelerator needs its small one/two-count pulses to accumulate
+ * low-speed travel. Scale larger bursts. The discrete sample drawer can instead
+ * carry half counts across packets and respond immediately on a direction change. */
+int smp_src_travel(int track, int kind, int code, int delta, int pushed)
+{
+    static unsigned int last_at __attribute__((section(".data"))) = 0;
+    static int carry __attribute__((section(".data"))) = 0;
+    extern int tn_visible(void), smp_question_up(void);
+    unsigned int now = *(volatile u32 *)0x4058E8D4u;
+    if (!delta || code < 2 || code > 7 || pushed || lst_seen_draw != wr_draws ||
+        list_trk != track || list_kind != kind || SMP_IDX(kind) < 0 || !smp_list_view ||
+        !smp_ids[SMP_IDX(kind)][code - 1] || (code == 4 && !smp_lst_open) ||
+        tn_visible() || smp_question_up()) {
+        src_gesture = -1;
+        return delta;
+    }
+    if (code != 4) {
+        src_gesture = -1;
+        if (delta >= -2 && delta <= 2)
+            return delta;
+        return delta < 0 ? -((1 - delta) / 2) : (delta + 1) / 2;
+    }
+    int gesture = ((track * SMP_N + SMP_IDX(kind)) * 8 + code) * 2 + (delta < 0);
+    if (gesture != src_gesture || now - last_at > 375u)
+        carry = 1;
+    src_gesture = gesture;
+    last_at = now;
+    int counts = (delta < 0 ? -delta : delta) + carry;
+    carry = counts & 1;
+    return delta < 0 ? -(counts / 2) : counts / 2;
+}
+
+/* A sampler SRC page was painted in the current screen pass. A background or stale
+ * SRC page must never claim D from another page or machine. */
+int smp_lock_turn(int track, int kind, int delta)
+{
+    extern int smp_held_sample_step(u32 track, int base, int delta, int opening);
+    extern int smp_samp_of(int track);
+    if (!delta || lst_seen_draw != wr_draws || list_trk != track || list_kind != kind
+        || SMP_IDX(kind) < 0 || !smp_list_view)
+        return 0;
+    if (!smp_lst_lock)
+        smp_held_sample_finish(0);
+    int selected = smp_held_sample_step((u32)track, smp_samp_of(track), delta, !smp_lst_lock);
+    if (selected < 0)
+        return 0;
+    if (!smp_lst_open)
+        picker_reset(selected);
+    list_slot = selected;
+    smp_lst_open = smp_lst_lock = 1;
+    smp_samp_turned = 0x80000000u;
+    smp_list_hold();
+    return 1;
+}
+
+/* The stock held selector closes on YES or NO, keeping the edited locks.
+ * Encoder D's push closes here, then goes to stock's held-lock clear. */
+void smp_held_drawer_dismiss(void)
+{
+    extern int smp_knob_code;
+    smp_knob_code = 0;
+    smp_samp_turned = 0x80000000u;
+    list_slot = -1;
+    smp_list_close();
+}
+
+/* Transfer focus to the file menu. Its owner retains the per-step journal
+ * across trig release until an assignment, cancellation, or context change. */
+void smp_held_drawer_to_files(void)
+{
+    smp_lst_lock = 0;
+    smp_held_drawer_dismiss();
+}
+
+/* A turn belongs to SAMP only when this sampler SRC drew the current screen.
+ * The entry detent opens on the assigned slot. Later detents audition the
+ * chosen slot through the same stock parameter setter as the list arrows. */
+int smp_picker_turn(int track, int kind, int delta)
+{
+    extern int smp_samp_of(int track), smp_set_samp(int track, int slot);
+    if (!delta || lst_seen_draw != wr_draws || !smp_list_view || smp_lst_lock
+        || list_trk != track || list_kind != kind || SMP_IDX(kind) < 0)
+        return 0;
+    int slot = smp_samp_of(track);
+    if (slot < 0 || slot > 127)
+        return 0;
+    if (!smp_lst_open) {
+        smp_lst_orig = list_slot = slot;
+        smp_lst_open = 1;
+        picker_reset(slot);
+    } else {
+        int next = slot + delta;
+        if (next < 0) next = 0;
+        if (next > 127) next = 127;
+        if (next != slot && smp_set_samp(track, next) == 0)
+            list_slot = next;
+    }
+    smp_samp_turned = 0x80000000u;
+    smp_list_hold();
+    return 1;
+}
+
+static void sample_list(void *view, int slot, int kind)
+{
     u32 now = *(volatile u32 *)0x4058E8D4u;
     lst_seen_at = now;
+    lst_seen_draw = wr_draws;
     int trk = UI_TRACK;
     /* first sight of this page, another track or another machine: SAMP's value is taken as it is, and no
      * list comes up -- only turning SAMP brings it (v0.26: switching to a sample track
@@ -999,19 +1127,27 @@ static void sample_list(void *c, void *view, int slot, int kind)
         list_slot = slot;
         list_trk = trk;
         list_kind = kind;
-        smp_lst_open = 0;
-        return;
-    }
-    extern int smp_trig_held(void);
-    extern int smp_knob_code;
-    extern u32 smp_knob_at;
-    int held = smp_trig_held();
-    if (smp_lst_lock && !held) {                /* v0.636: the trig let go: the lock's list goes */
+        if (smp_lst_lock)
+            smp_held_sample_finish(0);
         smp_lst_open = 0;
         smp_lst_lock = 0;
-        smp_overlay_dirty = 1;
+        return;
+    }
+    extern int smp_picker_trig_down(void), smp_trig_held(void);
+    extern int smp_knob_code;
+    extern u32 smp_knob_at;
+    int held = smp_lst_lock ? smp_picker_trig_down() : smp_trig_held();
+    if (smp_lst_lock && !held) {                /* v0.636: the trig let go: the lock's list goes */
+        smp_list_close();
         list_slot = slot;
         return;
+    }
+    if (smp_lst_lock && held) {
+        extern int smp_held_sample_step(u32 track, int base, int delta, int opening);
+        extern int smp_samp_of(int track);
+        int selected = smp_held_sample_step((u32)trk, smp_samp_of(trk), 0, 0);
+        if (selected >= 0)
+            slot = selected;
     }
     if (slot != list_slot) {
         /* v0.27: only a turn of SAMP brings the list; a value set otherwise (TRACK + PLAY's
@@ -1026,6 +1162,7 @@ static void sample_list(void *c, void *view, int slot, int kind)
             return;
         }
         if (!smp_lst_open) {
+            picker_reset(slot);
             smp_lst_open = 1;
             smp_lst_lock = locked && !turned;
             smp_lst_orig = list_slot;
@@ -1034,9 +1171,8 @@ static void sample_list(void *c, void *view, int slot, int kind)
         list_slot = slot;
         list_at = now;
     }
-    if (smp_lst_open && now - list_at >= LIST_IDLE) {   /* left alone: kept, as YES */
-        smp_lst_open = 0;
-        smp_overlay_dirty = 1;
+    if (smp_lst_open && smp_lst_lock && now - list_at >= LIST_IDLE) {   /* left alone: kept, as YES */
+        smp_list_close();
     }
 }
 
@@ -1051,45 +1187,80 @@ int smp_list_elsewhere(void)
 int smp_list_visible(void)
 {
     u32 now = *(volatile u32 *)0x4058E8D4u;
-    return smp_lst_open && now - lst_seen_at < 3000u;
+    return smp_lst_open && lst_seen_draw == wr_draws && now - lst_seen_at < 3000u;
 }
 
-#define LIST_W 14                               /* v0.39: the list's characters a name (x 49..123) */
-#define PICKER_LEFT 20
-_Static_assert(LIST_W < 19, "the list's name buffer");
+/* The OS 1.17 sample list clips the first six rows below its bank strip. */
+#define LIST_W 16
+#define PICKER_LEFT 45
+#define PICKER_FONT 0x44507EE0u
+#define PICKER_HEADER_FONT 0x44507EF8u
 
 static void picker_pane(void *c)
 {
-    for (int y = 0; y <= 53; y++)
-        for (int x = PICKER_LEFT; x <= 127; x++)
-            SET_PIXEL(c, x, y, 0);
+    const int *cv = (const int *)c;
+    u32 *bits = (u32 *)cv[4];
+    for (int x = PICKER_LEFT; x < 128; x++) {
+        u32 *column = bits + x * cv[3];
+        column[0] = 0;
+        column[1] &= 0x3ffu;                  /* preserve the ten title rows */
+    }
     vline(c, PICKER_LEFT, 0, 53, 0);
+}
+
+static void picker_title(void *c)
+{
+    const int *cv = (const int *)c;
+    u32 *bits = (u32 *)cv[4];
+    for (int x = 17; x < 128; x++)
+        bits[x * cv[3] + 1] &= ~0x3ffu;
+    TEXT(c, PICKER_HEADER_FONT, 20, 56, 0, "%s", "Yes:");
+    on(c, 38, 57); on(c, 39, 56); on(c, 40, 57); on(c, 41, 58); on(c, 42, 59);
+    TEXT(c, PICKER_HEADER_FONT, 50, 56, 0, "%s", "No:X");
+    TEXT(c, PICKER_HEADER_FONT, 88, 56, 0, "%s", "Fn+Yes:");
+    hline(c, 120, 122, 60, 0);
+    hline(c, 120, 123, 56, 0);
+    vline(c, 120, 57, 59, 0);
+    vline(c, 123, 57, 59, 0);
+    for (int x = 17; x < 128; x++)
+        bits[x * cv[3] + 1] ^= x == 17 || x == 127 ? 0x1feu : 0x3ffu;
 }
 
 void smp_list_draw(void *c)
 {
+    const int *cv = (const int *)c;
+    if (cv[1] < 128 || cv[2] < 64 || cv[3] < 2)
+        return;
     int slot = list_slot < 0 ? 0 : list_slot;
-    int x0 = 26, x1 = 127;
+    if (slot < picker_first)
+        picker_first = slot;
+    if (slot >= picker_first + PICKER_ROWS)
+        picker_first = slot - PICKER_ROWS + 1;
     picker_pane(c);
-    LABEL(c, x0 + 9, 47, "%s", "A");
-    LABEL(c, x0 + 34, 47, "%s", "YES SET");
-    LABEL(c, x0 + 76, 47, "%s", "F+YES FILES");
-    hline(c, x0 + 3, x1 - 3, 44, 0);
-    /* Five slots around the selected row. */
-    for (int r = 0; r < 5; r++) {
-        int k = slot - 2 + r, y = 36 - 9 * r;
-        if (k < 0 || k > 127)
-            continue;
-        char ln[64], nm[19], num[4];
-        slot_name(k, ln, 63);
-        fit_name(ln, LIST_W, k == slot ? mq_off(LIST_KEY(slot)) : -1, nm);   /* v0.39 */
-        num3(num, k);
-        TEXT(c, FONT, x0 + 3, y, 0, "%s", num);
-        TEXT(c, FONT, x0 + 23, y, 0, "%s", nm);
+    if (!smp_lst_lock)
+        picker_title(c);
+    TEXT(c, PICKER_FONT, 62, 46, 0, "%s", "A");
+    invert(c, 61, 45, 65, 51);
+    hline(c, 47, 125, 43, 1);
+    for (int r = 0; r < PICKER_ROWS; r++) {
+        int k = picker_first + r, y = 35 - 7 * r;
+        if (k > 127)
+            break;
+        char name[64];
+        slot_name(k, name, 63);
+        const char *visible = name;
+        int offset = k == slot ? mq_off(LIST_KEY(slot)) : 0;
+        while (offset-- > 0 && *visible)
+            visible++;
+        TEXT(c, PICKER_FONT, 48, y, 0, "%03d %.16s", k, visible);
         if (k == slot)
-            box(c, x0 + 1, y - 2, x1 - 4, y + 7, 0);
+            invert(c, 47, y - 1, 122, y + 5);
     }
-    scrollbar(c, x1 - 1, 1, 43, slot, 128);
+    /* The stock checkerboard and its two-row thumb use the top visible row. */
+    for (int y = 0; y <= 42; y++)
+        on(c, 126 - (y & 1), y);
+    int thumb = 42 - (picker_first * 43 + 64) / 128;
+    fill(c, 124, thumb - 1, 127, thumb);
 }
 
 /* -- v0.25: the folder browser (ASSIGN SAMPLE), FUNC + YES in the list, as the DT2's +Drive
@@ -1118,6 +1289,9 @@ static u32 fb_marks[4] __attribute__((section(".data"))) = {0, 0, 0, 0};
  * -1 the top (+DRIVE, PROJECT RAM), 0 PROJECT RAM (the pool, as before), 1 +DRIVE (the
  * library, lib.c). In +DRIVE an item's "slot" is a library entry. */
 int smp_fb_store __attribute__((section(".data"))) = -1;
+int smp_fb_bank_view __attribute__((section(".data"))) = 0;
+static int fb_first __attribute__((section(".data"))) = 0;
+static u32 fb_last_directory __attribute__((section(".data"))) = 0xffffffffu;
 int smp_fb_last_store __attribute__((section(".data"))) = 0;   /* where the top's cursor lands (PROJECT RAM until +DRIVE is used) */
 #define FB_DRIVE (-4)
 #define FB_RAM (-5)
@@ -1168,6 +1342,8 @@ static void lb_mark(int k, int on)
 
 static int fb_in(int k, int folder)              /* slot K (holding something) shows in FOLDER */
 {
+    if (smp_fb_bank_view && smp_fb_store == 0 && folder == -1)
+        return 1;                               /* the bank contains every occupied RAM slot */
     int f = smp_folder_of(k);
     if (folder == FB_RECORDED)
         return f < 0 && smp_is_recording(k);
@@ -1294,21 +1470,25 @@ int smp_fb_mark_unused(void)
     return n;
 }
 
-int smp_fb_mark_count(void)
+static int fb_count_marked(int *last)
 {
+    const u32 *bits = smp_fb_store == 1 ? lb_marks : fb_marks;
+    int words = smp_fb_store == 1 ? LB_CAP / 32 : 4;
     int n = 0;
-    if (smp_fb_store == 1) {                    /* v0.45: only the ticked bits (each redraw asks: */
-        for (int i = 0; i < LB_CAP / 32; i++)   /* 16,384 entries one by one lagged the keys) */
-            for (u32 w = lb_marks[i], b = 0; w; w >>= 1, b++)
-                if (w & 1u)
-                    n += smp_lib_used(32 * i + (int)b);
-        return n;
+    for (int i = 0; i < words; i++) {
+        for (u32 w = bits[i], b = 0; w; w >>= 1, b++) {
+            int entry = 32 * i + (int)b;
+            if ((w & 1u) && (smp_fb_store == 1 ? smp_lib_used(entry) : !smp_slot_empty(entry))) {
+                n++;
+                if (last)
+                    *last = entry;
+            }
+        }
     }
-    for (int k = 0; k < 128; k++)
-        if (smp_fb_marked(k) && !smp_slot_empty(k))
-            n++;
     return n;
 }
+
+int smp_fb_mark_count(void) { return fb_count_marked(0); }
 
 /* FOLDER's samples: how many, and how many of them marked; v0.40: in +DRIVE, DEEP counts
  * those in its folders too (a folder's row), else only its own (the list inside it) */
@@ -1515,9 +1695,10 @@ static void lb_list_make(void)
 {
     if (lb_list_folder == smp_fb_folder && lb_list_rev == smp_lib_rev)
         return;
+    extern int smp_lib_next_used(int start);
     lb_list_n = 0;
-    for (int k = 0; k < LB_CAP; k++)
-        if (lb_in(k, smp_fb_folder))
+    for (int k = smp_lib_next_used(0); k >= 0; k = smp_lib_next_used(k + 1))
+        if (smp_lib_folder_of(k) == smp_fb_folder)
             lb_list[lb_list_n++] = (u16)k;
     lb_list_folder = smp_fb_folder;
     lb_list_rev = smp_lib_rev;
@@ -1525,6 +1706,8 @@ static void lb_list_make(void)
 
 int smp_fb_count(void)
 {
+    if (smp_fb_store == 0 && smp_fb_bank_view)
+        return 128;                             /* OFF, then A001 through A127 in slot order */
     int n = 0;
     if (smp_fb_store == -1)
         return 2;                               /* v0.31: +DRIVE, PROJECT RAM */
@@ -1550,6 +1733,11 @@ int smp_fb_count(void)
 int smp_fb_item(int i, int *slot)
 {
     *slot = -1;
+    if (smp_fb_store == 0 && smp_fb_bank_view) {
+        if (i > 0 && i < 128)
+            *slot = i - 1;
+        return i == 0 ? FB_BANK_OFF : -1;
+    }
     if (smp_fb_store == -1)
         return i == 0 ? FB_DRIVE : i == 1 ? FB_RAM : -1;
     if (smp_fb_store == 1) {                    /* v0.40: the folders in it, then its samples */
@@ -1581,6 +1769,25 @@ int smp_fb_item(int i, int *slot)
     return -1;
 }
 
+void smp_fb_quick_start(int source_slot)
+{
+    extern int smp_lib_source_of(int slot);
+    fb_last_directory = 0xffffffffu;
+    int entry = smp_lib_source_of(source_slot);
+    smp_fb_store = 1;
+    smp_fb_bank_view = 0;
+    smp_fb_folder = entry < 0 ? -1 : smp_lib_folder_of(entry);
+    smp_fb_cur = 0;
+    if (entry < 0 || smp_fb_folder < 0)
+        return;
+    int rows = smp_fb_count();                  /* rebuild the folder's contiguous entry list */
+    for (int i = 0; i < lb_list_n; i++)
+        if (lb_list[i] == entry) {
+            smp_fb_cur = rows - lb_list_n + i;
+            return;
+        }
+}
+
 /* the item that is folder F in the list it is in (to land on it coming back up): the top's,
  * v0.40: in +DRIVE its parent's */
 int smp_fb_index_of(int f)
@@ -1606,22 +1813,6 @@ int smp_fb_up(void)
     smp_fb_cur = smp_fb_index_of(back);         /* (its parent's list) */
     smp_fb_folder = smp_fb_store == 1 ? smp_lib_folder_parent(back) : -1;
     return 1;
-}
-
-/* v0.40: the open folder's path for the title, "TRANCE STARTER PACK/KICKS/808" */
-static void fb_path(int f, char *out, int room)
-{
-    int chain[8], n = 0, o = 0;
-    for (; f >= 0 && n < 8; f = smp_lib_folder_parent(f))
-        chain[n++] = f;
-    while (n-- > 0) {
-        const char *nm = smp_lib_folder_name(chain[n]);
-        for (int j = 0; nm[j] && j < 31 && o < room - 2; j++)
-            out[o++] = nm[j];
-        if (n && o < room - 2)
-            out[o++] = '/';
-    }
-    out[o] = 0;
 }
 
 static const char *fb_folder_name(int f)
@@ -1655,42 +1846,83 @@ int smp_fb_visible(void)
  * folder they go to; CREATE FOLDER (the DT2's 13.6.5) */
 int smp_fb_moving __attribute__((section(".data"))) = 0;
 
-static int lib_actions(int on_folder, signed char *out)
+static int menu_marks __attribute__((section(".data"))) = 0;
+static int menu_single __attribute__((section(".data"))) = -1;
+
+void smp_fb_open_actions(void)
 {
+    menu_single = -1;
+    menu_marks = fb_count_marked(&menu_single);
+    smp_fb_mcur = 0;
+    smp_fb_menu = 1;
+}
+
+int smp_fb_action_target(int hovered)
+{
+    if (menu_marks != 1)
+        return hovered;
+    if (!smp_fb_marked(menu_single) ||
+        (smp_fb_store == 1 ? !smp_lib_used(menu_single) : smp_slot_empty(menu_single)))
+        return -1;
+    return menu_single;
+}
+
+int smp_fb_explicit_selection(void)
+{
+    return smp_fb_menu == 1 && menu_marks > 0 && (smp_fb_store == 1 || smp_fb_bank_view);
+}
+
+/* Use the same list for the displayed order and activation. A marked set
+ * offers its bulk actions. A single file also supports track load and rename. */
+static int file_actions(int on_folder, signed char *out)
+{
+    extern int smp_fb_quick;
     int n = 0;
-    out[n++] = 4;                               /* LOAD TO PROJ */
-    if (!on_folder)
-        out[n++] = 0;                           /* LOAD TRK */
-    out[n++] = 3;                               /* SELECT ALL */
-    if (smp_fb_moving)
-        out[n++] = 6;                           /* MOVE HERE */
-    else if (!on_folder)
-        out[n++] = 5;                           /* MOVE SELECTED */
-    out[n++] = 2;                               /* DELETE */
-    out[n++] = 7;                               /* CREATE FOLDER */
+    if (smp_fb_quick && !on_folder) {
+        out[n++] = FB_QUICK_ASSIGN;
+    } else if (smp_fb_store == 1) {
+        out[n++] = 4;                            /* LOAD TO PROJECT */
+        if (!on_folder && menu_marks < 2)
+            out[n++] = 0;                        /* LOAD TO TRK */
+        out[n++] = 3;                            /* SELECT ALL */
+        if (!on_folder && menu_marks)
+            out[n++] = FB_DESELECT;
+        if (smp_fb_moving)
+            out[n++] = 6;                        /* MOVE HERE */
+        else if (!on_folder)
+            out[n++] = 5;                        /* MOVE SELECTED */
+        if (!on_folder && menu_marks == 1)
+            out[n++] = 1;                        /* RENAME */
+        out[n++] = 2;                            /* DELETE */
+        out[n++] = 7;                            /* CREATE FOLDER */
+    } else if (on_folder) {
+        out[n++] = 3; out[n++] = 2; out[n++] = 8;
+    } else if (smp_fb_bank_view && menu_marks) {
+        out[n++] = 3; out[n++] = 8; out[n++] = FB_DESELECT; out[n++] = 2;
+        if (menu_marks == 1) {
+            out[n++] = 0; out[n++] = 1;
+        }
+    } else {
+        out[n++] = 0; out[n++] = 1; out[n++] = 2; out[n++] = 3; out[n++] = 8;
+    }
+    if (!on_folder) {
+        out[n++] = FB_PREVIEW;
+        out[n++] = FB_AUTO_PREVIEW;
+    }
     return n;
 }
 
 int smp_fb_nactions(int on_folder)
 {
-    signed char a[8];
-    if (smp_fb_store == 1)
-        return lib_actions(on_folder, a);
-    return on_folder ? 3 : 5;                   /* v0.45: SELECT UNUSED */
+    signed char actions[10];
+    return file_actions(on_folder, actions);
 }
 
-/* the action at place A of the SAMPLE ACTION menu: 0 LOAD TO TRK, 1 RENAME, 2 DELETE (in
- * PROJECT RAM: UNLOAD), 3 SELECT ALL, 4 LOAD TO PROJECT (v0.31: +DRIVE), 5 MOVE SELECTED,
- * 6 MOVE HERE, 7 CREATE FOLDER (v0.33: +DRIVE), 8 SELECT UNUSED (v0.45: PROJECT RAM) */
-int smp_fb_action(int on_folder, int a)
+int smp_fb_action(int on_folder, int index)
 {
-    static const signed char ram_s[5] = {0, 1, 2, 3, 8}, ram_f[3] = {3, 2, 8};   /* v0.45: 8 SELECT UNUSED, last: DELETE keeps its place */
-    if (smp_fb_store == 1) {
-        signed char l[8];
-        int n = lib_actions(on_folder, l);
-        return l[a < 0 ? 0 : a > n - 1 ? n - 1 : a];
-    }
-    return on_folder ? ram_f[a < 0 ? 0 : a > 2 ? 2 : a] : ram_s[a < 0 ? 0 : a > 4 ? 4 : a];
+    signed char actions[10];
+    int count = file_actions(on_folder, actions);
+    return actions[index < 0 ? 0 : index >= count ? count - 1 : index];
 }
 
 /* v0.39: ERASE MOD DATA's screens (erase.c; the keys in rec.c): the two questions, the
@@ -1746,15 +1978,14 @@ static int er_draw(void *c)
     return 1;
 }
 
-/* v0.39: the browser's characters a name: what fits before the slot (">A003") or the
- * folder icon at x 109 in the widest glyphs (five pixels; v0.38 cut at 18 and let the
- * rest run under the label); with the action menu up, before it (x 62) */
+/* The action sheet overlays the full-width parent list. The selected name keeps
+ * the same width and marquee phase underneath it and after it closes. */
 #define FB_W 21
 #define FB_SLOT_W 21
-#define FB_MENU_W 11
-_Static_assert(FB_SLOT_W <= FB_W && FB_MENU_W <= FB_W && FB_W < 24, "a row's name fits its buffers (FB_W + 3, the record's 24)");
+#define FB_BANK_NAME_W 16  /* native RAM entry format "%c%03d:%.16s" */
+_Static_assert(FB_SLOT_W <= FB_W && FB_BANK_NAME_W <= FB_W && FB_W < 24, "a row's name fits its buffers (FB_W + 3, the record's 24)");
 char smp_fb_rowtext[6][24] __attribute__((section(".data")));   /* each row's name as drawn, once all are (the gate reads it) */
-#define FB_TITLE_W 22                           /* v0.40: +DRIVE's title, the open folder's path */
+#define FB_TITLE_W 22                           /* native menu title names the current folder */
 char smp_fb_titletext[24] __attribute__((section(".data")));    /* as last drawn (the gate reads it) */
 static char rows_drawn[6][24] __attribute__((section(".data")));
 static void row_text(int r, const char *nm)
@@ -1767,8 +1998,9 @@ static void row_text(int r, const char *nm)
 }
 static u32 fb_key(void)                         /* which row is selected, where */
 {
+    u32 menu = smp_fb_menu == 1 ? 0u : (u32)smp_fb_menu;
     return 0x80000000u | (u32)((smp_fb_store + 2) & 3) << 28 | (u32)((smp_fb_folder + 8) & 0xFF) << 20
-           | (u32)(smp_fb_menu & 7) << 16 | (u32)(smp_fb_cur & 0xFFFF);   /* 0..6: v0.39's ERASE menus too */
+           | (menu & 7u) << 16 | (u32)(smp_fb_cur & 0xFFFF);   /* 0..6: v0.39's ERASE menus too */
 }
 
 /* rec_poll, every UI pass: the selected row's marquee (above) */
@@ -1785,7 +2017,7 @@ void smp_marquee_poll(void)
             mq_follow(key, 0, 0);
             return;
         }
-        int f = smp_fb_item(smp_fb_cur, &slot), w = smp_fb_menu ? FB_MENU_W : FB_W;
+        int f = smp_fb_item(smp_fb_cur, &slot), w = FB_W;
         char ln[64];
         const char *nm = ln;
         if (slot < 0)
@@ -1794,9 +2026,9 @@ void smp_marquee_poll(void)
             nm = smp_lib_name(slot);
         else {
             slot_name(slot + 1, ln, 63);
-            w = smp_fb_menu ? FB_MENU_W : FB_SLOT_W;
+            w = smp_fb_bank_view ? FB_BANK_NAME_W : FB_SLOT_W;
         }
-        if (slot >= 0 && !smp_fb_menu && fb_st(slot))
+        if (slot >= 0 && fb_st(slot))
             w -= FB_ST_CHARS;
         mq_follow(key, nm, w);
     } else if (smp_lst_open && list_slot >= 0) {
@@ -1811,116 +2043,263 @@ void smp_marquee_poll(void)
         mq_key = 0xFFFFFFFFu;                   /* closed: it starts again when opened */
 }
 
-void smp_fb_draw(void *c, int samp)
+/* Digitakt II's SampleManager uses its narrow menu font, seven eight-pixel
+ * rows and a separate three-column action view (OS 1.17, manual pp. 70–72). */
+static void clear(void *c, int x0, int y0, int x1, int y1);
+extern int smp_fb_quick, smp_quick_slot;
+extern u32 smp_frames(int slot);
+
+static int fb_text_width(const char *s)
 {
-    for (int y = 0; y <= 63; y++)
-        for (int x = 0; x <= 127; x++)
-            SET_PIXEL(c, x, y, 0);
-    if (er_draw(c))
-        return;
+    const u8 *width = *(const u8 *const *)0x402941D8u;   /* narrow font's 256 advances */
+    int n = 0;
+    for (; *s; s++) n += width[(u8)*s] + 1;
+    return n > 0 ? n - 1 : 0;
+}
+
+/* SampleBrowserPopupMenuView uses the stock 3-wide menu face. Its ink is
+ * recorded separately from the directory face and its word-space is 2px. */
+#define FB_ACTION_FONT 0x44507ED8u   /* raw 0x40293c64; DT2 0x402a9674 */
+#define FB_BANK_FONT   0x44507E78u   /* DT2's fixed destination letter */
+
+/* These seven-pixel bands start on row 1 of an eight-pixel cell. On the
+ * full sample manager they extend through the title area of the OLED. */
+static void fb_inverse_band(void *c, int x0, int x1, int y)
+{
+    const int *canvas = (const int *)c;
+    if (x0 < 0 || x1 >= canvas[1] || y < 0 || y + 6 >= canvas[2]) return;
+    u32 *column = (u32 *)canvas[4] + x0 * canvas[3] + (y >> 5);
+    u32 mask = 0xfe000000u >> (y & 31);
+    for (int x = x0; x <= x1; x++, column += canvas[3]) *column ^= mask;
+}
+
+static void fb_heading(void *c, int samp, int marked, int pending)
+{
     char num[4];
     num3(num, samp);
-    int marks = smp_fb_mark_count(), pend = smp_lib_pending();
-    if (fb_load_retry && marks && smp_fb_store == 1 && pend)
-        LABEL(c, 64, 57, "LOADING %d  RETRY %d", pend, marks);
-    else if (fb_load_retry && marks && smp_fb_store == 1)
-        LABEL(c, 64, 57, "LOAD AGAIN: %d LEFT", marks);
-    else if (pend)                              /* v0.31: LOAD TO PROJECT under way */
-        LABEL(c, 64, 57, "LOADING TO PROJECT %d", pend);
-    else if (marks)
-        LABEL(c, 64, 57, "%d SELECTED", marks);
-    else if (smp_fb_store == -1)
-        LABEL(c, 64, 57, "%s", "SAMPLES");
-    else if (smp_fb_folder == -1 && smp_fb_store == 1)
-        LABEL(c, 64, 57, "%s", "+DRIVE");
-    else if (smp_fb_folder == -1)
-        LABEL(c, 64, 57, "ASSIGN SAMPLE > A%s", num);
-    else if (smp_fb_store == 1) {               /* v0.40: the path, head...tail if long */
-        char path[200], t[FB_TITLE_W + 3];
-        fb_path(smp_fb_folder, path, (int)sizeof path);
-        fit_name(path, FB_TITLE_W, -1, t);
-        folder_icon(c, 2, 57);
-        LABEL(c, 64, 57, "%s", t);
-        for (int j = 0; j < 24; j++)
-            smp_fb_titletext[j] = j < FB_TITLE_W + 2 ? t[j] : 0;
-    } else {
-        folder_icon(c, 2, 57);
-        LABEL(c, 64, 57, "%.22s", fb_folder_name(smp_fb_folder));
+    if (fb_load_retry && marked && smp_fb_store == 1 && pending)
+        TEXT(c, PICKER_FONT, 63, 58, CENTRED, "LOADING %d  RETRY %d", pending, marked);
+    else if (fb_load_retry && marked && smp_fb_store == 1)
+        TEXT(c, PICKER_FONT, 63, 58, CENTRED, "LOAD AGAIN: %d LEFT", marked);
+    else if (pending)
+        TEXT(c, PICKER_FONT, 63, 58, CENTRED, "LOADING TO PROJECT %d", pending);
+    else if (marked)
+        TEXT(c, PICKER_FONT, 63, 58, CENTRED, "%d SELECTED", marked);
+    else if (smp_fb_quick)
+        TEXT(c, PICKER_FONT, 63, 58, CENTRED, "ASSIGN SAMPLE %c A%s", 0x9b, num);
+    else if (smp_fb_store < 0)
+        TEXT(c, PICKER_FONT, 63, 58, CENTRED, "%s", "SAMPLES");
+    else if (smp_fb_store == 0)
+        TEXT(c, PICKER_FONT, 64, 58, CENTRED, "RAM %c BANK A", 0x9b);
+    else {
+        char title[FB_TITLE_W + 3];
+        const char *label = "/";
+        if (smp_fb_folder >= 0) {
+            fit_name(smp_lib_folder_name(smp_fb_folder), FB_TITLE_W, -1, title);
+            label = title;
+        }
+        int x = 60 - (9 + fb_text_width(label)) / 2;
+        if (x < 1) x = 1;
+        folder_icon(c, x, 58);
+        TEXT(c, PICKER_FONT, x + 9, 58, 0, "%s", label);
+        int j = 0;
+        for (; j < 23 && label[j]; j++) smp_fb_titletext[j] = label[j];
+        for (; j < 24; j++) smp_fb_titletext[j] = 0;
     }
-    hline(c, 0, 127, 55, 0);
-    int n = smp_fb_count();
-    if (n == 0) {
-        TEXT(c, FONT, 64, 28, CENTRED, "%s", smp_fb_store == 1 ? (smp_fb_folder == -1 ? "+DRIVE EMPTY" : "EMPTY FOLDER")
-                                                 : "NO SAMPLES");
+    fb_inverse_band(c, 0, 125, 57);
+    SET_PIXEL(c, 0, 57, 0); SET_PIXEL(c, 125, 57, 0);
+    SET_PIXEL(c, 0, 63, 0); SET_PIXEL(c, 125, 63, 0);
+}
+
+static void fb_rail(void *c, int top, int total)
+{
+    /* Native right-arrow tab at the edge of the list. */
+    vline(c, 127, 0, 28, 0);
+    vline(c, 127, 34, 63, 0);
+    vline(c, 126, 30, 32, 0);
+    on(c, 127, 31);
+    if (total <= 7) return;
+    int bank = smp_fb_store == 0 && smp_fb_bank_view;
+    int height = bank ? 2 : (56 * 7 + total / 2) / total;
+    if (height < 2) height = 2;
+    int start = bank ? 56 : 55;
+    int first = start - top * (start + 1 - height) / (total - 7), last = first - height + 1;
+    for (int y = 0; y <= start; y++) {
+        if (y == first || y == last) hline(c, 121, 125, y, 0);
+        else if (y < first && y > last) { on(c, 121, y); on(c, 125, y); }
+        else { on(c, 123 + ((y & 1) ? -1 : 0), y); if (y & 1) on(c, 124, y); }
+    }
+}
+
+static void fb_sample_line(void *c, int slot, int y, int selected, int right, char *nm)
+{
+    int drive = smp_fb_store == 1;
+    int resident = drive ? smp_lib_slot_of(slot) : slot;
+    int stereo = fb_st(slot);
+    char full[64], num[4];
+    const char *name;
+    if (drive) name = smp_lib_name(slot);
+    else { slot_name(slot + 1, full, 63); name = full; }
+    int flat = !drive && smp_fb_bank_view;
+    int w = drive ? FB_W : flat ? FB_BANK_NAME_W : FB_SLOT_W;
+    if (stereo) w -= FB_ST_CHARS;
+    fit_name(name, w, selected ? mq_off(fb_key()) : flat ? 0 : -1, nm);
+    if (drive) {
+        TEXT(c, PICKER_FONT, 8, y, 0, "%s", nm);
+        if (stereo || resident >= 0) clear(c, stereo ? 74 : 88, y - 1, right, y + 5);
+        if (stereo) TEXT(c, PICKER_FONT, 75, y, 0, "%s", "ST");
+        if (resident >= 0) {
+            num3(num, resident + 1);
+            TEXT(c, PICKER_FONT, 92, y, 0, "A%s", num);
+            vline(c, 89, y + 1, y + 3, 0); on(c, 90, y + 2);
+        }
+    } else {
+        num3(num, slot + 1);
+        TEXT(c, PICKER_FONT, 8, y, 0, "A%s:%s", num, nm);
+        clear(c, stereo ? 83 : 97, y - 1, right, y + 5);
+        if (smp_slot_empty(slot)) return;
+        if (stereo) TEXT(c, PICKER_FONT, 84, y, 0, "%s", "ST");
+        /* Keep intermediate arithmetic in range at the full sample-pool size. */
+        u32 bytes = smp_frames(slot) * (smp_slot_fmt(slot) == 1 ? 2u : 4u);
+        u32 mb100 = (bytes >> 20) * 100u + (((bytes & 0xfffffu) * 100u + 0x80000u) >> 20);
+        TEXT(c, PICKER_FONT, 98, y, 0, "%d.%02dMB", (int)(mb100 / 100u), (int)(mb100 % 100u));
+    }
+}
+
+static void fb_list(void *c, int n, int top)
+{
+    int right = n > 7 ? 119 : 125;
+    for (int r = 0; r < 6; r++) row_text(r, "");
+    for (int r = 0; r < 7 && top + r < n; r++) {
+        int i = top + r, y = 50 - 8*r, slot, active = i == smp_fb_cur;
+        int f = smp_fb_item(i, &slot);
+        int marked = slot >= 0 ? smp_fb_marked(slot) : f != FB_BANK_OFF && smp_fb_folder_full(f);
+        char nm[FB_W + 3];
+        if (f == FB_BANK_OFF) {
+            TEXT(c, PICKER_FONT, 8, y, 0, "%s", "A000:OFF");
+            nm[0] = 'O'; nm[1] = 'F'; nm[2] = 'F'; nm[3] = 0;
+        } else if (slot < 0) {
+            fit_name(fb_folder_name(f), FB_W, active ? mq_off(fb_key()) : -1, nm);
+            TEXT(c, PICKER_FONT, 8, y, 0, "%s", nm);
+            folder_icon(c, right - 10, y);
+        } else fb_sample_line(c, slot, y, active, right, nm);
+        if (r < 6) row_text(r, nm);
+        if (marked) {
+            on(c, 2, y + 2); on(c, 3, y + 1); on(c, 4, y + 2); on(c, 5, y + 3); on(c, 6, y + 4);
+        }
+        if (active) fb_inverse_band(c, 0, right, y - 1);
+    }
+    for (int r = 0; r < 6; r++)
+        for (int j = 0; j < 24; j++) smp_fb_rowtext[r][j] = rows_drawn[r][j];
+    fb_rail(c, top, n);
+}
+
+static void fb_action_line(void *c, int act, int y, int all)
+{
+    extern int smp_quick_menu_slot, smp_fb_auto_preview;
+    static const char *const names[] = {"", "RENAME", "", "", "LOAD TO PROJECT", "MOVE SELECTED",
+        "MOVE HERE", "CREATE FOLDER", "SELECT UNUSED", "PREVIEW", "", "", "DESELECT ALL"};
+    if (act == FB_QUICK_ASSIGN) {
+        if (smp_quick_menu_slot > 0)
+            TEXT(c, FB_ACTION_FONT, 63, y, 0, "ASSIGN TO A%03d", smp_quick_menu_slot);
+        else
+            TEXT(c, FB_ACTION_FONT, 63, y, 0, "%s", "NO FREE SLOT");
+    } else if (act == 0)
+        TEXT(c, FB_ACTION_FONT, 63, y, 0, "LOAD TO TRK %02d", (int)UI_TRACK + 1);
+    else if (act == 2)
+        TEXT(c, FB_ACTION_FONT, 63, y, 0, "%s", smp_fb_store ? "DELETE" : "UNLOAD");
+    else if (act == 3)
+        TEXT(c, FB_ACTION_FONT, 63, y, 0, "%s", all ? "DESELECT ALL" : "SELECT ALL");
+    else if (act == FB_AUTO_PREVIEW)
+        TEXT(c, FB_ACTION_FONT, 63, y, 0, "AUTO-PREVIEW %c", smp_fb_auto_preview ? 0x16 : 0x15);
+    else if (act >= 0 && act < (int)(sizeof names / sizeof names[0]))
+        TEXT(c, FB_ACTION_FONT, 63, y, 0, "%s", names[act]);
+}
+
+static void fb_actions_draw(void *c, int marked)
+{
+    int slot, f = smp_fb_item(smp_fb_cur, &slot), on_folder = slot < 0;
+    int del = smp_fb_delete_count(slot, f);
+    /* The native action view leaves the first 18 pixels of the parent list
+     * dimmed. Folder/file operations and their state still belong to rec.c. */
+    for (int y = 0; y <= 63; y++)
+        for (int x = 0; x < 17; x++)
+            if (!((63-y) & 1) || ((x ^ ((63-y) >> 1)) & 1) == 0) SET_PIXEL(c, x, y, 0);
+    clear(c, 17, 0, 127, 63);
+    vline(c, 18, 0, 28, 0); vline(c, 18, 34, 63, 0);
+    vline(c, 18, 30, 32, 0); on(c, 17, 31);
+    vline(c, 58, 1, 63, 1);
+    int count = marked ? marked : !on_folder;
+    /* Native sidebar thresholds. Five-digit library counts use its left
+     * margin to keep the full value inside the separator at column 58. */
+    if (count == 0)
+        TEXT(c, FB_ACTION_FONT, 23, 55, 0, "%s", "NO SAMPLE");
+    else if (count < 10)
+        TEXT(c, FB_ACTION_FONT, 23, 55, 0, "%d SAMPLE%s", count, count == 1 ? "" : "S");
+    else
+        TEXT(c, FB_ACTION_FONT, count >= 10000 ? 21 : 23, 55, 0, "%d SAMP", count);
+    TEXT(c, FB_ACTION_FONT, 23, 49, 0, "%s", "SELECTED");
+    hline(c, 23, 54, 43, 1);
+    if (smp_fb_store == 1 && !smp_fb_quick) {
+        TEXT(c, PICKER_FONT, 23, 33, 0, "%s", "DESTIN.:");
+        TEXT(c, PICKER_FONT, 23, 25, 0, "%s", "RAM");
+        TEXT(c, PICKER_FONT, 23, 19, 0, "%s", "BANK");
+        TEXT(c, FB_BANK_FONT, 46, 21, CENTRED, "%s", "A");
+    }
+    if (smp_fb_menu == 2) {
+        const char *w = smp_fb_store == 1 ? "DELETE" : "UNLOAD";
+        if (del == 1) TEXT(c, PICKER_FONT, 63, 42, 0, "%s?", w);
+        else TEXT(c, PICKER_FONT, 63, 42, 0, "%s %d?", w, del);
+        TEXT(c, PICKER_FONT, 63, 34, 0, "%s", "YES / NO");
         return;
     }
-    if (smp_fb_cur >= n)
-        smp_fb_cur = n - 1;
-    if (smp_fb_cur < 0)
-        smp_fb_cur = 0;
-    int top = smp_fb_cur - 2;
-    if (top > n - 6)
-        top = n - 6;
-    if (top < 0)
-        top = 0;
-    int wide = smp_fb_menu ? 62 : 123;          /* the action menu takes the right half */
-    for (int r = 0; r < 6; r++)
-        row_text(r, "");
-    for (int r = 0; r < 6 && top + r < n; r++) {
-        int i = top + r, y = 46 - 9 * r, slot;
-        int f = smp_fb_item(i, &slot);
-        if (slot < 0) {
-            char nm[FB_W + 3];
-            fit_name(fb_folder_name(f), smp_fb_menu ? FB_MENU_W : FB_W, i == smp_fb_cur ? mq_off(fb_key()) : -1, nm);
-            TEXT(c, FONT, 3, y, 0, "%s", nm);
-            row_text(r, nm);
-            if (!smp_fb_menu)
-                folder_icon(c, 112, y);
-            if (smp_fb_folder_full(f))          /* v0.29: every sample in it marked */
-                invert(c, 1, y - 1, wide - 1, y + 6);
-        } else if (smp_fb_store == 1) {         /* v0.31: a library sample; its slot if in the pool */
-            char sn[4];
-            int s = smp_lib_slot_of(slot);
-            char nm[FB_W + 3];                       /* v0.39: head...tail; the selected one scrolls */
-            int st = !smp_fb_menu && fb_st(slot);
-            fit_name(smp_lib_name(slot), smp_fb_menu ? FB_MENU_W : FB_W - (st ? FB_ST_CHARS : 0), i == smp_fb_cur ? mq_off(fb_key()) : -1, nm);
-            TEXT(c, FONT, 3, y, 0, "%s", nm);
-            row_text(r, nm);
-            if (st)
-                LABEL(c, 98, y, "%s", "ST");
-            if (!smp_fb_menu && s >= 0) {
-                num3(sn, s + 1);
-                LABEL(c, 109, y, ">A%s", sn);
-            }
-            if (smp_fb_marked(slot))
-                invert(c, 2, y - 1, wide - 1, y + 6);
-        } else {
-            char ln[64], nm[FB_W + 3], sn[4];
-            slot_name(slot + 1, ln, 63);
-            int st = !smp_fb_menu && fb_st(slot);
-            fit_name(ln, smp_fb_menu ? FB_MENU_W : FB_SLOT_W - (st ? FB_ST_CHARS : 0), i == smp_fb_cur ? mq_off(fb_key()) : -1, nm);
-            TEXT(c, FONT, 3, y, 0, "%s", nm);
-            row_text(r, nm);
-            if (st)
-                LABEL(c, 98, y, "%s", "ST");
-            if (!smp_fb_menu) {
-                num3(sn, slot + 1);
-                LABEL(c, 109, y, ">A%s", sn);  /* the slot it plays from */
-                if (slot + 1 == samp)
-                    fill(c, 0, y, 1, y + 4);   /* the track's own */
-            }
-            if (smp_fb_marked(slot))            /* v0.29: marked, drawn lit */
-                invert(c, 2, y - 1, wide - 1, y + 6);
-        }
-        if (i == smp_fb_cur)
-            box(c, 0, y - 2, wide, y + 7, 0);
+    int n = smp_fb_nactions(on_folder), first = smp_fb_mcur >= 8 ? smp_fb_mcur - 7 : 0;
+    int all = on_folder ? smp_fb_folder_full(f) : !smp_fb_explicit_selection() && smp_fb_here_full();
+    for (int i=first; i<n && i<first+8; i++) {
+        int y = 58 - 8*(i-first);
+        fb_action_line(c, smp_fb_action(on_folder,i),y,all);
+        if (i == smp_fb_mcur) fb_inverse_band(c, 60, n > 8 ? 118 : 122, y - 1);
     }
-    for (int r = 0; r < 6; r++)
-        for (int j = 0; j < 24; j++)
-            smp_fb_rowtext[r][j] = rows_drawn[r][j];
-    scrollbar(c, 126, 1, 53, smp_fb_cur, n);
+    if (n > 8) {
+        /* Single marked +Drive file: a 5-pixel rail over all eight rows. */
+        int height = (64 * 8 + n / 2) / n;
+        int top = 63 - first * (64 - height) / (n - 8);
+        int bottom = top - height + 1;
+        for (int y = 0; y < 64; y++) {
+            if (y == top || y == bottom) hline(c, 123, 127, y, 0);
+            else if (y > bottom && y < top) { on(c, 123, y); on(c, 127, y); }
+            else if (y & 1) { on(c, 124, y); on(c, 126, y); }
+            else on(c, 125, y);
+        }
+    }
+}
+
+void smp_fb_draw(void *c, int samp)
+{
+    clear(c, 0, 0, 127, 63);
+    if (er_draw(c)) return;
+    int marked = smp_fb_mark_count(), n = smp_fb_count();
+    fb_heading(c, smp_fb_quick ? smp_quick_slot : samp, marked, smp_lib_pending());
+    if (n == 0) {
+        TEXT(c, PICKER_FONT, 63, 28, CENTRED, "%s", smp_fb_store == 1 ? (smp_fb_folder == -1 ? "+DRIVE EMPTY" : "EMPTY FOLDER") : "NO SAMPLES");
+        fb_rail(c, 0, 0);
+        return;
+    }
+    if (smp_fb_cur >= n) smp_fb_cur = n - 1;
+    if (smp_fb_cur < 0) smp_fb_cur = 0;
+    /* SampleManager's selected row advances within the seven visible slots
+     * before its directory window shifts by a single row (DT2 0x40114aac). */
+    u32 directory = ((u32)(smp_fb_store + 1) << 16) | ((u32)smp_fb_bank_view << 15) | (u32)(smp_fb_folder + 8);
+    if (directory != fb_last_directory) {
+        fb_last_directory = directory;
+        fb_first = 0;
+    }
+    if (fb_first > n - 7) fb_first = n > 7 ? n - 7 : 0;
+    if (smp_fb_cur < fb_first) fb_first = smp_fb_cur;
+    if (smp_fb_cur >= fb_first + 7) fb_first = smp_fb_cur - 6;
+    fb_list(c, n, fb_first);
 #ifdef MOD_VERSION
-    if (smp_fb_store == -1 && !smp_fb_menu)     /* v0.39: the mod's version under the two stores */
+    if (smp_fb_store == -1 && !smp_fb_menu)
         LABEL(c, 64, 3, "%s", "MOD v" MOD_VERSION);
 #endif
     if (smp_fb_menu == 3) {                     /* v0.39: +DRIVE's own menu (the top): ERASE MOD DATA */
@@ -1933,52 +2312,7 @@ void smp_fb_draw(void *c, int samp)
         box(c, 66, 35, 124, 54, 0);
         return;
     }
-    if (smp_fb_menu) {                          /* SAMPLE ACTION, as the DT2's: a list at the right */
-        for (int y = 0; y <= 54; y++)
-            for (int x = 65; x <= 124; x++)
-                SET_PIXEL(c, x, y, 0);
-        vline(c, 65, 0, 54, 1);
-        int slot, f = smp_fb_item(smp_fb_cur, &slot), on_folder = slot < 0;
-        int del = smp_fb_delete_count(slot, f);
-        if (smp_fb_menu == 2) {
-            const char *w = smp_fb_store == 1 ? "DELETE" : "UNLOAD";   /* v0.31: the pool's is UNLOAD */
-            if (del == 1)
-                TEXT(c, FONT, 95, 38, CENTRED, "%s?", w);
-            else
-                TEXT(c, FONT, 95, 38, CENTRED, "%s %d?", w, del);
-            LABEL(c, 95, 24, "%s", "YES / NO");
-            return;
-        }
-        int all = on_folder ? smp_fb_folder_full(f) : smp_fb_here_full();   /* v0.40: a list: its own */
-        for (int a = 0; a < smp_fb_nactions(on_folder); a++) {
-            int y = 46 - 9 * a;
-            int act = smp_fb_action(on_folder, a);
-            const char *w = smp_fb_store == 1 ? "DELETE" : "UNLOAD";
-            if (act == 4)
-                TEXT(c, FONT, 68, y, 0, "%s", "LOAD TO PROJ");
-            else if (act == 0)
-                TEXT(c, FONT, 68, y, 0, "LOAD TRK %d", (int)UI_TRACK + 1);
-            else if (act == 1)
-                TEXT(c, FONT, 68, y, 0, "%s", "RENAME");
-            else if (act == 5)
-                TEXT(c, FONT, 68, y, 0, "%s", "MOVE SELECT");
-            else if (act == 6)
-                TEXT(c, FONT, 68, y, 0, "%s", "MOVE HERE");
-            else if (act == 7)
-                TEXT(c, FONT, 68, y, 0, "%s", "NEW FOLDER");
-            else if (act == 8)
-                TEXT(c, FONT, 68, y, 0, "%s", "SEL UNUSED");
-            else if (act == 2) {
-                if (del > 1)
-                    TEXT(c, FONT, 68, y, 0, "%s %d", w, del);
-                else
-                    TEXT(c, FONT, 68, y, 0, "%s", w);
-            } else
-                TEXT(c, FONT, 68, y, 0, "%s", all ? "CLEAR ALL" : "SELECT ALL");
-            if (a == smp_fb_mcur)
-                box(c, 66, y - 2, 124, y + 7, 0);
-        }
-    }
+    if (smp_fb_menu) fb_actions_draw(c, marked);
 }
 
 void smp_page_draw(void *view, void *c, int kind, int wave)
@@ -1991,19 +2325,19 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
     for (int i = 0; i < 8; i++)
         ids[i] = smp_ids[SMP_IDX(kind)][i];
     smp_transpose_prepare(c);
+    int slot = value(view, SMP_SAMP_ID, 0);
     if (!wave) {                                /* page 1: the widgets and their labels */
         for (int i = 0; i < 8; i++) {
             cell_i = i;
             cell(c, view, kind, ids[i], CELL_X(i & 3), i < 4 ? TOP_Y : BOT_Y, 1, 0);
         }
         cell_i = -1;
-        sample_list(c, view, value(view, SMP_SAMP_ID, 0), kind);
+        sample_list(view, slot, kind);
         return;
     }
     /* page 2: the top row, unlabelled, raised a little; the waveform; the bottom labels */
     for (int i = 0; i < 4; i++)
-        cell(c, view, kind, ids[i], CELL_X(i), TOP_Y + 3, 0, 0);
-    int slot = value(view, SMP_SAMP_ID, 0);
+        cell(c, view, kind, ids[i], CELL_X(i), 42, 0, 0);
     int x0 = 25, cy = 24;                /* DT2 4001762c: 96 x 32 at (25,8) */
     waveform(c, slot, x0, cy);
     int w = SRC_WAVE_COLUMNS;
@@ -2018,24 +2352,23 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         } else if (slot >= 1) {
             col = smp_slices(slot - 1, &n);
         }
-        int s = value(view, SMP_SLICE_ID, 0) >> 1;    /* 0 NOTE, 1..63 */
+        int s = smp_slice_number(value(view, SMP_SLICE_ID, 0));
         int len = (value(view, SMP_SLEN_ID, 0) >> 1) + 1;
-#define SLICE_X(j) ((j) >= n ? x0 + w - 1 : col ? x0 + col[j] * (w - 1) / (100 - 1) : x0 + (j) * (w - 1) / n)
+#define SLICE_X(j) ((j) >= n ? x0 + w - 1 : col ? x0 + col[j] * (w - 1) / (100 - 1) : x0 + (j) * w / n)
         if (n > 0 && slot >= 1 && smp_overview(slot - 1)) {     /* (nothing to slice: OFF, EMPTY) */
             if (s > 0) {
                 int first = (s > n ? n : s) - 1, end = first + len > n ? n : first + len;
                 int a = SLICE_X(first), b = SLICE_X(end);
                 for (int x = a; x <= b; x++)
-                    for (int y = cy - SMP_WAVE_AMP - 1; y <= cy + SMP_WAVE_AMP + 1; y++)
+                    for (int y = cy - 16; y < cy + 16; y++)
                         if (((x + y) & 1) == 0)
                             on(c, x, y);
             }
             for (int j = 0; j < n; j++) {
                 int x = SLICE_X(j);
-                vline(c, x, cy - SMP_WAVE_AMP - 2, cy + SMP_WAVE_AMP + 2, 0);
-                on(c, x + 1, cy - 1); on(c, x + 1, cy); on(c, x + 1, cy + 1); on(c, x + 2, cy);   /* its flag */
+                marker(c, x, cy, 0);
             }
-            vline(c, x0 + w - 1, cy - SMP_WAVE_AMP - 2, cy + SMP_WAVE_AMP + 2, 0);
+
             /* v0.27: the slice playing now (where the voice reads), a bar over and under it
              * (owner: as the DT2 lights the slice that plays) */
             int ph = smp_playhead(UI_TRACK);
@@ -2055,27 +2388,15 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
             }
         }
 #undef SLICE_X
-    } else if (kind == SMP_WERP_KIND) {         /* the whole sample, its segments marked */
-        int n = (32 >> steps_index(value(view, SMP_SEG_ID, 0), smp_seg_steps))
-                << steps_index(value(view, SMP_BARS_ID, 0), smp_bars_steps);   /* the segments: (32 >> SEG) << BARS */
-        for (int j = 0; j <= n && n <= 32; j++)
-            marker(c, x0 + j * (w - 1) / n, cy, j != 0 && j != n);
-    } else {
-        int a = pos_x(view, SMP_STRT_ID, w - 1);   /* v0.48: the fine word, 0..120.00 */
-        int b = a + pos_x(view, SMP_LEN_ID, w - 1);
-        if (b > w - 1) b = w - 1;
-        marker(c, x0 + a, cy, 0);
-        marker(c, x0 + b, cy, 0);
-        if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND) {
-            /* v0.25: the region's bars (BARS 1, 2, 4, 8: what STRT..LEN lasts), dotted */
-            int n = 1 << steps_index(value(view, SMP_BARS_ID, 0), smp_bars_steps);
-            for (int j = 1; j < n; j++)
-                marker(c, x0 + a + (b - a) * j / n, cy, 1);
-        }
+    } else if (kind != SMP_WERP_KIND) {
+        int a = pos_x(view, SMP_STRT_ID, w), b = a + pos_x(view, SMP_LEN_ID, w);
+        if (a < w) marker(c, x0 + a, cy, 0);
+        if (b < w && b != a) marker(c, x0 + b, cy, 1);
         if (kind == SMP_KIND0) {
-            int lp = pos_x(view, SMP_LOOP_ID, w - 1);
-            int mode = value(view, SMP_PLAY_ID, 0) * 4 / 128;
-            if (mode == 1 || mode == 2)
+            int lp = pos_x(view, SMP_LOOP_ID, w);
+            /* The editable loop position stays visible in FWD/REV too (OS 1.17,
+             * ONESHOT SRC: changing G moves the dotted cursor before loop playback). */
+            if (lp > 0 && lp < w && lp != a && lp != b)
                 marker(c, x0 + lp, cy, 1);
         }
     }
@@ -2091,11 +2412,11 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
             continue;
         int x = CELL_X(i - 4);
         if (kind == SMP_WERP_KIND && ids[i] == SMP_SEG_ID)
-            mini_seg(c, x, 0);
+            w_seg(c, x, 0, steps_index(value(view, SMP_SEG_ID, 0), smp_seg_steps), 1);
         else if (kind == SMP_WERP_KIND && ids[i] == SMP_MODE_ID)
-            mini_mode(c, x, 0, value(view, SMP_MODE_ID, 0) * 4 / 128);
-        else if (kind == SMP_WERP_KIND && ids[i] == SMP_BARS_ID)
-            fill(c, x + 6, 2, x + 17, 4);
+            w_play(c, x, -2, value(view, SMP_MODE_ID, 0) * 4 / 128, 1, 1);
+        else if (ids[i] == SMP_BARS_ID)
+            w_bars(c, x, -10, steps_index(value(view, SMP_BARS_ID, 0), smp_bars_steps), 1);
         else if (shows(i)) {                    /* v0.35: SYN held (v0.48: or just turned): the value (O14) */
             char vb[32];
             vb[0] = 0;
@@ -2105,14 +2426,6 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         } else
             LABEL(c, x + 12, 0, "%.5s", NAME_SHORT(ids[i]));
     }
-    for (int i = 0; i < 4; i++)                 /* v0.35: the top row's too (unlabelled: on the knobs' line) */
-            if (ids[i] && shows(i)) {
-                char vb[32];
-                vb[0] = 0;
-                val_text(view, ids[i], vb);
-                vb[6] = 0;
-                LABEL(c, CELL_X(i) + 12, TOP_Y + 3 - 7, "%s", vb);
-            }
     if (ids[7]) {
         int top, v = value(view, ids[7], &top);
         w_pill(c, CELL_X(3), 0, v, top);
@@ -2123,7 +2436,7 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
     for (int i = 4; i < 8; i++)
         if (ids[i] && locked(view, ids[i]))
             invert(c, CELL_X(i - 4) - 1, 0, CELL_X(i - 4) + 24, 6);
-    sample_list(c, view, slot, kind);
+    sample_list(view, slot, kind);
 }
 
 /* v0.22: the RECORDER, the DT2's SAMPLING screen as the DN2 has room for it, over the

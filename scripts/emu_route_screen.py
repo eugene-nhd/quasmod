@@ -425,6 +425,56 @@ def main() -> int:
           "COPY there: stock's message (Copy Pattern A01) in its bar while PTN is held, gone when stock's is"] = (
         s0 == s_open and u32(lay["rt_said"]) > s0 and bar1 != bar0 and bar2 == bar0)
 
+    r.step = "BUG-07 pattern clear and undo"
+    P.tap(S.SRC, after=8_000_000)
+    pattern(0)
+    before = bytes(r.uc.mem_read(lay["rt_pat"], 128 * 16 * 2))
+    before_live = masks()
+    before_gen = u32(lay["rt_gen"])
+
+    def clear_pattern_keys():
+        send(ptn, True, 6_000_000)
+        send(func, True, 3_000_000)
+        send(S.code_key(20), True, 3_000_000)  # PLAY: CLEAR, not track preset clear
+        send(S.code_key(20), False, 2_000_000)
+        send(func, False, 2_000_000)
+        send(ptn, False, 8_000_000)
+
+    # OS 1.11's keyboard voice event and audio-ISR voice trigger. Pattern-
+    # prepare visits the synth event builder even for empty tracks; that
+    # builder alone is not evidence that a voice was actually triggered.
+    before_transport = u32(0x42C5A918)
+    voice_calls = []
+    hooks = [r.uc.hook_add(UC_HOOK_CODE, lambda uc, pc, size, data: voice_calls.append(pc),
+                           begin=addr, end=addr) for addr in (0x40137D3C, 0x400DB524)]
+    clear_pattern_keys()
+    for handle in hooks:
+        r.uc.hook_del(handle)
+    P.screen("route_23_pattern_clear")
+    facts["a stopped Pattern Clear starts no transport or voice during the panel gesture"] = (
+        before_transport == u32(0x42C5A918) == 0 and not voice_calls)
+    after_clear = bytes(r.uc.mem_read(lay["rt_pat"], 128 * 16 * 2))
+    clear_live = masks()
+    words = struct.unpack(">15I", bytes(r.uc.mem_read(
+        lay["rt_words"] + 4 * ROUTE_WORDS * u32(lay["rt_cur"]), 4 * ROUTE_WORDS)))
+    facts["BUG-07: real Pattern+Clear removes A01 routes live, saved and in the DSP packet"] = (
+        bool(before_live) and clear_live == {} and after_clear[:32] == bytes(32)
+        and not any(words[1:9]) and u32(lay["rt_gen"]) > before_gen
+        and words[-1] == (sum(words[:-1]) & 0xffffffff))
+    facts["BUG-07: clearing A01 does not change the other 127 patterns' routes"] = (
+        after_clear[32:] == before[32:])
+    # Stock interprets the repeated clear as its undo. A future implementation
+    # must restore only the affected routing rows with the stock operation.
+    clear_pattern_keys()
+    P.screen("route_24_pattern_undo")
+    after_undo = bytes(r.uc.mem_read(lay["rt_pat"], 128 * 16 * 2))
+    facts["BUG-07: Pattern+Clear undo restores its routes with its sequence"] = (
+        after_undo == before and masks() == before_live)
+    notes["BUG-07"] = {"before_live": before_live, "after_clear_live": clear_live,
+                       "after_undo_live": masks(), "clear_packet": list(words),
+                       "stock_action": "Pattern Clear / Undo", "transport_before": before_transport,
+                       "voice_starts_during_clear": voice_calls}
+
     facts["no read below 0x40000000 by our code"] = not r.low
     facts["no EXCEPTION"] = not r.faults
     ok = all(facts.values())

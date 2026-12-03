@@ -23,7 +23,7 @@ names that look alike at different levels and an old import's flat folder beside
     KICKS (8)                          TOP KICK
 
 Then, as a person would: the top (5 folders, not 10: v0.39 lists every folder there), into
-each level (YES), the path in the title head...tail, a sample's preview (FUNC + YES held),
+each level (YES), the current folder in the title, a sample's preview (FUNC + YES held),
 a tick and LOAD TO PROJECT from three levels down, NO up a level each time onto the folder
 left; MOVE SELECTED from the flat folder and MOVE HERE onto a folder two levels down; a
 folder row's FUNC + YES ticks all it holds (6), SELECT ALL in a list only the list's own (2);
@@ -54,7 +54,7 @@ from dnfw.sampler import machines as SMx        # noqa: E402
 
 LRAM = SMx.MIRROR + 0x100000
 LDATA = 0x700000 + 1 + 256 + 4
-FB_W, TITLE_W = 21, 22                          # (smp_page.c: FB_W, FB_TITLE_W)
+FB_W = 21                                       # smp_page.c: FB_W
 
 FOLDERS = [  # (index, name, parent or None)
     (0, "INCOMING", None), (1, "RECORDED", None), (2, "TRANCE STARTER PACK", None),
@@ -139,7 +139,8 @@ def steps(lay):
         return out + ([mem(title, 24)] if title else [])
     FUNC, YESK = 17, 10
     s = list(st)
-    s += ["press:17", "wait:2", "yes", "wait:2", "release:17", "wait:8", "up", "wait:4", "yes", "wait:8"]
+    s += ["press:17", "wait:2", "yes", "wait:2", "release:17", "wait:8"]
+    s += ["up", "wait:4", "yes", "wait:8"]
     s += look("top")                                                            # 0: +DRIVE's top
     s += ["down", "wait:2", "down", "wait:2", "yes", "wait:8"] + look("tsp")    # 1: into TRANCE STARTER PACK
     s += ["yes", "wait:8"] + look("kicks")                                      # 2: into KICKS
@@ -153,7 +154,7 @@ def steps(lay):
     s += ["no", "wait:6"] + look("up3")                                         # 6: NO: the top, on TSP
     # MOVE SELECTED from the old flat folder, MOVE HERE onto 808 (from KICKS' list)
     s += ["down", "wait:2", "yes", "wait:8", "yes", "wait:4", "right", "wait:4",
-          "down", "wait:2", "down", "wait:2", "down", "wait:2", "yes", "wait:4",   # MOVE SELECTED (4th)
+          *(["down", "wait:2"] * (4 if "smp_fb_bank_view" in lay else 3)), "yes", "wait:4",   # MOVE SELECTED
           "no", "wait:6", "up", "wait:2", "yes", "wait:6", "yes", "wait:6",         # top, TSP, KICKS (on 808)
           "right", "wait:4", "down", "wait:2", "down", "wait:2", "yes", "wait:6"]   # MOVE HERE (3rd)
     s += ["yes", "wait:8"] + look("moved")                                      # 7: 808 holds three
@@ -165,7 +166,7 @@ def steps(lay):
           "down", "wait:2", "yes", "wait:6"] + look("selall")                   # 10
     s += ["right", "wait:4", "down", "wait:2", "down", "wait:2", "yes", "wait:6"] + look("clrall")  # 11: CLEAR ALL
     # CREATE FOLDER in KICKS (the cursor on a sample): "NEW", YES
-    s += ["right", "wait:4"] + ["down", "wait:2"] * 6 + ["yes", "wait:8", "yes", "wait:10"] + look("made")   # 12
+    s += ["right", "wait:4"] + ["down", "wait:2"] * (5 if "smp_fb_bank_view" in lay else 6) + ["yes", "wait:8", "yes", "wait:10"] + look("made")   # 12
     # NO to TSP; DOWN to LEADS, RIGHT, DELETE (the 3rd of a folder's), asked, YES
     s += ["no", "wait:6", "down", "wait:2", "right", "wait:4", "down", "wait:2", "down", "wait:2", "yes", "wait:6",
           mem(lay["smp_fb_menu"]), "png:ask1", "yes", "wait:8"] + look("dleads")   # 13: LEADS gone
@@ -220,10 +221,10 @@ def facts(r, lay):
         "its title the pack's name": g(titles, "tsp") == T,
         "YES: KICKS, its two folders then its two samples (a look-alike pack name one level down)":
             g(count, "kicks") == 4 and g(fold, "kicks") == 3 and g(rows, "kicks")[:4] == ["808", T, "KICK 01", "KICK 02"],
-        "its title the path, head...tail": g(titles, "kicks") == fit(T + "/KICKS", TITLE_W),
-        "YES: 808, three levels down: its two samples, the path in the title":
+        "KICKS shows its own folder name in the title": g(titles, "kicks") == "KICKS",
+        "YES: 808, three levels down: its two samples, the current name in the title":
             g(count, "808") == 2 and g(fold, "808") == 5 and g(rows, "808")[:2] == ["808 A", "808 B"]
-            and g(titles, "808") == fit(T + "/KICKS/808", TITLE_W),
+            and g(titles, "808") == "808",
         "FUNC + YES held previews it there; v0.637: let go, it plays on; the next key (YES) stops it":
             len(pv) >= 3 and pv[0] in (1, 2, 3) and pv[1] in (1, 2, 3) and pv[2] == 0,
         "a tick there, LOAD TO PROJECT queues it": bool(reads(lay["smp_lp_queued"]))

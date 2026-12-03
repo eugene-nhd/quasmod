@@ -84,6 +84,8 @@ class Coupled:
         # no DSP block: its status and replies stay as they were (category 2, not 1)
         self.dsp = dsp
         if dsp:
+            if self.sec7 is None:
+                raise ValueError("Coupled DSP execution requires section_7_BLOB.bin")
             self._dsp_setup(digikit_sharc)
         self.blocks = 0
         self.last_seq = {0: None, 1: None}
@@ -122,10 +124,18 @@ class Coupled:
     def _load_images(self, build_syx, stock_syx):
         from dnfw.cli.files import read_image                  # noqa: PLC0415
         from dnfw.firmware.load import load                    # noqa: PLC0415
-        built = load(read_image(pathlib.Path(build_syx)))
+        candidate = pathlib.Path(build_syx)
         stock = load(read_image(pathlib.Path(stock_syx)))
-        self.sec3 = built.container.find(3).unpack()
-        self.sec7 = built.container.find(7).unpack()
+        if candidate.is_dir():
+            self.sec3 = (candidate / "section_3_MAIN_OS.bin").read_bytes()
+            # Control-CPU only runs never execute section 7. A coupled run must
+            # supply its assembled DSP image; _dsp_setup requires it.
+            section7 = candidate / "section_7_BLOB.bin"
+            self.sec7 = section7.read_bytes() if section7.is_file() else None
+        else:
+            built = load(read_image(candidate))
+            self.sec3 = built.container.find(3).unpack()
+            self.sec7 = built.container.find(7).unpack()
         self.stock3 = stock.container.find(3).unpack()
         self.stock7 = stock.container.find(7).unpack()
         self.stock_syx = stock_syx
@@ -139,7 +149,7 @@ class Coupled:
         from dnfw.mods import platform                         # noqa: PLC0415
         from dnfw.sampler import machines as SM                # noqa: PLC0415
         self.K, self.SM = K, SM
-        m = Machine(snapshot)
+        m = Machine(snapshot, syx=self.stock_syx)
         self.machine, self.uc = m, m.uc
         snap_image = pathlib.Path(snapshot + ".section_3_MAIN_OS.bin")
         stock = self.stock3

@@ -242,6 +242,25 @@ static u32 hi_sec[128] __attribute__((section(".data"), aligned(16)));
 int smp_lib_hi __attribute__((section(".data"))) = 0;        /* 1: the header checks (records read) */
 static u32 hi_check(void) { return ~hi_sec[0] ^ hi_sec[1] ^ hi_sec[2] ^ 0x3CC35AA5u; }
 
+/* Next occupied +Drive index, skipping entire empty 32-entry groups. */
+int smp_lib_next_used(int start)
+{
+    if (smp_lib_state != 2 || (u32)start >= LIB_CAP)
+        return -1;
+    int group = start >> 5;
+    u32 bits = used_bits[group] & (0xffffffffu << (start & 31));
+    while (!bits && ++group < LIB_CAP / 32)
+        bits = used_bits[group];
+    if (!bits)
+        return -1;
+    int index = group * 32;
+    while (!(bits & 1u)) {
+        bits >>= 1;
+        index++;
+    }
+    return index;
+}
+
 static void hi_read(void)
 {
     u8 *hi = FOLD + LIB_FOLDERS_LO * LIB_FOLDER_BYTES;

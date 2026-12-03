@@ -38,15 +38,16 @@ import pathlib
 import sys
 import time
 
-sys.path.insert(0, "/mnt/d/01_Code/Z_Personal/digikit-up")
+DIGIKIT = pathlib.Path(os.environ.get("DNFW_DIGIKIT", "/mnt/d/01_Code/Z_Personal/digikit-up"))
+sys.path.insert(0, str(DIGIKIT))
 
 from emu import dspboot, symbols                              # noqa: E402
 from emulib import quickboot                                  # noqa: E402
 from unicorn import UC_HOOK_CODE                              # noqa: E402
 from unicorn.m68k_const import UC_M68K_REG_A2, UC_M68K_REG_D3  # noqa: E402
 
-ROOT = pathlib.Path("/mnt/d/01_Code/Z_Personal/dn2_firmware")
-SYX = ROOT / "00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SYX = pathlib.Path(os.environ.get("DT2_SYX", ROOT / "00_Resources/00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx"))
 CACHE = ROOT / "out/boot-check/control.json"
 REPORTER = 0x4011EA6A
 ANIZ_LIMIT = 700_000_000                 # v0.37: past the intro's first frame (measured: shown before 700M)
@@ -61,7 +62,7 @@ ANIZ_LIMIT = 700_000_000                 # v0.37: past the intro's first frame (
 # Comparing a build against a control measured under a different emulator is
 # comparing two things at once. So the cache carries a fingerprint of the
 # emulator's own sources, and refreshes itself when they move.
-EMU = pathlib.Path("/mnt/d/01_Code/Z_Personal/digikit-up/emu")
+EMU = DIGIKIT / "emu"
 
 
 def emulator_fingerprint():

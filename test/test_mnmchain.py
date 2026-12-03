@@ -21,6 +21,9 @@ from dnfw.perc.dsl import Mem, Prog, bits, f32, flt
 
 SCR, TAB, STATE, TB, BUF = 0x100000, 0x110000, 0x102000, 0x300000, 0x400000
 TEMPO_120 = 14400
+# OS 1.32B P:$995..$999, tick 2880: the 24-bit reciprocal and tempo
+# multiply truncate to 88178 before indexing the 1-based DTIM table.
+DTIM_ROW_120 = (88178 / 256) * 48000 / 44100
 
 
 def _tables():
@@ -206,9 +209,9 @@ def test_a_moved_time_glides_at_the_chips_fixed_speeds(frm, to, ratio):
     switch = 1500                                                          # block 1500: t = 0.5 s
     y, mem, L = _run_knobs(lambda b: [frm if b < switch else to, 0, 0, 0, 127, 0, 0, 0], x)
     wet = (y - x)[:, 0]
-    d_frm, d_to = (frm + 1) * 375, (to + 1) * 375                          # the targets, samples at 120 BPM
+    d_frm, d_to = (frm + 1) * DTIM_ROW_120, (to + 1) * DTIM_ROW_120
     glide = abs(d_to - d_frm) / 4 * 16                                     # samples of gliding
-    a = switch * 16 + d_frm + 2000                                         # well inside the glide's echo
+    a = switch * 16 + round(d_frm) + 2000                                         # well inside the glide's echo
     seg = wet[a:a + 4000]
     assert glide > 6000
     got = _zc_rate(seg) / 400.0
@@ -299,6 +302,13 @@ def test_the_delay_is_bounded_at_its_corners(p, tempo):
 
 
 # ---- v0.638: the effects on the voices' stereo lanes; MNM F+D ------------------------------------------
+def _record_cell(ftype, off, val):
+    if ftype == P2.MDLY and off == P2.R_CELLS[0]:
+        # The stock frame decoder scales the 16-bit ATK wire word into record A.
+        return bits(f32(val * 256.0) * f32(1.0 / 32512.0))
+    return bits(val / 128.0)
+
+
 def _frame_mem(L, v, ftype, cells, words, lanes_lr, tempo=300 * 120, trig=False):
     """a memory for dnfw.mfx2.program.run_frame: voice V on filter type FTYPE, its record's cells CELLS
     (0..127, A..H), its frame words WORDS {offset: value 0..127}, its lanes LANES_LR (L, R lists)"""
@@ -314,7 +324,7 @@ def _frame_mem(L, v, ftype, cells, words, lanes_lr, tempo=300 * 120, trig=False)
         _put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * t, ftype if t == v else 0)
     rec = PP.RECORDS + PP.RECORD_STRIDE * v
     for off, val in zip(P2.R_CELLS, cells):
-        mem.put(rec + off, bits(val / 128.0))
+        mem.put(rec + off, _record_cell(ftype, off, val))
     for t in range(16):                                   # v0.645: every voice's BASE 0 and WIDTH 127, as the
         _put16(mem, PM.FRAME + P2.CHAIN_INP + 146 * t, 0)            # init sound and every effect's start have
         _put16(mem, PM.FRAME + P2.CHAIN_DSND + 146 * t, 127 << 8)   # them (MNM F+D: INP x1, DSND all sent)

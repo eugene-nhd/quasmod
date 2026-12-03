@@ -24,6 +24,9 @@
  * its state, the command it last took, the frames recorded, the block's peak.
  */
 #include "wr_gen.h"
+#include "sample_preview.h"
+#include "sample_actions.h"
+#include "sample_lock_keys.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -60,16 +63,19 @@ extern int smp_status(u16 *out);
 extern void smp_save_recording(int slot, u32 off, u32 frames);
 extern u32 smp_rec_place(int dest, u32 *room);
 extern int smp_slot_empty(int k);
-extern int smp_list_up(void *view);
+extern int smp_list_up(void *view), smp_list_elsewhere(void);
 extern int smp_lst_open;
 extern void smp_list_hold(void);
 extern void smp_list_close(void);
 extern void smp_list_settle(int v);
 extern void *smp_list_view;
 extern int smp_lst_orig, smp_overlay_dirty;     /* v0.25: the list, the folder browser */
-extern int smp_fb_open, smp_fb_folder, smp_fb_cur;
+extern int smp_fb_open, smp_fb_folder, smp_fb_cur, smp_fb_bank_view;
 extern int smp_fb_item(int i, int *slot);
 extern int smp_fb_menu, smp_fb_mcur;
+extern void smp_fb_open_actions(void);
+extern int smp_fb_action_target(int hovered);
+extern int smp_fb_explicit_selection(void), smp_fb_here_full(void);
 extern int smp_fb_index_of(int f), smp_fb_up(void);
 extern int smp_fb_marked(int k), smp_fb_nactions(int on_folder), smp_fb_mark_count(void), smp_fb_moving;     /* v0.29: multi-select */
 extern int smp_fb_count(void);
@@ -79,6 +85,15 @@ extern void smp_fb_delete(int slot, int folder);
 extern int smp_fb_store, smp_fb_last_store;                         /* v0.31: +DRIVE / PROJECT RAM */
 extern int smp_fb_action(int on_folder, int a), smp_fb_load_project(int slot, int folder);
 extern int smp_lib_slot_of(int k), smp_lib_used(int k), smp_lib_pending(void), smp_lib_load(int k);
+int smp_fb_quick __attribute__((section(".data"))) = 0;
+int smp_quick_slot __attribute__((section(".data"))) = 0; /* highlighted SAMP number */
+int smp_quick_menu_slot __attribute__((section(".data"))) = 0; /* actual 1-based destination shown on RIGHT */
+static int quick_empty __attribute__((section(".data"))) = -1; /* preferred empty pool index */
+extern int smp_held_file_active(void), smp_held_file_valid(void), smp_held_file_finish(int, int);
+extern int smp_lib_matches_slot(int entry, int slot), smp_lib_load_empty(int entry, int slot);
+extern int smp_lib_quick_target(int entry, int preferred);
+static int quick_root_no __attribute__((section(".data"))) = 0;
+static int quick_pending __attribute__((section(".data"))) = 0;
 static int trk_pend_k __attribute__((section(".data"))) = -1;       /* LOAD TO TRK from +DRIVE: the entry, */
 static int trk_pend_t __attribute__((section(".data"))) = 0;        /* and the track, until it is in the pool */
 static u32 no_at __attribute__((section(".data"))) = 0;             /* NO pressed (held: to the top) */
@@ -794,10 +809,8 @@ static int sn_open(const char *title, const char *text, int max)
 
 /* MAX: 35 for a recording (its name goes with it into +DRIVE > RECORDED), the pool's long
  * names' 35 for a rename where the pool keeps them, else the short name's 7 */
-static void name_start_max(int max)
+static void name_from(const char *n, int max)
 {
-    extern const char *smp_long_name(int k);
-    const char *n = smp_long_name(trim_slot);
     nm_max = max;
     int j = 0;
     for (; j < max && n && n[j]; j++)
@@ -807,6 +820,12 @@ static void name_start_max(int max)
     nm_cur = 0;
     rec_phase = PH_NAME;
 }
+static void name_start_max(int max)
+{
+    extern const char *smp_long_name(int k);
+    name_from(smp_long_name(trim_slot), max);
+}
+
 /* v0.54: the stock NAME screen on the name as set up (sn_open), when it opens */
 static void name_open(const char *title)
 {
@@ -860,8 +879,19 @@ static void folder_name_start(void)
     name_open("FOLDER NAME");
 }
 
+static int nm_drive_entry __attribute__((section(".data"))) = -1;
+
 static void rename_start(int slot)
 {
+    if (smp_fb_store == 1 && rec_phase == PH_REC && smp_lib_used(slot)) {
+        extern const char *smp_lib_name(int k);
+        nm_drive_entry = slot;
+        nm_only = 3;
+        name_from(smp_lib_name(slot), NM_LONG);
+        rec_overlay = 1;
+        name_open("SAMPLE NAME");
+        return;
+    }
     if (slot < 0 || slot > 126 || rec_phase != PH_REC)
         return;
     trim_slot = slot;
@@ -889,6 +919,10 @@ static void name_done(void)
         smp_lib_folder_make_in(smp_fb_store == 1 ? smp_fb_folder : -1, t);    /* the depth limit) */
         extern void smp_lib_refresh(void);
         smp_lib_refresh();
+    } else if (last >= 0 && nm_only == 3) {
+        extern int smp_lib_rename(int k, const char *name);
+        t[last + 1] = 0;
+        smp_lib_rename(nm_drive_entry, t);
     } else if (last >= 0) {                     /* trailing spaces off; an empty name stays as it was */
         t[last + 1] = 0;
         extern void smp_name_set(int k, const char *name);
@@ -980,6 +1014,8 @@ extern int smp_overlay_dirty;
  * or a library sample already in the pool, from its slot; any other library sample through
  * link.c's +DRIVE preview. The first ten seconds, as the DT2's. */
 #define FB_PV_FRAMES (10u * 48000u)
+int smp_fb_auto_preview __attribute__((section(".data"))) = 0; /* FR-01: session option, default OFF */
+static struct fb_auto_state fb_auto __attribute__((section(".data"))) = {0, 0, 0, 0};
 static int fb_pv __attribute__((section(".data"))) = 0;    /* 1 from a slot, 2 from the +Drive */
 extern int smp_lib_preview(int k);
 extern void smp_lib_preview_stop(void);
@@ -995,7 +1031,7 @@ static void fb_preview_stop(void)
     fb_pv = 0;
 }
 
-static void fb_preview(int slot)
+static int fb_preview(int slot)
 {
     fb_preview_stop();
     int s = smp_fb_store == 1 ? smp_lib_slot_of(slot) : slot;
@@ -1003,18 +1039,34 @@ static void fb_preview(int slot)
         int i16 = 0;
         u32 fr = smp_slot_frames(s, &i16);
         if (!i16)
-            return;                             /* the preview reads int16 (a float32 slot: none) */
+            return 0;                           /* the preview reads int16 (a float32 slot: none) */
         smp_command(CMD_PREVIEW, (u32)s, 0, fr < FB_PV_FRAMES ? fr : FB_PV_FRAMES, 0);
         fb_pv = 1;
     } else if (smp_fb_store == 1 && smp_lib_preview(slot) == 0) {
         fb_pv = 2;
     }
+    return fb_pv != 0;
 }
 
-static void fb_pv_poll(void)                    /* the browser closed: its preview stops */
+static void fb_pv_poll(void)
 {
     if (fb_pv && !smp_fb_open)
         fb_preview_stop();
+    int slot = -1;
+    extern int smp_question_up(void), smp_er_state;
+    int eligible = smp_fb_open && !smp_fb_menu && !rec_overlay
+                   && !smp_er_state && !smp_question_up();
+    if (eligible) {
+        (void)smp_fb_item(smp_fb_cur, &slot);
+        if (smp_fb_bank_view && slot >= 0 && smp_slot_empty(slot))
+            slot = -1;
+    }
+    unsigned action = fb_auto_step(&fb_auto, smp_fb_auto_preview, smp_fb_open,
+                                    eligible, smp_fb_store, slot, FRAMES);
+    if (action & FB_AUTO_STOP)
+        fb_preview_stop();
+    if ((action & FB_AUTO_PLAY) && fb_preview(slot))
+        fb_auto.played = 1;                    /* one preview per highlighted sample */
 }
 
 /* v0.40: where the TRIM preview is, for TRIM's playhead (smp_page.c). The DSP plays it from
@@ -1185,7 +1237,7 @@ static void lst_press(u32 code)
     lrpt_code = code;
     lrpt_next = *(volatile u32 *)0x4058E8D4u + RPT_WAIT;
 }
-#define FB_PAGE 6                               /* v0.39: the browser's rows: FUNC + an arrow, a pushed knob */
+#define FB_PAGE 7                               /* seven visible rows: FUNC + an arrow or a pushed knob */
 
 /* v0.41 (a user's v0.38 video: hands off, the cursor going up and down between two rows by
  * itself): the browser moves on ANY of the nine encoders, a detent a row, so one encoder that
@@ -1220,15 +1272,173 @@ static int fb_knob_step(u32 code, int delta)    /* -> -1, 0 or 1: the rows to mo
     return d;
 }
 
+void smp_quick_open(int source_value)
+{
+    extern void smp_fb_quick_start(int source_slot);
+    smp_fb_quick = smp_fb_open = 1;
+    smp_fb_menu = 0;
+    fb_knob_reset();
+    smp_fb_unmark_all();
+    smp_quick_slot = source_value;
+    quick_empty = source_value > 0 && smp_slot_empty(source_value - 1) ? source_value - 1 : -1;
+    smp_fb_quick_start(source_value - 1);
+    smp_overlay_dirty = 1;
+}
+
+static void quick_end(int track, int value)
+{
+    if (smp_held_file_active()) {
+        smp_held_file_finish(value, 0);         /* a stale step owner also dismisses the Quick view */
+        smp_list_close();
+    } else {
+        if (smp_set_samp(track, value) < 0)
+            return;
+        smp_list_settle(value);
+    }
+    smp_fb_quick = smp_fb_open = smp_fb_menu = 0;
+    smp_fb_unmark_all();
+}
+
+static void quick_assign(int track, int entry, int from_menu)
+{
+    if (smp_held_file_active() && !smp_held_file_valid())
+        return;
+    int slot = smp_lib_quick_target(entry, quick_empty);
+    if (from_menu && smp_quick_menu_slot != slot + 1) {
+        smp_quick_menu_slot = slot + 1;         /* capacity changed: show the new result before accepting it */
+        smp_overlay_dirty = 1;
+        return;
+    }
+    if (slot < 0 || quick_pending)
+        return;
+    if (smp_lib_matches_slot(entry, slot))
+        quick_end(track, slot + 1);
+    else if (smp_lib_load_empty(entry, slot) == 0) {
+        trk_pend_k = entry;
+        trk_pend_t = track;
+        quick_pending = slot + 1;               /* the async result must match the destination accepted above */
+        smp_fb_menu = 0;
+    }
+}
+
+static void restore_track_picker(int track)
+{
+    if (smp_samp_of(track) != smp_lst_orig) {
+        extern int smp_knob_d;
+        /* FUNC belongs to the menu shortcut. A recent D turn must not
+         * quantize this exact restoration through the stock setter. */
+        smp_knob_d = 0;
+        smp_set_samp(track, smp_lst_orig);
+    }
+    smp_list_settle(smp_lst_orig);
+}
+
+static void quick_leave(void)
+{
+    if (!smp_fb_quick)
+        return;
+    if (quick_pending)
+        trk_pend_k = -1;                       /* the copy can finish without assigning it */
+    quick_pending = quick_root_no = smp_fb_quick = 0;
+    int track = (int)UI_TRACK_NOW;
+    if (smp_held_file_active()) {
+        smp_held_file_finish(0, 1);
+        smp_list_close();
+    } else if (!smp_list_elsewhere())
+        restore_track_picker(track);
+    else
+        smp_list_close();
+}
+
+static void fb_stores(void)
+{
+    quick_leave();
+    no_at = 0;
+    smp_fb_store = smp_fb_folder = -1;
+    smp_fb_bank_view = smp_fb_menu = 0;
+    smp_fb_cur = smp_fb_last_store == 1 ? 0 : 1;
+    smp_overlay_dirty = 1;
+}
+
+static void open_sample_manager(void)
+{
+    smp_fb_open = 1;
+    fb_knob_reset();
+    smp_fb_unmark_all();
+    fb_stores();
+}
+
+/* A short A click marks on release so a pushed turn still pages without
+ * marking. A held A paints each following sample with the first sample's
+ * new state. Reaching the last sample disarms the hold. */
+enum { FB_A_IDLE, FB_A_PENDING, FB_A_MARK, FB_A_UNMARK };
+static int fb_a_mode __attribute__((section(".data"))) = FB_A_IDLE;
+static u32 fb_a_next __attribute__((section(".data"))) = 0;
+
+static int fb_sample_at(int row)
+{
+    int slot;
+    smp_fb_item(row, &slot);
+    if (smp_fb_bank_view && slot >= 0 && smp_slot_empty(slot))
+        return -1;
+    return slot;
+}
+
+static int fb_mark_advance(int slot, int on)
+{
+    smp_fb_mark(slot, on);
+    smp_overlay_dirty = 1;
+    int count = smp_fb_count();
+    for (int row = smp_fb_cur + 1; row < count; row++) {
+        if (fb_sample_at(row) >= 0) {
+            smp_fb_cur = row;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void fb_a_step(void)
+{
+    int slot = fb_sample_at(smp_fb_cur);
+    if (slot < 0) {
+        fb_a_mode = FB_A_IDLE;
+        return;
+    }
+    if (fb_a_mode == FB_A_PENDING)
+        fb_a_mode = smp_fb_marked(slot) ? FB_A_UNMARK : FB_A_MARK;
+    if (!fb_mark_advance(slot, fb_a_mode == FB_A_MARK))
+        fb_a_mode = FB_A_IDLE;
+}
+
 static void lrpt_poll(void)
 {
     extern u32 smp_held_lo;
+    if (fb_a_mode != FB_A_IDLE) {
+        extern int smp_question_up(void);
+        if (!smp_fb_open || smp_fb_quick || smp_fb_menu || rec_overlay || smp_question_up())
+            fb_a_mode = FB_A_IDLE;
+        else if ((int)(FRAMES - fb_a_next) >= 0) {
+            fb_a_step();
+            fb_a_next = FRAMES + RPT_STEP;
+        }
+    }
+    if (smp_fb_quick && smp_held_file_active() && !smp_held_file_valid()) {
+        quick_leave();
+        smp_fb_open = 0;
+    }
     if (trk_pend_k >= 0) {                      /* v0.31: the sample is in the pool: the track's */
-        int s = smp_lib_slot_of(trk_pend_k);
-        if (!smp_lib_used(trk_pend_k))
-            trk_pend_k = -1;
-        else if (s >= 0 && !smp_lib_pending()) {
-            smp_set_samp(trk_pend_t, s + 1);
+        if (!smp_lib_used(trk_pend_k) || !smp_lib_pending()) {
+            int s = quick_pending ?
+                    (smp_lib_matches_slot(trk_pend_k, quick_pending - 1) ? quick_pending - 1 : -1) :
+                    smp_lib_slot_of(trk_pend_k);
+            if (s >= 0) {
+                if (!quick_pending)
+                    smp_set_samp(trk_pend_t, s + 1);
+                else if (smp_fb_quick && !smp_list_elsewhere())
+                    quick_end(trk_pend_t, s + 1);
+            }
+            quick_pending = 0;
             trk_pend_k = -1;
         }
     }
@@ -1236,12 +1446,7 @@ static void lrpt_poll(void)
         if (!(smp_held_lo & (1u << K_NO)))
             no_at = 0;
         else if (*(volatile u32 *)0x4058E8D4u - no_at > 750u) {
-            no_at = 0;
-            smp_fb_store = -1;
-            smp_fb_folder = -1;
-            smp_fb_menu = 0;
-            smp_fb_cur = smp_fb_last_store == 1 ? 0 : 1;
-            smp_overlay_dirty = 1;
+            fb_stores();
         }
     }
     if (!lrpt_code)
@@ -1409,7 +1614,10 @@ static int ram_ok(u32 a)
 {
     return a >= 0x40000000u && a < 0x48000000u && !(a & 3);
 }
-int smp_question_up(void)
+/* With a canvas, restore the stock modal layers above a mod window, using
+ * the same ordered views and draw method as Screen::draw. Without one the
+ * input path only needs to know whether a modal is present. */
+int smp_modal_views(void *canvas)
 {
     extern void *wr_screen_obj;
     u32 s = (u32)wr_screen_obj;
@@ -1421,12 +1629,20 @@ int smp_question_up(void)
         if (ram_ok(v)) {
             u32 cls = *(volatile u32 *)v;
             if (cls == QUESTION_VTABLE || cls == PROGRESS_VTABLE || cls == MESSAGE_VTABLE
-                || cls == SN_VIEW_VT)           /* v0.54: the stock NAME screen */
-                return 1;
+                || cls == SN_VIEW_VT) {
+                if (!canvas)
+                    return 1;
+                void (*draw)(u32, void *) = *(void (**)(u32, void *))(cls + 16);
+                draw(v, canvas);
+            }
         }
         node = *(volatile u32 *)node;
     }
     return 0;
+}
+int smp_question_up(void)
+{
+    return smp_modal_views(0);
 }
 
 /* v0.30: the keys held now (codes 0..63), every key item seen here: TRIG + YES (stock's
@@ -1451,6 +1667,13 @@ int smp_trig_held(void)
 }
 u32 smp_held_hi __attribute__((section(".data"), aligned(4))) = 0;
 
+/* The SAMP editor also verifies stock's held grid steps before writing.
+ * A deliberate long press must still work after the shortcut timeout. */
+int smp_picker_trig_down(void)
+{
+    return (smp_held_lo & 0xFE000000u) != 0 || (smp_held_hi & 0x1FFu) != 0;
+}
+
 int smp_knob_d __attribute__((section(".data"))) = 0;       /* v0.32: the last knob turn (fmt.c func_turn) */
 u32 smp_knob_at __attribute__((section(".data"))) = 0;
 int smp_knob_code __attribute__((section(".data"))) = 0;     /* v0.48: which knob (1..8: A..H), its value shown */
@@ -1461,7 +1684,21 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
     if (!it)
         return (u32)it;
     u32 code = (u32)it[4] << 24 | (u32)it[5] << 16 | (u32)it[6] << 8 | it[7];
-    if (it[0] == IT_KNOB && code >= 1 && code <= 8) {           /* A..H */
+    extern int slc_state;
+    /* These windows own their encoder events. Refreshing the underlying
+     * SRC knob timestamp here would replace its label with the wrong value. */
+    if (it[0] == IT_KNOB && code >= 1 && code <= 8 && !slc_state && !smp_fb_open && !rec_overlay) {
+        extern int smp_src_travel(int, int, int, int, int);
+        int track = UI_TRACK_NOW;
+        if (track < 16 && KIT) {
+            int pushed = smp_func_held || (smp_held_hi & (1u << (K_ENC_A - 32 + code - 1)));
+            int delta = smp_src_travel(track, SOUND_TYPE(track) - 4, (int)code, (signed char)it[8], pushed);
+            if (!delta) {
+                it[0] = IT_DROP;
+                return (u32)it;
+            }
+            it[8] = (u8)delta;
+        }
         smp_knob_d = (signed char)it[8];
         smp_knob_at = *(volatile u32 *)0x4058E8D4u;
         smp_knob_code = (int)code;
@@ -1474,9 +1711,17 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
      * and the list's YES then did nothing (the owner's v0.24 report). Released is "not
      * down", for every key. */
     int down = (flags & F_PRESS) && !(flags & F_RELEASE);
+    if (fb_a_mode != FB_A_IDLE &&
+        ((it[0] == IT_KNOB && it[8]) ||
+         (it[0] == IT_KEY && down && !(flags & F_REPEAT) && code != K_ENC_A)))
+        fb_a_mode = FB_A_IDLE;
     if (it[0] == IT_KEY && code < 64) {
         u32 *h = code < 32 ? &smp_held_lo : &smp_held_hi;
         u32 bit = 1u << (code & 31);
+        if (!!(*h & bit) != down) {
+            extern void smp_src_reset_travel(void);
+            smp_src_reset_travel();             /* a new held trig gets its first encoder count */
+        }
         *h = down ? *h | bit : *h & ~bit;
         if (down && code >= 25 && code <= 40)   /* v0.33: when each [TRIG] went down */
             smp_trig_at[code - 25] = *(volatile u32 *)0x4058E8D4u;
@@ -1529,12 +1774,93 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
     if (fb_pv && it[0] == IT_KEY && down && !(flags & F_REPEAT) && code != K_FUNC
         && !(code == K_YES && smp_func_held))
         fb_preview_stop();
+    /* A list arrow selects one row. Stock's continuous encoder acceleration
+     * can absorb a single count, so write the selected trigs through the
+     * stock p-lock API. The track sound is only the fallback for no lock. */
+    extern int smp_lst_lock, smp_list_visible(void), smp_list_elsewhere(void);
+    extern int smp_held_sample_step(u32 track, int base, int delta, int opening);
+    /* The held SAMP selector is discrete. Dispatch the physical turn before the
+     * stock continuous encoder can turn it into a fractional sample number. */
+    if (it[0] == IT_KNOB && code == 4 && !rec_overlay && !smp_fb_open && smp_picker_trig_down()) {
+        extern int smp_lock_turn(int track, int kind, int delta);
+        extern int slc_visible(void), tn_visible(void);
+        int t = (int)UI_TRACK_NOW;
+        if (t < 16 && KIT && !slc_visible() && !tn_visible() && !smp_question_up()
+            && smp_lock_turn(t, SOUND_TYPE(t) - 4, (signed char)it[8])) {
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
+    }
+    if (it[0] == IT_KNOB && code == 4 && !rec_overlay && !smp_fb_open && !smp_picker_trig_down()) {
+        extern int smp_picker_turn(int track, int kind, int delta);
+        extern int slc_visible(void), tn_visible(void);
+        int track = (int)UI_TRACK_NOW;
+        if (track < 16 && KIT && !slc_visible() && !tn_visible() && !smp_question_up()
+            && smp_picker_turn(track, SOUND_TYPE(track) - 4, (signed char)it[8])) {
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
+    }
+    if (it[0] == IT_KEY && down && smp_lst_lock && smp_lock_leaves(code))
+        smp_list_close();
+    if (it[0] == IT_KEY && down
+        && (code == K_UP || code == K_DOWN || code == K_YES || code == K_NO || code == K_ENC_A + 3)
+        && !rec_overlay && !smp_fb_open && smp_lst_open && smp_lst_lock
+        && smp_list_visible() && !smp_list_elsewhere() && smp_picker_trig_down()
+        && !smp_question_up()) {
+        if (!(flags & F_REPEAT) && (code == K_YES || (code == K_NO && !smp_func_held))) {
+            extern void smp_held_drawer_dismiss(void);
+            extern void smp_held_drawer_to_files(void);
+            extern int smp_held_file_begin(int track);
+            int track = (int)UI_TRACK_NOW;
+            int selected = smp_held_sample_step((u32)track, smp_samp_of(track), 0, 0);
+            if (code == K_YES && smp_func_held) {
+                /* Roll back the currently held targets before giving the
+                 * standalone manager focus. Earlier, released edits stay. */
+                if (smp_held_file_begin(track))
+                    smp_held_file_finish(0, 1);
+                smp_held_drawer_dismiss();
+                open_sample_manager();
+            } else if (code == K_YES && selected > 0 && smp_slot_empty(selected - 1)) {
+                if (smp_held_file_begin(track)) {
+                    smp_held_drawer_to_files();
+                    smp_quick_open(selected);
+                }
+            } else {
+                smp_held_drawer_dismiss();
+            }
+            eaten |= 1u << code;
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
+        if (code == K_ENC_A + 3 && !smp_func_held && !(flags & F_REPEAT)) {
+            extern void smp_held_drawer_dismiss(void);
+            smp_held_drawer_dismiss();         /* the stock queue still receives the push */
+        }
+        int direction = smp_lock_arrow_item(it, 1);
+        if (direction) {
+            u32 track = UI_TRACK_NOW;
+            smp_held_sample_step(track, smp_samp_of((int)track), direction, 0);
+            eaten |= 1u << code;
+            smp_list_hold();
+            return (u32)it;
+        }
+    }
     /* v0.35: a held key's repeat (bit 3 with bit 0: the stock UI's key task sends these
      * while a key stays down, and stock's own handlers take them only where a hold means
      * something, its lists' arrows). Ours read every bit-0 item as a press, so a held
      * FUNC + YES in +DRIVE restarted its preview on each (misterairplane, v0.33), a held
      * YES ticked and unticked, and a held arrow stepped twice (our own timed repeat, v0.30,
      * and stock's). A repeat of a key whose press we took is ours and does nothing. */
+    if (it[0] == IT_KEY && code == K_NO && smp_fb_quick && !smp_fb_menu) {
+        if (down && (flags & F_REPEAT) && (eaten & (1u << K_NO)))
+            fb_stores();                       /* native NO hold, including before audio starts */
+        else if (!down && quick_root_no) {
+            quick_leave();
+            smp_fb_open = 0;                   /* a short NO at the +Drive root exits to SRC */
+            smp_overlay_dirty = 1;
+        }
+    }
     if (it[0] == IT_KEY && down && (flags & F_REPEAT) && code < 32 && (eaten >> code & 1)) {
         it[0] = IT_DROP;
         return (u32)it;
@@ -1558,29 +1884,6 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         extern int slc_stock_asked;             /* v0.30: a stock question's keys; its */
         slc_stock_asked = 0;                    /* answer is not left for the next YES */
         return (u32)it;
-    }
-    if (!rec_overlay && it[0] == IT_KEY && (code == K_ENC_A + 4 || code == K_ENC_A + 5)) {
-        /* v0.50: E or F pushed with a trig held on TRIG page 2 clears SLD / SLEN (slide.c); its
-         * release goes with it */
-        extern int sl_knob_push(u32 index);
-        u32 b = 1u << (code - K_ENC_A);
-        if (down && !(flags & F_REPEAT) && sl_knob_push(code - K_ENC_A + 1)) {
-            enc_eaten |= b;
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
-        if (!down && (enc_eaten & b)) {
-            enc_eaten &= ~b;
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
-    }
-    if (!rec_overlay && it[0] == IT_KNOB) {     /* parameter slides: E and F on TRIG page 2 */
-        extern int sl_knob(u32 index, int delta);
-        if (sl_knob(code, (signed char)it[8])) {
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
     }
     if (!rec_overlay && !smp_lst_open && !smp_fb_open && it[0] == IT_KEY && code < 32) {
         /* v0.642: [FX] again on the FX page opens TRACK ROUTING (route.c); its release goes with it */
@@ -1690,6 +1993,16 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
          * way out */
         if (code >= K_ENC_A && code <= K_ENC_H) {
             u32 b = 1u << (code - K_ENC_A);
+            if (code == K_ENC_A && !smp_func_held && !smp_fb_quick && !smp_fb_menu && smp_fb_store >= 0) {
+                if (press && !(flags & F_REPEAT) && fb_sample_at(smp_fb_cur) >= 0) {
+                    fb_a_mode = FB_A_PENDING;
+                    fb_a_next = FRAMES + RPT_WAIT;
+                } else if (!press) {
+                    if (fb_a_mode == FB_A_PENDING)
+                        fb_a_step();
+                    fb_a_mode = FB_A_IDLE;
+                }
+            }
             if (press && !(flags & F_REPEAT))
                 enc_eaten |= b;
             if (press || (enc_eaten & b)) {
@@ -1707,7 +2020,9 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
                 return (u32)it;
             int slot, f = smp_fb_item(smp_fb_cur, &slot);
             int t = (int)UI_TRACK_NOW;
-            int on_folder = slot < 0 && f != -1;
+            int on_folder = slot < 0 && f != -1 && f != FB_BANK_OFF;
+            if (smp_fb_bank_view && slot >= 0 && smp_slot_empty(slot))
+                slot = -1;                     /* navigation still includes this stable, empty A slot */
             if (smp_fb_menu >= 3) {             /* v0.39: ERASE MOD DATA's menu and its two questions */
                 extern int smp_er_start(void);
                 if (code == K_YES && smp_fb_menu == 5) {
@@ -1724,10 +2039,12 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
                 if (code == K_UP || code == K_DOWN)
                     lst_press(code);
                 else if (code == K_RIGHT && f == -4) {
-                    smp_fb_menu = 3;            /* v0.39: +DRIVE's menu: ERASE MOD DATA */
+                    smp_fb_menu = 3;            /* +DRIVE root options */
+                    smp_fb_mcur = 0;
                 }
-                else if (code == K_YES && (f == -4 || f == -5)) {
+                else if ((code == K_YES && (f == -4 || f == -5)) || (code == K_RIGHT && f == -5)) {
                     smp_fb_store = f == -4 ? 1 : 0;
+                    smp_fb_bank_view = f == -5 && code == K_YES;
                     smp_fb_last_store = smp_fb_store;
                     smp_fb_folder = -1;
                     smp_fb_cur = 0;
@@ -1745,19 +2062,36 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
                 smp_fb_menu = 0;
             } else if (smp_fb_menu == 1) {      /* SAMPLE ACTION */
                 int act = smp_fb_action(on_folder, smp_fb_mcur);
+                if (code == K_YES && !on_folder && (act == 0 || act == 1))
+                    slot = smp_fb_action_target(slot);
                 if (code == K_UP || code == K_DOWN)
                     lst_press(code);            /* v0.39: held, it goes on */
                 else if (code == K_NO || code == K_LEFT)
                     smp_fb_menu = 0;
-                else if (code == K_YES && act == 3) {      /* v0.29: SELECT ALL (or CLEAR ALL) */
+                else if (code == K_YES && slot >= 0 && act == FB_QUICK_ASSIGN) {
+                    quick_assign(t, slot, 1);
+                } else if (code == K_YES && slot >= 0 && act == FB_AUTO_PREVIEW) {
+                    smp_fb_auto_preview = !smp_fb_auto_preview;
+                    smp_overlay_dirty = 1;
+                } else if (code == K_YES && slot >= 0 && act == FB_PREVIEW) {
+                    smp_fb_menu = 0;
+                    fb_preview(slot);
+                    if (smp_fb_auto_preview)
+                        fb_auto_manual(&fb_auto, smp_fb_store, slot, FRAMES);
+                } else if (code == K_YES && act == FB_DESELECT) {
+                    smp_fb_unmark_all();
+                    smp_fb_menu = 0;
+                } else if (code == K_YES && act == 3) {
+                    int already_full = !on_folder && smp_fb_explicit_selection() && smp_fb_here_full();      /* v0.29: SELECT ALL (or CLEAR ALL) */
                     smp_fb_menu = 0;
                     if (on_folder)
                         smp_fb_mark_folder(f);  /* (a folder: all it holds) */
-                    else
+                    else if (!already_full)
                         smp_fb_mark_here();     /* v0.40: the list's own samples */
                 } else if (code == K_YES && act == 8) {     /* v0.45: SELECT UNUSED, then UNLOAD n? */
                     extern int smp_fb_mark_unused(void);
-                    smp_fb_menu = smp_fb_mark_unused() > 0 && (slot >= 0 || on_folder) ? 2 : 0;
+                    smp_fb_mark_unused();
+                    smp_fb_menu = 0;
                 } else if (code == K_YES && act == 2 && (slot >= 0 || on_folder)) {
                     smp_fb_menu = 2;            /* DELETE: asked first */
                 } else if (code == K_YES && act == 5) {     /* v0.33: MOVE SELECTED: these, */
@@ -1782,7 +2116,9 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
                     smp_fb_load_project(slot, on_folder ? f : -1);
                 } else if (code == K_YES && slot >= 0 && smp_fb_store == 1) {
                     smp_fb_menu = 0;
-                    if (act == 0) {             /* v0.31: LOAD TO TRK from +DRIVE: into the pool, */
+                    if (act == 1)
+                        rename_start(slot);
+                    else if (act == 0) {        /* v0.31: LOAD TO TRK from +DRIVE: into the pool, */
                         int s = smp_lib_slot_of(slot);      /* then the track's SAMP */
                         if (s >= 0) {
                             smp_set_samp(t, s + 1);
@@ -1807,33 +2143,46 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
             } else if (code == K_UP || code == K_DOWN) {
                 lst_press(code);                /* v0.30: held, it goes on */
             }
-            else if (code == K_YES && smp_func_held && slot >= 0)
-                fb_preview(slot);                   /* v0.33: FUNC + YES previews while held, as the DT2's */
-            else if (code == K_YES && slot >= 0)    /* v0.33: YES ticks in both stores, as the DT2's */
-                smp_fb_mark(slot, !smp_fb_marked(slot));    /* (13.6.2: PROJECT RAM too); RIGHT acts */
+            else if (code == K_YES && smp_func_held && slot >= 0) {
+                fb_preview(slot);
+                if (smp_fb_auto_preview)
+                    fb_auto_manual(&fb_auto, smp_fb_store, slot, FRAMES);
+            }
+            else if (code == K_YES && slot >= 0 && smp_fb_quick) {
+                quick_assign(t, slot, 0);
+            }
+            else if (code == K_YES && slot >= 0)
+                fb_mark_advance(slot, !smp_fb_marked(slot));
             else if (code == K_YES && smp_func_held && on_folder)
                 smp_fb_mark_folder(f);
-            else if (code == K_RIGHT && (slot >= 0 || on_folder)) {
-                smp_fb_menu = 1;                /* v0.29: on a folder too (SELECT ALL, DELETE) */
-                smp_fb_mcur = 0;
+            else if (smp_fb_quick && code == K_RIGHT && on_folder) {
+                smp_fb_folder = f;
+                smp_fb_cur = 0;
+            } else if (code == K_RIGHT && (slot >= 0 || on_folder)) {
+                if (smp_fb_quick && slot >= 0)
+                    smp_quick_menu_slot = smp_lib_quick_target(slot, quick_empty) + 1;
+                smp_fb_open_actions();
             } else if (code == K_YES && on_folder) {
                 smp_fb_folder = f;              /* into the folder */
                 smp_fb_cur = 0;
-            } else if (code == K_LEFT) {        /* up a folder; at the top it stays (v0.26) */
-                smp_fb_up();                    /* v0.40: to the folder it is in */
+            } else if (code == K_LEFT) {
+                if (!smp_fb_up() && (smp_fb_quick || smp_fb_bank_view))
+                    fb_stores();                /* the Digitone has no dedicated SAMPLING key */
             } else if (code == K_NO) {          /* v0.31: NO goes up a level: a folder to its */
                 no_at = *(volatile u32 *)0x4058E8D4u;   /* store's top, a store's top to the two */
                 if (smp_fb_up()) {              /* stores; held, straight to them (lrpt_poll); */
                     /* v0.40: a folder inside a folder to that folder */
-                } else {
-                    smp_fb_store = -1;
-                    smp_fb_cur = smp_fb_last_store == 1 ? 0 : 1;
+                } else if (smp_fb_quick)
+                    quick_root_no = 1;          /* release exits; holding reaches SAMPLES */
+                else {
+                    fb_stores();
                     smp_fb_unmark_all();
                 }
             }
             return (u32)it;
         }
         if (press && closes(code)) {
+            quick_leave();
             smp_fb_open = 0;
             smp_fb_menu = 0;
             smp_fb_unmark_all();
@@ -1864,17 +2213,14 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
                 lrpt_code = code;               /* v0.30: held, it goes on */
                 lrpt_next = *(volatile u32 *)0x4058E8D4u + RPT_WAIT;
             } else if (code == K_YES && lst_func) {
-                smp_fb_open = 1;
-                fb_knob_reset();               /* v0.41: each knob's hysteresis afresh */
-                smp_fb_unmark_all();
-                smp_fb_folder = -1;
-                smp_fb_store = -1;              /* v0.31: the two stores first */
-                smp_fb_cur = smp_fb_last_store == 1 ? 0 : 1;
+                restore_track_picker(t);
+                open_sample_manager();
+            } else if (code == K_YES && smp_samp_of(t) > 0 && smp_slot_empty(smp_samp_of(t) - 1)) {
+                smp_quick_open(smp_samp_of(t));
             } else if (code == K_YES) {
                 smp_list_close();
             } else {                            /* NO: as it was */
-                smp_set_samp(t, smp_lst_orig);
-                smp_list_settle(smp_lst_orig);
+                restore_track_picker(t);
             }
             return (u32)it;
         }

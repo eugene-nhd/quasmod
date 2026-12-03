@@ -188,22 +188,27 @@ def render(p: Prog, L: C.Layout) -> None:
     p.iconst(12, L.BUF)
     p.seti(5, 12)
 
+    # BUG-10: block-invariant addresses and weights stay in registers. All sample
+    # arithmetic, saturation and interpolation remain in the v0.646 order.
+    # The body uses R1..R7/R12; R15 is its register loop count.
+    p.ld(8, W["i0"])
+    p.ld(9, W["msk"])
+    p.ld(10, W["cb"])
+    p.ld(11, W["fb"])
+    p.ld(13, W["w"])
+    p.ld(14, W["y1"])
+
     def one():
-        p.ld(1, W["i0"])
-        p.ld(2, W["msk"])
-        p.iop(2, 1, "AND", 2)
+        p.iop(2, 8, "AND", 9)
         p.iconst(12, 1)
-        p.iop(1, 12, "+", 1)
-        p.st(W["i0"], 1)
+        p.iop(8, 12, "+", 8)
         p.lsh(3, 2, 2)
-        p.ld(4, W["cb"])
-        D.addr(p, 3, 3, 4)
+        D.addr(p, 3, 10, 3)
         p.seti(1, 3)
         p.ldi(4, 0, 1)
-        D.q23(p, 4, 4)                          # this level's word
+        D.q23(p, 4, 4)
         p.lsh(3, 2, 3)
-        p.ld(6, W["fb"])
-        D.addr(p, 3, 3, 6)
+        D.addr(p, 3, 11, 3)
         p.seti(1, 3)
         p.iconst(12, 0xFF)
         p.ldi(6, 0, 1)
@@ -214,15 +219,14 @@ def render(p: Prog, L: C.Layout) -> None:
         p.lsh(7, 7, 16)
         p.iop(6, 6, "OR", 7)
         p.iconst(12, -31)
-        p.float_(6, 6, 12)                      # the partner: the finer level's low bytes
-        p.ld(7, W["w"])
-        p.fop(4, 4, "*", 7)
-        p.ld(7, W["y1"])
-        p.fop(6, 6, "*", 7)
+        p.float_(6, 6, 12)
+        p.fop(4, 4, "*", 13)
+        p.fop(6, 6, "*", 14)
         p.fop(4, 4, "+", 6)
         C.sat(p, 4)
         p.stpost(5, 4)
-    p.loop(W["j"], D.NBUF, one)
+    p.loop_r(15, D.NBUF, one)
+    p.st(W["i0"], 8)                       # same final scratch value as v0.646
     p.iconst(1, L.MIX)
     p.st(W["out"], 1)
     p.ld(1, W["bit"])

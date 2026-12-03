@@ -57,6 +57,8 @@
  */
 
 #include "slice_view.h"
+#include "slice_select.h"
+#include "slice_grid.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -128,6 +130,8 @@ _Static_assert(LIBID_OFFSET >= META_PTR + 12u && LIBID_OFFSET % 4u == 0 && LIBID
 #define SLICECOL ((u8 *)(SMP_MIRROR + 0x5000u))                     /* 128 x 64 slice starts, columns */
 _Static_assert(0x1000u + POOL_SLOTS * OVERVIEW_W <= 0x5000u && 0x5000u + POOL_SLOTS * SLICE_MAX <= 0x10000u,
                "the overview and the slice columns fit below the stages");
+#define ST_WAVE_COLUMNS SLC_STEREO_COLUMNS
+#define ST_WAVE ((signed char (*)[ST_WAVE_COLUMNS])(SMP_MIRROR + SLC_STEREO_BASE))
 #define STAGE(k) ((u8 *)(SMP_MIRROR + 0x10000u + (u32)(k) * CHUNK))   /* 0: loading, 1: saving, 2: upload, 3: analysis */
 /* v0.23: the slice area's copy (SLICE_TABLE_BYTES a slot), the analysis' envelope and its
  * fine waveform */
@@ -298,13 +302,6 @@ void smp_pos_in(const volatile u16 *p)          /* the 16 voices' positions of a
  * second -- this tells a DSP-time skip from anything else) */
 volatile u32 smp_skip_at[16] __attribute__((section(".data"))) = {0};
 
-int smp_skipped(int t)                          /* skipped within the last half second */
-{
-    if (t < 0 || t > 15 || !smp_skip_at[t])
-        return 0;
-    return (int)(periods - smp_skip_at[t]) < 750;   /* v0.40 review: signed (the stamp is | 1) */
-}
-
 /* v0.32: the DSP's load, the peak of the last half second, from the idle packets (unit 18,
  * permille; dnfw.perc.guard.meter); -1 while none came in the last second */
 volatile u32 smp_load_peak __attribute__((section(".data"))) = 0;
@@ -320,82 +317,15 @@ volatile u32 smp_blown_info __attribute__((section(".data"))) = 0;    /* slot | 
 volatile u32 smp_blown_where __attribute__((section(".data"))) = 0xFFFF;
 volatile u32 smp_blown_mask __attribute__((section(".data"))) = 0;    /* slots, cumulative this power-on */
 volatile u32 smp_blown_at __attribute__((section(".data"))) = 0;      /* periods | 1 when the count last moved */
+/* Latest completed-output deadline count from a checked POS packet, for diagnostics. */
+volatile u32 smp_late_blocks __attribute__((section(".data"))) = 0;
 static u32 scan_seq __attribute__((section(".data"))) = 0;           /* the last SCAN's sequence (SysEx 25) */
-
-int smp_blown_recent(void)                      /* the last two seconds */
-{
-    return smp_blown_at && (int)(periods - smp_blown_at) < 3000;   /* v0.40 review: signed */
-}
 
 int smp_dsp_load(void)
 {
-    if (!smp_load_seen || (int)(periods - smp_load_seen) > 1500)  /* v0.40 review: signed */
+    if (!smp_load_seen || (periods | 1u) - smp_load_seen > 1500u)
         return -1;
     return (int)((smp_load_peak + 5u) / 10u);      /* percent */
-}
-
-int smp_skipped_any(void)                       /* any voice, within the last half second */
-{
-    for (int t = 0; t < 16; t++)
-        if (smp_skipped(t))
-            return 1;
-    return 0;
-}
-
-/* v0.643 (owner, 2026-11-26: "if too many are assigned, the machine starts to tweak out. I am not sure if it's
- * just limitations. Warn if getting close to what is going to cause lag (temp warning screen)"): the DSP near
- * the end of its frame (the meter's half-second peak, 90 % or more busy) or its guard leaving voices out for
- * time (smp_skipped_any: the lag itself): stock's title bar says so, as its own messages do (0x4005628c SAY on
- * the bar's object, its pointer at 0x446478c8; two seconds, and on TRACK ROUTING too), at most every five
- * seconds. Called from the UI loop (tune.c tn_poll), as stock's own callers are. No '%' in the text: the bar
- * may draw it as a format */
-#define LW_SAY ((void (*)(void *, void *))0x4005628Cu)
-#define LW_STR_NEW ((void (*)(void *, const char *, void *))0x401CE69Eu)  /* std::string(s, alloc) */
-#define LW_STR_FREE ((void (*)(void *))0x401CCBEEu)
-#define LW_TITLE (*(void *volatile *)0x446478C8u)
-#define LW_HIGH 90                              /* percent busy */
-#define LW_EVERY 7500u                          /* FRAMES: five seconds */
-u32 smp_load_warns __attribute__((section(".data"))) = 0;     /* warnings said (the gate's check) */
-static u32 lw_at __attribute__((section(".data"))) = 0;
-static int lw_any __attribute__((section(".data"))) = 0;
-static u32 lw_str[4] __attribute__((section(".data")));        /* the string object (no memset here) */
-static u32 lw_alloc __attribute__((section(".data")));
-static char lw_text[24] __attribute__((section(".data")));
-
-void smp_load_warn(void)
-{
-    int load = smp_dsp_load(), cut = smp_skipped_any();
-    if (load < LW_HIGH && !cut)
-        return;
-    u32 now = FRAMES;
-    if (lw_any && now - lw_at < LW_EVERY)
-        return;
-    void *o = LW_TITLE;
-    if ((u32)o < 0x44000000u || (u32)o >= 0x48000000u || ((u32)o & 1u))
-        return;
-    const char *head = cut ? "DSP OVERLOAD" : "DSP LOAD HIGH";
-    char *p = lw_text;
-    while (*head)
-        *p++ = *head++;
-    if (load >= 0) {                            /* (no reading: no number) */
-        int v = load > 100 ? 100 : load;
-        *p++ = ' ';
-        *p++ = '(';
-        if (v >= 100)
-            *p++ = '1';
-        if (v >= 10)
-            *p++ = (char)('0' + v / 10 % 10);
-        *p++ = (char)('0' + v % 10);
-        *p++ = ')';
-    }
-    *p = 0;
-    lw_str[0] = lw_str[1] = lw_str[2] = lw_str[3] = 0;
-    LW_STR_NEW(lw_str, lw_text, &lw_alloc);
-    LW_SAY(o, lw_str);
-    LW_STR_FREE(lw_str);
-    lw_at = now;
-    lw_any = 1;
-    smp_load_warns++;
 }
 
 /* track T's playhead as a fraction x POS_ONE, or -1: none (nothing playing, or no news from
@@ -569,6 +499,7 @@ void smp_tdm(u32 h)
             }
             smp_load_seen = periods | 1u;
         }
+        smp_late_blocks = (u32)v[23] | (u32)v[24] << 16; /* cumulative, including during dropped or SEND packets */
         smp_blown_mask |= v[19];                /* v0.34: the output guard's record */
         if (v[22] != smp_blown_count) {
             smp_blown_count = v[22];
@@ -1844,6 +1775,7 @@ static int an_state __attribute__((section(".data"))) = 0;      /* 0 idle, 1 run
 static int an_slot __attribute__((section(".data"))) = -1;
 #define D_ __attribute__((section(".data")))
 static u32 an_lo D_ = 0, an_hi D_ = 0, an_at D_ = 0;           /* bytes into the image */
+static u32 an_fb D_ = 2;  /* FR-02: bytes per frame, mono 2 / stereo 4 */
 static u32 an_hop D_ = 64, an_n D_ = 0, an_acc D_ = 0, an_cnt D_ = 0;   /* frames a step; steps */
 static int an_tries D_ = 0;                                      /* v0.40: the chunk's refused reads */
 static struct slc_peak_cursor an_fine D_;
@@ -1851,8 +1783,13 @@ static struct slc_peak_cursor an_pixels D_;
 /* SourcePageView (DT2 4010ee64) consumes two 96-byte signed contours.
  * Populate these during the same bounded PCM read used by the editor. */
 #define SRC_COLUMNS 96u
-static signed char src_contours[2][SRC_COLUMNS] D_;
-static struct slc_peak_cursor src_cursor D_;
+static signed char src_contours[4][SRC_COLUMNS] D_;
+static struct slc_peak_cursor src_cursor D_, st_wave_cursor D_;
+
+const signed char *smp_stereo_overview(int k)
+{
+    return an_state == 2 && an_slot == k && an_fb == 4u ? ST_WAVE[0] : 0;
+}
 static int src_wait_slot D_ = -1;
 static int an_peak D_ = 0;                     /* signed 8-bit full-sample peak, for display gain */
 /* Viewport requests use the same bounded, serial +Drive poll as the overview.
@@ -1888,7 +1825,7 @@ u32 smp_slot_frames(int k, int *i16)
 {
     u32 n = smp_frames(k);
     if (i16)
-        *i16 = n && ENTRY(k)[12] == 1;
+        *i16 = n && (ENTRY(k)[12] == 1 || (STEREO && ENTRY(k)[12] == 2));
     return n;
 }
 
@@ -1897,23 +1834,58 @@ u32 smp_slot_frames(int k, int *i16)
  * FINE_MAX), at once, only while nothing else of ours reads or writes. -> the first frame's
  * bytes (little-endian int16), 0 if not now or not possible */
 #define FINE_MAX 8192u
-#define FINE ((u8 *)(SMP_MIRROR + 0x79000u))
-_Static_assert(0x78000u + HIRES_W <= 0x79000u && 0x79000u + 2u * FINE_MAX + 512u <= 0x80000u,
-               "the editor's frames lie between the fine waveform and the meta block");
+/* Six sector-aligned pages hold a full 8192-frame view and both pan
+ * guards. A snap or medium-zoom read uses the separate transient I/O stage. */
+#define RAW_PAGE_BYTES (SLC_RAW_PAGE * 4u + 512u)
+#define RAW_PAGE(k) ((u8 *)(SMP_MIRROR + 0x82000u + (k) * RAW_PAGE_BYTES))
+_Static_assert(0x80000u + META_ROOM <= 0x82000u &&
+               0x82000u + SLC_RAW_BANKS * RAW_PAGE_BYTES <= SLC_MID_BASE,
+               "raw page cache fits between metadata and signed envelopes");
 u32 smp_fine_reads __attribute__((section(".data"))) = 0;
-const u8 *smp_frames_read(int k, u32 f0, u32 n)
+static const u8 *read_pcm(int k, u32 f0, u32 n, int *channels, int bank)
 {
     int i16;
     u32 fr = smp_slot_frames(k, &i16);
     if (!fr || !i16 || !n || n > FINE_MAX || f0 >= fr || n > fr - f0 || !store_ok()
         || sstate || an_state == 1 || (smp_lstate != L_DONE && smp_lstate != L_IDLE) || is_recording(k))
         return 0;
-    u32 lo = le32(ENTRY(k)) - SMP_POOL_DDR + 2u * f0;
-    u32 a = lo & ~511u, b = (lo + 2u * n + 511u) & ~511u;
-    if (b - a > 2u * FINE_MAX + 512u || image_read(a, b - a, FINE) != 0)
+    u32 fb = FRAME_BYTES(ENTRY(k)[12]);
+    u32 lo = le32(ENTRY(k)) - SMP_POOL_DDR + fb * f0;
+    u32 a = lo & ~511u, b = (lo + fb * n + 511u) & ~511u;
+    u8 *dest = bank >= 0 ? RAW_PAGE((u32)bank) : STAGE(3);
+    u32 capacity = bank >= 0 ? RAW_PAGE_BYTES : CHUNK;
+    if (b - a > capacity || image_read(a, b - a, dest) != 0)
         return 0;
     smp_fine_reads++;
-    return FINE + (lo - a);
+    u8 *data = dest + (lo - a);
+    if (channels) {
+        *channels = (int)(fb / 2u);
+    } else if (fb == 4u) {
+        for (u32 i = 0; i < n; i++) {
+            int l = (short)(data[4u*i] | data[4u*i+1u] << 8);
+            int r = (short)(data[4u*i+2u] | data[4u*i+3u] << 8);
+            int mix = (l + r) >> 1;
+            data[2u*i] = (u8)mix;
+            data[2u*i+1u] = (u8)(mix >> 8);
+        }
+    }
+    return data;
+}
+
+const u8 *smp_slice_page_read(int k, u32 f0, u32 n, int *channels, u32 bank)
+{
+    if (bank >= SLC_RAW_BANKS || n > SLC_RAW_PAGE) return 0;
+    return read_pcm(k, f0, n, channels, (int)bank);
+}
+
+const u8 *smp_envelope_read(int k, u32 f0, u32 n, int *channels)
+{
+    return read_pcm(k, f0, n, channels, -1);
+}
+
+const u8 *smp_frames_read(int k, u32 f0, u32 n)
+{
+    return read_pcm(k, f0, n, 0, -1);
 }
 
 /* read slot K's frames from the +Drive, a chunk a UI pass: the fine waveform (HIRES_W
@@ -1928,7 +1900,8 @@ int smp_analyse(int k)
     wave_state = 0;
     wave_slot = -1;
     an_lo = le32(ENTRY(k)) - SMP_POOL_DDR;
-    an_hi = an_lo + 2u * n;
+    an_fb = FRAME_BYTES(ENTRY(k)[12]);
+    an_hi = an_lo + an_fb * n;
     an_at = an_lo & ~511u;
     an_hop = n / ENV_MAX + 1u;
     if (an_hop < 64u)
@@ -1939,8 +1912,16 @@ int smp_analyse(int k)
     an_tries = 0;
     an_peak = 0;
     slc_peak_cursor_width(&src_cursor, n, SRC_COLUMNS);
-    for (u32 j = 0; j < SRC_COLUMNS; j++)
-        src_contours[0][j] = src_contours[1][j] = 0;
+    for (int plane = 0; plane < 4; plane++)
+        for (u32 j = 0; j < SRC_COLUMNS; j++)
+            src_contours[plane][j] = 0;
+    if (an_fb == 4u) {
+        slc_peak_cursor_width(&st_wave_cursor, n, ST_WAVE_COLUMNS);
+        for (u32 j = 0; j < ST_WAVE_COLUMNS; j++) {
+            ST_WAVE[0][j] = ST_WAVE[2][j] = 127;
+            ST_WAVE[1][j] = ST_WAVE[3][j] = -128;
+        }
+    }
     for (u32 j = 0; j < HIRES_W; j++)
         HIRES[j] = 0;
     for (u32 j = 0; j < SLC_PEAK_COLUMNS; j++) {
@@ -1993,7 +1974,7 @@ const signed char *smp_src_contours(int k)
     extern int slc_state, rec_overlay;
     if (k < 0 || k >= POOL_SLOTS || !dir_ok || up_bytes) return 0;
     if (an_slot == k && an_state == 2 && le32(ENTRY(k)) - SMP_POOL_DDR == an_lo
-        && le32(ENTRY(k) + 4) == (an_hi - an_lo) / 2u)
+        && le32(ENTRY(k) + 4) == (an_hi - an_lo) / an_fb && FRAME_BYTES(ENTRY(k)[12]) == an_fb)
         return src_contours[0];
     if (slc_state || rec_overlay || (an_state == -1 && an_slot == k)) return 0;
     if (an_state != 1 && smp_analyse_ui(k) != 0) return 0;
@@ -2027,7 +2008,7 @@ int smp_wave_view(int k, u32 start, u32 span, const signed char **low,
                   const signed char **high, u32 *cache_start, u32 *cache_frames, u32 *columns)
 {
     if (an_state != 2 || an_slot != k || !span) return 0;
-    u32 frames = (an_hi - an_lo) / 2u;
+    u32 frames = (an_hi - an_lo) / an_fb;
     if (start >= frames) return 0;
     if (span > frames - start) span = frames - start;
     *low = SLICE_LOW; *high = SLICE_HIGH;
@@ -2045,8 +2026,8 @@ int smp_wave_view(int k, u32 start, u32 span, const signed char **low,
     if (span < SLC_WINDOW_COLUMNS) return 1;   /* shorter-than-screen views reuse exact frame bins */
     if (wave_slot != k || wave_start != start || wave_span != span || !wave_state) {
         wave_slot = k; wave_start = start; wave_span = span;
-        wave_lo = an_lo + 2u * start;
-        wave_hi = wave_lo + 2u * span;
+        wave_lo = an_lo + an_fb * start;
+        wave_hi = wave_lo + an_fb * span;
         wave_at = wave_lo & ~511u;
         wave_tries = 0;
         for (u32 i = 0; i < SLC_WINDOW_COLUMNS; i++) {
@@ -2087,9 +2068,13 @@ static void wave_poll(void)
         return;
     }
     wave_tries = 0;
-    for (u32 x = wave_at; x < wave_at + n; x += 2u) {
-        if (x < wave_lo || x + 1u >= wave_hi) continue;
+    for (u32 x = wave_at; x + an_fb <= wave_at + n; x += an_fb) {
+        if (x < wave_lo || x + an_fb > wave_hi) continue;
         int v = (short)(STAGE(3)[x - wave_at] | STAGE(3)[x - wave_at + 1u] << 8);
+        if (an_fb == 4u) {
+            int r = (short)(STAGE(3)[x - wave_at + 2u] | STAGE(3)[x - wave_at + 3u] << 8);
+            v = (v + r) >> 1;
+        }
         slc_bounds_add(wave_cursor.bin, WINDOW_LOW, WINDOW_HIGH, v);
         slc_peak_cursor_next(&wave_cursor);
     }
@@ -2119,19 +2104,30 @@ static void analyse_poll(void)
         return;
     }
     an_tries = 0;
-    u32 frames = (an_hi - an_lo) / 2u;
-    for (u32 x = an_at; x < an_at + n; x += 2) {
-        if (x < an_lo || x + 1 >= an_hi)
+    u32 frames = (an_hi - an_lo) / an_fb;
+    for (u32 x = an_at; x + an_fb <= an_at + n; x += an_fb) {
+        if (x < an_lo || x + an_fb > an_hi)
             continue;
-        u32 i = (x - an_lo) / 2u;
+        u32 i = (x - an_lo) / an_fb;
         int v = (short)(STAGE(3)[x - an_at] | STAGE(3)[x - an_at + 1] << 8);
         int a = v < 0 ? -v : v;
+        int left = v;
+        if (an_fb == 4u) {
+            int r = (short)(STAGE(3)[x - an_at + 2u] | STAGE(3)[x - an_at + 3u] << 8);
+            int ar = r < 0 ? -r : r;
+            slc_bounds_add(src_cursor.bin, src_contours[2], src_contours[3], r);
+            slc_bounds_add(st_wave_cursor.bin, ST_WAVE[0], ST_WAVE[1], left);
+            slc_bounds_add(st_wave_cursor.bin, ST_WAVE[2], ST_WAVE[3], r);
+            slc_peak_cursor_next(&st_wave_cursor);
+            if (ar > a) a = ar; /* transients retain a hit on either side */
+            v = (v + r) >> 1;   /* signed waveform and zero crossing use the mix */
+        }
         u32 col = (i >> 6) * HIRES_W / ((frames >> 6) + 1u);
         /* abs(-32768) is 32768: truncating 256 to u8 erased a full-scale peak. */
-        u8 pk = (u8)slc_pcm_peak(v);
+        u8 pk = (u8)(a >= 32768 ? 255 : a >> 7);
         int signed_peak = a >> 8;            /* stock takes magnitude BEFORE quantising */
         if (signed_peak > an_peak) an_peak = signed_peak;
-        int signed_sample = slc_pcm_signed(v);
+        int signed_sample = slc_pcm_signed(left);
         if (signed_sample < src_contours[0][src_cursor.bin])
             src_contours[0][src_cursor.bin] = (signed char)signed_sample;
         if (signed_sample > src_contours[1][src_cursor.bin])
@@ -2170,22 +2166,14 @@ int smp_onsets(u32 *out, int most)
 {
     if (an_state != 2 || most < 1)
         return 0;
-    u32 top = 0;
-    for (u32 k = 0; k < an_n; k++)
-        if (ENV[k] > top)
-            top = ENV[k];
-    u32 floor = top / 10000u, gap = 2400u / an_hop;
+    u32 floor = slc_grid_noise_floor(ENV, an_n), gap = 2400u / an_hop;
     if (gap < 1u)
         gap = 1u;
     int c = 0;
     out[c++] = 0;
     u32 last = 0;
     for (u32 k = 1; k < an_n && c < most; k++) {
-        u32 lo = k > 4u ? k - 4u : 0u, sum = 0;
-        for (u32 j = lo; j < k; j++)
-            sum += ENV[j] / 4u;
-        u32 prev = sum * 4u / (k - lo);
-        if (ENV[k] > floor && ENV[k] / 4u > prev && k - last >= gap
+        if (slc_grid_attack(ENV, k, floor) && k - last >= gap
             && k * an_hop - out[c - 1] >= 2400u) {
             out[c++] = k * an_hop;
             last = k;
@@ -2194,7 +2182,16 @@ int smp_onsets(u32 *out, int most)
     return c;
 }
 
-/* slot K's slices into T (start, end, loop each): -> how many. From the slice area's copy
+/* The grid and the raw onset list have different contracts: a grid keeps its
+ * requested size even when the signal has fewer attacks. */
+int smp_slice_grid(int slot, u32 frames, u32 *out, int count, int snap)
+{
+    const u32 *energy = snap && an_state == 2 && an_slot == slot ? ENV : 0;
+    return slc_grid_starts(out, frames, count, energy, an_n, an_hop);
+}
+
+/* Slot K's readable slices: return their count, and optionally copy their triples to T.
+ * From the slice area's copy
  * or, made by the host tool, read from the +Drive */
 int smp_slices_get(int k, u32 *t)
 {
@@ -2213,8 +2210,9 @@ int smp_slices_get(int k, u32 *t)
             return 0;
         src = STAGE(3) + (at - a0);
     }
-    for (u32 j = 0; j < 3u * ns; j++)
-        t[j] = le32(src + 4u * j);
+    if (t)
+        for (u32 j = 0; j < 3u * ns; j++)
+            t[j] = le32(src + 4u * j);
     return (int)ns;
 }
 
@@ -2338,6 +2336,7 @@ extern int smp_lib_busy(void);
  * browser's marks were cleared, so it was lost */
 #define LPQ 256
 static short lp_q[LPQ] __attribute__((section(".data")));
+static u8 lp_target[LPQ] __attribute__((section(".data"))); /* zero: first free; else requested empty slot + 1 */
 static u32 lp_head __attribute__((section(".data"))) = 0, lp_tail __attribute__((section(".data"))) = 0;
 static int lp_k __attribute__((section(".data"))) = -1;      /* the library entry being copied */
 static int lp_slot __attribute__((section(".data"))) = -1;
@@ -2350,14 +2349,20 @@ static int one_due __attribute__((section(".data"))) = -1;    /* a slot for the 
 
 u32 smp_lp_queued __attribute__((section(".data"))) = 0;    /* ever queued (the gate reads it) */
 
-int smp_lib_load(int k)                          /* -> 0 queued */
+int smp_lib_load_empty(int k, int slot)
 {
-    if (!smp_lib_used(k) || lp_head - lp_tail >= LPQ)
+    if (!smp_lib_used(k) || lp_head - lp_tail >= LPQ ||
+        (slot != -1 && (slot < 0 || slot >= REC_FIRST || !smp_slot_empty(slot))))
         return -1;
-    lp_q[lp_head++ % LPQ] = (short)k;
+    u32 index = lp_head % LPQ;
+    lp_q[index] = (short)k;
+    lp_target[index] = (u8)(slot + 1);
+    lp_head++;
     smp_lp_queued++;
     return 0;
 }
+
+int smp_lib_load(int k) { return smp_lib_load_empty(k, -1); }
 
 int smp_lib_pending(void) { return (int)(lp_head - lp_tail) + (lp_k >= 0); }
 
@@ -2386,7 +2391,7 @@ static u32 lib_id(u32 sum, u32 addr)
     return id ? id : 1u;
 }
 
-int smp_lib_slot_of(int k)
+static int lib_slot_in(int k, int first, int end)
 {
     if (!dir_ok || !smp_lib_used(k))
         return -1;
@@ -2394,7 +2399,7 @@ int smp_lib_slot_of(int k)
     const char *ln = smp_lib_name(k);
     stem7(ln, st);
     u32 fr = smp_lib_frames(k), rate = smp_lib_rate(k), fmt = (u32)smp_lib_fmt(k), sum = smp_lib_sum(k);
-    for (int s = 0; s < REC_FIRST; s++) {
+    for (int s = first; s < end; s++) {
         const u8 *e = ENTRY(s);
         if (smp_slot_empty(s) || le32(e + 4) != fr || le32(e + 8) != rate || le32(e + 12) != fmt)
             continue;
@@ -2429,6 +2434,32 @@ int smp_lib_slot_of(int k)
         }
         return s;
     }
+    return -1;
+}
+
+int smp_lib_slot_of(int k)
+{
+    return lib_slot_in(k, 0, REC_FIRST);
+}
+
+int smp_lib_matches_slot(int k, int slot)
+{
+    return slot >= 0 && slot < REC_FIRST && lib_slot_in(k, slot, slot+1) == slot;
+}
+
+/* A loaded pool slot returns to its exact +Drive source in Quick Assign.
+ * Old imports and recordings lack a +Drive identity and start at its root. */
+int smp_lib_source_of(int slot)
+{
+    if (!dir_ok || slot < 0 || slot >= REC_FIRST || smp_slot_empty(slot))
+        return -1;
+    u32 id = le32(LIBID(slot)), addr = le32(ENTRY(slot));
+    if (!id)
+        return -1;
+    extern int smp_lib_next_used(int start);
+    for (int k = smp_lib_next_used(0); k >= 0; k = smp_lib_next_used(k + 1))
+        if (id == lib_id(smp_lib_sum(k), addr) && smp_lib_matches_slot(k, slot))
+            return k;
     return -1;
 }
 
@@ -2481,6 +2512,42 @@ static u32 pool_room(u32 bytes)
         }
     }
     return 0;
+}
+
+static int lib_target_reserved(int slot)
+{
+    if (lp_into(slot))
+        return 1;
+    for (u32 i = lp_tail; i != lp_head; i++)
+        if (lp_target[i % LPQ] == slot + 1)
+            return 1;
+    return 0;
+}
+
+static int first_free_lib_slot(void)
+{
+    int slot = 0;
+    while (slot < REC_FIRST && (!smp_slot_empty(slot) || lib_target_reserved(slot)))
+        slot++;
+    return slot;
+}
+
+/* Read the actual destination once when opening or accepting a file action.
+ * A resident match needs no copy. A new import must fit both the slot table
+ * and the sample-pool extents. The queue separately rechecks the chosen slot. */
+int smp_lib_quick_target(int k, int preferred)
+{
+    if (!smp_lib_used(k) || (u32)smp_lib_fmt(k) > FMT_MAX || preferred >= REC_FIRST)
+        return -1;
+    int slot = preferred < 0 ? smp_lib_slot_of(k) :
+               (smp_lib_matches_slot(k, preferred) ? preferred : -1);
+    if (slot >= 0)
+        return slot;
+    slot = preferred < 0 ? first_free_lib_slot() : preferred;
+    if (slot >= REC_FIRST || !smp_slot_empty(slot) || lib_target_reserved(slot) || lp_head - lp_tail >= LPQ)
+        return -1;
+    u32 bytes = (smp_lib_frames(k) * FRAME_BYTES((u32)smp_lib_fmt(k)) + 511u) & ~511u;
+    return bytes && pool_room(bytes) ? slot : -1;
 }
 
 int smp_lib_preview(int k)                       /* -> 0: asked; -1: not now */
@@ -2559,8 +2626,10 @@ static void lp_poll(void)
     if (lp_k < 0) {
         if (lp_head == lp_tail)
             return;
-        int k = lp_q[lp_tail++ % LPQ];
-        if (!smp_lib_used(k) || smp_lib_slot_of(k) >= 0 || (u32)smp_lib_fmt(k) > FMT_MAX)
+        u32 index = lp_tail++ % LPQ;
+        int k = lp_q[index], target = (int)lp_target[index] - 1;
+        if (!smp_lib_used(k) || (u32)smp_lib_fmt(k) > FMT_MAX ||
+            (target < 0 ? smp_lib_slot_of(k) >= 0 : !smp_slot_empty(target)))
             return;                                  /* gone, already in the pool, or a format this build doesn't play */
         if (!dir_ok) {                               /* no pool yet: an empty directory */
             for (u32 b = 0; b < DIR_BYTES; b++)
@@ -2569,9 +2638,7 @@ static void lp_poll(void)
             dir_ok = 1;
             smp_hi = DIR_BYTES;
         }
-        int s = 0;
-        while (s < REC_FIRST && !smp_slot_empty(s))
-            s++;
+        int s = target < 0 ? first_free_lib_slot() : target;
         u32 bytes = (smp_lib_frames(k) * FRAME_BYTES((u32)smp_lib_fmt(k)) + 511u) & ~511u;
         u32 off = s < REC_FIRST ? pool_room(bytes) : 0;
         if (!off) {
@@ -2596,6 +2663,10 @@ static void lp_poll(void)
     lp_at += n;
     if (lp_at < lp_bytes)
         return;
+    if (!smp_slot_empty(lp_slot)) {                   /* another writer claimed the empty slot */
+        lp_k = -1;
+        return;
+    }
     u8 *e = ENTRY(lp_slot);                          /* done: the entry, the name */
     put_le32(e, SMP_POOL_DDR + lp_off);
     put_le32(e + 4, smp_lib_frames(lp_k));
@@ -3222,6 +3293,8 @@ static int mod_scale(int k, int n)              /* a stock offset (+-127) -> +-n
 }
 
 #define SLCE_SLOT 44                            /* SLCE's frame slot (sound + 20 + 2 x 44) */
+#define SLEN_SLOT 47                            /* SLICE and GRID's consecutive slice count */
+#define GRID_TYPE 12
 #define SLICE_TYPE 13
 
 /* v0.45 (the owner, v0.44: scrolling SAMP past the loaded samples, trigs played the last
@@ -3247,6 +3320,12 @@ static void snap_slots(void)
             u16 c = *TARGET_CELL(b, SLCE_SLOT);
             *MIRROR_CELL(b, SLCE_SLOT) = c;
             *SMOOTH_STATE(b, SLCE_SLOT) = (u32)c << 16;
+        }
+        if (snd[SOUND_TYPE] == SLICE_TYPE || snd[SOUND_TYPE] == GRID_TYPE) {
+            /* The DSP latches the count on the trigger, even on a newly assigned voice. */
+            u16 length = *TARGET_CELL(b, SLEN_SLOT);
+            *MIRROR_CELL(b, SLEN_SLOT) = length;
+            *SMOOTH_STATE(b, SLEN_SLOT) = (u32)length << 16;
         }
     }
 }
@@ -3300,16 +3379,16 @@ void smp_mod_apply(void *mirror)
         }
         if (snd[SOUND_TYPE] != SLICE_TYPE)
             continue;
-        u32 sset = *TARGET_CELL(b, SLCE_SLOT) >> 8;  /* the sound's or the lock's: slice (value >> 1), 0 NOTE */
+        u32 sset = *TARGET_CELL(b, SLCE_SLOT) >> 8;  /* the sound's or the lock's: encoded slice, 0 NOTE */
         volatile u16 *scell = MIRROR_CELL(b, SLCE_SLOT);
         int sk = (int)(*scell >> 8) - (int)sset;
         int slot = (int)(*cell >> 8) - 1;       /* the sample it plays, after the above */
         int ns = 0;
-        if (sk == 0 || (sset >> 1) == 0 || slot < 0 || !smp_slices(slot, &ns) || ns < 1)
+        if (sk == 0 || smp_slice_number(sset) == 0 || slot < 0 || !smp_slices(slot, &ns) || ns < 1)
             continue;
-        int sl = (int)(sset >> 1) + mod_scale(sk, ns);
+        int sl = smp_slice_number(sset) + mod_scale(sk, ns);
         if (sl < 1) sl = 1;
         if (sl > ns) sl = ns;
-        *scell = (u16)((u32)(2 * sl) << 8);
+        *scell = (u16)((u32)smp_slice_raw(sl) << 8);
     }
 }

@@ -57,8 +57,14 @@ def test_the_page_renderer_stops_before_the_md_graphics():
     # must end before the Machinedrum's graphics chunk, and both above BSS (memory-map.md)
     import json
     import pathlib
+    from dnfw.mods import waverider
+    from dnfw.sampler import machines as samples
     spec = json.loads((pathlib.Path(__file__).resolve().parent.parent
                        / "src/dnfw/mods/waverider_code.json").read_text())
     c = spec["c_chunk"]
     assert c["load"] == pages.C_LOAD and c["load"] + len(bytes.fromhex(c["code"])) <= pages.C_LOAD + pages.C_SPAN
     assert pages.C_LOAD + pages.C_SPAN <= pages.MDUI_LOAD and pages.C_LOAD > 0x466B74D0
+    graphics_address, graphics, _ = waverider._md_ui()
+    assert graphics_address == pages.MDUI_LOAD
+    assert graphics == ui.blob() and 0 < len(graphics) <= 0x8000
+    assert graphics_address + 0x8000 <= samples.MIRROR

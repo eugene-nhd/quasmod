@@ -29,3 +29,19 @@ wr_emark.:
       R4 = 0x268438;                    // the displaced load
       JUMP 0x1c9fbc;                    // back to the call
 .wr_emark..end:
+
+// BUG-04: immediately after the driver's master mix has filled its SPORT page.
+// A straight-line stamp preserves ASTAT and every data/address register. Replay
+// the displaced stock stack cleanup after restoring R9. The next frame compares
+// this matched pair, including stock mix, preview and output, against its budget.
+.GLOBAL wr_output_mark.;
+wr_output_mark.:
+      DM(0x2de138) = R9;
+      R9 = EMUCLK;
+      DM(0x2de03c) = R9;
+      R9 = DM(0x2de13c);
+      DM(0x2de038) = R9;
+      R9 = DM(0x2de138);
+      MODIFY(I7, 2) (NW);
+      JUMP 0x1c9fde;
+.wr_output_mark..end:

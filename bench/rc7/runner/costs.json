@@ -1,0 +1,412 @@
+{
+ "alloc": {
+  "peak_mb": 248.8,
+  "slots": 1,
+  "wall": 521.2
+ },
+ "aniz": {
+  "peak_mb": 161.5,
+  "slots": 1,
+  "wall": 160.4
+ },
+ "boot": {
+  "peak_mb": 423.0,
+  "slots": 1,
+  "wall": 1800.0
+ },
+ "code-fresh": {
+  "peak_mb": 131.8,
+  "slots": 1,
+  "wall": 50.1
+ },
+ "coldfire": {
+  "peak_mb": 284.6,
+  "slots": 1,
+  "wall": 28.1
+ },
+ "colsw": {
+  "peak_mb": 182.6,
+  "slots": 1,
+  "wall": 562.6
+ },
+ "delayctrl": {
+  "peak_mb": 234.6,
+  "slots": 1,
+  "wall": 455.0
+ },
+ "depack": {
+  "peak_mb": 131.9,
+  "slots": 1,
+  "wall": 714.9
+ },
+ "digitakt-src-turns": {
+  "peak_mb": 194.1,
+  "slots": 1,
+  "wall": 1185.3
+ },
+ "drive": {
+  "peak_mb": 350.8,
+  "slots": 1,
+  "wall": 2917.7
+ },
+ "drivenav": {
+  "peak_mb": 196.4,
+  "slots": 1,
+  "wall": 670.8
+ },
+ "dsp-identity": {
+  "peak_mb": 131.8,
+  "slots": 1,
+  "wall": 16.0
+ },
+ "dtim-wet": {
+  "peak_mb": 134.3,
+  "slots": 1,
+  "wall": 90.2
+ },
+ "dtimplay": {
+  "peak_mb": 263.3,
+  "slots": 1,
+  "wall": 420.9
+ },
+ "engine": {
+  "peak_mb": 215.9,
+  "slots": 1,
+  "wall": 508.5
+ },
+ "erase": {
+  "peak_mb": 1041.4,
+  "slots": 1,
+  "wall": 1504.1
+ },
+ "fineknob": {
+  "peak_mb": 181.2,
+  "slots": 1,
+  "wall": 1768.2
+ },
+ "fineswap": {
+  "peak_mb": 187.9,
+  "slots": 1,
+  "wall": 192.3
+ },
+ "flexgone": {
+  "peak_mb": 235.3,
+  "slots": 1,
+  "wall": 324.4
+ },
+ "functurn": {
+  "peak_mb": 179.3,
+  "slots": 1,
+  "wall": 56.0
+ },
+ "fuzz": {
+  "peak_mb": 793.7,
+  "slots": 1,
+  "wall": 3410.2
+ },
+ "fxload-chain": {
+  "peak_mb": 1031.2,
+  "slots": 1,
+  "wall": 2583.3
+ },
+ "fxload-load": {
+  "peak_mb": 1107.4,
+  "slots": 1,
+  "wall": 1005.2
+ },
+ "fxload-route": {
+  "peak_mb": 972.1,
+  "slots": 1,
+  "wall": 2509.2
+ },
+ "fxload-sampler": {
+  "peak_mb": 995.3,
+  "slots": 1,
+  "wall": 2691.4
+ },
+ "grid-dsp": {
+  "peak_mb": 131.9,
+  "slots": 1,
+  "wall": 86.1
+ },
+ "grid-gestures": {
+  "peak_mb": 263.1,
+  "slots": 1,
+  "wall": 468.5
+ },
+ "hooks": {
+  "peak_mb": 204.5,
+  "slots": 1,
+  "wall": 314.4
+ },
+ "hwrules": {
+  "peak_mb": 133.1,
+  "slots": 1,
+  "wall": 28.1
+ },
+ "jump": {
+  "peak_mb": 202.3,
+  "slots": 1,
+  "wall": 1956.5
+ },
+ "kbrec": {
+  "peak_mb": 187.1,
+  "slots": 1,
+  "wall": 286.4
+ },
+ "keepsamp": {
+  "peak_mb": 183.3,
+  "slots": 1,
+  "wall": 178.3
+ },
+ "link16": {
+  "peak_mb": 627.4,
+  "slots": 1,
+  "wall": 486.4
+ },
+ "link16-dead": {
+  "peak_mb": 287.1,
+  "slots": 1,
+  "wall": 388.5
+ },
+ "lpq": {
+  "peak_mb": 188.5,
+  "slots": 1,
+  "wall": 122.3
+ },
+ "machines": {
+  "peak_mb": 229.7,
+  "slots": 1,
+  "wall": 5987.4
+ },
+ "meter": {
+  "peak_mb": 190.3,
+  "slots": 1,
+  "wall": 162.2
+ },
+ "mnmdefaults": {
+  "peak_mb": 195.0,
+  "slots": 1,
+  "wall": 200.3
+ },
+ "mnmpages": {
+  "peak_mb": 215.8,
+  "slots": 1,
+  "wall": 300.4
+ },
+ "multisel": {
+  "peak_mb": 220.0,
+  "slots": 1,
+  "wall": 484.5
+ },
+ "overbridge": {
+  "peak_mb": 463.9,
+  "slots": 1,
+  "wall": 28.1
+ },
+ "playdet": {
+  "peak_mb": 179.0,
+  "slots": 1,
+  "wall": 60.1
+ },
+ "pools": {
+  "peak_mb": 276.6,
+  "slots": 1,
+  "wall": 366.4
+ },
+ "preflight": {
+  "peak_mb": 137.2,
+  "slots": 1,
+  "wall": 34.1
+ },
+ "question": {
+  "peak_mb": 254.3,
+  "slots": 1,
+  "wall": 412.6
+ },
+ "rebuild": {
+  "peak_mb": 235.1,
+  "slots": 1,
+  "wall": 106.2
+ },
+ "recflow": {
+  "peak_mb": 186.0,
+  "slots": 1,
+  "wall": 360.4
+ },
+ "recorder": {
+  "peak_mb": 178.2,
+  "slots": 1,
+  "wall": 272.4
+ },
+ "rectext": {
+  "peak_mb": 166.4,
+  "slots": 1,
+  "wall": 618.7
+ },
+ "sample-picker": {
+  "peak_mb": 407.2,
+  "slots": 1,
+  "wall": 1439.9
+ },
+ "sample-ui": {
+  "peak_mb": 316.5,
+  "slots": 1,
+  "wall": 1381.8
+ },
+ "samplerdisplay": {
+  "peak_mb": 350.8,
+  "slots": 1,
+  "wall": 1986.4
+ },
+ "samplist": {
+  "peak_mb": 215.7,
+  "slots": 1,
+  "wall": 840.6
+ },
+ "seqload": {
+  "peak_mb": 1023.7,
+  "slots": 1,
+  "wall": 1858.4
+ },
+ "sharc": {
+  "estimated": "from the rc1 run's measured steps",
+  "peak_mb": 1900.0,
+  "wall": 1800
+ },
+ "sharc:chords": {
+  "peak_mb": 1368.5,
+  "slots": 1,
+  "wall": 590.7
+ },
+ "sharc:decode+map+voice+guard": {
+  "peak_mb": 3916.0,
+  "slots": 1,
+  "wall": 382.8
+ },
+ "sharc:garbage": {
+  "peak_mb": 1392.5,
+  "slots": 1,
+  "wall": 282.4
+ },
+ "sharc:link+rec+mainrec+pvmix+tdm": {
+  "peak_mb": 2235.6,
+  "slots": 1,
+  "wall": 995.2
+ },
+ "sharc:mfx": {
+  "peak_mb": 1840.7,
+  "slots": 1,
+  "wall": 260.3
+ },
+ "sharc:mfx2": {
+  "peak_mb": 1713.8,
+  "slots": 1,
+  "wall": 494.5
+ },
+ "sharc:mnm+frame": {
+  "peak_mb": 1159.8,
+  "slots": 1,
+  "wall": 348.4
+ },
+ "sharc:recwhole": {
+  "peak_mb": 948.5,
+  "slots": 1,
+  "wall": 1133.1
+ },
+ "sharc:smp": {
+  "peak_mb": 1192.6,
+  "slots": 1,
+  "wall": 354.4
+ },
+ "sharc:stereo": {
+  "peak_mb": 1405.1,
+  "slots": 1,
+  "wall": 694.8
+ },
+ "sharc:stock": {
+  "peak_mb": 3691.4,
+  "slots": 1,
+  "wall": 220.3
+ },
+ "sharc:stress": {
+  "peak_mb": 1305.6,
+  "slots": 1,
+  "wall": 590.8
+ },
+ "sharc:wipe": {
+  "peak_mb": 1443.4,
+  "slots": 1,
+  "wall": 76.1
+ },
+ "slice": {
+  "peak_mb": 253.6,
+  "slots": 1,
+  "wall": 1183.5
+ },
+ "slicefine": {
+  "peak_mb": 424.5,
+  "slots": 1,
+  "wall": 586.7
+ },
+ "slides": {
+  "peak_mb": 440.0,
+  "slots": 1,
+  "wall": 1743.9
+ },
+ "stfmt": {
+  "peak_mb": 174.2,
+  "slots": 1,
+  "wall": 52.1
+ },
+ "stload": {
+  "peak_mb": 243.6,
+  "slots": 1,
+  "wall": 86.2
+ },
+ "stockname": {
+  "peak_mb": 178.1,
+  "slots": 1,
+  "wall": 250.3
+ },
+ "stroute": {
+  "peak_mb": 853.7,
+  "slots": 1,
+  "wall": 7284.9
+ },
+ "symbols": {
+  "peak_mb": 132.1,
+  "slots": 1,
+  "wall": 16.0
+ },
+ "thres": {
+  "peak_mb": 1556.3,
+  "slots": 1,
+  "wall": 354.4
+ },
+ "trigsamp": {
+  "peak_mb": 1095.2,
+  "slots": 1,
+  "wall": 2040.5
+ },
+ "tune": {
+  "peak_mb": 194.9,
+  "slots": 1,
+  "wall": 352.4
+ },
+ "tunerec": {
+  "peak_mb": 230.0,
+  "slots": 1,
+  "wall": 48.1
+ },
+ "unit": {
+  "peak_mb": 709.8,
+  "slots": 6,
+  "wall": 1658.2
+ },
+ "unused": {
+  "peak_mb": 179.1,
+  "slots": 1,
+  "wall": 60.1
+ }
+}

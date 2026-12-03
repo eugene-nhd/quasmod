@@ -53,7 +53,7 @@ CLONE = 0                               # Multi-Mode
 NAMES = {X.CHORUS: ("MnM Chorus", "CHOR"), X.FLANGER: ("MnM Flanger", "FLNG"), X.PHASER: ("MnM Phaser", "PHAS"),
          X.RINGMOD: ("MnM Ring Mod", "RING"), X.REVERB: ("MnM Reverb", "REVB"),
          X.MFILT: ("MnM Filter", "MFLT"), X.MDLY: ("MnM Delay", "MDLY"),
-         X.MCHN: ("MnM Flt+Dly", "MF+D")}                                  # v0.638
+         X.MCHN: ("MnM Flt+Dly v1", "MF+D"), X.MCHN2: ("MnM Flt+Dly", "MF+D")}                                  # v0.638
 
 LOAD = 0x4670F000                       # Waverider's region (pages.LOAD..C_END), its last 4 KB
 END = 0x4670F800                        # the machines chunk (dnfw.waverider.coldfire.MCHUNK) starts here
@@ -67,7 +67,7 @@ LIST_STOCK = (0, 1, 4, 3, 5, 2)
 # types (a sound or a kit that has one still loads and plays it: LOAD_BOUND, the DSP's program, their names and
 # pages), only no longer offered: MNM F+D is both (its delay's send on page 2: DSND 0, the filter alone)
 SPACER = -1
-LISTED = tuple(t for t in NEW_FILTERS if t not in (X.MFILT, X.MDLY))
+LISTED = tuple(t for t in NEW_FILTERS if t not in (X.MFILT, X.MDLY, X.MCHN))
 LIST_NEW = LIST_STOCK + (SPACER,) + LISTED
 LIST_ALLOC = 0x4004DB0C                 # pea 0x18 -- the vector's storage
 LIST_END = 0x4004DB2C                   # pea 0x401ddd58 -- the copy's end

@@ -12,6 +12,9 @@
  *               names, and put back otherwise.
  */
 #include "wr_gen.h"
+#include "slice_select.h"
+#include "../waverider/mfx_dtim_control.h"
+#include "../waverider/mfx_dsnd_control.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -169,7 +172,7 @@ extern u32 smp_knob_at;
  * its next value. And on an effect's FLTR pages (the track's filter one of ours) every control does,
  * stock's jumps or not; FUNC + A there, which stock turns into the envelope's DELAY (record 44, unused
  * by the effects: the owner's "unused value"), turns A itself (DEL_TO_A) */
-enum { F_OFF, F_KEEP, F_CHOICE, F_NONE, F_TUNE, F_QUARTER, F_DEL_TO_A };
+enum { F_OFF, F_KEEP, F_CHOICE, F_NONE, F_TUNE, F_QUARTER, F_DEL_TO_A, F_DTIM };
 #define OWN_REC_FIRST 238u                      /* our records (dnfw.perc / dnfw.sampler machines) */
 #define OWN_REC_LAST 260u
 #define SOUND_FILTER 0xDF                       /* the sound's filter type byte (page.c mfx_active) */
@@ -279,6 +282,9 @@ static int func_kind(u8 *s, int slot, u32 id)
         extern int mfx_page_shown;
         if (id == MFX_EDEL && !mfx_page_shown)
             return F_DEL_TO_A;
+        if (((mfx_filters[fx] == 13 || mfx_filters[fx] == 14) && id == MFX_EDEL)
+            || (mfx_filters[fx] == 12 && id == MFX_A))
+            return F_DTIM;                    /* FR-03: note lengths, not quarters of 127 */
         return F_QUARTER;
     }
     /* v0.33: only our machines' own controls, records 238..260 (PERC's, the Monomachine's
@@ -318,11 +324,26 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
 {
     int fk = func_kind(s, slot, id);
     int old0 = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
+    if (fk == F_DTIM)
+        return mfx_dtim_snap(old0, smp_knob_d);
+    if (!smp_func_held && (id == MFX_EDEL || id == MFX_A)) {
+        extern int mfx_page_shown;
+        extern int sl_live_a_delta(const u8 *);
+        int filter = (signed char)s[SOUND_FILTER];
+        if ((id == MFX_EDEL && mfx_page_shown && (filter == 13 || filter == 14))
+            || (id == MFX_A && !mfx_page_shown && filter == 12)) {
+            int delta = sl_live_a_delta(s);
+            if (delta)
+                return mfx_dtim_turn(old0, delta);
+        }
+    }
     if (fk == F_NONE || fk == F_QUARTER)
         return travel(s, old0, id, smp_knob_d);
     if (fk == F_DEL_TO_A) {                     /* A takes the turn; the delay stays as it was */
         volatile u16 *a = (volatile u16 *)(s + SOUND_VALUES + 2 * REC(MFX_A)[1]);
-        *a = (u16)travel(s, *a, MFX_A, smp_knob_d);
+        *a = (u16)((signed char)s[SOUND_FILTER] == 12
+            ? mfx_dtim_snap(*a, smp_knob_d)      /* legacy MNM DLY's page-one DTIM */
+            : travel(s, *a, MFX_A, smp_knob_d));
         return old0;
     }
     if (fk == F_TUNE)
@@ -390,6 +411,12 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
             continue;
         if (nc == oc)
             return value;
+        if (id == SMP_SLICE_ID) {
+            int choice = smp_slice_number(nc);
+            if (d >= -8 && d <= 8)
+                choice = smp_slice_number(oc) + (d > 0 ? 1 : -1);
+            return smp_slice_raw(choice < 0 ? 0 : choice) << 8;
+        }
         int c = nc;
         if (d >= -8 && d <= 8)
             c = oc + (d > 0 ? q->step : -q->step);
@@ -497,9 +524,9 @@ static void f_samp(int v, char *buf)
     put_num(buf, s);                            /* nothing there (v0.20: no test sounds) */
 }
 
-static void f_slce(int v, char *buf)            /* GRID's SLCE: NOTE, then 1..63 (v0.18, the DT2's) */
+static void f_slce(int v, char *buf)            /* GRID and SLICE: NOTE, then 1..64 */
 {
-    int s = coarse(v, SMP_SLICE_ID) >> 1;
+    int s = smp_slice_number(coarse(v, SMP_SLICE_ID));
     if (s <= 0)
         put(buf, "NOTE", 4);
     else
@@ -628,4 +655,87 @@ void smp_fine(int kind)
         }
     }
     smp_fine_on = mask;
+}
+
+/* Set the two Flt+Dly v2 controls to stock SUS's integer input form while
+ * they belong to this page. Keep each record ID, slot and minimum so locks
+ * and the sound table address the original words. Restore on selection. */
+void mfx_color_controls(int filter)
+{
+    static const u16 ids[2] = {50, 60};
+    static int saved __attribute__((section(".data"))) = 0;
+    static int active __attribute__((section(".data"))) = 0;
+    static int desc[2][3] __attribute__((section(".data")));
+    static u32 types[2][4] __attribute__((section(".data")));
+    static void *formats[2] __attribute__((section(".data")));
+    static void *send_fmt __attribute__((section(".data")));
+    int on = filter == 14;
+    if (!saved) {
+        for (int k = 0; k < 2; k++) {
+            for (int j = 0; j < 3; j++)
+                desc[k][j] = REC_W(ids[k])[3 + j];
+            for (int j = 0; j < 4; j++)
+                types[k][j] = ENTRY_TYPE(ids[k])[j];
+            formats[k] = RECORD_FMT(ids[k]);
+        }
+        send_fmt = RECORD_FMT(53);
+        saved = 1;
+    }
+    if (on == active)
+        return;
+    for (int k = 0; k < 2; k++) {
+        u32 id = ids[k];
+        REC_W(id)[3] = on ? 0x7f00 : desc[k][0];
+        REC_W(id)[4] = on ? (id == 60 ? 0x7f00 : 0) : desc[k][1];
+        REC_W(id)[5] = on ? REC_W(47)[5] : desc[k][2];
+        for (int j = 0; j < 4; j++)
+            ENTRY_TYPE(id)[j] = on ? ENTRY_TYPE(47)[j] : types[k][j];
+        RECORD_FMT(id) = on ? (void *)0x400e2eccu : formats[k];
+    }
+    RECORD_FMT(53) = on ? (void *)mfx_dsnd_text : send_fmt;
+    active = on;
+}
+
+/* FR-03: show the musical length at a snap point, the exact fine value elsewhere. */
+static void mfx_dtim_format(int value, char *buf)
+{
+    const char *note = mfx_dtim_note(value);
+    if (note)
+        put(buf, note, 6);
+    else
+        ((void (*)(int, char *))0x400E2EF6u)(value, buf); /* stock FREQ, two decimals */
+}
+
+/* BUG-05: DTIM's record must accept the same 8.8 precision which the DSP now
+ * keeps. Only the active MnM delay's control borrows stock FREQ's fine type;
+ * saved flags, formatter and runtime type return on every filter/track change.
+ * Range, slot, default, lock ID and serialization are never changed. */
+void mfx_dtim_fine(int filter)
+{
+    static const u16 ids[2] = {44, 45};         /* F+D page 2; legacy DLY page 1 */
+    static int saved __attribute__((section(".data"))) = 0;
+    static int on __attribute__((section(".data"))) = -1;
+    static int flags[2] __attribute__((section(".data")));
+    static u32 types[2][4] __attribute__((section(".data")));
+    static void *formats[2] __attribute__((section(".data")));
+    if (!saved) {
+        for (int k = 0; k < 2; k++) {
+            flags[k] = REC_W(ids[k])[5];
+            formats[k] = RECORD_FMT(ids[k]);
+            for (int j = 0; j < 4; j++)
+                types[k][j] = ENTRY_TYPE(ids[k])[j];
+        }
+        saved = 1;
+    }
+    int next = (filter == 13 || filter == 14) ? 0 : filter == 12 ? 1 : -1;
+    if (on == next)
+        return;
+    for (int k = 0; k < 2; k++) {
+        int fine = k == next;
+        REC_W(ids[k])[5] = fine ? REC_W(FINE_REF)[5] : flags[k];
+        RECORD_FMT(ids[k]) = fine ? (void *)mfx_dtim_format : formats[k];
+        for (int j = 0; j < 4; j++)
+            ENTRY_TYPE(ids[k])[j] = fine ? ENTRY_TYPE(FINE_REF)[j] : types[k][j];
+    }
+    on = next;
 }

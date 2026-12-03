@@ -157,6 +157,10 @@ def test_the_eight_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     assert bootstream.read_span(stock7, pv, 18) == dsp.PVMIX_SITE_STOCK
     assert bootstream.read_span(built, pv, 18) == dsp.objects()["pvmix_jump"] + dsp.PVMIX_SITE_STOCK[6:]
     pv_off = bootstream.spans(stock7, pv, 6)[0][0]
+    out_site = dsp.sw_to_load(dsp.OUTPUT_SITE_SW)
+    assert bootstream.read_span(stock7, out_site, 6) == dsp.OUTPUT_STOCK
+    assert bootstream.read_span(built, out_site, 6) == dsp.objects()["output_jump"]
+    output_off = bootstream.spans(stock7, out_site, 6)[0][0]
     # v0.636: after the voices' sum, `I2 = 0x25b768;` (sw 0x1c2557) becomes JUMP wr_m2_entry (the
     # Monomachine effects, post-sum; mfx2.asm re-does that instruction and jumps back)
     m2s = dsp.sw_to_load(dsp.MFX2_SITE_SW)
@@ -171,8 +175,16 @@ def test_the_eight_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     mz_off = bootstream.spans(stock7, mzs, 6)[0][0]
     allowed = (set(range(entry_off, entry_off + 8)) | set(range(look_off, look_off + 6))
                | set(range(idle_off, idle_off + 6)) | set(range(call_off, call_off + 6))
-               | set(range(pv_off, pv_off + 6)) | set(range(fmap_off, fmap_off + 6))
+               | set(range(output_off, output_off + 6)) | set(range(pv_off, pv_off + 6)) | set(range(fmap_off, fmap_off + 6))
                | set(range(m2_off, m2_off + 6)) | set(range(mz_off, mz_off + 6)))
+    from dnfw.sampler import machines as SMT
+    if SMT.STEREO:  # FR-02: exact additional stock-hook allowlist, never a widened span
+        for site, stock_b, ours in dsp.stereo_jumps():
+            at = dsp.sw_to_load(site)
+            assert bootstream.read_span(stock7, at, len(stock_b)) == stock_b
+            assert bootstream.read_span(built, at, len(ours)) == ours
+            off = bootstream.spans(stock7, at, len(ours))[0][0]
+            allowed |= set(range(off, off + len(ours)))
     assert diff and set(diff) <= allowed
 
 
@@ -241,7 +253,7 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
     for _w, at, payload in data:
         assert dsp.L2_IMAGE_END + 0x10000 <= at and at + len(payload) <= dsp.PERC_L2_LOAD
         assert bootstream.read_span(built, at, len(payload)) == payload
-    assert dsp.SMP_L2_LOAD == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN
+    assert dsp.SMP_L2_LOAD == 0x200B8000 and dsp.SMP_L2_LOAD + dsp.SMP_L2_SPAN <= dsp.PERC_L2_LOAD   # stereo: below PERC
     for (what, at, payload), name in zip(spans, ("perc", "smp")):
         code = dsp.objects()[name]
         if name == "smp":                        # v0.25: wr_pvmix in the span's last 1 KB
@@ -259,7 +271,7 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
         if b.count and 0x20000000 <= b.target < 0x20100000:
             assert b.target + b.count <= dsp.L2_IMAGE_END
     assert dsp.PERC_SW == 0xBE0000 and dsp.l2_sw_to_load(dsp.PERC_SW) == dsp.PERC_L2_LOAD
-    assert dsp.SMP_SW == 0xBF2000 and dsp.l2_sw_to_load(dsp.SMP_SW) == dsp.SMP_L2_LOAD   # v0.59 (0xbf1800 before)
+    assert dsp.SMP_SW == 0xBDC000 and dsp.l2_sw_to_load(dsp.SMP_SW) == dsp.SMP_L2_LOAD   # v0.59 (0xbf1800 before)
 
 
 def test_the_region_is_written_end_to_end_and_code_is_nop_padded():
@@ -344,10 +356,14 @@ def test_the_entry_mark_does_the_displaced_load_and_returns_to_the_call():
     assert int(spec["load_sw"], 16) == dsp.EMARK_SW == 0x16F680
     be = bytes.fromhex(spec["object_parcels_be"])
     offs = spec["instruction_offsets"]
-    assert be[offs[-1]:].hex() == "063e001c9fbc"                    # JUMP 0x1c9fbc, the cjump
-    assert sharc_object.load_bytes(be[offs[-2]:offs[-1]]) == dsp.CALL_SITE_STOCK  # r4 = 0x268438, as stock
-    src = [ln.split("//", 1)[0].strip() for ln in (SHARC / "entry_mark.asm").read_text().splitlines()]
-    assert {c for c in src if c.startswith("DM(")} == {"DM(0x2de138) = R9;", "DM(0x2de13c) = R9;"}
+    assert be[offs[5]:offs[6]].hex() == "063e001c9fbc"
+    assert sharc_object.load_bytes(be[offs[4]:offs[5]]) == dsp.CALL_SITE_STOCK
+    assert dsp.EMARK_SW + offs[6] // 2 == dsp.OUTPUT_MARK_SW
+    assert sharc_object.load_bytes(be[offs[-2]:offs[-1]]) == dsp.OUTPUT_STOCK
+    assert be[offs[-1]:].hex() == "063e001c9fde"
+    src = _code_lines("entry_mark")
+    assert {c for c in src if c.startswith("DM(")} == {
+        "DM(0x2de138) = R9;", "DM(0x2de13c) = R9;", "DM(0x2de03c) = R9;", "DM(0x2de038) = R9;"}
     assert dsp.IDLE_STATE_DM + dsp.IDLE_STATE_BYTES >= 0x2DE140
 
 
