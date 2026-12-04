@@ -327,7 +327,7 @@ def _floor(p: Prog, d: int, s: int) -> None:
     p.trunc(d, s)
 
 
-def dly_prepare(p: Prog, L: Layout) -> None:
+def dly_prepare(p: Prog, L: Layout, knobs_reg: int | None = None) -> None:
     """v0.642, the Monomachine's delay, once a 16-sample block (its P:$982..$A53): the knobs DTIM DSND DFB DBAS
     DWID at I4 (MNM DLY's P0..P4, MNM F+D's D0..D4), C tempo the frame's tempo word (BPM x 120; 0: 120);
     state I2. The target T = (DTIM + 1) / 64 of a beat; past the line: T = DMAX and RT = the chip's rate
@@ -455,38 +455,73 @@ def dly_prepare(p: Prog, L: Layout) -> None:
     p.fop(0, 0, "-", 1)
     p.fconst(1, float(LEN))
     # 0 <= W < LEN, 0 < R <= 1, and 1 <= floor(D) < LEN for every frame tempo.
-    p.ifz(0, "LT", lambda: p.fop(0, 0, "+", 1), kind="f")
+    p.ifz_fop(0, "LT", 0, 0, "+", 1)           # 0.648-t4: IF LT, no branch
     p.st(C["rs"], 0)
     p.st(C["pos"], 0)
     _recip_inline(p, 0, 7, 13)
     p.st(C["invR"], 0)
-    # the coefficients: DBAS's high pass (c, and its gain 1 - c/2), DBAS + DWID's low pass, the input's by R
-    p.ldi(0, 3, 4, "DBAS")
-    p.trunc(9, 0)
-    p.iconst(12, 127)
-    p.iop(9, 9, "MIN", 12)
-    p.iconst(12, 0)
-    p.iop(9, 9, "MAX", 12)
-    p.st(C["i"], 9)
-    _tab(p, 0, L.dco, 9, 258)
-    p.st(C["chb"], 0)
-    p.fconst(1, -0.5)
-    p.fop(1, 0, "*", 1)
-    p.fconst(2, 1.0)
-    p.fop(1, 1, "+", 2)
-    p.st(C["ghp"], 1)
-    p.ldi(0, 4, 4, "DWID")
-    p.trunc(10, 0)
-    p.iconst(12, 127)
-    p.iop(10, 10, "MIN", 12)
-    p.iconst(12, 0)
-    p.iop(10, 10, "MAX", 12)
-    p.ld(9, C["i"])
-    p.iop(10, 9, "+", 10)
-    p.iconst(12, 254)
-    p.iop(10, 10, "MIN", 12)
-    _tab(p, 0, L.dco, 10, 258)
-    p.st(C["chl"], 0)
+    # 0.648-t4: the knobs' words (DBAS and DWID's coefficients, the send, the feedback) depend on the
+    # knobs alone, which hold for the call: with KNOBS_REG, only when that register is not 0 (the first
+    # half; the second keeps them). The rate's (cin, by R) and the colour filter's (the filter's own
+    # words, which Flt+Dly's filter rewrites before the second half) stay every half.
+    def knobs():
+        # the coefficients: DBAS's high pass (c, and its gain 1 - c/2), DBAS + DWID's low pass, the input's by R
+        p.ldi(0, 3, 4, "DBAS")
+        p.trunc(9, 0)
+        p.iconst(12, 127)
+        p.iop(9, 9, "MIN", 12)
+        p.iconst(12, 0)
+        p.iop(9, 9, "MAX", 12)
+        p.st(C["i"], 9)
+        _tab(p, 0, L.dco, 9, 258)
+        p.st(C["chb"], 0)
+        p.fconst(1, -0.5)
+        p.fop(1, 0, "*", 1)
+        p.fconst(2, 1.0)
+        p.fop(1, 1, "+", 2)
+        p.st(C["ghp"], 1)
+        p.ldi(0, 4, 4, "DWID")
+        p.trunc(10, 0)
+        p.iconst(12, 127)
+        p.iop(10, 10, "MIN", 12)
+        p.iconst(12, 0)
+        p.iop(10, 10, "MAX", 12)
+        p.ld(9, C["i"])
+        p.iop(10, 9, "+", 10)
+        p.iconst(12, 254)
+        p.iop(10, 10, "MIN", 12)
+        _tab(p, 0, L.dco, 10, 258)
+        p.st(C["chl"], 0)
+        # the send: (|DSND - 64| / 64)^2, below 1 (the chip's 24 bits); the feedback DFB / 64; ping-pong DSND > 64
+        p.ldi(0, 1, 4, "DSND")
+        p.fconst(1, 64.0)
+        p.fop(0, 0, "-", 1)
+        p.st(C["snd"], 0)
+        p.fconst(1, 0.0)
+        p.fop(1, 1, "-", 0)
+        p.fop(0, 0, "MAX", 1)
+        p.fconst(1, 1.0 / 64.0)
+        p.fop(0, 0, "*", 1)
+        p.fconst(1, 1.0 - 2.0 ** -23)
+        p.fop(0, 0, "MIN", 1)
+        p.fop(0, 0, "*", 0)
+        # Flt+Dly v2 adds a polarity-inverted wet send for negative DSND.
+        # The original MnM and sounds saved with the old type keep unsigned gain.
+        p.ldi(8, S["kind"], 2)
+        p.iconst(9, MCHN2)
+        def signed_send():
+            p.ld(1, C["snd"])
+            p.ifz(1, "LT", lambda: (p.fconst(1, -1.0), p.fop(0, 0, "*", 1)), kind="f")
+        p.if_(8, "EQ", 9, signed_send, kind="i")
+        p.st(C["snd2"], 0)
+        p.ldi(0, 2, 4, "DFB")
+        p.fconst(1, 1.0 / 64.0)
+        p.fop(0, 0, "*", 1)
+        p.st(C["fb"], 0)
+    if knobs_reg is None:
+        knobs()
+    else:
+        p.ifz(knobs_reg, "NE", knobs)
     p.ld(0, C["Rn"])
     p.fconst(1, 128.0)
     p.fop(0, 0, "*", 1)
@@ -495,32 +530,6 @@ def dly_prepare(p: Prog, L: Layout) -> None:
     p.iop(9, 12, "+", 9)
     _tab(p, 0, L.dco, 9, 258)
     p.st(C["cin"], 0)
-    # the send: (|DSND - 64| / 64)^2, below 1 (the chip's 24 bits); the feedback DFB / 64; ping-pong DSND > 64
-    p.ldi(0, 1, 4, "DSND")
-    p.fconst(1, 64.0)
-    p.fop(0, 0, "-", 1)
-    p.st(C["snd"], 0)
-    p.fconst(1, 0.0)
-    p.fop(1, 1, "-", 0)
-    p.fop(0, 0, "MAX", 1)
-    p.fconst(1, 1.0 / 64.0)
-    p.fop(0, 0, "*", 1)
-    p.fconst(1, 1.0 - 2.0 ** -23)
-    p.fop(0, 0, "MIN", 1)
-    p.fop(0, 0, "*", 0)
-    # Flt+Dly v2 adds a polarity-inverted wet send for negative DSND.
-    # The original MnM and sounds saved with the old type keep unsigned gain.
-    p.ldi(8, S["kind"], 2)
-    p.iconst(9, MCHN2)
-    def signed_send():
-        p.ld(1, C["snd"])
-        p.ifz(1, "LT", lambda: (p.fconst(1, -1.0), p.fop(0, 0, "*", 1)), kind="f")
-    p.if_(8, "EQ", 9, signed_send, kind="i")
-    p.st(C["snd2"], 0)
-    p.ldi(0, 2, 4, "DFB")
-    p.fconst(1, 1.0 / 64.0)
-    p.fop(0, 0, "*", 1)
-    p.st(C["fb"], 0)
     p.iconst(0, 0)
     p.st(C["color"], 0)
     def color_prepare():
@@ -556,8 +565,7 @@ def _rd(p: Prog, L: Layout, buf: str, d: int) -> None:
     C = L.C
     p.ld(0, C["pos"])
     p.trunc(8, 0)
-    p.iconst(12, 0)
-    p.float_(1, 8, 12)
+    p.float0(1, 8)                             # 0.648-t4: FLOAT R8 (was R12 = 0; FLOAT R8 BY R12)
     p.fop(0, 0, "-", 1)                        # F0 the fraction
     p.lsh(8, 8, 2)
     p.ld(9, C[buf])
@@ -580,10 +588,11 @@ def dly_block(p: Prog, L: Layout) -> None:
     past a word (R a sample: each word R = 1, else the input between two samples, linear)."""
     C = L.C
     stereo = L.chans == 2
-    p.e("R8 = I0;")
+    # 0.648-t4: the lanes walked by I3 (set once here, a word on each sample), where each side loaded
+    # C t1 into I3 and the sample's end added 4 to it in L2 (the same addresses; C t1 is no longer used)
+    p.e("I3 = I0;")
     if p.run:
-        p.r[8] = p.i[0]
-    p.st(C["t1"], 8)
+        p.i[3] = p.i[0]
 
     def one():
         echoes = []
@@ -619,8 +628,6 @@ def dly_block(p: Prog, L: Layout) -> None:
                 p.st(C[outk], 0)
             p.ifz(8, "NE", color_echo)
             # out: the dry and the echo
-            p.ld(8, C["t1"])
-            p.seti(3, 8)
             p.ldi(0, 0 if side == "L" else 32, 3)
             p.st(C[dk], 0, f"{side}'s dry")
             p.ld(1, C[outk])
@@ -685,8 +692,7 @@ def dly_block(p: Prog, L: Layout) -> None:
         p.ld(5, C["Rn"])
         p.fop(5, 4, "+", 5)                        # F5 W new (not yet held to the line)
         p.trunc(9, 5)
-        p.iconst(12, 0)
-        p.float_(6, 9, 12)                         # F6 = j
+        p.float0(6, 9)                             # F6 = j (0.648-t4: FLOAT R9, no R12 = 0)
         p.st(C["cur"], 9)
 
         def write():
@@ -697,7 +703,7 @@ def dly_block(p: Prog, L: Layout) -> None:
             p.fop(7, 8, "-", 7)                    # w: its weight from the last input to this one
             p.ld(9, C["cur"])
             p.iconst(12, LEN)
-            p.if_(9, "GE", 12, lambda: p.iop(9, 9, "-", 12), kind="i")
+            p.if_iop(9, "GE", 12, 9, 9, "-", 12)  # 0.648-t4: IF GE, no branch
             p.st(C["cur"], 9)
             for side, buf, liw, wk in (("L", "bufL", S["liL"], "wl"), ("R", "bufR", S["liR"], "wr"))[:L.chans]:
                 p.ldi(0, liw, 2)
@@ -716,7 +722,7 @@ def dly_block(p: Prog, L: Layout) -> None:
                                         p.seti(1, 8), p.sti(0, 1, 0)))      # the guard: word 0's copy
         p.if_(6, "GT", 4, write, kind="f")
         p.fconst(6, float(LEN))
-        p.if_(5, "GE", 6, lambda: p.fop(5, 5, "-", 6), kind="f")
+        p.if_fop(5, "GE", 6, 5, 5, "-", 6)        # 0.648-t4: IF GE, no branch
         p.sti(S["W"], 2, 5)
         p.ld(0, C["wl"])
         p.sti(S["liL"], 2, 0)
@@ -728,10 +734,9 @@ def dly_block(p: Prog, L: Layout) -> None:
         p.ld(1, C["inc"])
         p.fop(0, 0, "+", 1)
         p.fconst(1, float(LEN))
-        p.if_(0, "GE", 1, lambda: p.fop(0, 0, "-", 1), kind="f")
+        p.if_fop(0, "GE", 1, 0, 0, "-", 1)        # 0.648-t4: IF GE, no branch
         p.st(C["pos"], 0)
-        p.ld(8, C["t1"])
-        p.iconst(12, 4)
-        p.iop(8, 8, "+", 12)
-        p.st(C["t1"], 8)
+        p.e("MODIFY(I3, M6);", "0.648-t4: the next sample's lanes (M6 = 1)")
+        if p.run:
+            p.i[3] += 4
     p.loop_r(15, 16, one, one=12)
