@@ -203,6 +203,7 @@ TESTS += [
     "test/test_v0647_fr01_auto_preview.py",
     "test/test_v0647_fr02_stereo.py",
     "test/test_v0647_fr03_dtim_snap.py",
+    "test/test_v0649_dsp_speedups.py",                 # v0.649: the DSP speed-ups' contracts (docs/dsp-speedups-v0649.md)
 ]
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 

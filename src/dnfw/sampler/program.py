@@ -1109,20 +1109,22 @@ def _tick(p: Prog, L: Layout) -> None:
 
 def decimate(p: Prog, L: Layout, ye: str, yo: str, d: int) -> None:
     """(one copy: a leaf subroutine, F0 its output) -- see _decimate"""
-    p.call(f"decim_{ye}_{yo}", lambda: _decimate(p, L, ye, yo, 0))
+    p.call(f"decim_{ye}_{yo}", lambda: _decimate(p, L, ye, yo, 0, coef=L.C["dc0"]))   # v0.649: render's L1 copy
     if d != 0:
         p.fpass(d, 0)
 
 
-def _decimate(p: Prog, L: Layout, ye: str, yo: str, d: int) -> None:
+def _decimate(p: Prog, L: Layout, ye: str, yo: str, d: int, coef: int | None = None) -> None:
     """Fd = the DT2's 2:1 decimator's next output from the 96 kHz pair C[ye], C[yo]: half
     the sum of a fourth-order all-pass of the even samples and the odd ones four outputs
     late (its 0xb80000), in its order of operations. The voice's twelve words at I5: the
     even inputs e1..e4, the all-pass's outputs h1..h4, the odd ring r0..r3.
-    Clobbers R0-R3, R5-R14, I0. R4, R15 and I5 are preserved."""
+    Clobbers R0-R3, R5-R14, I0. R4, R15 and I5 are preserved. v0.649: COEF, where c0..c3 are read:
+    the DDR table L.T['decim'] by default; render's subroutine passes their L1 copy C['dc0'] (the same
+    four words, copied once a block), so no sample reads them from DDR."""
     C = L.C
-    p.iconst(12, C["dc0"])
-    p.seti(0, 12)                            # c0..c3 at DM(k, I0): v0.649 their L1 copy (render), not DDR
+    p.iconst(12, L.T["decim"] if coef is None else coef)
+    p.seti(0, 12)                            # c0..c3 at DM(k, I0)
     p.ld(0, C[ye])
     p.ldi(1, 3, 0)
     p.fop(2, 0, "*", 1)                      # xe c3
