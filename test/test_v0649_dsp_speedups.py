@@ -139,3 +139,48 @@ def test_quiet_count_held_by_the_gate(gate):
     program.mnm_ages(p, layout)
     assert p.mem.get(scratch + program.RESTS_OFF + 0) == (0 if gate else 11)
     assert p.mem.get(scratch + program.RESTS_OFF + 4) == 11
+
+
+def _run_with_amp(samples, play, gain, blocks):
+    """PERC's entry (mnm_ages) + the sample voice (stereo_voice) + a stand-in chain: the voice's
+    block times GAIN(block), which is what PERC's entry hears the next block. Returns the block the
+    voice ended (None: it played on) and its outputs (after the stand-in AMP)."""
+    from dnfw.perc import live as PL, program as PP
+    from dnfw.sampler import live as SL, machines as SM
+    t, one = 3, SM.TYPE_OF["ONESHOT"]
+    h = SL.Harness(t, samples=samples, rates=[1.0] * len(samples), fmts=[0] * len(samples))
+    h.stereo = True
+    h.defaults()
+    h.set(SM.PLAY_REC, play)
+    perc_l = PL.layout()
+    assert perc_l.md.mnm.scratch == PP.MNM_SCRATCH
+    on_word = h.L.state + P.STATE_STRIDE * t + 4 * P.V["on"]
+    ended, heard, prev = None, [], None
+    for b in range(blocks):
+        if prev is not None:
+            for k in range(32):
+                h.mem.put(SL.BUF + 4 * k, bits(prev[k] * gain(b - 1)))
+        h.mem.put(PP.TRIG_WORD, (1 << (16 + t)) if b == 0 else 0)
+        h.mem.put(PP.BUFFERS + 4 * t, SL.BUF)
+        PP.mnm_ages(Prog("run", mem=h.mem), perc_l)
+        was_on = h.mem.get(on_word)
+        prev = h.block(one, 60.0, b == 0)
+        if b and was_on and not h.mem.get(on_word) and ended is None:
+            ended = b
+        heard.append(max(abs(x * gain(b)) for x in prev))
+    return ended, heard
+
+
+def test_sample_voice_ends_after_its_amp_closes_not_in_its_own_silence():
+    import math
+    tone = [0.5 * math.sin(2 * math.pi * 220 * k / 48000) for k in range(48000 * 2)]
+    lead = [0.0] * 4800 + tone[:24000]                 # 100 ms of leading silence (150 blocks)
+    # released at block 10: 64 quiet blocks after it, then it ends (and nothing is heard after)
+    ended, heard = _run_with_amp([tone], 80, lambda b: 1.0 if b < 10 else 0.0, 90)
+    assert ended == 10 + 64, ended
+    assert max(heard[ended:]) == 0.0
+    # held open: it loops on
+    assert _run_with_amp([tone], 80, lambda b: 1.0, 90)[0] is None
+    # its own silence is never taken for a closed AMP: the sound still comes at block 150
+    ended, heard = _run_with_amp([lead], 127, lambda b: 1.0, 160)
+    assert ended is None and max(heard[150:]) > 0.01
