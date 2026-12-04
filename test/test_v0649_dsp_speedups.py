@@ -148,6 +148,31 @@ def test_quiet_count_held_by_the_gate(gate):
     assert p.mem.get(scratch + program.GATE_OFF + 0) == 0                # read once: cleared
 
 
+
+def test_a_new_note_clears_a_rested_voices_count():
+    """a sample voice that rested (count past MNM_QUIET_BLOCKS) and gets a new note: PERC's entry
+    clears its count that block, so quiet_retire never ends the new note"""
+    from dnfw.perc import live, machines, program
+    from dnfw.sampler import machines as SM
+    p = Prog("run")
+    layout = live.layout()
+    scratch = layout.md.mnm.scratch
+    word = machines.FRAME + 148
+    p.mem.put(word & ~3, p.mem.get(word & ~3) | (SM.TYPES[0] << (16 if word & 2 else 0)))
+    p.mem.put(program.BUFFERS, 0x284000)
+    p.mem.put(scratch + program.RESTS_OFF, 200)
+    p.mem.put(program.TRIG_WORD, 1 << 16)                          # slot 0's note this block
+    program.mnm_ages(p, layout)
+    assert p.mem.get(scratch + program.RESTS_OFF) == 0
+    L = _slp()
+    q = Prog("run", mem=p.mem)
+    state = L.state
+    q.mem.put(state + 4 * P.V["on"], 1)
+    q.r[9] = 0
+    q.i[2] = state
+    P.quiet_retire(q, L)
+    assert q.mem.get(state + 4 * P.V["on"]) == 1
+
 def _run_with_amp(samples, play, gain, blocks):
     """PERC's entry (mnm_ages) + the sample voice (stereo_voice) + a stand-in chain: the voice's
     block times GAIN(block), which is what PERC's entry hears the next block. Returns the block the

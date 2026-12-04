@@ -79,8 +79,9 @@ RESTS_OFF = 0x3100
 STRIKES_OFF = 0x3140
 STEAL_STRIKES = 2
 # v0.649: a sample voice's hold on the quiet count, a word a slot: 1 when its own last block (before the
-# chain) was under dnfw.sampler.program.QUIET_PRE, or a stereo slot plays it; written by the sample
-# machines' voice every block, 0 for every other slot (their 'other' path). The count then grows only
+# chain) was under dnfw.sampler.program.QUIET_PRE, or a stereo slot plays it; written by a sounding sample
+# voice every block it renders, and cleared here as it is read, so a slot nothing wrote (another machine's,
+# a voice left out, an ended one) holds 0. The count then grows only
 # while the voice itself sounds and the chain (its AMP) has silenced it, so a sample's own silent
 # stretch (a gap in a loop, leading silence) never rests it. 0 for the Machinedrum's and the
 # Monomachine's slots: their count as before
