@@ -55,3 +55,23 @@ The 816 bytes left free are the room the next speed-ups need.
 ## Instruction budgets (rc3)
 
 rc2 put the sample-voice rest's checks in the sampler's own time and went over `verify_grid_dsp.py`'s reference budget by about 150 guest steps a block (it measures the sampler alone). rc3 brings it back under: the loop counts in registers (64 steps a voice block), no GATE write for slots that aren't sample machines (90 steps a block), and no gate check for an ended voice. grid-dsp now measures 18462/17758/17788 and 18474/17661/17661/18811/7008 against references 18533/17780/17810 and 18545/17683/17683/18887/7094: the same margins as the speed-ups alone had.
+
+## 0.648-t4: D-TIM
+
+Owner's go-ahead, 2026-12-04. The guideline is `DTIM-optimization-and-FUNC-findings.md`. The delay-time logic was checked line by line against the Monomachine's own delay (chain.lst P:$982..$A53) and already matches it, so none of it moves. That covers the 4-sample glide a block, the fixed 0.75× / 1.25× read for the whole block while gliding, R's gate and smoothing, the read anchor at W − floor(D), and `dly_prepare` twice a call.
+
+| Item | What changed | Sound |
+|---|---|---|
+| F1 | FUNC + DTIM moves one division every 16 detents of travel, the first after 8. It shares `travel()`'s gesture through the new `fq_gesture`, so another control, a reversal, a 2 s pause or a value changed underneath starts over. Each knob event moves it at most once (`smp_knob_seq`, counted in rec.c). Native tests: `test_v0647_fr03_dtim_snap.py`. Emulator: `delayctrl`'s setter cases and live FUNC turn | None (ColdFire only) |
+| D2 | The three per-sample wraps and the read start's wrap are `IF GE/LT F = F ∓ F` (`Prog.if_fop`, `ifz_fop`, `if_iop`) | Identical |
+| D3a | `F = FLOAT R` (`Prog.float0`) instead of `R12 = 0; F = FLOAT R BY R12`, 3 a sample | Identical |
+| D4 | I3 walks the lanes: set once a call, `MODIFY(I3, M6)` each sample. C t1 is no longer used | Identical |
+| D5 | DBAS/DWID's coefficients, the send and the feedback are computed in the first half only (R14 = 1 at the call). `cin` (by R) and the colour filter's coefficients stay every half, because Flt+Dly v2's filter rewrites `gl`, `kl` and `a1l..a3l` before the second half. The findings had missed that | Identical |
+
+**Checked.** The v0.648 model and the t4 model ran 42 scenarios through `run_frame`, covering both halves and every kind: Flt+Dly, Flt+Dly v2 and MnM Dly. They included DTIM p-locks into and out of long mode, DSND 0/40/64/100/127, three tempos, the colour filter, inputs past the clamps, and ±0 blocks. Every output word was identical, and the only memory word that differs is the unused C t1.
+
+**Left out, and why:**
+- **D1 and D6.** Unswitched loop bodies would add more code than the DSP image's free 819 bytes.
+- **D3b (CLIP).** It is a new instruction form for this tree.
+- **D7.** It waits for a load-meter measurement on the unit.
+- **B1.** It changes sound below −60 dB.
