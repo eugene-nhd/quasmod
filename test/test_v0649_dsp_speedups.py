@@ -82,17 +82,23 @@ def _slp():
     return SL.layout()
 
 
-@pytest.mark.parametrize("level, stereo, want", [
-    (0.5, False, 0), (-0.5, False, 0), (2.0 ** -9, False, 0),      # sounding: the count may grow
-    (2.0 ** -11, False, 1), (0.0, False, 1),                       # its own block quiet: held at 0
-    (0.5, True, 1),                                                # a stereo slot plays it: held
-], ids=["loud", "loud-neg", "just-above", "under", "silent", "stereo"])
-def test_quiet_gate(level, stereo, want):
+@pytest.mark.parametrize("level, stereo, on, walive, want", [
+    (0.5, False, 1, 0, 0), (-0.5, False, 1, 0, 0), (2.0 ** -9, False, 1, 0, 0),   # sounding: the count may grow
+    (2.0 ** -11, False, 1, 0, 1), (0.0, False, 1, 0, 1),                          # its own block quiet: held at 0
+    (0.5, True, 1, 0, 1),                                                         # a stereo slot plays it: held
+    (0.0, False, 0, 1, 1),                                                        # WERP between segments: still a voice
+    (0.0, False, 0, 0, 7), (0.5, True, 0, 0, 7),                                  # ended: nothing written (PERC cleared it)
+], ids=["loud", "loud-neg", "just-above", "under", "silent", "stereo", "werp-gap", "ended", "ended-stereo"])
+def test_quiet_gate(level, stereo, on, walive, want):
     from dnfw.perc import program as PP
     from dnfw.sampler import stereo as ST
     L = _slp()
     p = Prog("run")
     t, buf = 5, 0x284000
+    state = L.state + 128 * t
+    p.mem.put(state + 4 * P.V["on"], on)
+    p.mem.put(state + 4 * P.V["walive"], walive)
+    p.i[2] = state
     p.mem.put(L.C["t"], t)
     p.mem.put(PP.BUFFERS + 4 * t, buf)
     p.mem.put(buf + 4 * 8, bits(level))                            # every fourth sample is looked at
@@ -139,6 +145,7 @@ def test_quiet_count_held_by_the_gate(gate):
     program.mnm_ages(p, layout)
     assert p.mem.get(scratch + program.RESTS_OFF + 0) == (0 if gate else 11)
     assert p.mem.get(scratch + program.RESTS_OFF + 4) == 11
+    assert p.mem.get(scratch + program.GATE_OFF + 0) == 0                # read once: cleared
 
 
 def _run_with_amp(samples, play, gain, blocks):

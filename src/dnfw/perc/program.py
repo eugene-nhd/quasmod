@@ -206,7 +206,7 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
                 p.fconst(12, MNM_QUIET_LEVEL)
                 p.if_(7, "LT", 12, lambda: (p.iconst(12, 1), p.iop(0, 12, "+", 0)), lambda: p.iconst(0, 0))
                 p.ldi(12, gate_word, 2)        # v0.649: a sample voice's own block quiet: no count
-                p.ifz(12, "NE", lambda: p.iconst(0, 0))
+                p.ifz(12, "NE", lambda: (p.iconst(0, 0), p.sti(gate_word, 2, 0)))   # read: cleared (the sampler sets it again)
                 p.sti(rest_word, 2, 0)
             p.ifz(12, "NE", struck, listen)
             p.ldi(0, rest_word, 2)

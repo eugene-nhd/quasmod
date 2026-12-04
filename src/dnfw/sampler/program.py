@@ -343,7 +343,7 @@ def silence(p: Prog, L: Layout) -> None:
     def zeros():
         buffer(p, L)
         p.iconst(6, 0)
-        p.loop(L.C["count"], 32, lambda: p.stpost(4, 6))
+        p.loop_r(1, 32, lambda: p.stpost(4, 6))   # v0.649: the count in R1 (free here), not an L2 word
     p.ifz(0, "EQ", zeros)
 
 
@@ -1239,7 +1239,7 @@ def render(p: Prog, L: Layout) -> None:
             vs(p, "fig", 6)
         p.ifz(5, "NE", fade_in)
         out(p, L, 0)
-    p.loop(C["count"], 32, sample)
+    p.loop_r(4, 32, sample)                  # v0.649: the count in R4 (no part of the sample uses it), not an L2 word
     p.iconst(0, 0)
     vs(p, "fin", 0)
     v(p, 0, "fade")
@@ -1696,7 +1696,7 @@ def render_stretch(p: Prog, L: Layout) -> None:
             p.iconst(6, 0)
             out(p, L, 6)
         p.ifz(0, "NE", play, rest)
-    p.loop(C["count"], 32, sample)
+    p.loop_r(14, 32, sample)                 # v0.649: the count in R14 (no part of the sample uses it), not an L2 word
     v(p, 0, "fade")
     p.ifz(0, "NE", lambda: (p.iconst(0, 0), vs(p, "on", 0)))
 
@@ -3110,8 +3110,6 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
     p.seti(2, 12)
     p.iconst(0, 0)
     vs(p, "on", 0)
-    _gate_at(p, L)                           # v0.649: no hold on another machine's quiet count
-    p.sti(0, 1, 0)
     p.place(nxt)
     p.ld(0, PP.MNM_SCRATCH + PP.SMP_I)
     p.iconst(12, 1)
@@ -3606,6 +3604,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         _addr(p, L, 2, L.state, 7)
         quiet_retire(p, L)
         voice(p, L)
+        _addr(p, L, 2, L.state, 7)
         quiet_gate(p, L)
         return
     C = L.C
@@ -3823,9 +3822,19 @@ def quiet_retire(p: Prog, L: Layout) -> None:
 
 
 def quiet_gate(p: Prog, L: Layout) -> None:
-    """v0.649: after the voice's block: GATE[t] = 1 if its own output (every fourth sample of the
+    """v0.649: after the voice's block, with I2 at slot t's state: GATE[t] = 1 if its own output (every fourth sample of the
     track buffer, before the chain) peaked under QUIET_PRE, or a stereo slot plays it (its R block is
-    not the one PERC's entry listens to); else 0. Clobbers R0, R1, R6, R7, R9, R11-R13, I1, I4."""
+    not the one PERC's entry listens to); else 0. PERC's entry clears the word as it reads it, so a slot
+    this did not write (another machine's, a voice left out, an ended voice) holds no count. An ended
+    voice (on and walive 0) writes nothing: it counts towards its rest, as before v0.649. Clobbers R0,
+    R1, R6-R9, R11-R13, I1, I4."""
+    v(p, 8, "on")
+    v(p, 9, "walive")
+    p.iop(8, 8, "OR", 9)
+    p.ifz(8, "NE", lambda: _quiet_gate(p, L))
+
+
+def _quiet_gate(p: Prog, L: Layout) -> None:
     p.ld(9, L.C["t"])
     p.lsh(12, 9, 2)
     p.iconst(11, PP.BUFFERS)
