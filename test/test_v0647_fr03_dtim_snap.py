@@ -20,7 +20,9 @@ def dtim(tmp_path_factory):
     source.write_text('#include "' + str(header) + '"\n'
                       'int turn(int v,int d){return mfx_dtim_turn(v,d); }\n'
                       'int snap(int v,int d){return mfx_dtim_snap(v,d); }\n'
-                      'const char *note(int v){return mfx_dtim_note(v); }\n')
+                      'const char *note(int v){return mfx_dtim_note(v); }\n'
+                      'int fanchor(int v,int d){return mfx_dtim_func_anchor(v,d); }\n'
+                      'int fstep(int a,int acc,int v){return mfx_dtim_func_step(a,acc,v); }\n')
     so = d / "dtim.so"
     subprocess.run([cc, "-std=c99", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
                     str(source), "-o", str(so)], check=True)
@@ -71,3 +73,53 @@ def test_fr03_all_func_detents_address_mnm_time_rom(dtim):
         # The 24-bit value at index 127 is one ROM LSB below half scale.
         assert abs(table[index] - (256 // denominator) * 0x8000) <= 1
         v = dtim.snap(v, 1)
+
+
+# 0.648-t3: FUNC + DTIM follows the knob's travel (owner's v0.642 rule): a division per 16 detents,
+# the first after 8. fmt.c's dtim_func keeps the gesture (travel()'s, each knob event once) and calls these.
+
+NOTES = [n << 8 for n in (0, 1, 3, 7, 15, 31, 63, 127)]
+
+
+def _gesture(dtim, v, deltas):
+    """fmt.c dtim_func's arithmetic for one gesture: anchored once, the detents summed"""
+    a, acc = dtim.fanchor(v, deltas[0]), 0
+    for d in deltas:
+        acc += d
+        got = dtim.fstep(a, acc, v)
+    return got
+
+
+@pytest.mark.parametrize("v,d,want", [(0, 1, 0), (0x100, 1, 1), (0x180, 1, 1), (0xf00, 1, 4), (0x7f00, 1, 7),
+                                      (0, -1, 0), (0x100, -1, 1), (0x180, -1, 2), (0x3f01, -1, 7), (0x7f00, -1, 7)])
+def test_func_dtim_anchor(dtim, v, d, want):
+    assert dtim.fanchor(v, d) == want
+
+
+@pytest.mark.parametrize("n,want", [(1, 0xf00), (7, 0xf00), (8, 0x1f00), (23, 0x1f00), (24, 0x3f00),
+                                    (40, 0x7f00), (200, 0x7f00)])
+def test_func_dtim_moves_a_division_per_16_detents(dtim, n, want):
+    assert _gesture(dtim, 0xf00, [1] * n) == want
+
+
+def test_func_dtim_down_and_between_divisions(dtim):
+    assert _gesture(dtim, 0x3f00, [-1] * 8) == 0x1f00
+    assert _gesture(dtim, 0x380, [1] * 8) == 0x700
+    assert _gesture(dtim, 0x380, [-1] * 8) == 0x300
+    assert _gesture(dtim, 0x380, [1] * 7) == 0x380              # before the first step: untouched, fine kept
+    assert _gesture(dtim, 0, [-1] * 30) == 0 and _gesture(dtim, 0x7f00, [1] * 30) == 0x7f00
+
+
+def test_func_dtim_counts_acceleration(dtim):
+    assert _gesture(dtim, 0xf00, [4, 4]) == 0x1f00
+    assert _gesture(dtim, 0xf00, [24]) == 0x3f00
+
+
+@pytest.mark.parametrize("start", [0, 0x100, 0x180, 0x380, 0xf00, 0x2000, 0x3eff, 0x7e00, 0x7f00])
+@pytest.mark.parametrize("d", [1, -1, 3, -5])
+def test_func_dtim_results_are_divisions_or_untouched(dtim, start, d):
+    a = dtim.fanchor(start, d)
+    for k in range(1, 60):
+        got = dtim.fstep(a, d * k, start)
+        assert got == start or got in NOTES
+        assert got == start or (got - start) * d > 0             # never against the turn

@@ -1676,6 +1676,7 @@ int smp_picker_trig_down(void)
 
 int smp_knob_d __attribute__((section(".data"))) = 0;       /* v0.32: the last knob turn (fmt.c func_turn) */
 u32 smp_knob_at __attribute__((section(".data"))) = 0;
+u32 smp_knob_seq __attribute__((section(".data"))) = 0;     /* 0.648-t3: one more each knob event (fmt.c, FUNC + DTIM) */
 int smp_knob_code __attribute__((section(".data"))) = 0;     /* v0.48: which knob (1..8: A..H), its value shown */
 
 u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock receive returns it */
@@ -1701,6 +1702,7 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         }
         smp_knob_d = (signed char)it[8];
         smp_knob_at = *(volatile u32 *)0x4058E8D4u;
+        smp_knob_seq++;
         smp_knob_code = (int)code;
     }
     u32 flags = (u32)it[8] << 24 | (u32)it[9] << 16 | (u32)it[10] << 8 | it[11];

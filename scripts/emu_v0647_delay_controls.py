@@ -44,7 +44,7 @@ def main():
 
     layout = json.loads(pathlib.Path(args.layout).read_text())["layout"]
     required = ("mfx_filter_commit", "smp_machine_commit", "smp_quant", "smp_func_held",
-                "smp_knob_d", "smp_knob_at", "mfx_page_shown")
+                "smp_knob_d", "smp_knob_at", "smp_knob_seq", "mfx_page_shown")
     missing = [n for n in required if n not in layout]
     if missing:
         raise RuntimeError("BUG-05/FR-03: missing generated symbols: " + ", ".join(missing))
@@ -141,16 +141,30 @@ def main():
             check("BUG-05", f"{where}: record {rid} fully restored",
                   have == baseline[rid], have)
 
-    def setter_case(rid, page, old, direction, held, incoming, want, label, fresh=True):
+    def setter_case(rid, page, old, direction, held, incoming, want, label, fresh=True, events=1, repeats=1):
+        # 0.648-t3: EVENTS knob events (each a new smp_knob_seq, as rec.c counts them), each written
+        # REPEATS times by the setter; the setter stores what smp_quant returns, as the stock setter does
         sound = m.long(0x800052A0) + 52
         slot = m.long(REC(rid) + 4)
         m.write(sound + 20 + 2 * slot, struct.pack(">H", old))
         write32(layout["mfx_page_shown"], page)
         write32(layout["smp_func_held"], held)
-        write32(layout["smp_knob_d"], direction)
-        now = m.long(0x4058E8D4)
-        write32(layout["smp_knob_at"], now if fresh else now - 151)
-        got = guest(m, layout["smp_quant"], sound, slot, incoming, rid) & 0xFFFF
+        got = old
+        if held and fresh and direction:
+            # a turn the other way first, which moves nothing: each case starts its own gesture
+            write32(layout["smp_knob_seq"], (m.long(layout["smp_knob_seq"]) + 1) & 0xFFFFFFFF)
+            write32(layout["smp_knob_d"], -direction)
+            write32(layout["smp_knob_at"], m.long(0x4058E8D4))
+            got = guest(m, layout["smp_quant"], sound, slot, old, rid) & 0xFFFF
+            m.write(sound + 20 + 2 * slot, struct.pack(">H", got))
+        for _ in range(events):
+            write32(layout["smp_knob_seq"], (m.long(layout["smp_knob_seq"]) + 1) & 0xFFFFFFFF)
+            for _ in range(repeats):
+                write32(layout["smp_knob_d"], direction)
+                now = m.long(0x4058E8D4)
+                write32(layout["smp_knob_at"], now if fresh else now - 151)
+                got = guest(m, layout["smp_quant"], sound, slot, incoming, rid) & 0xFFFF
+                m.write(sound + 20 + 2 * slot, struct.pack(">H", got))
         check("FR-03" if held else "BUG-05", label, got == want, hex(got))
         write32(layout["smp_func_held"], 0)
 
@@ -191,12 +205,15 @@ def main():
                   {"before": before, "after": after, "detents": delta, "expected": want})
             panel.settle(2_000_000)
             panel.screen(f"delay-{kind}-free-{'up' if step > 0 else 'down'}")
+        seq0 = m.long(layout["smp_knob_seq"])
         before, after = change(direction, func=True)
+        events = (m.long(layout["smp_knob_seq"]) - seq0) & 0xFFFFFFFF
         notes = [n << 8 for n in (0, 1, 3, 7, 15, 31, 63, 127)]
         want = (min(n for n in notes if n > before) if direction > 0
                 else max(n for n in notes if n < before))
-        check("FR-03", f"filter {kind}: FUNC turn selects the adjacent note division",
-              after == want, [before, after, want])
+        # 0.648-t3: a division takes several detents now (8 to the first), not one
+        check("FR-03", f"filter {kind}: FUNC turn selects the adjacent note division after several detents",
+              after == want and events >= 2, {"before": before, "after": after, "want": want, "knob events": events})
         panel.settle(2_000_000)
         panel.screen(f"delay-{kind}-func-snap")
 
@@ -221,15 +238,22 @@ def main():
             other = 45 if rid == 44 else 44
             check("BUG-05", f"filter {kind}: other control fully restored",
                   record_state(other) == baseline[other], record_state(other))
+            # 0.648-t3: FUNC moves a division per 16 detents, the first after 8 (owner's v0.642 rule)
             cases = (
-                (0x1F00, 1, 1, 0x2000, 0x3F00, "FUNC up to 1/4", True),
-                (0x3F00, -1, 1, 0x3E00, 0x1F00, "FUNC down to 1/8", True),
-                (0x0380, 1, 0, 0x0381, 0x0381, "no FUNC keeps fine value", True),
-                (0x0380, 1, 1, 0x0381, 0x0381, "stale FUNC turn passes through", False),
-                (0x0380, 0, 1, 0x0381, 0x0381, "zero-direction FUNC passes through", True),
+                (0x1F00, 1, 1, 0x2000, 0x1F00, "FUNC up: one detent stays at 1/8", True, 1, 1),
+                (0x1F00, 1, 1, 0x2000, 0x1F00, "FUNC up: seven detents stay at 1/8", True, 7, 1),
+                (0x1F00, 1, 1, 0x2000, 0x3F00, "FUNC up: eight detents reach 1/4", True, 8, 1),
+                (0x1F00, 1, 1, 0x2000, 0x7F00, "FUNC up: 24 detents reach 1/2", True, 24, 1),
+                (0x3F00, -1, 1, 0x3E00, 0x1F00, "FUNC down: eight detents reach 1/8", True, 8, 1),
+                (0x1F00, 1, 1, 0x2000, 0x1F00, "FUNC: a detent written 8 times moves nothing", True, 1, 8),
+                (0x1F00, 1, 1, 0x2000, 0x3F00, "FUNC: 8 detents written twice each reach 1/4, not 1/2", True, 8, 2),
+                (0x0380, 1, 0, 0x0381, 0x0381, "no FUNC keeps fine value", True, 1, 1),
+                (0x0380, 1, 1, 0x0381, 0x0381, "stale FUNC turn passes through", False, 1, 1),
+                (0x0380, 0, 1, 0x0381, 0x0381, "zero-direction FUNC passes through", True, 1, 1),
             )
-            for old, direction, held, incoming, want, label, fresh in cases:
-                setter_case(rid, page, old, direction, held, incoming, want, f"filter {kind}: {label}", fresh)
+            for old, direction, held, incoming, want, label, fresh, events, repeats in cases:
+                setter_case(rid, page, old, direction, held, incoming, want, f"filter {kind}: {label}", fresh,
+                            events, repeats)
             if "FR-03" in wanted:
                 live_delay_turns(kind, rid, page)
 

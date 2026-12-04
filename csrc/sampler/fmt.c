@@ -237,6 +237,23 @@ static int qpoint(int lo, int hi, int k)
     return lo + ((hi - lo) * k + 2) / 4;
 }
 
+/* 0.648-t3: the gesture's bookkeeping, shared by travel() and dtim_func(): a new one (another control,
+ * the other way, a pause of 2 s, or a value that changed under it) starts its sum over (1 is returned:
+ * the caller anchors it); the turn D added to the sum */
+static int fq_gesture(u8 *s, int old0, u32 id, int d)
+{
+    u32 now = *(volatile u32 *)0x4058E8D4u;
+    int fresh = fq_rec != id || fq_snd != s || now - fq_when > 3000u || fq_last != old0
+        || (fq_acc != 0 && (fq_acc > 0) != (d > 0));
+    if (fresh)
+        fq_acc = 0;
+    fq_rec = id;
+    fq_snd = s;
+    fq_when = now;
+    fq_acc += d;
+    return fresh;
+}
+
 static int travel(u8 *s, int old0, u32 id, int d)
 {
     int lo = REC(id)[2] >> 8, hi = REC(id)[3] >> 8, c = old0 >> 8;
@@ -244,16 +261,8 @@ static int travel(u8 *s, int old0, u32 id, int d)
         return old0;
     if (hi - lo <= 8)
         return quarter(old0, id, d > 0 ? 1 : -1);
-    u32 now = *(volatile u32 *)0x4058E8D4u;
-    if (fq_rec != id || fq_snd != s || now - fq_when > 3000u || fq_last != old0
-        || (fq_acc != 0 && (fq_acc > 0) != (d > 0))) {
-        fq_acc = 0;
+    if (fq_gesture(s, old0, id, d))
         fq_anchor = c;
-    }
-    fq_rec = id;
-    fq_snd = s;
-    fq_when = now;
-    fq_acc += d;
     int raw = fq_anchor + fq_acc;
     raw = raw < lo ? lo : raw > hi ? hi : raw;
     int v = c;
@@ -270,6 +279,26 @@ static int travel(u8 *s, int old0, u32 id, int d)
     }
     fq_last = v << 8;
     return v << 8;
+}
+
+/* 0.648-t3 (owner's v0.642 rule, "Holding FUNC, it should snap in relation to the length of the
+ * encoder", applied to FR-03's divisions): FUNC + DTIM moves a note division every DTIM_FUNC_DETENTS
+ * detents of the knob's travel (the first after half that), not one a detent. The gesture is
+ * travel()'s (another record or sound, the other way, a 3000-tick pause or a value changed
+ * underneath starts a new one, anchored at the value's division), and each knob event moves it once:
+ * a second setter write for the same event (smp_knob_seq, rec.c) passes the value through. */
+extern u32 smp_knob_seq;
+static u32 fq_seq __attribute__((section(".data"))) = 0xFFFFFFFFu;
+
+static __attribute__((noinline)) int dtim_func(u8 *s, u32 id, int old0)
+{
+    if (smp_knob_seq == fq_seq)
+        return old0;
+    fq_seq = smp_knob_seq;
+    if (fq_gesture(s, old0, id, smp_knob_d))
+        fq_anchor = mfx_dtim_func_anchor(old0, smp_knob_d);
+    fq_last = mfx_dtim_func_step(fq_anchor, fq_acc, old0);
+    return fq_last;
 }
 
 static int func_kind(u8 *s, int slot, u32 id)
@@ -324,8 +353,8 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
 {
     int fk = func_kind(s, slot, id);
     int old0 = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
-    if (fk == F_DTIM)
-        return mfx_dtim_snap(old0, smp_knob_d);
+    if (fk == F_DTIM)                           /* 0.648-t3: a division per DTIM_FUNC_DETENTS detents */
+        return dtim_func(s, id, old0);
     if (!smp_func_held && (id == MFX_EDEL || id == MFX_A)) {
         extern int mfx_page_shown;
         extern int sl_live_a_delta(const u8 *);
@@ -342,7 +371,7 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
     if (fk == F_DEL_TO_A) {                     /* A takes the turn; the delay stays as it was */
         volatile u16 *a = (volatile u16 *)(s + SOUND_VALUES + 2 * REC(MFX_A)[1]);
         *a = (u16)((signed char)s[SOUND_FILTER] == 12
-            ? mfx_dtim_snap(*a, smp_knob_d)      /* legacy MNM DLY's page-one DTIM */
+            ? dtim_func(s, MFX_A, *a)            /* legacy MNM DLY's page-one DTIM */
             : travel(s, *a, MFX_A, smp_knob_d));
         return old0;
     }
