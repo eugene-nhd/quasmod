@@ -177,15 +177,21 @@ def main():
         address = m.long(0x800052A0) + 52 + 20 + 2 * m.long(REC(rid) + 4)
         check("FR-03", f"filter {kind}: DTIM page displayed", m.long(layout["mfx_page_shown"]) == page)
 
+        travel = [0]                                  # 0.648-t4: the detents the knob reported, summed
+
         def change(direction, func=False):
             before = m.word(address)
+            travel[0] = 0
             if func:
                 panel.hold(divmod(17 - 1, 8), 2_000_000)
             # From rest the stock encoder absorbs initial detents. Observe
             # the first edit it commits, just as emu_fine_swap.py does.
             for _ in range(48):
+                seq = m.long(layout["smp_knob_seq"])
                 m.pc = panel.panelin.encoder(m.m, panel.profile, 0, direction)
                 panel.settle(200_000)
+                if m.long(layout["smp_knob_seq"]) != seq:
+                    travel[0] += abs(struct.unpack(">i", m.read(layout["smp_knob_d"], 4))[0])
                 if m.word(address) != before:
                     break
             after = m.word(address)
@@ -208,12 +214,15 @@ def main():
         seq0 = m.long(layout["smp_knob_seq"])
         before, after = change(direction, func=True)
         events = (m.long(layout["smp_knob_seq"]) - seq0) & 0xFFFFFFFF
+        detents = travel[0]
         notes = [n << 8 for n in (0, 1, 3, 7, 15, 31, 63, 127)]
         want = (min(n for n in notes if n > before) if direction > 0
                 else max(n for n in notes if n < before))
-        # 0.648-t3: a division takes several detents now (8 to the first), not one
-        check("FR-03", f"filter {kind}: FUNC turn selects the adjacent note division after several detents",
-              after == want and events >= 2, {"before": before, "after": after, "want": want, "knob events": events})
+        # 0.648-t4: the first division takes 8 detents of the knob's travel (the stock encoder may report
+        # them as one accelerated event), not one
+        check("FR-03", f"filter {kind}: FUNC turn reaches the adjacent note division after 8 detents of travel",
+              after == want and detents >= 8,
+              {"before": before, "after": after, "want": want, "knob events": events, "detents": detents})
         panel.settle(2_000_000)
         panel.screen(f"delay-{kind}-func-snap")
 
