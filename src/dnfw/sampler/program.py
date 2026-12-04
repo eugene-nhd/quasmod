@@ -49,7 +49,8 @@ SC_WORDS = ("t", "count", "tr", "trig", "sbase", "type", "rate", "kill",
             "rseq", "rmode",
             "tr0", "note", "segnext",
             "pvw",                              # preview words per block: 16 mono or 32 stereo
-            "pvsm", "pvsk", "pvsl")             # MODE1, STKYX, L1; after the existing scratch
+            "pvsm", "pvsk", "pvsl",             # MODE1, STKYX, L1; after the existing scratch
+            "dc0", "dc1", "dc2", "dc3")          # v0.649: the decimator's four coefficients, copied from DDR once a voice block
 SC_MAIN, SC_OVER = 64, 0x98C             # (Layout.C; after REC_MON at 0x2e0088; overflow starts at 0x2e008c)
 GRAIN = 2048                              # STRETCH's grain, output samples (43 ms); two, half apart
 TEMPO_OFFSET = 216                        # the frame's tempo word: BPM x 120 (docs/modulation-display.md)
@@ -1120,8 +1121,8 @@ def _decimate(p: Prog, L: Layout, ye: str, yo: str, d: int) -> None:
     even inputs e1..e4, the all-pass's outputs h1..h4, the odd ring r0..r3.
     Clobbers R0-R3, R5-R14, I0. R4, R15 and I5 are preserved."""
     C = L.C
-    p.iconst(12, L.T["decim"])
-    p.seti(0, 12)                            # c0..c3 at DM(k, I0)
+    p.iconst(12, C["dc0"])
+    p.seti(0, 12)                            # c0..c3 at DM(k, I0): v0.649 their L1 copy (render), not DDR
     p.ld(0, C[ye])
     p.ldi(1, 3, 0)
     p.fop(2, 0, "*", 1)                      # xe c3
@@ -1203,6 +1204,13 @@ def render(p: Prog, L: Layout) -> None:
     p.fop(0, 0, "*", 1)
     p.st(C["tmp"], 0)                         # LEV with the make-up (C['lev'] stays: a retrigger renders twice)
     dec_at(p, L)
+    # v0.649: the decimator's four coefficients into L1 scratch for this block (4 DDR reads, where each
+    # sample's decimator read them from DDR, 8 a sample): the same words, so the same output
+    p.iconst(12, L.T["decim"])
+    p.seti(1, 12)
+    for k in range(4):
+        p.ldi(0, k, 1)
+        p.st(C[f"dc{k}"], 0)
 
     def sample():
         for word in ("x", "y"):

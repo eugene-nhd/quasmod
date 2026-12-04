@@ -193,7 +193,7 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
                     p.fconst(13, 0.0)
                     p.fop(6, 13, "-", 6)
                     p.fop(7, 7, "MAX", 6)
-                p.loop(L.md.mnm.scratch + RANK_N, 32, peak)
+                p.loop_r(10, 32, peak)         # v0.649: the count in R10 (free here), not an L2 word
                 p.ldi(0, rest_word, 2)
                 p.fconst(12, MNM_QUIET_LEVEL)
                 p.if_(7, "LT", 12, lambda: (p.iconst(12, 1), p.iop(0, 12, "+", 0)), lambda: p.iconst(0, 0))
@@ -223,11 +223,11 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
     p.loop_r(15, 16, scan)
     # the slots in key order: slot u goes to place (how many keys are smaller)
     order = L.md.mnm.scratch + ORDER_OFF
-    p.iconst(0, 0)
-    p.st(L.md.mnm.scratch + RANK_U, 0)
+    # v0.649: u in R9 and the count in R15 (not in L2 scratch words, two L2 accesses each a slot), each
+    # compare a conditional increment (no branch); the same ORDER, and RANK_U and RANK_N as the loop left them
+    p.iconst(9, 0)
 
     def place():
-        p.ld(9, L.md.mnm.scratch + RANK_U)
         p.lsh(12, 9, 2)
         p.iconst(11, keys)
         p.iop(12, 11, "+", 12)
@@ -236,16 +236,17 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
         p.iconst(8, 0)
         for v in range(16):
             p.ld(7, keys + 4 * v)
-            p.if_(7, "LT", 6, lambda: (p.iconst(12, 1), p.iop(8, 8, "+", 12)), kind="i")
+            p.if_inc(7, "LT", 6, 8)
         p.lsh(12, 8, 2)
         p.iconst(11, order)
         p.iop(12, 11, "+", 12)
         p.seti(1, 12)
         p.sti(0, 1, 9)                         # ORDER[place] = u
-        p.iconst(12, 1)
-        p.iop(9, 9, "+", 12)
-        p.st(L.md.mnm.scratch + RANK_U, 9)
-    p.loop(L.md.mnm.scratch + RANK_N, 16, place)
+        p.inc(9)
+    p.loop_r(15, 16, place)
+    p.st(L.md.mnm.scratch + RANK_U, 9)
+    p.iconst(0, 0)
+    p.st(L.md.mnm.scratch + RANK_N, 0)
 
 
 def order_slot(p: Prog, idx: int) -> None:
@@ -436,26 +437,34 @@ def out_guard(p: Prog, L: M.Layout) -> None:
     reverb, where it stays). Every sample of the block our voice wrote is held to
     +-OUT_LIMIT; and if one is not finite (infinite or NaN: its exponent all ones), the whole
     block is zeroed and the voice's state cleared (its 'on' word with it: the next block starts
-    it fresh, as a new machine), so nothing non-finite ever leaves our code. Uses R0, R12,
-    R13, F0, F12, I2, I4 and fxy (a flag, free after the effects)."""
+    it fresh, as a new machine), so nothing non-finite ever leaves our code. Uses R0, R5-R7,
+    R12-R15, F0, F5, F6, F12, I2, I4 and fxy (a flag, free after the effects); v0.649 added R5-R7,
+    R14 and R15, which nothing after the voice reads (guard.around and the slot loop load theirs)."""
     C = L.C
-    p.iconst(0, 0)
-    p.st(C["fxy"], 0)
     p.ld(0, C["buf"])
     p.seti(4, 0, "the slot's buffer, the guard")
+    # v0.649: the constants in registers for the whole block, the count in R15, and the exponents'
+    # largest kept as it goes (R14) instead of a branch a sample: fxy is 1 exactly when some sample's
+    # exponent byte is 0xFF, as before; every sample is clamped as before, in the same order
+    p.iconst(7, 0xFF)
+    p.fconst(5, OUT_LIMIT)
+    p.fconst(6, -OUT_LIMIT)
+    p.iconst(14, 0)
 
     def sample():
         p.ldi(0, 0, 4)
         p.lsh(12, 0, -23)
-        p.iconst(13, 0xFF)
-        p.iop(12, 12, "AND", 13)
-        p.if_(12, "EQ", 13, lambda: (p.iconst(13, 1), p.st(C["fxy"], 13)), kind="i")
-        p.fconst(12, OUT_LIMIT)
-        p.fop(0, 0, "MIN", 12)
-        p.fconst(12, -OUT_LIMIT)
-        p.fop(0, 0, "MAX", 12)
+        p.iop(12, 12, "AND", 7)
+        p.iop(14, 14, "MAX", 12)
+        p.fop(0, 0, "MIN", 5)
+        p.fop(0, 0, "MAX", 6)
         p.stpost(4, 0)
-    p.loop(C["tmp"], 32, sample)
+    p.loop_r(15, 32, sample)
+    p.iconst(0, 0)
+    p.if_(14, "EQ", 7, lambda: p.iconst(0, 1), kind="i")
+    p.st(C["fxy"], 0)
+    p.iconst(0, 0)
+    p.st(C["tmp"], 0, "v0.649: the word the guard's loop counted in, as that loop left it")
 
     def blown():
         # v0.34: the record first (docs/timing-model.md; the owner's O13: P-I machines silent

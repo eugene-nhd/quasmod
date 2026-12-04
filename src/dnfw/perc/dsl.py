@@ -86,9 +86,13 @@ class Mem:
 
 
 class Prog:
-    def __init__(self, mode: str = "emit", mem: Mem | None = None, prefix: str = "pk"):
+    def __init__(self, mode: str = "emit", mem: Mem | None = None, prefix: str = "pk", fast: bool = True):
         assert mode in ("emit", "run")
         self.mode, self.mem = mode, mem or Mem()
+        # v0.649: FAST, the loops' count steps by the ALU's own Rn = Rn - 1 (one 16-bit instruction, no
+        # constant load: docs/dsp-speedups-v0649.md). Off for the effects' programs (mfx2, mfx), whose code,
+        # D-TIM's among it, stays byte for byte as v0.648's
+        self.fast = fast
         self.lines: list[str] = []
         self.r = [0] * 16                 # R0..R15 (F aliases R)
         self.i = [0] * 8                  # I0..I7 (byte addresses)
@@ -251,6 +255,27 @@ class Prog:
                  "MIN": lambda: min(s32(x), s32(y)), "MAX": lambda: max(s32(x), s32(y))}[op]()
             self.setR(d, v)
 
+    def inc(self, d: int, note: str = "") -> None:
+        """v0.649: Rd = Rd + 1 (the ALU's increment; flags as an add). R12 untouched."""
+        self.e(f"R{d} = R{d} + 1;", note)
+        if self.run:
+            self.setR(d, self.r[d] + 1)
+
+    def dec(self, d: int, note: str = "") -> None:
+        """v0.649: Rd = Rd - 1 (the ALU's decrement; flags as a subtract). R12 untouched."""
+        self.e(f"R{d} = R{d} - 1;", note)
+        if self.run:
+            self.setR(d, self.r[d] - 1)
+
+    def if_inc(self, a: int, cond: str, b: int, d: int, kind: str = "i") -> None:
+        """v0.649: if (a COND b) Rd = Rd + 1, as one conditional instruction after the compare (no
+        branch): the same result as if_(a, cond, b, lambda: (iconst(12, 1), iop(d, 12, "+", d))) but
+        R12, which that form loaded with 1, is left as it was."""
+        self.e(f"COMP({'F' if kind == 'f' else 'R'}{a}, {'F' if kind == 'f' else 'R'}{b});")
+        self.e(f"IF {cond} R{d} = R{d} + 1;")
+        if self.run and COND[cond](self._cmp(a, b, kind)):
+            self.setR(d, self.r[d] + 1)
+
     def mul_ssf(self, d: int, a: int, b: int, note: str = "") -> None:
         """v0.42: Rd = Ra * Rb (SSF), the fixed-point multiplier: signed fractions, the 64-bit
         product shifted left once, bits 63..32 kept (truncated: no R, so no rounding; PRM
@@ -409,18 +434,25 @@ class Prog:
             while True:
                 body()
                 self.ld(0, counter)
-                self.iconst(one, 1)
-                self.iop(0, 0, "-", one)
+                self._step_down(0, one)
                 self.st(counter, 0)
                 if self.r[0] == 0:
                     break
             return
         body()
         self.ld(0, counter)
-        self.iconst(one, 1)
-        self.iop(0, 0, "-", one)
+        self._step_down(0, one)
         self.st(counter, 0)
         self.jump("NE", top)
+
+    def _step_down(self, reg: int, one: int) -> None:
+        """a loop's count, one less (v0.649 FAST: Rreg = Rreg - 1; before, and with FAST off: Rone = 1,
+        Rreg = Rreg - Rone)"""
+        if self.fast:
+            self.dec(reg)
+        else:
+            self.iconst(one, 1)
+            self.iop(reg, reg, "-", one)
 
     def loop_r(self, counter: int, n_from: int | None, body, one: int = 12,
                zero_ok: bool = False) -> None:
@@ -454,14 +486,12 @@ class Prog:
                 before = self.r[counter]
                 body()
                 assert self.r[counter] == before, f"loop_r: the body changed its count R{counter}"
-                self.iconst(one, 1)
-                self.iop(counter, counter, "-", one)
+                self._step_down(counter, one)
                 if self.r[counter] == 0:
                     break
             return
         body()
-        self.iconst(one, 1)
-        self.iop(counter, counter, "-", one)
+        self._step_down(counter, one)
         self.jump("NE", top)
         if skip is not None:
             self.place(skip)
