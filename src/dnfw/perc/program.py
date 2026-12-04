@@ -78,6 +78,13 @@ RESTS_OFF = 0x3100
 # first blocks cost the most: DDRW's chord lost three of its four voices to the attack alone)
 STRIKES_OFF = 0x3140
 STEAL_STRIKES = 2
+# v0.649: a sample voice's hold on the quiet count, a word a slot: 1 when its own last block (before the
+# chain) was under dnfw.sampler.program.QUIET_PRE, or a stereo slot plays it; written by the sample
+# machines' voice every block, 0 for every other slot (their 'other' path). The count then grows only
+# while the voice itself sounds and the chain (its AMP) has silenced it, so a sample's own silent
+# stretch (a gap in a loop, leading silence) never rests it. 0 for the Machinedrum's and the
+# Monomachine's slots: their count as before
+GATE_OFF = 0x3180
 MNM_QUIET_LEVEL = 2.0 ** -16                # -96 dB: an AMP envelope's tail and a filter's are under it
 MNM_QUIET_BLOCKS = 64                      # 43 ms
 MNM_SCRATCH = 0x200A4000                   # dsp.MNM_SCRATCH_L2 (v0.32: L2; test_waverider_dsp holds them equal)
@@ -158,6 +165,7 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
     cost_word = (MNM_COSTS_OFF - MNM_KEYS_OFF) // 4
     rest_word = (RESTS_OFF - MNM_KEYS_OFF) // 4
     strike_word = (STRIKES_OFF - MNM_KEYS_OFF) // 4
+    gate_word = (GATE_OFF - MNM_KEYS_OFF) // 4
     p.iconst(8, 0)
     p.iconst(9, 1)
 
@@ -197,6 +205,8 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
                 p.ldi(0, rest_word, 2)
                 p.fconst(12, MNM_QUIET_LEVEL)
                 p.if_(7, "LT", 12, lambda: (p.iconst(12, 1), p.iop(0, 12, "+", 0)), lambda: p.iconst(0, 0))
+                p.ldi(12, gate_word, 2)        # v0.649: a sample voice's own block quiet: no count
+                p.ifz(12, "NE", lambda: p.iconst(0, 0))
                 p.sti(rest_word, 2, 0)
             p.ifz(12, "NE", struck, listen)
             p.ldi(0, rest_word, 2)

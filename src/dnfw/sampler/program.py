@@ -3110,6 +3110,8 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
     p.seti(2, 12)
     p.iconst(0, 0)
     vs(p, "on", 0)
+    _gate_at(p, L)                           # v0.649: no hold on another machine's quiet count
+    p.sti(0, 1, 0)
     p.place(nxt)
     p.ld(0, PP.MNM_SCRATCH + PP.SMP_I)
     p.iconst(12, 1)
@@ -3601,13 +3603,17 @@ def stereo_voice(p: Prog, L: Layout) -> None:
     Past the cap, or a mono sample: one run, the mix (stage 2a). A voice that stops playing a
     stereo sample frees its slot."""
     if not SM.STEREO:
+        _addr(p, L, 2, L.state, 7)
+        quiet_retire(p, L)
         voice(p, L)
+        quiet_gate(p, L)
         return
     C = L.C
     _slot_of_t(p, L)
     # Release an ended note on the next block, not before its final R block reaches
     # the chain/pan hooks. WERP can have on=0 between live segments (walive=1).
     _addr(p, L, 2, L.state, 7)
+    quiet_retire(p, L)                            # v0.649: silent after its AMP: ended, as a played-out one
     v(p, 8, "on")
     v(p, 9, "walive")
     p.iop(8, 8, "OR", 9)
@@ -3779,5 +3785,66 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         p.e("COMP(R0, R12);")
         p.jump("NE", top)
     _weights(p, 0.0, 0.0)
+    quiet_gate(p, L)                              # v0.649: this block's own level, for the quiet count
     # FR-02: keep the slot through this block's chain/pan pass, including a
     # note's final partial block. The next entry releases it before rendering.
+
+
+# v0.649 (DSP-architectural-ideas item 1): a sample voice rests once it is silent after its AMP, as the
+# Machinedrum's and the Monomachine's voices have since v0.29/v0.31. PERC's entry (dnfw.perc.program
+# mnm_ages) already counts every owned slot's blocks under MNM_QUIET_LEVEL (-96 dB) after the chain;
+# for a sample slot a block counts only when the voice's own output that block was at QUIET_PRE or
+# above (GATE 0), so only the chain (its AMP, at the end of a release) silenced it. At
+# MNM_QUIET_BLOCKS (64 blocks, 43 ms) the voice ends as a played-out ONESHOT does (on 0; WERP's
+# walive 0): no more renders, no time held for it by the guard, until its next note.
+QUIET_PRE = 2.0 ** -10                        # -60 dB: the voice's own block, every fourth sample's peak
+
+
+def _gate_at(p: Prog, L: Layout) -> None:
+    """I1 = slot t's GATE word. Clobbers R9, R11, R12."""
+    p.ld(9, L.C["t"])
+    p.lsh(12, 9, 2)
+    p.iconst(11, PP.MNM_SCRATCH + PP.GATE_OFF)
+    p.iop(12, 11, "+", 12)
+    p.seti(1, 12)
+
+
+def quiet_retire(p: Prog, L: Layout) -> None:
+    """v0.649: with I2 at slot t's state and R9 = t: if the slot's quiet count (PERC's entry, this
+    block) has reached MNM_QUIET_BLOCKS, the voice ends (on, walive 0). A note this block cleared the
+    count, so it never ends a new note. Clobbers R0, R11, R12, I1."""
+    p.lsh(12, 9, 2)
+    p.iconst(11, PP.MNM_SCRATCH + PP.RESTS_OFF)
+    p.iop(12, 11, "+", 12)
+    p.seti(1, 12)
+    p.ldi(0, 0, 1, "its quiet count")
+    p.iconst(12, PP.MNM_QUIET_BLOCKS)
+    p.if_(0, "GE", 12, lambda: (p.iconst(0, 0), vs(p, "on", 0), vs(p, "walive", 0)), kind="i")
+
+
+def quiet_gate(p: Prog, L: Layout) -> None:
+    """v0.649: after the voice's block: GATE[t] = 1 if its own output (every fourth sample of the
+    track buffer, before the chain) peaked under QUIET_PRE, or a stereo slot plays it (its R block is
+    not the one PERC's entry listens to); else 0. Clobbers R0, R1, R6, R7, R9, R11-R13, I1, I4."""
+    p.ld(9, L.C["t"])
+    p.lsh(12, 9, 2)
+    p.iconst(11, PP.BUFFERS)
+    p.iop(12, 11, "+", 12)
+    p.seti(4, 12)
+    p.ldi(0, 0, 4)
+    p.seti(4, 0, "the track's buffer")
+    p.fconst(7, 0.0)
+    p.fconst(13, 0.0)
+    for k in range(0, 32, 4):                 # the block: 32 samples
+        p.ldi(6, k, 4)
+        p.fop(7, 7, "MAX", 6)
+        p.fop(6, 13, "-", 6)
+        p.fop(7, 7, "MAX", 6)
+    p.iconst(0, 0)
+    p.fconst(12, QUIET_PRE)
+    p.if_(7, "LT", 12, lambda: p.iconst(0, 1))
+    if SM.STEREO:
+        p.ld(1, ST.STSL)
+        p.ifz(1, "GE", lambda: p.iconst(0, 1))
+    _gate_at(p, L)
+    p.sti(0, 1, 0)
