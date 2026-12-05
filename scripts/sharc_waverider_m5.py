@@ -268,14 +268,17 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                               "params": [frame_word(r.state, FR.slot_offset(t, slot))
                                          for _rid, slot, _lo, _top in PM.PARAMS]}
                     st = r.state
-                    if filled.get(PERC_L.md.C["fill"]) < MDK.Z_N:
-                        # v0.26: wr_perc runs no voice until the tables are whole (perc.program):
-                        # the slot's buffer and state stay as they are
+                    is_mnm = frame_word(r.state, FR.header_offset(FR.MACHINE, t)) in PP.MNM_TYPES
+                    if (filled.get(PERC_L.md.C["fill"]) < MDK.Z_N
+                            or (is_mnm and filled.get(PERC_L.md.mnm.DG["w"]) < PP.MNM_BANK_DONE)):
+                        # v0.26: wr_perc runs no voice until the tables are whole (perc.program);
+                        # 0.648-t6: nor a Monomachine voice until the Digibank stand-in is whole.
+                        # The slot's buffer stays as it is; its 'on' word is 0 (the 'other' path)
                         buf = m2.word(st, PP.BUFFERS + 4 * t) or 0
+                        state = [filled.get(PERC_L.state + 128 * t + 4 * k) for k in range(PM.STATE_WORDS)]
+                        state[PM.V["on"]] = 0
                         model[t] = {"out": [filled.get(buf + 4 * k) for k in range(BLOCK)],
-                                    "state": [filled.get(PERC_L.state + 128 * t + 4 * k)
-                                              for k in range(PM.STATE_WORDS)],
-                                    "steps": 0}
+                                    "state": state, "steps": 0}
                         continue
                     p, mem = PP.run_voice(PERC_L, filled.get, t)
                     filled.put(PERC_L.C["mcost"], mem.get(PERC_L.C["mcost"]))

@@ -86,6 +86,8 @@ STEAL_STRIKES = 2
 # stretch (a gap in a loop, leading silence) never rests it. 0 for the Machinedrum's and the
 # Monomachine's slots: their count as before
 GATE_OFF = 0x3180
+# 0.648-t6: a Monomachine slot plays once the Digibank stand-in is whole (dnfw.mnm.dpro.ready: L.DG w = 32)
+MNM_BANK_DONE = 32
 MNM_QUIET_LEVEL = 2.0 ** -16                # -96 dB: an AMP envelope's tail and a filter's are under it
 MNM_QUIET_BLOCKS = 64                      # 43 ms
 MNM_SCRATCH = 0x200A4000                   # dsp.MNM_SCRATCH_L2 (v0.32: L2; test_waverider_dsp holds them equal)
@@ -788,9 +790,10 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     p.iop(12, 11, "+", 12)
     p.seti(4, 12, "record: 0x2554b8 + 0x234 t")
     raw_type(p, 2)
+    p.iconst(3, 0)                            # 0.648-t6: R3 = 1 for a Monomachine machine
     for typ in MNM_TYPES:                     # v0.26: a Monomachine machine is PERC's voice too
         p.iconst(12, typ)
-        p.if_(2, "EQ", 12, lambda: p.iconst(2, MACHINE_TYPE), kind="i")
+        p.if_(2, "EQ", 12, lambda: (p.iconst(2, MACHINE_TYPE), p.iconst(3, 1)), kind="i")
     p.ipass(0, 2)
     p.iconst(12, MACHINE_TYPE)
     p.e("COMP(R0, R12);")
@@ -800,6 +803,18 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     p.iconst(12, MDK.Z_N)                     # ColdFire at power-on) are decoded
     p.e("COMP(R0, R12);")
     p.jump("LT", other)
+    # 0.648-t6 (the owner: PLAY pressed while the unit loads leaves every Monomachine generator
+    # glitched until its voice changes machine): a Monomachine slot also waits, silent and reset
+    # as the 'other' path leaves it, until the DSP's power-on work is done: the Digibank stand-in
+    # DENS and DDRW read, built 8 words a block after the tables (about 8 s). Its first note after
+    # that sets the voice up from whole tables and the loaded kit, as a voice change did by hand.
+    # The Machinedrum's machines and the effects are as before.
+    def mnm_wait():
+        p.ld(0, L.md.mnm.DG["w"])
+        p.iconst(12, MNM_BANK_DONE)
+        p.e("COMP(R0, R12);")
+        p.jump("LT", other)
+    p.ifz(3, "NE", mnm_wait)
     G.around(p, L.C["t"], G.COST_PERC, BUFFERS, lambda: voice(p, L),   # v0.27: if it fits in the frame
              rests=L.md.mnm.scratch + RESTS_OFF, rest_blocks=MNM_QUIET_BLOCKS,   # v0.36: else, the second
              strikes=L.md.mnm.scratch + STRIKES_OFF, steal_at=STEAL_STRIKES,       # time in a note, stolen
