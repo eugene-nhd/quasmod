@@ -591,8 +591,7 @@ def _run_mc_body(p: Prog, L: Layout, kind: int) -> None:
                 at_half()
             p.iconst(12, C[MC.CHAIN_DLY_CELLS[0] if kind == MCHN else MC.DLY_CELLS[0]])
             p.seti(4, 12, "the delay's five knobs (dly_prepare)")
-            p.iconst(14, 1 if half == 0 else 0)  # 0.648-t4: the knobs' words once a call (the first half)
-            p.call("mcdp", lambda: MC.dly_prepare(p, L.mc, knobs_reg=14))
+            p.call("mcdp", lambda: MC.dly_prepare(p, L.mc))
             p.call("mcdb", lambda: MC.dly_block(p, L.mc))
 
 

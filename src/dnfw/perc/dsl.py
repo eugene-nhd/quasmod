@@ -200,11 +200,6 @@ class Prog:
         else:
             self.e(f"F{d} = F{a} {op} F{b};", note)
         if self.run:
-            self._fop_run(d, a, op, b)
-
-    def _fop_run(self, d: int, a: int, op: str, b: int) -> None:
-        """fop's arithmetic in run mode (shared with the conditional forms, 0.648-t4)"""
-        if True:
             x, y = self.F(a), self.F(b)
             # v0.34: as the core (the PGR's float ALU and multiplier entries, Fx + Fy, MIN,
             # MAX among them): a NaN INPUT gives an all-ones result, whichever operand it
@@ -280,44 +275,6 @@ class Prog:
         self.e(f"IF {cond} R{d} = R{d} + 1;")
         if self.run and COND[cond](self._cmp(a, b, kind)):
             self.setR(d, self.r[d] + 1)
-
-    def if_fop(self, x: int, cond: str, y: int, d: int, a: int, op: str, b: int, kind: str = "f") -> None:
-        """0.648-t4: if (x COND y) Fd = Fa OP Fb, as one conditional instruction after the compare (no
-        branch): the same result as if_(x, cond, y, lambda: fop(d, a, op, b), kind=kind)"""
-        assert op in ("+", "-", "*")
-        self.e(f"COMP({'F' if kind == 'f' else 'R'}{x}, {'F' if kind == 'f' else 'R'}{y});")
-        self.e(f"IF {cond} F{d} = F{a} {op} F{b};")
-        if self.run and COND[cond](self._cmp(x, y, kind)):
-            self._fop_run(d, a, op, b)
-
-    def ifz_fop(self, x: int, cond: str, d: int, a: int, op: str, b: int) -> None:
-        """0.648-t4: if (Fx COND 0) Fd = Fa OP Fb: PASS and one conditional instruction, as ifz(x, cond,
-        lambda: fop(d, a, op, b), kind='f') without its branch"""
-        assert op in ("+", "-", "*")
-        self.e(f"F{x} = PASS F{x};")
-        self.e(f"IF {cond} F{d} = F{a} {op} F{b};")
-        if self.run:
-            v = self.F(x)
-            if COND[cond]((v > 0) - (v < 0)):
-                self._fop_run(d, a, op, b)
-
-    def if_iop(self, x: int, cond: str, y: int, d: int, a: int, op: str, b: int) -> None:
-        """0.648-t4: if (Rx COND Ry) Rd = Ra OP Rb, one conditional instruction after the compare: as
-        if_(x, cond, y, lambda: iop(d, a, op, b), kind='i') without its branch"""
-        assert op in ("+", "-")
-        if op == "+":
-            assert 8 <= a <= 15, "integer adds take R8..R15 first (docs/waverider-m5-dsp.md, G5)"
-        self.e(f"COMP(R{x}, R{y});")
-        self.e(f"IF {cond} R{d} = R{a} {op} R{b};")
-        if self.run and COND[cond](self._cmp(x, y, "i")):
-            self.setR(d, self.r[a] + self.r[b] if op == "+" else self.r[a] - self.r[b])
-
-    def float0(self, d: int, a: int, note: str = "") -> None:
-        """0.648-t4: Fd = FLOAT Ra (the signed integer, unscaled): float_(d, a, s) with Rs = 0, without
-        the R12 = 0 load"""
-        self.e(f"F{d} = FLOAT R{a};", note)
-        if self.run:
-            self.setF(d, f32(float(s32(self.r[a]))))
 
     def mul_ssf(self, d: int, a: int, b: int, note: str = "") -> None:
         """v0.42: Rd = Ra * Rb (SSF), the fixed-point multiplier: signed fractions, the 64-bit
