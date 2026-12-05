@@ -28,7 +28,7 @@ def check_midi(build, stock, snapshot, output_dir):
         raise RuntimeError("Live recording validation requires assertions enabled")
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    c = Coupled(build, snapshot, stock, png_dir=str(output_dir), dsp=False)
+    c = Coupled(str(build), str(snapshot), str(stock), png_dir=str(output_dir), dsp=False)
 
     def call(address, *args):
         value, pc = c.call(address, *args)
