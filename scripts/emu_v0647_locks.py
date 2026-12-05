@@ -19,8 +19,11 @@ def prepare(a):
     from dnfw.mods import platform
     os.environ["DT2_MAIN_IMG"] = str(a.stock)
     os.environ.setdefault("DNFW_EMU_FLAGS", '{"weakptr":false}')
-    m = Machine(str(a.snapshot), syx=os.environ.get("DT2_SYX","/dn2/Digitone_II_OS1.11.syx"),
-                digikit=os.environ.get("DNFW_DIGIKIT","/dn2/digikit"), weakptr=False)
+    # the bench's stock image and digikit beside the tree (ship_gate.py's own default, ROOT.parent / "digikit"),
+    # not the Docker bench's /dn2 (absent on the gatekit's bench: every step through here stopped there)
+    bench = HERE.parent.parent
+    m = Machine(str(a.snapshot), syx=os.environ.get("DT2_SYX", str(bench / "Digitone_II_OS1.11.syx")),
+                digikit=os.environ.get("DNFW_DIGIKIT", str(bench / "digikit")), weakptr=False)
     stock, built = a.stock.read_bytes(), a.main.read_bytes()
     old = Path(str(a.snapshot)+".section_3_MAIN_OS.bin").read_bytes()
     base = 0x40000400
