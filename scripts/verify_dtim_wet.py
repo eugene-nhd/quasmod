@@ -49,8 +49,12 @@ def wet_output_address(directory, memory):
     offsets = obj['instruction_offsets']
     assert len(instructions) == len(offsets)
     dry_store, = [i for i, line in enumerate(instructions) if "L's dry" in line]
-    mix = dry_store + 2
-    assert instructions[mix].strip().startswith('F1 = F0 + F1;')
+    # The wet word may be loaded before the dry pointer setup. Locate the
+    # actual mix rather than assuming a redundant late reload is present.
+    mixes = [i for i in range(dry_store + 1, dry_store + 4)
+             if instructions[i].strip().startswith('F1 = F0 + F1;')]
+    assert len(mixes) == 1, mixes
+    mix = mixes[0]
     code = sharc_object.load_bytes(bytes.fromhex(obj['object_parcels_be']))
     for offset in range(0, len(code), 2):
         assert memory.read_sw(dsp.MFX2_SW + offset // 2, 2) == code[offset:offset + 2]

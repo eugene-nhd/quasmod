@@ -6367,15 +6367,15 @@ wr_m2_loop_372.:
       DM(13, I2) = R4;
       R4 = DM(14, I2);
       DM(0x2e274c) = R4;                // L's echo
-      DM(0x2e26f0) = R4;                // wet output; keep the native echo for feedback
       F5 = F3 - F4;
       R6 = DM(0x2e26ec);
       F5 = F5 * F6;
       F4 = F4 + F5;
       DM(14, I2) = R4;
+      R1 = DM(0x2e274c);                // the uncoloured wet output; no extra work on bypass
       R8 = DM(0x2e2774);
       R8 = PASS R8;
-      IF EQ JUMP 0xbd79b5;                   // -> wr_m2_else_373.
+      IF EQ JUMP 0xbd79b8;                   // -> wr_m2_else_373.
       R0 = DM(0x2e274c);
       R1 = DM(31, I2);
       R2 = DM(32, I2);
@@ -6426,13 +6426,13 @@ wr_m2_fi_375.:
       DM(0x2e274c) = R0;
 .GLOBAL wr_m2_else_376.;
 wr_m2_else_376.:
+      R1 = DM(0x2e26f0);                // wet output, at the original float32 rounding boundary
 .GLOBAL wr_m2_else_373.;
 wr_m2_else_373.:
       R8 = DM(0x2e26f4);
       I3 = R8;
       R0 = DM(0, I3);
       DM(0x2e2754) = R0;                // L's dry
-      R1 = DM(0x2e26f0);
       F1 = F0 + F1;
       R2 = 0x3f6075f7;                  // 0.876800000667572
       F1 = MIN(F1, F2);
@@ -6474,15 +6474,15 @@ wr_m2_else_373.:
       DM(15, I2) = R4;
       R4 = DM(16, I2);
       DM(0x2e2750) = R4;                // R's echo
-      DM(0x2e26f0) = R4;                // wet output; keep the native echo for feedback
       F5 = F3 - F4;
       R6 = DM(0x2e26ec);
       F5 = F5 * F6;
       F4 = F4 + F5;
       DM(16, I2) = R4;
+      R1 = DM(0x2e2750);                // the uncoloured wet output; no extra work on bypass
       R8 = DM(0x2e2774);
       R8 = PASS R8;
-      IF EQ JUMP 0xbd7a83;                   // -> wr_m2_else_377.
+      IF EQ JUMP 0xbd7a86;                   // -> wr_m2_else_377.
       R0 = DM(0x2e2750);
       R1 = DM(33, I2);
       R2 = DM(34, I2);
@@ -6533,13 +6533,13 @@ wr_m2_fi_379.:
       DM(0x2e2750) = R0;
 .GLOBAL wr_m2_else_380.;
 wr_m2_else_380.:
+      R1 = DM(0x2e26f0);                // wet output, at the original float32 rounding boundary
 .GLOBAL wr_m2_else_377.;
 wr_m2_else_377.:
       R8 = DM(0x2e26f4);
       I3 = R8;
       R0 = DM(32, I3);
       DM(0x2e2758) = R0;                // R's dry
-      R1 = DM(0x2e26f0);
       F1 = F0 + F1;
       R2 = 0x3f6075f7;                  // 0.876800000667572
       F1 = MIN(F1, F2);
