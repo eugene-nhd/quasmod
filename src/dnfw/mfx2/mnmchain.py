@@ -285,10 +285,10 @@ def filt_block(p: Prog, L: Layout) -> None:
         p.loop_r(10, 16, one, one=12)
 
 
-def _svf_one(p: Prog, L: Layout, a: str, s1: int, s2: int, hp: bool) -> None:
+def _svf_one(p: Prog, L: Layout, a: str, s1: int, s2: int, hp: bool | None) -> None:
     """F0 = the SVF's LP (or HP) of F0: a1 a2 a3 C a1x a2x a3x (x 'l' or 'h'), states s1 s2 (I2).
     v3 = v0 - ic2; v1 = a1 ic1 + a2 v3; v2 = ic2 + a2 ic1 + a3 v3; ic1 = 2 v1 - ic1; ic2 = 2 v2 - ic2;
-    LP = v2, HP = v0 - k v1 - v2. Clobbers F1..F7."""
+    LP = v2, HP = v0 - k v1 - v2. Clobbers F1..F7; dynamic DCUT also uses R8/R9."""
     C = L.C
     x = a
     p.ldi(1, s1, 2)
@@ -312,11 +312,17 @@ def _svf_one(p: Prog, L: Layout, a: str, s1: int, s2: int, hp: bool) -> None:
     p.fop(6, 6, "-", 2)
     _clamp(p, 6, -64.0 * L.level, 64.0 * L.level, 7)
     p.sti(s2, 2, 6)
-    if hp:
+    def highpass():
         p.ld(6, C["k" + x])
         p.fop(6, 6, "*", 4)
         p.fop(0, 0, "-", 6)
         p.fop(0, 0, "-", 5)
+    if hp is None:                              # DCUT: only the new positive half selects HP
+        p.ld(8, C["cutoff"])
+        p.iconst(9, 127)
+        p.if_(8, "GT", 9, highpass, lambda: p.fpass(0, 5), kind="i")
+    elif hp:
+        highpass()
     else:
         p.fpass(0, 5)
 
@@ -532,6 +538,10 @@ def dly_prepare(p: Prog, L: Layout) -> None:
         p.iop(0, 0, "OR", 9)
         p.st(C["color"], 0)
         def coefficients():
+            # Existing words 0..127 retain their exact LP coefficients. The
+            # added 128..254 range raises HP cutoff away from neutral 127.
+            p.iconst(10, 127)
+            p.if_(8, "GT", 10, lambda: p.iop(8, 8, "-", 10), kind="i")
             # G holds every second MnM cutoff index. 6.25 steps per dial
             # unit use the measured table up to index 1586 at full travel.
             p.lsh(10, 8, 2)
@@ -615,7 +625,7 @@ def dly_block(p: Prog, L: Layout) -> None:
             def color_echo():
                 p.ld(0, C[outk])
                 key = "dq" + side.lower()
-                _svf_one(p, L, "l", S[key + "1"], S[key + "2"], False)
+                _svf_one(p, L, "l", S[key + "1"], S[key + "2"], None)
                 p.st(C[outk], 0)
             p.ifz(8, "NE", color_echo)
             # out: the dry and the echo

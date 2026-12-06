@@ -286,6 +286,8 @@ _REST = {
     "sound_wakes_it": (P2.CHORUS, {"tone": (2,)}, P2.QUIET_BLOCKS, False, (1, 0, 0)),
     # silent in, quiet out: the count goes on
     "the_count_goes_on": (P2.CHORUS, {"silent": (2,)}, 7, False, (1, None, 8)),
+    "reverb_count_goes_on": (P2.REVERB, {"silent": (2,)}, 7, False, (1, None, 8)),
+    "reverb_note_wakes_it": (P2.REVERB, {"silent": (2,)}, P2.QUIET_BLOCKS, True, (1, 0, None)),
 }
 
 
@@ -693,13 +695,14 @@ def test_inp_zero_silences_the_track_in_the_frame(kind):
     assert out[0.0] == 0.0 and out[0.5] > 1e-3, out
 
 
-def test_routed_audio_holds_an_fx_machines_amp_open():
+@pytest.mark.parametrize("kind", [0, P2.MDLY, P2.MCHN, P2.MCHN2])
+def test_routed_audio_holds_an_fx_machines_amp_open(kind):
     """v0.645 (owner, 2026-11-27: routed audio passed "immediately ... before another trig occurs"): routed audio
     going into an FX machine's voice holds that voice's amp open (P2.AMP_HOLD: sustain 1, its stage the decay to
     it, at it), each block it comes in, so the FX track neither goes silent once its note is let go nor dips at
     each of its trigs; a voice of any other machine keeps its own amp (its envelope gates what comes in)"""
     vt = list(range(16))
-    mem = _mem(vt, {}, types={4: FXM.FX_TYPE, 5: 0}, silent=tuple(range(16)))
+    mem = _mem(vt, {4: kind}, types={4: FXM.FX_TYPE, 5: 0}, silent=tuple(range(16)))
     _blocks(mem)
     junk = (0x3F418306, 1, 0xBE000000)  # routed after a note had already opened the receiver
     for v in (4, 5):
@@ -726,6 +729,84 @@ def test_routed_audio_holds_an_fx_machines_amp_open():
     _routes(mem, {})
     _cycle(mem)
     assert tuple(mem.get(P2.AMP_STATE + 0x2C * 4 + 4 * k) for k, _ in P2.AMP_HOLD) == released
+
+
+@pytest.mark.parametrize("reset", ["disconnect", "effect", "stop"])
+def test_routed_reverb_triggers_keep_the_stock_amp_envelope(reset):
+    """A route without a new FX note passes immediately; an FX note then owns
+    attack, sustain and release until the route is removed. The reverb tail is
+    still the effect's own: this envelope controls what is fed into it."""
+    mem = _mem(list(range(16)), {4: P2.REVERB}, types={4: FXM.FX_TYPE}, tone=(0,))
+    _blocks(mem)
+    # The receiver was initialized by an earlier note, before the route existed.
+    mem.put(PP.TRIG_WORD, 1 << (16 + 4))
+    P2.run_frame(L, mem)
+    mem.put(PP.TRIG_WORD, 0)
+    _routes(mem, {0: [4]})
+    P2.run_frame(L, mem)
+    amp = P2.AMP_STATE + 0x2C * 4
+    sustain = bits(0.75)
+    mem.put(amp + 12, sustain)
+    mem.put(amp + 28, P2.AMP_IDLE_STAGE)
+    mem.put(amp + 40, 0)
+    P2.run_inject(L, mem)
+    assert tuple(mem.get(amp + 4 * k) for k, _ in P2.AMP_HOLD) == tuple(w for _, w in P2.AMP_HOLD)
+    P2.run_frame(L, mem)
+    # Stock setup has started a fresh attack. Injection must not replace it.
+    attack = (sustain, 2, bits(-0.125))
+    for (k, _), word in zip(P2.AMP_HOLD, attack):
+        mem.put(amp + 4 * k, word)
+    mem.put(PP.TRIG_WORD, 1 << (16 + 4))
+    P2.run_inject(L, mem)
+    assert tuple(mem.get(amp + 4 * k) for k, _ in P2.AMP_HOLD) == attack
+    P2.run_frame(L, mem)
+    mem.put(PP.TRIG_WORD, 0)
+    # The envelope remains authoritative in subsequent blocks, including idle
+    # after release; otherwise the route would reopen abruptly when it ends.
+    for stage, level in ((1, -0.75), (3, -0.3), (P2.AMP_IDLE_STAGE, 0.0), (2, -0.1)):
+        want = (sustain, stage, bits(level))
+        for (k, _), word in zip(P2.AMP_HOLD, want):
+            mem.put(amp + 4 * k, word)
+        P2.run_inject(L, mem)
+        P2.run_frame(L, mem)
+        assert tuple(mem.get(amp + 4 * k) for k, _ in P2.AMP_HOLD) == want
+    # Disconnect, replace the effect, or hard-stop: a later untriggered route
+    # returns to automatic through mode, rather than inheriting old note state.
+    if reset == "disconnect":
+        _routes(mem, {})
+        P2.run_frame(L, mem)
+        _routes(mem, {0: [4]})
+    elif reset == "effect":
+        T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * 4, 0)
+        P2.run_frame(L, mem)
+        T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * 4, P2.REVERB)
+    else:
+        mem.put(L.routes + 4 * P2.ROUTE_STOP, 1)
+        total = sum(mem.get(L.routes + 4 * k) for k in range(P2.ROUTE_WORDS - 1))
+        mem.put(L.routes + 4 * (P2.ROUTE_WORDS - 1), total & 0xFFFFFFFF)
+    P2.run_frame(L, mem)
+    P2.run_inject(L, mem)
+    assert tuple(mem.get(amp + 4 * k) for k, _ in P2.AMP_HOLD) == tuple(w for _, w in P2.AMP_HOLD)
+
+
+@pytest.mark.parametrize("position,word", [(0, bits(0.0)), (63, bits(0.2)), (31, bits(16.0)),
+                                           (32, 0x7F800000), (0, 0xFFC00000), (63, 0x7FC00000)])
+def test_reverb_reuses_the_guard_peak_after_fault_clearing(position, word):
+    from dnfw.perc.dsl import Prog
+    mem = _mem(list(range(16)), {4: P2.REVERB}, silent=tuple(range(16)))
+    mem.put(L.X["c"], 4)
+    mem.put(L.X["t"], 4)
+    mem.put(P2.LANES + 256 * 4 + 4 * position, word)
+    p = Prog("run", mem=mem)
+    P2._guard(p, L, reset=True)
+    peak = p.r[2]
+    scan = Prog("run", mem=mem)
+    P2._scan(scan, L, 2)
+    assert peak == scan.r[2]
+    if ((word >> 23) & 0xFF) >= 0x83:
+        assert peak == 0 and all(v == 0.0 for v in _lanes(mem, 4))
+        assert mem.get(L.state + P2.STATE_STRIDE * 4) == 0
+        assert _x(mem, "nblown") == 1
 
 
 def test_switched_reverb_measurement_scores_only_time_varying_wet_tail(monkeypatch):

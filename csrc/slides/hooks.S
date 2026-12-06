@@ -5,17 +5,23 @@
         .text
 
 | In the stock sound-page encoder handler, d0 is the scaled turn, d2 the
-| descriptor, a2 the page. Only a zero delta needs the held-step lookup.
+| descriptor, a2 the page. PLAY also needs its physical choice delta: held
+| locks do not pass through the sound setter's choice quantizer.
         .globl  sl_first_lock_hook
 sl_first_lock_hook:
         move.l  %d0, %d4
+        cmpi.l  #254, %d2
+        beq.s   2f
+        tst.l   %d0
         bne.s   1f
+2:
         lea     -12(%sp), %sp
         movem.l %d1/%a0-%a1, (%sp)
+        move.l  %d4, -(%sp)
         move.l  %d2, -(%sp)
         move.l  %a2, -(%sp)
         jsr     sl_first_lock_delta
-        addq.l  #8, %sp
+        lea     12(%sp), %sp
         movem.l (%sp), %d1/%a0-%a1
         lea     12(%sp), %sp
         move.l  %d0, %d4

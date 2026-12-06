@@ -23,6 +23,9 @@ LINK_SOURCES = [SOURCE.parents[1] / "sampler" / "link.c", SOURCE.parents[1] / "s
                 SOURCE.parents[1] / "sampler" / "smp_page.c", SOURCE.parents[1] / "sampler" / "rec.c",
                 SOURCE.parents[1] / "sampler" / "fmt.c", SOURCE.parent / "md_page.c",
                 SOURCE.parent / "mfx_hooks.S",                       # v0.633: the effects' FLTR pages
+                SOURCE.parent / "mfx_dcut_reads.c", SOURCE.parent / "mfx_dcut_reads.S",
+                SOURCE.parent / "mfx_dcut_mod.c", SOURCE.parent / "mfx_dcut_mod.S",
+                SOURCE.parent / "mfx_dcut_smooth.c", SOURCE.parent / "mfx_dcut_smooth.S",
                 SOURCE.parent / "route.c", SOURCE.parent / "route_hooks.S",   # v0.640: ROUTE AUDIO TO
                 SOURCE.parents[1] / "sampler" / "slice.c",
                 SOURCE.parents[1] / "sampler" / "lib.c",
@@ -58,6 +61,13 @@ SLIDE_ENTRIES = ["sl_first_lock_hook", "sl_panel_dispatch", "sl_pre_hook", "sl_p
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks"]
 # v0.633: the effects' FLTR pages (mfx_hooks.S, page.c, md_page.c)
 MFX_ENTRIES = ["mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit", "mfx_page_shown"]
+DCUT_READ_ENTRIES = ["mfx_dcut_live_read", "mfx_dcut_step_read", "mfx_dcut_lock_read", "mfx_dcut_load_word",
+                     "mfx_dcut_sound_value", "mfx_dcut_lock_value", "mfx_dcut_modulate",
+                     "mfx_dcut_lfo_mod", "mfx_dcut_controller_mod", "mfx_dcut_pitch_mod",
+                     "mfx_dcut_smooth_enter", "mfx_dcut_smooth_exit",
+                     "mfx_dcut_smooth_mask", "mfx_dcut_smooth_correct",
+                     "mfx_dcut_hp_lock", "mfx_dcut_recount", "mfx_dcut_track_copy",
+                     "mfx_dcut_page_paste", "mfx_dcut_page_merge", "mfx_dcut_track_paste"]
 # v0.640: ROUTE AUDIO TO (route.c, route_hooks.S): the hooks and the state the checks read
 ROUTE_ENTRIES = ["rt_undo_ctor", "rt_clear_call", "rt_restore_call", "rt_menu_first", "rt_ctor", "rt_draw", "rt_key", "rt_leds", "rt_leds_thunk", "rt_name_fn", "rt_open",
                  "rt_menu_add", "rt_mask", "rt_words", "rt_cur", "rt_gen", "rt_view", "rt_held", "rt_refused",
@@ -69,7 +79,7 @@ ROUTE_ENTRIES = ["rt_undo_ctor", "rt_clear_call", "rt_restore_call", "rt_menu_fi
                  "rt_pat_set", "rt_pat_resync", "tn_touch", "rt_said", "rt_watch",   # v0.643
                  "rt_pat_redraws",   # v0.644
                  "rt_marks", "smp_skip_at", "smp_blown_at", "smp_late_blocks"]
-LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + ROUTE_ENTRIES
+LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + DCUT_READ_ENTRIES + ROUTE_ENTRIES
 
 
 def available() -> bool:

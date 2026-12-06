@@ -966,6 +966,46 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "MACHINE SEL's FLTR commit: an effect starts at its own values (mfx_filter_commit)", MACHSEL_FCOMMIT_STOCK)
     for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit", "mfx_page_shown"):
         layout[name] = csyms[name]
+    # DCUT's original word now also represents HP values above 0x7fff. The
+    # native readers sign-extend it, causing the next positive turn to clamp
+    # to zero and an existing HP lock to look unassigned. Scope unsigned reads
+    # to slot 78 of actual filter-14 sounds; all other reads and -1 stay stock.
+    for va, stock_hex, label in (
+        (0x40037194, "71702a146002", "mfx_dcut_live_read"),
+        (0x4006414A, "204071702a14", "mfx_dcut_step_read"),
+        (0x4003CE2A, "d481d68271703a02", "mfx_dcut_lock_read"),
+        (0x400DE5C2, "363488026d12", "mfx_dcut_load_word"),
+        (0x4003CEBC, "4a701a026d02", "mfx_dcut_recount"),
+        (0x4003D618, "35827a026d14", "mfx_dcut_track_copy"),
+        (0x400527EE, "3b8218026d16", "mfx_dcut_page_paste"),
+        (0x4005343E, "398218026d16", "mfx_dcut_page_merge"),
+        (0x40053A72, "398198026d16", "mfx_dcut_track_paste"),
+        (0x40137AB8, "7356d0816a04", "mfx_dcut_lfo_mod"),
+        (0x400DB208, "98854c84d884", "mfx_dcut_controller_mod"),
+        (0x400DB2F4, "9c874c86dc86", "mfx_dcut_pitch_mod"),
+        # Complete prologue/argument load and complete shared return setup.
+        # The native loop has no interior incoming branch into either range.
+        (0x400DB12A, "4fefffe448d70c7c266f0020", "mfx_dcut_smooth_enter"),
+        (0x400DB1CA, "4cd70c7c203c800068e4", "mfx_dcut_smooth_exit"),
+    ):
+        stock_read = bytes.fromhex(stock_hex)
+        edit(va, bytes.fromhex("4ef9") + _long(csyms[label])
+             + bytes.fromhex("4e71") * ((len(stock_read) - 6) // 2),
+             f"DCUT unsigned HP word through {label}; other parameters remain signed", stock_read)
+    # Absent-lock branches land directly on this epilogue, skipping the
+    # actual word read. Never consume that landing address in a JMP patch.
+    _need(content, 0x4003CE32, bytes.fromhex("4cd7041c4fef00104e75"), "native lock getter shared return")
+    _need(content, 0x40064150, bytes.fromhex("4cef041c00104fef00204e75"), "native sound getter shared return")
+    _need(content, 0x400DE5C8, bytes.fromhex("37838802"), "native lock loader keeps an assigned word")
+    # The unsigned smoother correction depends on this exact unity-sum
+    # Q31 coefficient pair. Its only native tail is replaced by our own
+    # 32-byte-frame return, leaving the original bytes guarded as evidence.
+    _need(content, 0x400DB136, bytes.fromhex("2a3c7c290000204b2c3c03d70000"), "native smoother coefficients and source move")
+    _need(content, 0x400DB1D4, bytes.fromhex("4fef001c4e75"), "native smoother sole return")
+    _need(content, 0x400DE5DA, bytes.fromhex("52815488"), "native lock loader continues past an absent word")
+    from .cpage import DCUT_READ_ENTRIES
+    for name in DCUT_READ_ENTRIES:
+        layout[name] = csyms[name]
     # v0.640: ROUTE AUDIO TO (owner, 2026-11-24/25; csrc/waverider/route.c): SETUP's TRACK section gets
     # the item (the menu builder's end), and TRACK LAYERING's view, made by it, is drawn, keyed and lit
     # by route.c (its vtable's draw, key and LED slots, and the LED interface's thunk)

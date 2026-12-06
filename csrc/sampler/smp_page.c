@@ -1011,9 +1011,9 @@ void smp_src_reset_travel(void)
     src_gesture = -1;
 }
 
-/* The stock knob accelerator needs its small one/two-count pulses to accumulate
- * low-speed travel. Scale larger bursts. The discrete sample drawer can instead
- * carry half counts across packets and respond immediately on a direction change. */
+/* Fine positions use the complete report: halving a burst before the stock
+ * accelerator slowed it twice. Discrete choices retain their slower travel.
+ * The sample drawer carries quarters and responds immediately on reversal. */
 int smp_src_travel(int track, int kind, int code, int delta, int pushed)
 {
     static unsigned int last_at __attribute__((section(".data"))) = 0;
@@ -1029,18 +1029,23 @@ int smp_src_travel(int track, int kind, int code, int delta, int pushed)
     }
     if (code != 4) {
         src_gesture = -1;
+        int id = smp_ids[SMP_IDX(kind)][code - 1];
+        if (id == SMP_PLAY_ID || ((kind == SMP_KIND0 || kind == SMP_STRETCH_KIND ||
+             kind == SMP_REPITCH_KIND) &&
+            (id == SMP_STRT_ID || id == SMP_LEN_ID || id == SMP_LOOP_ID)))
+            return delta;
         if (delta >= -2 && delta <= 2)
             return delta;
         return delta < 0 ? -((1 - delta) / 2) : (delta + 1) / 2;
     }
     int gesture = ((track * SMP_N + SMP_IDX(kind)) * 8 + code) * 2 + (delta < 0);
     if (gesture != src_gesture || now - last_at > 375u)
-        carry = 1;
+        carry = 3;
     src_gesture = gesture;
     last_at = now;
     int counts = (delta < 0 ? -delta : delta) + carry;
-    carry = counts & 1;
-    return delta < 0 ? -(counts / 2) : counts / 2;
+    carry = counts & 3;
+    return delta < 0 ? -(counts / 4) : counts / 4;
 }
 
 /* A sampler SRC page was painted in the current screen pass. A background or stale

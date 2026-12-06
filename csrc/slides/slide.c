@@ -776,12 +776,16 @@ int smp_held_sample_step(u32 track, int base, int delta, int opening)
 /* Set only while the main UI loop dispatches an A..H knob event. A timer
  * or the last knob timestamp cannot identify the origin of a sound write. */
 static const u8 *panel_turn D = 0;
+static int play_acc D = 0;
+static u32 play_owner D = 0xffffffffu, play_at D = 0;
 
 int sl_panel_dispatch(void *ui, const u8 *event)
 {
     const u8 *saved = panel_turn;
     int knob = *(const int *)(event + 12);
     panel_turn = knob >= 1 && knob <= 8 && *(const int *)(event + 16) != 0 ? event : 0;
+    if (panel_turn && knob != 2)
+        play_acc = 0;
     int result = ((int (*)(void *, const u8 *))0x4002C55Cu)(ui, event);
     panel_turn = saved;
     return result;
@@ -790,10 +794,37 @@ int sl_panel_dispatch(void *ui, const u8 *event)
 /* The shared knob scaler can report zero even after several physical detents.
  * A new held-step lock still needs the parameter page's normal create path.
  * Its virtual getter returns a negative value for an unassigned step. */
-int sl_first_lock_delta(void *view, unsigned int id)
+int sl_first_lock_delta(void *view, unsigned int id, int scaled)
 {
     if (!panel_turn || id == 0)
-        return 0;
+        return scaled;
+    /* PLAY is four choices, not a fine continuous parameter. Interpret its
+     * physical reports before the native accelerator, equally for the live
+     * sound and held locks. Two counts choose one mode; a batched fast turn
+     * advances at most one mode so a reversal remains controllable. Stock
+     * still owns lock creation, each held step's starting value and clamping. */
+    if (id == SMP_PLAY_ID && *(const int *)(panel_turn + 12) == 2) {
+        u32 ctx = TRACK_CTX(APP());
+        u32 track = ctx ? *(u32 *)(ctx + 60) : NV;
+        u8 *kit = SAMP_KIT;
+        int kind = kit && track < NV ? (s8)kit[52 + 1163 * track + SOUND_TYPE] - 4 : -1;
+        if (SMP_IDX(kind) >= 0) {
+            int turn = *(const int *)(panel_turn + 16);
+            u32 owner = track * SMP_N + (u32)SMP_IDX(kind);
+            if (owner != play_owner || FRAMES - play_at > 375u ||
+                (play_acc && (play_acc > 0) != (turn > 0)))
+                play_acc = 0;
+            play_owner = owner;
+            play_at = FRAMES;
+            play_acc += turn;
+            if (play_acc > -2 && play_acc < 2)
+                return 0;
+            play_acc = 0;
+            return turn < 0 ? -(32 << 8) : 32 << 8;
+        }
+    }
+    if (scaled)
+        return scaled;
     u8 *rec = HELD_OBJ;
     if (!rec)
         return 0;

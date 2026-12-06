@@ -15,6 +15,7 @@
 #include "slice_select.h"
 #include "../waverider/mfx_dtim_control.h"
 #include "../waverider/mfx_dsnd_control.h"
+#include "../waverider/mfx_dcut_control.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -714,12 +715,12 @@ void mfx_color_controls(int filter)
         return;
     for (int k = 0; k < 2; k++) {
         u32 id = ids[k];
-        REC_W(id)[3] = on ? 0x7f00 : desc[k][0];
+        REC_W(id)[3] = on ? (id == 60 ? 0xfe00 : 0x7f00) : desc[k][0];
         REC_W(id)[4] = on ? (id == 60 ? 0x7f00 : 0) : desc[k][1];
         REC_W(id)[5] = on ? REC_W(47)[5] : desc[k][2];
         for (int j = 0; j < 4; j++)
             ENTRY_TYPE(id)[j] = on ? ENTRY_TYPE(47)[j] : types[k][j];
-        RECORD_FMT(id) = on ? (void *)0x400e2eccu : formats[k];
+        RECORD_FMT(id) = on ? (id == 60 ? (void *)mfx_dcut_text : (void *)0x400e2eccu) : formats[k];
     }
     RECORD_FMT(53) = on ? (void *)mfx_dsnd_text : send_fmt;
     active = on;

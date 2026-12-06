@@ -118,8 +118,10 @@ def snr(ref, got):
 # saturates (SPD high): CHORUS at SPD 127 is 145 dB for its first hundred blocks, about 20 dB for the
 # next hundred, then back over 40 (the deviation is the LFO's phase, not the effect's structure)
 CASES = {
-    "chorus": [([64, 64, 64, 127, 0, 127, 127, 64], 55.0), ([100, 127, 90, 127, 127, 127, 0, 64], 36.0),
-               ([10, 30, 127, 100, 0, 30, 40, 64], 21.0)],
+    # LP below 127 deliberately filters the DN2's audible wet now. Compare the
+    # donor at full-open LP; the independent spectral test covers the new range.
+    "chorus": [([64, 64, 64, 127, 0, 127, 127, 64], 55.0), ([100, 127, 90, 127, 127, 127, 127, 64], 36.0),
+               ([10, 30, 127, 100, 0, 30, 127, 64], 21.0)],
     "flanger": [([64, 64, 64, 127, 45, 127, 0, 64], 35.0), ([100, 127, 90, 127, 127, 127, 0, 64], 30.0),
                 ([10, 30, 127, 100, 0, 30, 40, 64], 40.0)],
     "phaser": [([64, 64, 64, 127, 45, 127, 0, 64], 74.0), ([100, 127, 90, 127, 127, 127, 0, 64], 60.0),
@@ -131,8 +133,9 @@ CASES = {
 # 300 MnM blocks (330 for REVERB: past its 256 blocks of start-up). The CPU work (fewer instructions)
 # keeps every arithmetic step, so it must keep every bit
 GOLD = {
-    ("chorus", (64, 127, 127, 127, 127, 127, 64, 64)): "41bb067d34af117da765f9661818adfe6fa008ffe0201a1ce94b8bfb7f8678a3",
-    ("chorus", (10, 30, 100, 90, 20, 100, 30, 64)): "b07edb86ee9398135fc2b29acafee7d558e8df6bb17b7c7b01b29a88ef2a5420",
+    # T6 captures at full-open LP; lower LP is now an intentional wet filter.
+    ("chorus", (64, 127, 127, 127, 127, 127, 127, 64)): "5edc531af4b826bf3b34658de02295ef14823599976ae5b98ec7ab74e727ac63",
+    ("chorus", (10, 30, 100, 90, 20, 100, 127, 64)): "2ecf95a87ca00891c43526ade9a3731ba5079bac3543a1174f389a1014b293d9",
     ("flanger", (64, 127, 127, 127, 127, 127, 64, 64)): "88c36429db66c65626d8cef8218efbbf1d4b8689ff89eb24947ca791bf8602be",
     ("flanger", (10, 30, 100, 90, 20, 100, 30, 64)): "77d017f3116e2d2c49fbd6b0e4abbe1bc9c813e9d1009a94970363dca974d27d",
     ("phaser", (64, 127, 127, 127, 127, 127, 64, 64)): "28677ec0b8bad6e5f60c9bffb3d961b9a0814444c6736ed98a25ca72d95590fd",
@@ -266,11 +269,55 @@ def test_the_48k_build_is_v0636s_bit_for_bit(name, p):
     assert h == GOLD[(name, p)]
 
 
-@pytest.mark.parametrize("name,limit", [("chorus", 5000), ("flanger", 4850), ("phaser", 5300), ("reverb", 11950)])   # v0.636: 5394, 4834, 5282, 12812
+@pytest.mark.parametrize("name,limit", [("chorus", 5000), ("flanger", 4850), ("phaser", 5300), ("reverb", 11700)])
 def test_what_an_mnm_block_costs(name, limit):
     x = sig(40, rate=48000.0)
     _, steps, _ = run_dsl(MODS[name], [64, 127, 127, 127, 127, 127, 64, 64], 48000.0, x)
     assert steps < limit, (name, steps)
+
+
+def test_chorus_lowpass_filters_the_wet_without_feedback_and_keeps_full_open():
+    n = 320 * 16
+    t = np.arange(n) / 48000.0
+    x = np.stack([0.3 * np.sin(2 * np.pi * 100 * t),
+                  0.3 * np.sin(2 * np.pi * 6000 * t)], axis=1)
+    y = {}
+    for lp in (64, 127):
+        y[lp], _, h = run_dsl(CH, [10, 0, 0, 127, 0, 0, lp, 64], 48000.0, x)
+        if lp == 127:
+            # Captured on unchanged T6, with a settled, non-silent wet signal.
+            assert h == "d6d09b62854483b724f7fa9ae7026399a701265546c5ab8a1828348f7e51aa8f"
+    rms = {lp: np.sqrt(np.mean(v[-1024:] ** 2, axis=0)) for lp, v in y.items()}
+    ratio = rms[64] / rms[127]
+    assert ratio[0] > 0.8, ratio  # 100 Hz is kept.
+    assert ratio[1] < 0.2, ratio  # 6 kHz is audibly attenuated at FB 0.
+
+
+def test_chorus_lowpass_keeps_the_dry_words():
+    x = sig(160, rate=48000.0)
+    hashes = [run_dsl(CH, [10, 30, 70, 0, 64, 100, lp, 64], 48000.0, x)[2]
+              for lp in (0, 64, 127)]
+    assert len(set(hashes)) == 1
+
+
+@pytest.mark.parametrize("knobs,want", [
+    ([64, 127, 127, 127, 127, 127, 64, 64], "89b58dbcaf89e3b9ebf3803dd5f75719a4e598fea95f106710355adeb72f80b4"),
+    ([10, 30, 100, 90, 20, 100, 30, 64], "fb72ecc66bcab2a4ee3895b9b278f5478d76a3567a66c21bceba4e99bf79e513"),
+])
+def test_chorus_lowpass_keeps_t6_feedback_state(monkeypatch, knobs, want):
+    """LP changes the heard wet, not the oscillators, feedback or delay lines.
+    These complete state/line hashes were captured from T6's source before the fix."""
+    block, seen = CH.block, []
+
+    def capture(p, layout):
+        block(p, layout)
+        seen[:] = [p.mem]
+    monkeypatch.setattr(CH, "block", capture)
+    run_dsl(CH, knobs, 48000.0, sig(300, seed=7, rate=48000.0))
+    addresses = list(range(0x102000, 0x102000 + 4 * CH.STATE_WORDS, 4))
+    addresses += list(range(0x200000, 0x200000 + 8 * (CH.N + 4), 4))
+    actual = hashlib.sha256(b"".join(struct.pack("<I", seen[0].get(a)) for a in addresses)).hexdigest()
+    assert actual == want
 
 
 @pytest.mark.parametrize("name", ["chorus", "flanger", "phaser"])

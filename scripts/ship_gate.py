@@ -131,6 +131,12 @@ from dnfw.waverider import dsp                             # noqa: E402
 sys.path.insert(0, str(HERE))
 import gate_cache                                          # noqa: E402
 import gate_sections                                       # noqa: E402
+# Validators are setup inputs for every run, including --only cache keys.
+import emu_t8_fx_frame                                     # noqa: E402,F401
+import t8_dcut_validation                                  # noqa: E402,F401
+import t8_stress_validation                                # noqa: E402,F401
+import t8_native_clip                                      # noqa: E402,F401
+import t8_amp_validation                                   # noqa: E402,F401
 
 MAIN_BASE = 0x40000400
 # CODE chunks that hold only data, reached through a pointer and never jumped to.
@@ -204,6 +210,28 @@ TESTS += [
     "test/test_v0647_fr02_stereo.py",
     "test/test_v0647_fr03_dtim_snap.py",
     "test/test_v0649_dsp_speedups.py",                 # v0.649: the DSP speed-ups' contracts (docs/dsp-speedups-v0649.md)
+    "test/test_t8_dcut.py",                           # signed cutoff and exact saved-delay audio
+    "test/test_t8_dcut_sweeps.py",                    # signed sweeps preserve every DTIM state word
+    "test/test_t8_dcut_reads.py",                     # unsigned cutoff readers, other controls unchanged
+    "test/test_t8_dcut_modulation.py",           # unsigned HP range through scoped native modulation
+    "test/test_t8_dcut_locks.py",                # HP eligibility through native lock recount/copy
+    "test/test_t8_guard_membership.py",              # exact admission accounting, cheaper classification
+    "test/test_t8_perc_dispatch.py",                 # identical voice dispatch for all native type words
+    "test/test_t8_link_packet.py",                   # every sample-link word, checksum and write order
+    "test/test_t8_voice_order.py",                   # exact voice priority, less ordered-slot bookkeeping
+    "test/test_t8_sid_identity.py",                  # exact T6 SID audio, lower instruction cost
+    "test/test_t8_reverb_identity.py",               # exact reverb audio/state with less bookkeeping
+    "test/test_t8_fx_frame.py",                      # native global FX fixture and source identities
+    "test/test_t8_amp_validation.py",                # both routed reverb recipients and real trigger evidence
+    "test/test_t8_recorder_staging.py",              # exact recorder audio/PCM/report staging with less bookkeeping
+    "test/test_t8_stress_audio.py",                  # distinguish a varying stereo master from DC or silence
+    "test/test_t8_native_fixture_validation.py",     # reject incomplete native ISA/init/input evidence
+    "test/test_t8_gate_validation.py",               # execute gate validator and reject incomplete/tampered reports
+    "test/test_t8_stereo_hot_state.py",              # address-only saves in verified boot-zeroed L1
+    "test/test_t8_stereo_lookup.py",                 # exact empty/populated stereo lookup contracts
+    "test/test_t8_route_bookkeeping.py",             # exact routing fan-in, fewer DDR accesses
+    "test/test_t8_route_validation.py",              # exact ordered routes, carrier checks and fan-out cap
+    "test/test_t8_fx_signatures.py",                 # FX zero signatures equal ordinary scans, even with unequal pointers
 ]
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
@@ -231,6 +259,11 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("fxload-chain", "routed FX chains: the guard and the effects' deadline, no overrun (SHARC)"),
        ("fxload-sampler", "the Digitakt's sample machines into MnM Reverb, routed and in their own slot (SHARC)"),
        ("fxload-load", "routed FX chains in a fuller project: no frame overrun (SHARC)"),
+       ("t8-reverb-amp", "T8 reverb FX trigger envelopes on assembled DSP (SHARC)"),
+       ("t8-fx-stress", "T8 audible stock-FM and routed FX stress without dropped voices (SHARC)"),
+       ("t8-encoders", "T8 PLAY locks and native encoder packets (ColdFire)"),
+       ("t8-dcut", "T8 signed D CUT turns and saved locks (ColdFire)"),
+       ("t8-dcut-frame", "T8 signed D CUT reaches the outbound DSP frame (ColdFire)"),
        ("keepsamp", "SAMP kept across sample machines (ColdFire)"),
        ("dtimplay", "BUG-05 microtimed DTIM lock playback (ColdFire)"),
        ("live-record", "live recording of notes and parameter locks across machines (ColdFire)"),
@@ -2436,6 +2469,159 @@ def main() -> int:
                 return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
             later(fx_id, dict(EMU)[fx_id], dict(EMU)[fx_id], [fx_cmd], fx_body)
 
+        t8_amp_json = work / "t8-reverb-amp.json"
+        t8_amp_globals = work / "t8-amp-native-globals.json"
+        t8_amp_globals_cmd = ["bash", "scripts/emulib/run_emac_checked.sh", "--results", work / "t8-amp-globals-emac",
+                             ui_python, "-u", "scripts/emu_t8_fx_frame.py", "--build", a.build,
+                             "--stock", a.stock, "--snapshot", snap, "--json", t8_amp_globals]
+        t8_amp_cmd = [a.sharc_py, "-u", "scripts/emu_t8_reverb_amp.py", "--image", a.stock,
+                      "--digikit", a.digikit_sharc, "--build", a.build,
+                      "--main", bdir / "section_3_MAIN_OS.bin", "--global-frame", t8_amp_globals,
+                      "--json", t8_amp_json]
+
+        def t8_amp_body(tdir):
+            rc, out = run("T8 reverb native global FX frame", t8_amp_globals_cmd, logs, env=ui_env, trace=tdir)
+            if rc or not t8_amp_globals.is_file():
+                return False, out[-1600:]
+            try:
+                emu_t8_fx_frame.validate_report(json.loads(t8_amp_globals.read_text()),
+                    main_sha256=hashlib.sha256(sec3).hexdigest(),
+                    stock_sha256=hashlib.sha256(pathlib.Path(a.stock).read_bytes()).hexdigest(),
+                    snapshot_sha256=hashlib.sha256(pathlib.Path(snap).read_bytes()).hexdigest())
+            except (ValueError, TypeError, KeyError) as error:
+                return False, f"invalid reverb native global-FX frame capture: {error}"
+            rc, out = run("T8 reverb AMP", t8_amp_cmd, logs, trace=tdir)
+            if rc or not t8_amp_json.is_file():
+                return False, out[-1600:]
+            try:
+                t8_amp_validation.validate_report(json.loads(t8_amp_json.read_text()),
+                    section7_sha256=hashlib.sha256(sec7).hexdigest(), build_sha256=sha,
+                    main_sha256=hashlib.sha256(sec3).hexdigest(),
+                    global_frame_sha256=hashlib.sha256(t8_amp_globals.read_bytes()).hexdigest(),
+                    stock_sha256=hashlib.sha256(pathlib.Path(a.stock).read_bytes()).hexdigest())
+            except (ValueError, TypeError, KeyError) as error:
+                return False, f"invalid reverb envelope evidence: {error}"
+            return True, "22 assembled-DSP checks on both SIMD recipient lanes: routing, gate-off, retrigger and reset"
+
+        later("t8-reverb-amp", dict(EMU)["t8-reverb-amp"], "T8 reverb AMP",
+              [t8_amp_globals_cmd, t8_amp_cmd, [sha], sorted(ui_env.items())], t8_amp_body)
+
+        t8_stress_json = work / "t8-fx-stress.json"
+        t8_globals_json = work / "t8-fx-native-globals.json"
+        t8_globals_cmd = ["bash", "scripts/emulib/run_emac_checked.sh", "--results", work / "t8-fx-globals-emac",
+                          ui_python, "-u", "scripts/emu_t8_fx_frame.py", "--build", a.build,
+                          "--stock", a.stock, "--snapshot", snap, "--json", t8_globals_json]
+        t8_stress_cmd = [a.sharc_py, "-u", "scripts/emu_t8_fx_stress.py", "--image", a.stock,
+                         "--build", a.build, "--digikit", a.digikit_sharc,
+                         "--global-frame", t8_globals_json, "--json", t8_stress_json]
+
+        def t8_stress_body(tdir):
+            rc, out = run("T8 native global FX frame", t8_globals_cmd, logs, env=ui_env, trace=tdir)
+            if rc or not t8_globals_json.is_file():
+                return False, out[-1800:]
+            globals_report = json.loads(t8_globals_json.read_text())
+            from emu_t8_fx_frame import validate_report
+            try:
+                validate_report(globals_report,
+                                main_sha256=hashlib.sha256(sec3).hexdigest(),
+                                stock_sha256=hashlib.sha256(pathlib.Path(a.stock).read_bytes()).hexdigest(),
+                                snapshot_sha256=hashlib.sha256(pathlib.Path(snap).read_bytes()).hexdigest())
+            except (ValueError, TypeError, KeyError) as error:
+                return False, f"invalid native global-FX frame capture: {error}"
+            rc, out = run("T8 FM and FX stress", t8_stress_cmd, logs, trace=tdir)
+            if rc or not t8_stress_json.is_file():
+                return False, out[-1800:]
+            report = json.loads(t8_stress_json.read_text())
+            from t8_stress_validation import validate_native_fixture, validate_master_summary
+            try:
+                validate_native_fixture(report, t8_stress_json,
+                    stock_sha256=hashlib.sha256(pathlib.Path(a.stock).read_bytes()).hexdigest(),
+                    stock_section7_sha256=hashlib.sha256(stock7).hexdigest(),
+                    candidate_section7_sha256=hashlib.sha256(sec7).hexdigest())
+            except (ValueError, TypeError, KeyError) as error:
+                return False, f"invalid native stress fixture: {error}"
+            configs = report.get("configs", {})
+            good = (report.get("ok") is True
+                    and report.get("section7_sha256") == hashlib.sha256(sec7).hexdigest()
+                    and report.get("stock_sha256") == hashlib.sha256(pathlib.Path(a.stock).read_bytes()).hexdigest()
+                    and report.get("build_sha256") == sha
+                    and report.get("main_sha256") == hashlib.sha256(sec3).hexdigest()
+                    and report.get("global_frame_sha256") == hashlib.sha256(t8_globals_json.read_bytes()).hexdigest()
+                    and report.get("global_frame") == globals_report
+                    and report.get("frame_cycles") == 666667 and report.get("memory_scale") == 0.9
+                    and report.get("guard_override") is False and report.get("diagnostic_only") is False
+                    and report.get("blocks", 0) >= 160 and set(configs) == {"T8-4FM", "T8-6FM", "T8-8FM"})
+            blocks = report.get("blocks", 0)
+            good = (good and report.get("release_block") == blocks - 32
+                    and report.get("note_blocks") == list(range(1, blocks - 32, 40)))
+
+            def complete_audio(audio, expected):
+                return (audio.get("words") == expected and audio.get("invalid") == 0
+                        and audio.get("nonzero", 0) > 0 and audio.get("peak", 0) > 1e-8
+                        and isinstance(audio.get("sha256"), str)
+                        and re.fullmatch(r"[0-9a-f]{64}", audio["sha256"]) is not None)
+            def complete_master(audio):
+                try:
+                    return validate_master_summary(audio, blocks=blocks, active_end=blocks-32)
+                except (ValueError, TypeError, KeyError):
+                    return False
+            for name in ("T8-4FM", "T8-6FM", "T8-8FM"):
+                case = configs.get(name, {})
+                checks = case.get("checks", {})
+                good = good and case.get("ok") is True and bool(checks) and all(v is True for v in checks.values())
+                good = good and all(checks.get(key) is True for key in (
+                    "stock master mix complete finite audible", "False master mix complete finite audible",
+                    "True master mix complete finite audible", "zero frame overruns", "zero omitted voices",
+                    "zero dry bypasses", "timing never changes any captured voice",
+                    "0 all captured source/FX/FM samples finite", "1 all captured source/FX/FM samples finite",
+                    "ONESHOT is audible before its route", "last reverb track is audible",
+                    "reverb release tail is audible", "32 complete release blocks captured",
+                    "stock master native clip exact and flat blocks justified",
+                    "False master native clip exact and flat blocks justified",
+                    "True master native clip exact and flat blocks justified",
+                    "stock master globally varies in both channels",
+                    "False master globally varies in both channels",
+                    "True master globally varies in both channels"))
+                voices = [str(v) for v in (9, 10, 11, 12, 1, 2, 3, 5)[:int(name[3])]]
+                stock_voices = case.get("stock", {})
+                good = (good and set(stock_voices) == set(voices)
+                        and complete_master(case.get("stock_main", {})))
+                for voice in voices:
+                    control = stock_voices.get(voice, {})
+                    good = (good and control.get("tuning_correct") is True
+                            and control.get("tempo_correct") is True)
+                    for where, size in (("raw", 32), ("post", 64)):
+                        good = good and complete_audio(control.get(where, {}), size * blocks)
+                runs = case.get("runs", [])
+                good = good and len(runs) == 2 and [r.get("timed") for r in runs] == [False, True]
+                main_hashes = []
+                for run_report in runs:
+                    good = good and len(run_report.get("per_block", [])) == report.get("blocks")
+                    if run_report.get("timed") is True:
+                        good = good and all(row.get("end", 666668) <= 666667
+                                            and row.get("skips") == 0 and row.get("mfx_skips") == 0
+                                            for row in run_report.get("per_block", []))
+                    observed_voices = run_report.get("voices", {})
+                    good = good and set(observed_voices) == set(voices)
+                    for voice in voices:
+                        observed = observed_voices.get(voice, {})
+                        control = stock_voices.get(voice, {})
+                        good = (good and observed.get("tuning_correct") is True
+                                and observed.get("tempo_correct") is True)
+                        for where, size in (("raw", 32), ("post", 64)):
+                            audio = observed.get(where, {})
+                            good = (good and complete_audio(audio, size * blocks)
+                                    and audio.get("sha256") == control.get(where, {}).get("sha256"))
+                    master = run_report.get("main", {})
+                    master_hash = master.get("sha256", "")
+                    good = good and complete_master(master)
+                    main_hashes.append(master_hash)
+                good = good and len(main_hashes) == 2 and main_hashes[0] == main_hashes[1]
+            return good, out[-1800:] if not good else "4/6/8 audible FM voices match stock; routed Filter/Reverb, repeated notes and tails; no omission, bypass or overrun"
+
+        later("t8-fx-stress", dict(EMU)["t8-fx-stress"], "T8 FM and FX stress",
+              [t8_globals_cmd, t8_stress_cmd, [sha], sorted(ui_env.items())], t8_stress_body)
+
         # 6o. v0.33: MACHINE SEL to a Monomachine machine gives it its own start (dnfw.mnm's
         # DEFAULTS: SID on PULS, PW at the middle), not the shared records' defaults. A real
         # MACHINE SEL first (6k's: ONESHOT to the next sample machine; its commit's arguments
@@ -3385,6 +3571,94 @@ def main() -> int:
         later("digitakt-src-turns", src_turns_name, src_turns_name,
               [src_turns_cmd, [sha], sorted(ui_env.items())], src_turns_body)
 
+        t8_encoder_dir = work / "t8-encoders"
+        t8_encoder_cmd = [ui_python, "-u", "scripts/emu_t8_encoders.py",
+                          "--stock", work / "stock_section_3_MAIN_OS.bin", "--main", bdir / "section_3_MAIN_OS.bin",
+                          "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--snapshot", snap,
+                          "--out", t8_encoder_dir]
+
+        def t8_encoder_body(tdir):
+            rc, out = run("T8 encoder regression", t8_encoder_cmd, logs, env=ui_env, trace=tdir)
+            path = t8_encoder_dir / "encoders.json"
+            if rc or not path.is_file():
+                return False, out[-1600:]
+            report = json.loads(path.read_text())
+            checks = report.get("checks", {})
+            good = (report.get("ok") is True and report.get("faults") == 0
+                    and report.get("main_sha256") == hashlib.sha256(sec3).hexdigest()
+                    and report.get("casecounts") == {"total": 65, "passed": 65}
+                    and len(checks) == 65 and all(v is True for v in checks.values()))
+            return good, out[-1600:] if not good else "65 checks: all six sampler PLAY controls plus native A-H packets; zero CPU faults"
+
+        later("t8-encoders", dict(EMU)["t8-encoders"], "T8 encoders",
+              [t8_encoder_cmd, [sha], sorted(ui_env.items())], t8_encoder_body)
+
+        t8_dcut_dir = work / "t8-dcut"
+        t8_dcut_cmd = ["bash", "scripts/emulib/run_emac_checked.sh", "--results", work / "t8-dcut-emac",
+                       ui_python, "-u", "scripts/emu_t8_dcut.py",
+                       "--stock", work / "stock_section_3_MAIN_OS.bin", "--main", bdir / "section_3_MAIN_OS.bin",
+                       "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--snapshot", snap, "--out", t8_dcut_dir]
+
+        t8_dcut_record_cmds = {}
+        for record_range in ("LP", "HP"):
+            record_json = t8_dcut_dir / f"live-record-{record_range}.json"
+            record_cmd = ["bash", "scripts/emulib/run_emac_checked.sh", "--results", work / f"t8-dcut-record-{record_range}-emac",
+                          ui_python, "-u", "scripts/emu_t8_dcut_record.py", "--build", a.build, "--stock", a.stock,
+                          "--snapshot", snap, "--json", record_json]
+            if record_range == "LP":
+                record_cmd.append("--low-control")
+            t8_dcut_record_cmds[record_range] = (record_cmd, record_json)
+
+        def t8_dcut_body(tdir):
+            rc, out = run("T8 D CUT panel", t8_dcut_cmd, logs, env=ui_env, trace=tdir)
+            path = t8_dcut_dir / "result.json"
+            if rc or not path.is_file():
+                return False, out[-1600:]
+            report = json.loads(path.read_text())
+            turns, held = report.get("turns", []), report.get("held", [])
+            multi = report.get("multiple_held", {})
+            before, after = multi.get("before", []), multi.get("after", [])
+            good = (report.get("ok") is True and report.get("faults") == 0
+                    and report.get("main_sha256") == hashlib.sha256(sec3).hexdigest()
+                    and report.get("labels") == {"0": "-127", "127": "0", "128": "+1", "254": "+127"}
+                    and report.get("native_getter") == [[v, v if v != 0xffff else 0xffffffff]
+                                                         for v in (0, 0x7f00, 0x8000, 0xc800, 0xfe00, 0xffff)]
+                    and len(turns) == 36
+                    and all((r["after"] - r["before"]) * r["delta"] >= 0 for r in turns)
+                    and any(r["after"] > 0x7f00 for r in turns) and any(r["after"] < 0x7f00 for r in turns)
+                    and len(held) == 2 and 0x7f00 < held[1] < held[0]
+                    and before == [held[1], 0xfe00] and len(after) == 2
+                    and all(0x7f00 < b < a for a, b in zip(before, after))
+                    and before[0] - after[0] == before[1] - after[1]
+                    and report.get("saved_locks") == after
+                    and report.get("native_loader") == [[0x7fff, 0x7fff], [0x8000, 0x8000],
+                                                           [0xfe00, 0xfe00], [0xfe01, 0xffff],
+                                                           [0xfffe, 0xffff], [0xffff, 0xffff]]
+                    and report.get("neighbor_slots_preserved") == [77, 79]
+                    and report.get("saved_lp") == 0x1800)
+            from t8_dcut_validation import validate_native_reports
+            try:
+                validate_native_reports(report, stock_main_sha256=hashlib.sha256(stock3).hexdigest())
+            except (ValueError, TypeError, KeyError) as error:
+                return False, f"invalid DCUT modulation/smoothing evidence: {error}"
+            if not good:
+                return False, out[-1600:]
+            recordings = {}
+            for record_range, (record_cmd, record_json) in t8_dcut_record_cmds.items():
+                rc, record_out = run(f"T8 D CUT {record_range} live recording", record_cmd, logs, env=ui_env, trace=tdir)
+                if rc or not record_json.is_file():
+                    return False, record_out[-1600:]
+                recordings[record_range] = json.loads(record_json.read_text())
+            from t8_dcut_validation import validate_recordings
+            try:
+                validate_recordings(recordings, main_sha256=hashlib.sha256(sec3).hexdigest())
+            except (ValueError, TypeError, KeyError) as error:
+                return False, f"invalid DCUT recorded playback evidence: {error}"
+            return True, "panel/locks/save-load; 18,243 modulation and 9,600 eligibility cases; native smoothing; LP/HP live-record replay and routed carrier context"
+
+        later("t8-dcut", dict(EMU)["t8-dcut"], "T8 D CUT panel",
+              [t8_dcut_cmd, *[cmd for cmd, _ in t8_dcut_record_cmds.values()], [sha], sorted(ui_env.items())], t8_dcut_body)
+
         sampler_display_cmd = [ui_python, "-u", "scripts/emu_sampler_display.py", "--sections", bdir,
                                "--stock-sections", os.environ["DT2_SECTIONS"], "--snapshot", snap,
                                "--out", work / "sampler-display", "--layout", ROOT / "src/dnfw/mods/waverider_code.json"]
@@ -3487,7 +3761,7 @@ def main() -> int:
         playback_cmd = [*emulator, "-u", "scripts/emu_dtim_lock_playback.py", "--build", a.build,
                         "--stock", a.stock, "--snapshot", snap, "--json", playback_json]
         calibration_key = []
-        if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio")):
+        if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio", "t8-dcut-frame")):
             # Reproduce the calibration in each fresh work directory before looking for
             # a reusable playback. The Linux wrapper also compiles and tests its EMAC
             # correction here. Changed outputs or wrapper code invalidate the pass.
@@ -3498,6 +3772,24 @@ def main() -> int:
                       calibration / "native.json"]
             inputs.extend(path for path in sorted(calibration.iterdir()) if path.name != "native.json")
             calibration_key = [sha, *[f"{p.name}={hashlib.sha256(p.read_bytes()).hexdigest()}" for p in inputs]]
+
+        t8_frame_json = work / "t8-dcut-frame.json"
+        t8_frame_cmd = [*emulator, "-u", "scripts/emu_t8_dcut_frames.py", "--build", a.build,
+                        "--stock", a.stock, "--snapshot", snap, "--json", t8_frame_json]
+
+        def t8_frame_body(tdir):
+            rc, out = run("T8 D CUT outbound frame", t8_frame_cmd, logs, env=EMU_ENV, trace=tdir)
+            if rc or not t8_frame_json.is_file():
+                return False, out[-1600:]
+            report = json.loads(t8_frame_json.read_text())
+            good = (report.get("ok") is True and report.get("faults") == [] and not report.get("halt")
+                    and report.get("main_sha256") == hashlib.sha256(sec3).hexdigest()
+                    and report.get("seen", {}).get("51200") == 51200
+                    and report.get("seen", {}).get("6144") == 6144)
+            return good, out[-1600:] if not good else "LP and HP words both preserved through actual voice allocation and outbound DSP frames"
+
+        later("t8-dcut-frame", dict(EMU)["t8-dcut-frame"], "T8 D CUT frame",
+              [t8_frame_cmd, calibration_key, sorted(EMU_ENV.items())], t8_frame_body)
 
         def playback_body(tdir):
             rc, out = run("BUG-05 DTIM playback", playback_cmd, logs, env=EMU_ENV, trace=tdir)

@@ -4,8 +4,13 @@ written once on a `dnfw.perc.dsl.Prog` (the SHARC code in emit mode, its exact m
 The algorithm is research/mnmfx/chorus_ref.py's (held to the MnM's DSP emulator at 107..125 dB), in
 float, with every time constant rescaled to RATE (docs/v0636-mnm-fx-port.md 3): three voices a channel
 on one quadrature LFO (0, +120, -120 degrees), R's LFO rotated by WID's angle, the delay DEL with depth
-DEP x DEL, linear interpolation, the wet averaged, a one-pole low pass (LP) in the feedback path only,
+DEP x DEL, linear interpolation, the wet averaged, a one-pole low pass (LP) in the feedback path,
 the line fed g_in in + g_fb LP(wet), g_fb = -(FB + 0.0077), g_in = (1 - g_fb)/2; out = (1 - MIX) dry + MIX wet.
+
+The DN2 LP also filters the audible wet signal below 127, using that same filter's
+current output. This makes LP work when feedback is zero. At 127 the output keeps
+the original unfiltered wet words; the dry signal and feedback calculation stay
+unchanged at every setting.
 
 Registers: F13 F14 F15 the LFO (c, s, the lagged c) through the sample loop, R11 its count, I0 the
 track's L half (R at +32 words), I2 the state; R12 scratch for constants. Everything else in scratch.
@@ -319,6 +324,9 @@ def _sample_rest(p: Prog, L: Layout) -> None:
         p.fop(0, 0, "*", 2)
         p.fop(1, 1, "+", 0)
         p.sti(S[lp], 2, 1)
+        p.ld(0, C["P6"])
+        p.fconst(2, 127.0)
+        p.if_(0, "LT", 2, lambda: p.st(C["t0"], 1))
         # the dry sample: TRACK_BUF / LEVEL
         p.ldi(3, off, 0)
         scale(p, 3, 1.0 / L.level, 4, "dry")

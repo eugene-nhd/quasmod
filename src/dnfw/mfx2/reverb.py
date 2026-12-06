@@ -78,11 +78,10 @@ def tables(mem_words, rate: float) -> list[float]:
     return out
 
 
-def _clamp1(p: Prog, d: int, t: int) -> None:
-    p.fconst(t, 1.0)
-    p.fop(d, d, "MIN", t)
-    p.fconst(t, -1.0)
-    p.fop(d, d, "MAX", t)
+def _clamp_cached(p: Prog, d: int, hi: int, lo: int) -> None:
+    """The same ordered MIN/MAX, with exact +1/-1 already in registers."""
+    p.fop(d, d, "MIN", hi)
+    p.fop(d, d, "MAX", lo)
 
 
 def _tidx(p: Prog, d: int, param: str, shift: int, base: int, stride: int, L: Layout) -> None:
@@ -103,8 +102,8 @@ def _tidx(p: Prog, d: int, param: str, shift: int, base: int, stride: int, L: La
 
 def _wrap(p: Prog, reg: int, n: int) -> None:
     """Rreg = Rreg + 1, back to 0 at N. Clobbers R12."""
-    p.iconst(12, 1)
-    p.iop(reg, reg, "+", 12) if 8 <= reg <= 15 else (_ for _ in ()).throw(AssertionError("R8..R15"))
+    assert 8 <= reg <= 15, "R8..R15"
+    p.inc(reg)
     p.iconst(12, n)
     p.if_(reg, "GE", 12, lambda: p.iop(reg, reg, "-", 12), kind="i")
 
@@ -261,6 +260,10 @@ def ap_consts(p: Prog, L: Layout) -> None:
 
 def sample(p: Prog, L: Layout) -> None:
     C = L.C
+    # F6/F7 are unused throughout input and allpass processing. Reuse the
+    # two exact clamp constants; their last use precedes the line filters.
+    p.fconst(6, 1.0)
+    p.fconst(7, -1.0)
     # the input: (L + R) x 2 INP^2 (INP 64: x 0.5), held to +-1
     p.ldi(0, 0, 0)
     if L.chans == 2:
@@ -269,7 +272,7 @@ def sample(p: Prog, L: Layout) -> None:
         scale(p, 0, 0.5 / L.level, 1)
     else:
         scale(p, 0, 1.0 / L.level, 1)               # (x + x) 0.5 / LEVEL is exactly x / LEVEL
-    _clamp1(p, 0, 1)
+    _clamp_cached(p, 0, 6, 7)
     # five all-passes: d = line[ptr]; line[ptr] = w; out = d - g w; ptr on; w = in + g line[ptr]
     p.e("R8 = I3;")
     if p.run:
@@ -285,33 +288,30 @@ def sample(p: Prog, L: Layout) -> None:
     p.seti(3, 8, "the gains")
 
     def allpass():
-        p.ldi(10, 0, 4)
-        p.ldi(13, 2, 4)
-        p.ldi(14, 3, 4)
+        # Read the complete descriptor in order; I4 already addresses the
+        # next all-pass when the two mutable words are written back below.
+        # _rwr uses R9/I1, so the saved w in R3 survives the first ring read.
+        p.ldpost(10, 4)
+        p.ldpost(3, 4)
+        p.ldpost(13, 4)
+        p.ldpost(14, 4)
         p.ldpost(4, 3, "g")
         _rwr(p, L, 13, 10, 2)
-        p.ldi(3, 1, 4)
-        _rwr(p, L, 13, 10, 3, store=True)
+        # The state-word load above leaves I1 on the cell just read.
+        p.sti(0, 1, 3)
         p.fop(5, 4, "*", 3)
         p.fop(5, 2, "-", 5)
-        _clamp1(p, 5, 1)
-        p.iconst(12, 1)
-        p.iop(10, 10, "+", 12)
+        _clamp_cached(p, 5, 6, 7)
+        p.inc(10)
         p.iop(12, 14, "-", 10)
         p.ifz(12, "LE", lambda: p.iconst(10, 0))
-        p.sti(0, 4, 10)
+        p.sti(-4, 4, 10)
         _rwr(p, L, 13, 10, 2)
         p.fop(2, 2, "*", 4)
         p.fop(2, 2, "+", 0)
-        _clamp1(p, 2, 1)
-        p.sti(1, 4, 2)
+        _clamp_cached(p, 2, 6, 7)
+        p.sti(-3, 4, 2)
         p.fpass(0, 5)
-        p.e("R8 = I4;")
-        if p.run:
-            p.r[8] = p.i[4]
-        p.iconst(12, 16)
-        p.iop(8, 8, "+", 12)
-        p.seti(4, 8)
     p.loop_r(15, NAP, allpass, one=12)
     p.ld(8, C["t2"])
     p.seti(3, 8)
@@ -350,14 +350,23 @@ def sample(p: Prog, L: Layout) -> None:
     o = [C[f"o{i}"] for i in range(NL)]
     c = [C[f"c{i}"] for i in range(6)]
 
+    # Every term uses c[i] * o[i]. Keep the six rounded products in F0..F5;
+    # F6/F7 accumulate, and line writes use only R8..R12.
+    for i in range(NL):
+        p.ld(i, c[i])
+        p.ld(14, o[i])
+        p.fop(i, i, "*", 14)
+    # Interpolated reads are complete. F13/F14 can now hold the clamp
+    # constants through the rotation and all six writes; F8 is scratch.
+    p.fconst(13, 1.0)
+    p.fconst(14, -1.0)
+
     def term(d, ci, oi, sign="+", first=False):
-        p.ld(4, c[ci])
-        p.ld(5, o[oi])
-        p.fop(4, 4, "*", 5)
+        assert ci == oi
         if first:
-            p.fpass(d, 4) if sign == "+" else (p.fconst(5, 0.0), p.fop(d, 5, "-", 4))
+            p.fpass(d, oi) if sign == "+" else (p.fconst(8, 0.0), p.fop(d, 8, "-", oi))
         else:
-            p.fop(d, d, sign, 4)
+            p.fop(d, d, sign, oi)
     term(6, 2, 2, first=True)
     term(6, 5, 5, "-")
     term(6, 3, 3, "-")
@@ -366,21 +375,23 @@ def sample(p: Prog, L: Layout) -> None:
     term(7, 0, 0)
     p.fop(6, 6, "+", 6)
     p.fop(7, 7, "+", 7)
-    _clamp1(p, 6, 1)
-    _clamp1(p, 7, 1)
+    _clamp_cached(p, 6, 13, 14)
+    _clamp_cached(p, 7, 13, 14)
     p.st(C["wl"], 6)
     p.st(C["wr"], 7)
     ins = [((4, 4, "-"), (5, 5, "+")), ((0, 0, "+"), (3, 3, "+")), ((0, 0, "+"), (3, 3, "-")),
            ((4, 4, "-"), (5, 5, "-")), ((1, 1, "+"), (2, 2, "+")), ((1, 1, "+"), (2, 2, "-"))]
+    # Every line receives the same rounded diffused input / 6. R15's all-pass
+    # counter is finished and none of the line writes below touch it.
+    p.ld(15, C["y"])
+    p.fconst(8, 0x155556 / 2 ** 23)
+    p.fop(15, 15, "*", 8)
     for i, ((c0, o0, s0), (c1, o1, s1)) in enumerate(ins):
         term(6, c0, o0, s0, first=True)
         term(6, c1, o1, s1)
-        _clamp1(p, 6, 1)
-        p.ld(4, C["y"])
-        p.fconst(5, 0x155556 / 2 ** 23)
-        p.fop(4, 4, "*", 5)
-        p.fop(6, 6, "+", 4)
-        _clamp1(p, 6, 1)
+        _clamp_cached(p, 6, 13, 14)
+        p.fop(6, 6, "+", 15)
+        _clamp_cached(p, 6, 13, 14)
         p.ldi(10, S[f"l{i}w"], 2)
         _rwl(p, L, i, 10, 6, store=True)
         _wrap(p, 10, L.l_len[i])
@@ -405,6 +416,8 @@ def gate(p: Prog, L: Layout) -> None:
     rho = (0x7FEF9E / 2 ** 23) ** (1.0 / L.r)
     p.iconst(8, C["arr"])
     p.seti(3, 8)
+    # Preserve the donor's per-sample memory round trips. Keeping these
+    # values in registers would depend on the incoming MODE1.RND32 state.
     p.fconst(0, 0.0)
     p.st(C["bmax"], 0)
 
@@ -453,16 +466,14 @@ def output(p: Prog, L: Layout) -> None:
     p.st(C["wr"], 0)
     p.ld(0, C["gg"])
     p.fconst(1, 1.0)
-    p.fop(7, 0, "MIN", 1, "this sample's gain")
-    p.st(C["t2"], 7)
+    p.fop(9, 0, "MIN", 1, "this sample's gain, retained across both channels")
     p.ld(1, C["open"])
     p.ifz(1, "NE", lambda: (p.fconst(1, 0x147AE / 2 ** 23 / L.r), p.fop(0, 0, "+", 1), p.st(C["gg"], 0)),
           lambda: (p.ld(2, C["gx"]), p.fconst(1, 0.99 ** (1.0 / L.r)), p.fop(2, 2, "*", 1), p.st(C["gx"], 0),
                    p.st(C["gg"], 2)))
     for wn, hp, hx, lp, off in (("wl", "hpL", "hxL", "lpL", 0), ("wr", "hpR", "hxR", "lpR", 32))[:L.chans]:
         p.ld(0, C[wn])
-        p.ld(1, C["t2"])
-        p.fop(0, 0, "*", 1, "gated")
+        p.fop(0, 0, "*", 9, "gated")
         p.ldi(2, S[hp], 2)
         p.fpass(7, 2, "HP's output: a sample late")
         p.ldi(4, S[hx], 2)
@@ -482,16 +493,10 @@ def output(p: Prog, L: Layout) -> None:
         p.fop(4, 4, "*", 5)
         p.fop(2, 2, "+", 4)
         p.sti(S[lp], 2, 2)
-        p.ld(4, C["M"])
-        p.fconst(5, 4.0)
-        p.fop(4, 4, "*", 5)
-        p.fop(6, 6, "*", 4)
+        p.fop(6, 6, "*", 13)
         p.ldi(4, off, 0)
         scale(p, 4, 1.0 / L.level, 5, "dry")
-        p.ld(5, C["M"])
-        p.fconst(1, 1.0)
-        p.fop(5, 1, "-", 5)
-        p.fop(4, 4, "*", 5)
+        p.fop(4, 4, "*", 14)
         p.fop(6, 6, "+", 4)
         scale(p, 6, L.level, 5)
         p.sti(off, 0, 6)
@@ -520,6 +525,14 @@ def block(p: Prog, L: Layout) -> None:
     p.seti(0, 8)
     p.iconst(8, C["arr"])
     p.seti(3, 8)
+    # MIX is fixed for this 16-sample block. F13/F14 survive output(), whose
+    # loop counter is R11 and whose pointer arithmetic uses only R8/R12.
+    p.ld(13, C["M"])
+    p.fconst(14, 4.0)
+    p.fop(13, 13, "*", 14)
+    p.ld(14, C["M"])
+    p.fconst(15, 1.0)
+    p.fop(14, 15, "-", 14)
     p.loop_r(11, 16, lambda: output(p, L))
     p.ld(0, C["gg"])
     p.fconst(1, 1.0)

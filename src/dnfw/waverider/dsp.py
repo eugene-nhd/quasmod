@@ -367,6 +367,15 @@ def spans() -> list[tuple[str, int, bytes]]:
     end), so the region is written end to end and every code object is followed by
     at least 64 bytes of zeros (a zero word is a NOP)."""
     obj = objects()
+    if _smp_types.STEREO:
+        from ..sampler import stereo as ST
+        from ..mfx2 import program as M2
+        # T8: only unused, boot-zeroed padding may hold the hot stereo saves.
+        # PING_T_DM is still RING MOD scratch despite its historical name.
+        misc_end = MFX2_MISC_DM + 4 * len(M2.X_NAMES)
+        if not (PING_CODE_DM + len(obj["ping"]) + 64 <= MFX2_MISC_DM
+                and misc_end <= ST.HOT_L1 < ST.HOT_L1 + ST.HOT_BYTES <= MFX_SCRATCH_DM):
+            raise DspError("stereo hot L1 state overlaps shared-tail code, MFX2 words or RING MOD scratch")
     raw = [
         ("free since v0.11 (Waverider's reader and osc 2; zeros)", REGION[0], b""),
         ("state: save area, PERC scratch, idle_load's counters (zeros)", STATE_DM, bytes(STATE_BYTES)),
@@ -521,7 +530,7 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         if room - len(code) < 64:
             raise DspError(f"stereo.asm ({len(code)} bytes) leaves fewer than 64 bytes of its L2 room")
         out.append(("stereo.asm (the R pass), in L2", ST.CODE_L2, code + bytes(room - len(code))))
-        out.append(("the R pass's state, blocks and saves, in L2 (zeros)", ST.DATA_L2, bytes(ST.DATA_BYTES)))
+        out.append(("the R pass's channel histories and blocks, in L2 (zeros)", ST.DATA_L2, bytes(ST.DATA_BYTES)))
     return out
 
 

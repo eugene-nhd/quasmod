@@ -232,7 +232,9 @@ def main():
         commit(14)
         for rid, slot in ((50, 75), (60, 78)):
             check("BUG-08", f"v2 {rid} retains its independent lock slot", m.long(REC(rid)+4) == slot)
-            check("BUG-08", f"v2 {rid} accepts the full 8.8 range", m.long(REC(rid)+12) == 0x7f00)
+            # T8 adds high-pass above D CUT's preserved 0..127 low-pass half.
+            maximum = 0xfe00 if rid == 60 else 0x7f00
+            check("BUG-08", f"v2 {rid} accepts the full 8.8 range", m.long(REC(rid)+12) == maximum)
             check("BUG-08", f"v2 {rid} has the integer encoder type", record_state(rid)["type"] == record_state(47)["type"])
         for target in (0, 12, 13):
             commit(target)

@@ -133,6 +133,28 @@ def raw_type(p: Prog, d: int) -> None:
     half(p, d, 148, 10)
 
 
+
+def _render_type(p: Prog) -> None:
+    """Classify R2 exactly as the original main-loop comparison chain.
+
+    Native engines fall below the Monomachine range, so they need no per-type
+    comparisons. The original chain remains inside the range, including holes.
+    Preserve its full register result: R2, R3 and final R12; no memory changes.
+    """
+    p.iconst(3, 0)
+    def scan():
+        for typ in MNM_TYPES:
+            p.iconst(12, typ)
+            p.if_(2, "EQ", 12, lambda: (p.iconst(2, MACHINE_TYPE), p.iconst(3, 1)), kind="i")
+    if MNM_TYPES:
+        p.iconst(12, min(MNM_TYPES))
+        def above_min():
+            p.iconst(12, max(MNM_TYPES))
+            p.if_(2, "LE", 12, scan, kind="i")
+        p.if_(2, "GE", 12, above_min, kind="i")
+        p.iconst(12, next(reversed(MNM_TYPES)))
+
+
 def mnm_ages(p: Prog, L: M.Layout) -> None:
     """v0.29: every slot's key and Monomachine cost for this block (MNM_KEYS_OFF), and the
     slots in key order (ORDER_OFF). Clobbers R0-R15, I1, I2, I4."""
@@ -234,32 +256,54 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
         p.iop(8, 8, "+", 12)
         p.lsh(9, 9, 1)
     p.loop_r(15, 16, scan)
-    # the slots in key order: slot u goes to place (how many keys are smaller)
-    order = L.md.mnm.scratch + ORDER_OFF
-    # v0.649: u in R9 and the count in R15 (not in L2 scratch words, two L2 accesses each a slot), each
-    # compare a conditional increment (no branch); the same ORDER, and RANK_U and RANK_N as the loop left them
-    p.iconst(9, 0)
-
-    def place():
-        p.lsh(12, 9, 2)
-        p.iconst(11, keys)
-        p.iop(12, 11, "+", 12)
-        p.seti(1, 12)
-        p.ldi(6, 0, 1)                         # slot u's key
-        p.iconst(8, 0)
-        for v in range(16):
-            p.ld(7, keys + 4 * v)
-            p.if_inc(7, "LT", 6, 8)
-        p.lsh(12, 8, 2)
-        p.iconst(11, order)
-        p.iop(12, 11, "+", 12)
-        p.seti(1, 12)
-        p.sti(0, 1, 9)                         # ORDER[place] = u
-        p.inc(9)
-    p.loop_r(15, 16, place)
+    _order_keys(p, keys, L.md.mnm.scratch + ORDER_OFF)
     p.st(L.md.mnm.scratch + RANK_U, 9)
     p.iconst(0, 0)
     p.st(L.md.mnm.scratch + RANK_N, 0)
+
+
+def _order_keys(p: Prog, keys: int, order: int) -> None:
+    """Keep exactly the established age order. Already ordered slots need no
+    quadratic rank scan (common with stock voices and one sample track).
+    Any inversion takes the original rank path. R9 still ends at 16."""
+    p.iconst(12, keys)
+    p.seti(1, 12)
+    p.ldpost(6, 1)
+    p.iconst(8, 0)
+
+    def adjacent():
+        p.ldpost(7, 1)
+        p.if_inc(6, "GE", 7, 8)
+        p.ipass(6, 7)
+    p.loop_r(15, 15, adjacent)
+    p.iconst(9, 0)
+
+    def ordered():
+        p.iconst(12, order)
+        p.seti(1, 12)
+        p.loop_r(15, 16, lambda: (p.stpost(1, 9), p.inc(9)))
+
+    def rank():
+        # Original rank calculation: slot u goes to the place equal to the
+        # number of smaller keys. Slots are encoded in each key's low nibble.
+        def place():
+            p.lsh(12, 9, 2)
+            p.iconst(11, keys)
+            p.iop(12, 11, "+", 12)
+            p.seti(1, 12)
+            p.ldi(6, 0, 1)
+            p.iconst(8, 0)
+            for v in range(16):
+                p.ld(7, keys + 4 * v)
+                p.if_inc(7, "LT", 6, 8)
+            p.lsh(12, 8, 2)
+            p.iconst(11, order)
+            p.iop(12, 11, "+", 12)
+            p.seti(1, 12)
+            p.sti(0, 1, 9)
+            p.inc(9)
+        p.loop_r(15, 16, place)
+    p.ifz(8, "EQ", ordered, rank)
 
 
 def order_slot(p: Prog, idx: int) -> None:
@@ -790,10 +834,7 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     p.iop(12, 11, "+", 12)
     p.seti(4, 12, "record: 0x2554b8 + 0x234 t")
     raw_type(p, 2)
-    p.iconst(3, 0)                            # 0.648-t6: R3 = 1 for a Monomachine machine
-    for typ in MNM_TYPES:                     # v0.26: a Monomachine machine is PERC's voice too
-        p.iconst(12, typ)
-        p.if_(2, "EQ", 12, lambda: (p.iconst(2, MACHINE_TYPE), p.iconst(3, 1)), kind="i")
+    _render_type(p)                           # R2=5, R3=1 for Monomachine; native range skips the chain
     p.ipass(0, 2)
     p.iconst(12, MACHINE_TYPE)
     p.e("COMP(R0, R12);")

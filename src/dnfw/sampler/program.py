@@ -2204,51 +2204,50 @@ def recorder(p: Prog, L: Layout) -> None:
         p.iop(9, 12, "+", 10)
     p.if_(8, "GE", 12, track, kind="i")
     p.st(C["a"], 9)
-    p.iconst(6, 0)
-    p.st(C["x"], 6)
+    # Input channel and source are fixed for this block. Walk the same
+    # source/staging words; retain the ordered floating-point operations and
+    # every peak-state memory round trip.
+    p.ipass(8, 9)
+    p.iconst(12, 128)
+    p.iop(9, 9, "+", 12)
+    p.ld(7, C["rchan"])
+    p.iconst(12, 1)
+    p.if_(7, "EQ", 12, lambda: p.ipass(9, 8), kind="i")
+    p.iconst(12, 2)
+    p.if_(7, "EQ", 12, lambda: p.ipass(8, 9), kind="i")
+    p.seti(2, 8)
+    p.seti(4, 9)
+    p.iconst(12, SM.REC_STAGE)
+    p.seti(1, 12)
+    p.fconst(9, 1.0 / SM.TRK_GAIN)
+    p.fconst(10, 0.0)
+    p.fconst(11, 0.5)
+    p.fconst(13, 0.999969)
+    p.fconst(14, -1.0)
 
-    def frame():
-        p.ld(6, C["x"])
-        p.lsh(7, 6, 2)
-        p.ld(9, C["a"])
-        p.ipass(12, 9)
-        p.iop(9, 12, "+", 7)
-        p.seti(1, 9)
-        p.ldi(3, 0, 1)                        # L
-        p.ldi(4, 32, 1)                       # R
-        p.ld(8, C["rchan"])
-        p.iconst(12, 1)
-        p.if_(8, "EQ", 12, lambda: p.fpass(4, 3), kind="i")
-        p.iconst(12, 2)
-        p.if_(8, "EQ", 12, lambda: p.fpass(3, 4), kind="i")
+    def frame(track_source):
+        p.ldpost(3, 2)
+        p.ldpost(4, 4)
         p.fop(3, 3, "+", 4)
-        p.fconst(12, 0.5)
-        p.fop(3, 3, "*", 12)                  # mono
-        p.ld(8, C["rsrc"])
-        p.iconst(12, 2)
-        p.if_(8, "GE", 12, lambda: (p.fconst(12, 1.0 / SM.TRK_GAIN), p.fop(3, 3, "*", 12)),
-              kind="i")                       # a track's slot carries it x TRK_GAIN
-
-        p.fconst(12, 0.999969)
-        p.fop(3, 3, "MIN", 12)
-        p.fconst(12, -1.0)
-        p.fop(3, 3, "MAX", 12)
-        p.ld(5, C["rpk"])                     # the block's peak
-        p.fconst(12, 0.0)
-        p.fop(6, 12, "-", 3)
+        p.fop(3, 3, "*", 11)
+        if track_source:
+            p.fop(3, 3, "*", 9)
+        p.fop(3, 3, "MIN", 13)
+        p.fop(3, 3, "MAX", 14)
+        p.ld(5, C["rpk"])
+        p.fop(6, 10, "-", 3)
         p.fop(6, 6, "MAX", 3)
         p.fop(5, 5, "MAX", 6)
         p.st(C["rpk"], 5)
-        p.ld(6, C["x"])
-        p.lsh(7, 6, 2)
-        p.iconst(12, SM.REC_STAGE)
-        p.iop(7, 12, "+", 7)
-        p.seti(1, 7)
-        p.sti(0, 1, 3)                        # staged as floats
-        p.iconst(12, 1)
-        p.iop(6, 12, "+", 6)
-        p.st(C["x"], 6)
-    p.loop(C["n"], 32, frame)
+        p.stpost(1, 3)
+    p.ld(8, C["rsrc"])
+    p.iconst(12, 2)
+    p.if_(8, "GE", 12, lambda: p.loop_r(15, 32, lambda: frame(True)),
+          lambda: p.loop_r(15, 32, lambda: frame(False)), kind="i")
+    p.iconst(6, 32)
+    p.st(C["x"], 6)
+    p.iconst(12, 0)
+    p.st(C["n"], 12)
 
     p.ld(1, C["rst"])
     p.iconst(12, 1)
@@ -2729,21 +2728,13 @@ def tdm_tx(p: Prog, L: Layout) -> None:
         p.st(SM.LINK_BUF + 4 * 23, 7)
         p.lsh(7, 6, -16)
         p.st(SM.LINK_BUF + 4 * 24, 7)
-        p.iconst(0, 25)
+        p.iconst(12, SM.LINK_BUF + 4 * 25)
+        p.seti(1, 12)
+        p.iconst(6, 0)
+        p.loop_r(10, SM.TX_UNITS - 1 - 25, lambda: p.stpost(1, 6))
+        p.iconst(0, SM.TX_UNITS - 1)
         p.st(K["u"], 0)
-
-        def zero():
-            p.ld(0, K["u"])
-            p.lsh(1, 0, 2)
-            p.iconst(12, SM.LINK_BUF)
-            p.iop(1, 12, "+", 1)
-            p.seti(1, 1)
-            p.iconst(6, 0)
-            p.sti(0, 1, 6)
-            p.iconst(12, 1)
-            p.iop(0, 12, "+", 0)
-            p.st(K["u"], 0)
-        p.loop(K["v"], SM.TX_UNITS - 1 - 25, zero)
+        p.st(K["v"], 10)
         _tx_out(p, K)
 
     def busy():
@@ -2817,59 +2808,40 @@ def tdm_tx(p: Prog, L: Layout) -> None:
 
 
 def _tx_out(p: Prog, K) -> None:
-    """LINK_BUF's 64 units: unit 63 the check of the first 63, then each out tagged, unit i
-    at frame i >> 1, slot 14 + (i & 1), in this block's page (K['pg'])."""
-    if True:
-        p.iconst(5, SM.LINK_SEED)             # the check
-        p.iconst(0, 0)
-        p.st(K["u"], 0)
+    """Transmit the same 64 tagged units and checksum with register-held
+    cursors. K['u']/K['v'] retain their completed-loop values (64 and zero).
+    The packet bytes, write order and TDM page are unchanged."""
+    p.iconst(8, SM.LINK_SEED)
+    p.iconst(12, SM.LINK_BUF)
+    p.seti(1, 12)
 
-        def sumup():
-            p.ld(0, K["u"])
-            p.lsh(1, 0, 2)
-            p.iconst(12, SM.LINK_BUF)
-            p.iop(1, 12, "+", 1)
-            p.seti(1, 1)
-            p.ldi(2, 0, 1)
-            p.ipass(12, 5)
-            p.iop(5, 12, "+", 2)
-            p.iconst(12, 1)
-            p.iop(0, 12, "+", 0)
-            p.st(K["u"], 0)
-        p.loop(K["v"], SM.TX_UNITS - 1, sumup)
-        p.iconst(12, 0xFFFF)
-        p.iop(5, 5, "AND", 12)
-        p.st(SM.LINK_BUF + 4 * 63, 5)
-        # out: unit i at frame i >> 1, slot 14 + (i & 1), tagged
-        p.iconst(0, 0)
-        p.st(K["u"], 0)
+    def sumup():
+        p.ldpost(2, 1)
+        p.iop(8, 8, "+", 2)
+    p.loop_r(10, SM.TX_UNITS - 1, sumup)
+    p.iconst(12, 0xFFFF)
+    p.iop(8, 8, "AND", 12)
+    p.st(SM.LINK_BUF + 4 * 63, 8)
+    p.iconst(12, SM.LINK_BUF)
+    p.seti(2, 12)
+    p.ld(9, K["pg"])
+    p.iconst(8, SM.TDM_TAG << 24)
+    p.iconst(11, 64)
 
-        def out():
-            p.ld(0, K["u"])
-            p.lsh(1, 0, 2)
-            p.iconst(12, SM.LINK_BUF)
-            p.iop(1, 12, "+", 1)
-            p.seti(1, 1)
-            p.ldi(2, 0, 1)
+    def pair():
+        # Each frame has two tagged units, then fifty-six untouched bytes. Keep
+        # exactly the original ascending writes, without recomputing u/2.
+        p.seti(1, 9)
+        for offset in (0, 1):
+            p.ldpost(2, 2)
             p.lsh(2, 2, 8)
-            p.iconst(12, SM.TDM_TAG << 24)
-            p.iop(2, 12, "+", 2)
-            p.lsh(3, 0, -1)
-            p.lsh(3, 3, 6)
-            p.iconst(12, 1)
-            p.iop(4, 0, "AND", 12)
-            p.lsh(4, 4, 2)
-            p.ld(5, K["pg"])
-            p.ipass(12, 5)
-            p.iop(5, 12, "+", 3)
-            p.ipass(12, 5)
-            p.iop(5, 12, "+", 4)
-            p.seti(1, 5)
-            p.sti(0, 1, 2)
-            p.iconst(12, 1)
-            p.iop(0, 12, "+", 0)
-            p.st(K["u"], 0)
-        p.loop(K["v"], SM.TX_UNITS, out)
+            p.iop(2, 8, "+", 2)
+            p.sti(offset, 1, 2)
+        p.iop(9, 9, "+", 11)
+    p.loop_r(10, SM.TX_UNITS // 2, pair)
+    p.iconst(0, SM.TX_UNITS)
+    p.st(K["u"], 0)
+    p.st(K["v"], 10)
 
 
 def verify_step(p: Prog, L: Layout) -> None:
@@ -3502,12 +3474,17 @@ def _slot_of_t(p: Prog, L: Layout) -> None:
     p.iconst(0, -1)
     p.st(ST.STSL, 0)
     p.ld(9, L.C["t"])
-    for sl in range(ST.SLOTS):
-        def mine(sl=sl):
-            p.ld(1, ST.VOICE + 4 * sl)
-            p.if_(1, "EQ", 9, lambda: (p.iconst(0, sl), p.st(ST.STSL, 0)), kind="i")
-        p.ld(0, ST.laddr(sl, 0))
-        p.ifz(0, "NE", mine)
+    def scan():
+        for sl in range(ST.SLOTS):
+            def mine(sl=sl):
+                p.ld(1, ST.VOICE + 4 * sl)
+                p.if_(1, "EQ", 9, lambda: (p.iconst(0, sl), p.st(ST.STSL, 0)), kind="i")
+            p.ld(0, ST.laddr(sl, 0))
+            p.ifz(0, "NE", mine)
+    # _assign/_free maintain ANY as the count of nonempty cached slots. The
+    # empty case has no owner to find; preserve STSL=-1 and the caller's R9.
+    p.ld(0, ST.ANY)
+    p.ifz(0, "NE", scan)
 
 
 def _slot_pointer(p: Prog, base: int, stride: int, target: int) -> None:

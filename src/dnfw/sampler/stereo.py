@@ -76,41 +76,47 @@ CODE_SW = 0xB80000 + (CODE_L2 - 0x20000000) // 2
 DATA_L2 = 0x200B3A00  # room for the packed mixer lookups; state ends at 0x200B7BC0
 # upstream DATA_L2 = 0x200ABE00             # (0x200ac000 and 0x3000 bytes until the generic wrapper, 2026-11-14)
 DATA_BYTES = 0x41C0
+# Hot bookkeeping is in the already zero-filled L1 gap after MFX2's per-block
+# words and before the still-active RING MOD scratch at 0x2e2500. The audio
+# blocks and per-channel histories keep their L2 addresses. No DSP arithmetic
+# or register/flag preservation changes; every native voice visits the probes.
+HOT_L1 = 0x2E2000
+HOT_BYTES = 0x4A8
 
-ANY = DATA_L2 + 0x00             # stereo slots in use (0: every wrapper jumps straight on)
-SLOT = DATA_L2 + 0x04            # the slot being run
-SAVE_I7 = DATA_L2 + 0x08         # I7 before an extra call's argument copies
-ODD = DATA_L2 + 0x0C             # wrappers where L's block changed in a way not recognised (diagnostic)
-CURK = DATA_L2 + 0x10            # the wrapper running: its stage,
-CURN = DATA_L2 + 0x14            # its stride in words,
-CUROFF = DATA_L2 + 0x18          # its offset in a slot's state copy,
-CURFL = DATA_L2 + 0x1C           # bit 0 the first stage, bit 1 the amp,
-CURTL = DATA_L2 + 0x20           # its L call's trampoline - 1,
-CURTR = DATA_L2 + 0x24           # its R call's
-RING_PHASE = DATA_L2 + 0x28      # phase before the extra right-channel ring render
-ACTIVE = DATA_L2 + 0x2C          # FR-02: playing or triggered on entry; retain a terminal block
+ANY = HOT_L1 + 0x00             # stereo slots in use (0: every wrapper jumps straight on)
+SLOT = HOT_L1 + 0x04            # the slot being run
+SAVE_I7 = HOT_L1 + 0x08         # I7 before an extra call's argument copies
+ODD = HOT_L1 + 0x0C             # wrappers where L's block changed in a way not recognised (diagnostic)
+CURK = HOT_L1 + 0x10            # the wrapper running: its stage,
+CURN = HOT_L1 + 0x14            # its stride in words,
+CUROFF = HOT_L1 + 0x18          # its offset in a slot's state copy,
+CURFL = HOT_L1 + 0x1C           # bit 0 the first stage, bit 1 the amp,
+CURTL = HOT_L1 + 0x20           # its L call's trampoline - 1,
+CURTR = HOT_L1 + 0x24           # its R call's
+RING_PHASE = HOT_L1 + 0x28      # phase before the extra right-channel ring render
+ACTIVE = HOT_L1 + 0x2C          # FR-02: playing or triggered on entry; retain a terminal block
 ARGS = 6                         # words above the frame copied for each extra call (every stage reads
                                  # at most four: its pushed words and the slot the body reserves)
 # stage 2b, the render (dnfw.sampler.program.stereo_voice): a stereo voice's sample is read
 # twice a block, L then R (the reader's weights: 0 0 the mix, 1 -1 L, -1 1 R, see fetch)
-STW_L = DATA_L2 + 0x30           # the reader's weights (float): out = fa + fb + WL fa + WR fb
-STW_R = DATA_L2 + 0x34
-STBUF = DATA_L2 + 0x38           # the voice's block, when not stock's (R's run: RBLK[slot])
-STSL = DATA_L2 + 0x3C            # the slot of the voice being rendered (-1: none)
-STMIX = DATA_L2 + 0x40           # 1: its L run read the mix (a new stereo note), run again
-STCTR = DATA_L2 + 0x44           # a loop counter
-STPASS = DATA_L2 + 0x48          # stereo_voice's pass: 0 first, 1 L again, 2 R; 3 done (4, 5: next is R, L again)
-VOICE = DATA_L2 + 0x50           # [slot]: the voice
-DUP = DATA_L2 + 0x60             # [slot]: test mode, R's block is L's as rendered
-MONO = DATA_L2 + 0x70            # [slot]: this block, R is L from here on (an unrecognised change)
-LADDR = DATA_L2 + 0x100          # [slot][stage]: cached stock state address, zero for every free slot
-SAVE_IN = DATA_L2 + 0x200        # R0..R15 and I0, I1, I3, I4 as the body called
-SAVE_OUT = DATA_L2 + 0x280       # the same, as L's call returned
-SAVE_SUM = DATA_L2 + 0x300       # the sum hooks' register save
-RING_CUR = DATA_L2 + 0x358       # right ring-filter state address during a pass
-INJ_SLOT = DATA_L2 + 0x35C       # stereo slot of the target of the current injection
-TAIL = DATA_L2 + 0x370           # [slot]: previous post-chain L or R block had nonzero output
-DMEM = DATA_L2 + 0x380           # [slot][stage]: the last scale recognised (0 none, j: CONSTS[j - 1])
+STW_L = HOT_L1 + 0x30           # the reader's weights (float): out = fa + fb + WL fa + WR fb
+STW_R = HOT_L1 + 0x34
+STBUF = HOT_L1 + 0x38           # the voice's block, when not stock's (R's run: RBLK[slot])
+STSL = HOT_L1 + 0x3C            # the slot of the voice being rendered (-1: none)
+STMIX = HOT_L1 + 0x40           # 1: its L run read the mix (a new stereo note), run again
+STCTR = HOT_L1 + 0x44           # a loop counter
+STPASS = HOT_L1 + 0x48          # stereo_voice's pass: 0 first, 1 L again, 2 R; 3 done (4, 5: next is R, L again)
+VOICE = HOT_L1 + 0x50           # [slot]: the voice
+DUP = HOT_L1 + 0x60             # [slot]: test mode, R's block is L's as rendered
+MONO = HOT_L1 + 0x70            # [slot]: this block, R is L from here on (an unrecognised change)
+LADDR = HOT_L1 + 0x100          # [slot][stage]: cached stock state address, zero for every free slot
+SAVE_IN = HOT_L1 + 0x200        # R0..R15 and I0, I1, I3, I4 as the body called
+SAVE_OUT = HOT_L1 + 0x280       # the same, as L's call returned
+SAVE_SUM = HOT_L1 + 0x300       # the sum hooks' register save
+RING_CUR = HOT_L1 + 0x358       # right ring-filter state address during a pass
+INJ_SLOT = HOT_L1 + 0x35C       # stereo slot of the target of the current injection
+TAIL = HOT_L1 + 0x370           # [slot]: previous post-chain L or R block had nonzero output
+DMEM = HOT_L1 + 0x380           # [slot][stage]: the last scale recognised (0 none, j: CONSTS[j - 1])
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
 RBLK = DATA_L2 + 0x680           # [slot]: R's block, 32 float32
 LAMP = DATA_L2 + 0x880           # [slot]: L's block as the amp left it (the post-amp ramps, below)
@@ -153,8 +159,8 @@ SUM_PRE_SITE, SUM_PRE_STOCK = 0x1C2512, "R4 = 0x413a068e;"     # the instruction
 PAN_SITE, PAN_STOCK = 0x1C9AD2, "BIT CLR MODE1 0x200000;"
 PAN_GR0, PAN_STEP_R, PAN_STRIDE = 0x254F90, 0x254F98, 0x38
 STEREO_PTR, STEREO_BUF = 0x258EE8, 0x257EE8
-PANRED = DATA_L2 + 0x4C          # 1: the pan hook sent an R side to PANTMP this block
-PANTMP = DATA_L2 + 0x80          # 32 words: stock's own R side of a stereo voice (L x the R gain), dropped
+PANRED = HOT_L1 + 0x4C          # 1: the pan hook sent an R side to PANTMP this block
+PANTMP = HOT_L1 + 0x80          # 32 words: stock's own R side of a stereo voice (L x the R gain), dropped
 SUM_POST_SITE, SUM_POST_STOCK = 0x1C2557, "I2 = 0x25b768;"     # the instruction after it
 TRACK_BUF = 0x259F68             # 16 tracks x 64 words
 VOICE_TRACK = 0x257898           # each voice's track word
@@ -166,7 +172,8 @@ SUM_GAIN, SUM_STEP = 0x413A068E, 0x3EC006C4
 
 assert STATE_BYTES <= SLOT_STRIDE and LPOST + SLOTS * SLOT_STRIDE <= DATA_L2 + DATA_BYTES
 assert max(SIZES) <= RBLK - PRE and LADDR + 4 * SLOTS * len(STAGES) <= SAVE_IN
-assert DMEM + 4 * SLOTS * 16 <= PRE and len(STAGES) <= 16 and SNAP_POST + 4 * 48 <= RST
+assert DMEM + 4 * SLOTS * 16 <= HOT_L1 + 0x480 and len(STAGES) <= 16
+assert SNAP_POST + 4 * 48 <= RST
 RING_STATE = LPOST + SLOTS * SLOT_STRIDE  # 16 bytes per slot: low, band, valid, spare
 assert RING_STATE + 16 * SLOTS <= DATA_L2 + DATA_BYTES
 assert DATA_L2 + DATA_BYTES <= 0x200B8000
@@ -175,9 +182,9 @@ SAVED = [f"R{r}" for r in range(16)] + ["I0", "I1", "I3", "I4"]
 STATUS = ("ASTATX", "ASTATY", "STKYX", "STKYY")
 LENGTHS = ("L0", "L1", "L3", "L4")
 # Three independent frames: input snapshot (used twice), stock L return and inline sum hooks.
-SUM_STATUS = SNAP_POST + 4 * 48
+SUM_STATUS = HOT_L1 + 0x480
 RIGHT_ARG = SUM_STATUS + 9 * 4
-assert RIGHT_ARG + 4 <= RST
+assert RIGHT_ARG + 4 == HOT_L1 + HOT_BYTES <= 0x2E2500
 assert SAVE_IN + 29 * 4 <= SAVE_OUT and SAVE_OUT + 29 * 4 <= SAVE_SUM
 
 def frame_status(at: int) -> int:

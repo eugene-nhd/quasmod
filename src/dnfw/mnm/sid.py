@@ -120,13 +120,21 @@ def phases(p: Prog, L: C.Layout) -> None:
     # v0.42: the two phases (b R1, a R3), x0 (R11), minc (R10) and M24 (R8) held in registers
     # and the count in R9 (v0.41 loaded and stored the slot's words and loaded x0 and minc
     # every sample): the same operations, the same words (scripts/mnm_identity.py)
-    def held(one):
+    def held(one, bulk_b=False):
         C.st(p, 1, S_B)
         C.st(p, 3, S_A)
         p.ld(11, W["x0"])
         p.ld(10, W["minc"])
         p.iconst(8, M24)
         p.loop_r(9, N, one)
+        if bulk_b:
+            # MOD OFF never reads YB. Advance its phase by the exact same
+            # modulo-24 sum once, so enabling modulation later is unchanged.
+            for shift in range(N.bit_length()):
+                if N & (1 << shift):
+                    p.lsh(12, 10, shift)
+                    p.iop(1, 12, "+", 1)
+            p.iop(1, 1, "AND", 8)
         C.sts(p, S_B, 1)
         C.sts(p, S_A, 3)
         p.st(W["n4"], 9)
@@ -146,14 +154,27 @@ def phases(p: Prog, L: C.Layout) -> None:
         held(one)
 
     def free():                                 # a the note, b the second
-        def one():
-            p.stpost(2, 1)
-            p.stpost(5, 3)
-            p.iop(1, 10, "+", 1)
-            p.iop(3, 11, "+", 3)
-            p.iop(1, 1, "AND", 8)
-            p.iop(3, 3, "AND", 8)
-        held(one)
+        def full():
+            def one():
+                p.stpost(2, 1)
+                p.stpost(5, 3)
+                p.iop(1, 10, "+", 1)
+                p.iop(3, 11, "+", 3)
+                p.iop(1, 1, "AND", 8)
+                p.iop(3, 3, "AND", 8)
+            held(one)
+
+        def unmodulated():
+            def one():
+                p.stpost(5, 3)
+                p.iop(3, 11, "+", 3)
+                p.iop(3, 3, "AND", 8)
+            held(one, bulk_b=True)
+
+        C.knob(p, 0, 4)
+        p.iconst(12, 32)
+        p.iop(0, 0, "AND", 12)
+        p.ifz(0, "NE", full, unmodulated)
     p.if_(1, "GE", 12, synced, free)
 
 
@@ -300,11 +321,11 @@ def _mix(p: Prog, L: C.Layout) -> None:
     """48 rounds of four samples: T[X[4j] >> 12] twice, T[X[4j + 2] >> 12] twice, with
     j = max(round - 1, 0) (the 56300's lagging pipeline: the first pair comes twice)."""
     W = L.W
-    p.iconst(12, 0)
-    p.st(W["c"], 12)
+    # Keep the round index in R6 and countdown in R0. The body leaves both
+    # live; avoid scratch reads/writes without changing the lagging pairs.
+    p.iconst(6, 0)
 
     def one():
-        p.ld(6, W["c"])
         p.iconst(12, 1)
         p.iop(7, 6, "-", 12)
         p.ifz(7, "LT", lambda: p.iconst(7, 0))
@@ -324,12 +345,12 @@ def _mix(p: Prog, L: C.Layout) -> None:
             p.fop(9, 9, "*", 12)
             p.stpost(5, 9)
             p.stpost(5, 9)
-        p.ld(6, W["c"])
         p.ipass(12, 6)
         p.iconst(13, 1)
         p.iop(6, 12, "+", 13)
-        p.st(W["c"], 6)
-    p.loop(W["n4"], N // 4, one)
+    p.loop_r(0, N // 4, one)
+    p.st(W["c"], 6)
+    p.st(W["n4"], 0)
 
 
 def _rol(p: Prog, r: int) -> None:
@@ -362,7 +383,6 @@ def _noise(p: Prog, L: C.Layout) -> None:
     p.seti(2, 12)
 
     def one():
-        p.ld(0, W["n4"])
         p.iconst(12, N // 8)
 
         def keep():
@@ -372,10 +392,10 @@ def _noise(p: Prog, L: C.Layout) -> None:
             p.stpost(2, 2)
             for _ in range(3):
                 p.ldpost(13, 2)
-        p.if_(0, "LE", 12, keep, kind="i")
+        p.if_(10, "LE", 12, keep, kind="i")
         _rol(p, 1)
         _rol(p, 2)
-    p.loop(W["n4"], N // 4, one)
+    p.loop_r(10, N // 4, one)
     C.sts(p, S_NA, 1)
     C.sts(p, S_NB, 2)
     p.iconst(12, L.XB)
@@ -405,7 +425,8 @@ def _noise(p: Prog, L: C.Layout) -> None:
             p.stpost(5, 9)
             p.ldpost(13, 1)
             p.ldpost(13, 2)
-    p.loop(W["n4"], N // 4, hold)
+    p.loop_r(10, N // 4, hold)
+    p.st(W["n4"], 10)
 
 
 def half(p: Prog, L: C.Layout) -> None:

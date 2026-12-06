@@ -253,6 +253,43 @@ def end_mark(p) -> None:
     p.st(OURS_END, 8)
 
 
+def _sample_member(p, smp_types) -> None:
+    """R14 = whether R2 is a sampler type; preserve all guard decisions.
+
+    The six sampler types are contiguous. A bounded range avoids testing every
+    type separately on every voice. Keep the old membership path for any future
+    noncontiguous set; callers need not depend on the current allocation.
+    """
+    types = sorted(set(smp_types))
+    p.iconst(14, 0)
+    if types and types == list(range(types[0], types[-1] + 1)):
+        def above_minimum():
+            p.iconst(12, types[-1])
+            p.if_(2, "LE", 12, lambda: p.iconst(14, 1), kind="i")
+        p.iconst(12, types[0])
+        p.if_(2, "GE", 12, above_minimum, kind="i")
+    else:
+        for ty in smp_types:
+            p.iconst(12, ty)
+            p.if_(2, "EQ", 12, lambda: p.iconst(14, 1), kind="i")
+
+
+def _perc_member(p, perc_types) -> None:
+    """R7 membership with the native machine range rejected before the list."""
+    p.iconst(7, 0)
+    if not perc_types:
+        return
+    def inside_bounds():
+        for ty in perc_types:
+            p.iconst(12, ty)
+            p.if_(2, "EQ", 12, lambda: p.iconst(7, 1), kind="i")
+    def above_minimum():
+        p.iconst(12, max(perc_types))
+        p.if_(2, "LE", 12, inside_bounds, kind="i")
+    p.iconst(12, min(perc_types))
+    p.if_(2, "GE", 12, above_minimum, kind="i")
+
+
 def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word: int,
                frame_type, perc_types=(), rests: int | None = None, quiet_blocks: int = 0) -> None:
     """v0.49, once a frame after entry(): RESERVE = the expected cost of every sample voice that
@@ -291,14 +328,8 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
             p.setR(9, p.r[9] - 1)
         p.iop(10, 9, "+", 9)
         frame_type(p, 2, 10)                   # R2: slot t's machine type
-        p.iconst(14, 0)
-        for ty in smp_types:
-            p.iconst(12, ty)
-            p.if_(2, "EQ", 12, lambda: p.iconst(14, 1), kind="i")
-        p.iconst(7, 0)                         # v0.646: R7, a Machinedrum or Monomachine slot
-        for ty in perc_types:
-            p.iconst(12, ty)
-            p.if_(2, "EQ", 12, lambda: p.iconst(7, 1), kind="i")
+        _sample_member(p, smp_types)
+        _perc_member(p, perc_types)            # R7: Machinedrum or Monomachine
 
         def perc():                            # v0.646: ACTIVE unless resting (a note this block: ACTIVE)
             p.ld(9, RES_I)
