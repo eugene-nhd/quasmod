@@ -211,6 +211,7 @@ TESTS += [
     "test/test_v0647_fr03_dtim_snap.py",
     "test/test_v0649_dsp_speedups.py",                 # v0.649: the DSP speed-ups' contracts (docs/dsp-speedups-v0649.md)
     "test/test_t8_dcut.py",                           # signed cutoff and exact saved-delay audio
+    "test/test_t9_dtim_feedback.py",                    # T6 feedback words; T8 is a failing negative control
     "test/test_t8_dcut_sweeps.py",                    # signed sweeps preserve every DTIM state word
     "test/test_t8_dcut_reads.py",                     # unsigned cutoff readers, other controls unchanged
     "test/test_t8_dcut_modulation.py",           # unsigned HP range through scoped native modulation

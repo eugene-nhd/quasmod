@@ -616,6 +616,7 @@ def dly_block(p: Prog, L: Layout) -> None:
             # the low pass: out its state
             p.ldi(4, lpw, 2)
             p.st(C[outk], 4, f"{side}'s echo")
+            p.st(C["x"], 4, "wet output; keep the native echo for feedback")
             p.fop(5, 3, "-", 4)
             p.ld(6, C["chl"])
             p.fop(5, 5, "*", 6)
@@ -626,14 +627,20 @@ def dly_block(p: Prog, L: Layout) -> None:
                 p.ld(0, C[outk])
                 key = "dq" + side.lower()
                 _svf_one(p, L, "l", S[key + "1"], S[key + "2"], None)
-                p.st(C[outk], 0)
+                p.st(C["x"], 0)
+                # T9: the new HP half is an output colour, not another filter
+                # inside the protected MnM resampling/feedback loop. Keep the
+                # T6 LP feedback path for all existing words 0..127.
+                p.ld(8, C["cutoff"])
+                p.iconst(9, 127)
+                p.if_(8, "LE", 9, lambda: p.st(C[outk], 0), kind="i")
             p.ifz(8, "NE", color_echo)
             # out: the dry and the echo
             p.ld(8, C["t1"])
             p.seti(3, 8)
             p.ldi(0, 0 if side == "L" else 32, 3)
             p.st(C[dk], 0, f"{side}'s dry")
-            p.ld(1, C[outk])
+            p.ld(1, C["x"])
             p.fop(1, 0, "+", 1)
             _clamp(p, 1, -8.0 * L.level, 8.0 * L.level, 2)
             p.sti(0 if side == "L" else 32, 3, 1)
