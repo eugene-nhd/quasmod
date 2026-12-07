@@ -10,6 +10,8 @@
  *
  * The four-byte mask lives in this invocation's native stack frame. No
  * source parameter is modified, and no persistent state is introduced. */
+#include "mfx_dcut_mirror.h"
+
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -21,7 +23,7 @@ typedef unsigned int u32;
 #define MFX_DCUT_SMOOTH_STATE ((volatile u32 *)0x8000de60u)
 #endif
 #ifndef MFX_DCUT_SMOOTH_OUT
-#define MFX_DCUT_SMOOTH_OUT ((volatile u16 *)0x800068e4u)
+#define MFX_DCUT_SMOOTH_OUT ((volatile u16 *)MFX_DCUT_MIRROR_BASE)
 #endif
 #ifndef MFX_DCUT_VSOUND
 #define MFX_DCUT_VSOUND(v) (*(const u8 *volatile *)(0x800052a8u + 4u*(v)))
@@ -32,7 +34,7 @@ u32 mfx_dcut_smooth_mask(const volatile u16 *source)
     if (source != MFX_DCUT_SOURCE)
         return 0;
     u32 mask = 0;
-    for (u32 voice = 0, cell = 17 + 78; voice < 16; ++voice, cell += 101) {
+    for (u32 voice = 0, cell = MFX_DCUT_FIRST_CELL; voice < MFX_DCUT_VOICES; ++voice, cell += MFX_DCUT_VOICE_WORDS) {
         const u8 *sound = MFX_DCUT_VSOUND(voice);
         if (!sound || sound[0xdf] != 14)
             continue;
@@ -45,7 +47,7 @@ u32 mfx_dcut_smooth_mask(const volatile u16 *source)
 
 void mfx_dcut_smooth_correct(u32 mask)
 {
-    for (u32 voice = 0, cell = 17 + 78; voice < 16; ++voice, cell += 101) {
+    for (u32 voice = 0, cell = MFX_DCUT_FIRST_CELL; voice < MFX_DCUT_VOICES; ++voice, cell += MFX_DCUT_VOICE_WORDS) {
         u32 bit = 1u << voice;
         u32 correction;
         if (mask & bit)
