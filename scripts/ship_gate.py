@@ -237,6 +237,7 @@ TESTS += [
     "test/test_t11_route_cpu.py",                    # 0.648-t11: the routing screen's CPU limit = the DSP's estimates
     "test/test_t11_guard_floors.py",                 # 0.648-t11: the Monomachine machines' own guard floors
     "test/test_t11_speedups_identity.py",            # 0.648-t11: the speedups word for word t11's; delay untouched; 3P/32
+    "test/test_t12_samp_live_lock.py",               # 0.648-t12: SAMP's knob records LIVE locks; nothing else changed
 ]
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
@@ -277,6 +278,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("keepsamp", "SAMP kept across sample machines (ColdFire)"),
        ("dtimplay", "BUG-05 microtimed DTIM lock playback (ColdFire)"),
        ("live-record", "live recording of notes and parameter locks across machines (ColdFire)"),
+       ("samp-live-lock", "T12 SAMP turned in LIVE RECORDING: a lock per step on every sample machine, played back (ColdFire)"),
        ("delayctrl", "BUG-05 / FR-03 DTIM fine input and note divisions (ColdFire)"),
        ("dtim-wet", "Monomachine DTIM wet pitch, sample counts and instruction budget (SHARC)"),
        ("dtim-native", "DTIM playback against the original Monomachine DSP"),
@@ -3881,6 +3883,37 @@ def main() -> int:
             return True, f"{len(report['cases'])} machine and keyboard cases, automation, MIDI and FX passed"
 
         later("live-record", live_name, live_name, [live_cmd, calibration_key, sorted(live_env.items())], live_body)
+
+        # 0.648-t12 (owner, 2026-12-07: "I can't parameter-lock samples selection in the Digitakt
+        # engines"): on each of the six sample machines, through the panel, SAMP (D on SRC) turned
+        # outside recording moves the track's SAMP and stores no lock; in LIVE RECORDING (REC + PLAY)
+        # turned on step 1, then step 2, to two samples: each step's lock is its sample, the second
+        # turn leaves the first; STOP keeps them; PLAY sends each step's voice its locked sample
+        # (step 1's differs from the track's SAMP). T11 stored no lock (record flag 0).
+        samp_live_json = work / "samp-live-lock.json"
+        samp_live_cmd = [a.venv, "-u", "scripts/emu_samp_live_lock.py", "--build", a.build.resolve(),
+                         "--stock", a.stock.resolve(), "--snapshot", snap, "--json", samp_live_json,
+                         "--jobs", os.environ.get("DNFW_LIVE_RECORD_JOBS", "1")]
+        samp_live_name = dict(EMU)["samp-live-lock"]
+
+        def samp_live_body(tdir):
+            rc, message = run("samp-live-lock", samp_live_cmd, logs, env=live_env, trace=tdir)
+            if rc or not samp_live_json.is_file():
+                return False, message[-1200:] or "Missing SAMP live-lock report"
+            report = json.loads(samp_live_json.read_text())
+            cases = report.get("cases", [])
+            good = (report.get("passed") is True and report.get("image_sha256") == sha
+                    and report.get("main_sha256") == hashlib.sha256(sec3).hexdigest()
+                    and [c.get("machine") for c in cases] == ["ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE"]
+                    and all(c.get("passed") is True and len(c.get("recorded", {})) == 2
+                            and len(set(c["recorded"].values())) == 2
+                            and c["recorded"]["1"] != c.get("track_samp")
+                            and set(c.get("played", {})) == {"1", "2"}
+                            and c.get("idle", {}).get("locks") == {} for c in cases))
+            return good, ("six sample machines: SAMP turned in LIVE RECORDING locked on its step, two steps, "
+                          "each played back with its lock; outside recording no lock" if good else message[-1200:])
+
+        later("samp-live-lock", samp_live_name, samp_live_name, [samp_live_cmd, sorted(live_env.items())], samp_live_body)
 
         slice_dsp_name = "SLICE length and note wrapping through rendered sample output (SHARC)"
         slice_dsp_json = work / "slice-length-dsp.json"

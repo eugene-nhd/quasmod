@@ -1095,7 +1095,7 @@ void smp_held_drawer_to_files(void)
  * chosen slot through the same stock parameter setter as the list arrows. */
 int smp_picker_turn(int track, int kind, int delta)
 {
-    extern int smp_samp_of(int track), smp_set_samp(int track, int slot);
+    extern int smp_samp_of(int track), smp_turn_samp(int track, int slot);
     if (!delta || lst_seen_draw != wr_draws || !smp_list_view || smp_lst_lock
         || list_trk != track || list_kind != kind || SMP_IDX(kind) < 0)
         return 0;
@@ -1110,7 +1110,7 @@ int smp_picker_turn(int track, int kind, int delta)
         int next = slot + delta;
         if (next < 0) next = 0;
         if (next > 127) next = 127;
-        if (next != slot && smp_set_samp(track, next) == 0)
+        if (next != slot && smp_turn_samp(track, next) == 0)    /* 0.648-t12: LIVE RECORDING locks it */
             list_slot = next;
     }
     smp_samp_turned = 0x80000000u;

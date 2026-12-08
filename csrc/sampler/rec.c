@@ -599,7 +599,7 @@ int smp_assign(int track, int slot)
 }
 
 /* v0.25: SAMP on TRACK set to VALUE (0 OFF, k slot k - 1) as the knob sets it, and read */
-int smp_set_samp(int track, int value)
+static int set_samp(int track, int value, u32 record)
 {
     if (track < 0 || track > 15 || value < 0 || value > 127 || !KIT)
         return -1;
@@ -612,8 +612,25 @@ int smp_set_samp(int track, int value)
     u32 ps = PARAM_SET(owner, SMP_SAMP_ID, (u32)track);
     if (!ps)
         return -1;
-    SET_VALUE(ps, SMP_SAMP_ID, (u32)value << 8, (u32)track, 0, 0, 1);
+    SET_VALUE(ps, SMP_SAMP_ID, (u32)value << 8, (u32)track, record, 0, 1);
     return 0;
+}
+
+int smp_set_samp(int track, int value)
+{
+    return set_samp(track, value, 0);
+}
+
+/* 0.648-t12 (owner, 2026-12-07: "I can't parameter-lock samples selection in the Digitakt
+ * engines"): SAMP turned on its own knob (D) is set as stock's knob path sets every other
+ * parameter, with SET_VALUE's record flag 1 (stock's knob turns pass 1, 1, 1; ours passed 0).
+ * The flag reaches stock's live-recording writer (0x4003f1ae), which returns at once unless
+ * the recorder is in LIVE RECORDING; there, the turn is stored as a SAMP lock on the step
+ * playing, as a FLTR or AMP turn is. Outside LIVE RECORDING it is smp_set_samp exactly. Every
+ * other SAMP write (MACHINE SEL, the list's arrows and NO, the browser) stays smp_set_samp. */
+int smp_turn_samp(int track, int value)
+{
+    return set_samp(track, value, 1);
 }
 
 /* v0.30: MACHINE SEL's commit (its call at 0x4005bba0): from one sample machine to another
