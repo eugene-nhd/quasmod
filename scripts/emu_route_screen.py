@@ -30,6 +30,12 @@ the one held still in its channel's mask, as two fingers would.
   message in its title bar;
 - v0.644 ("Track routing visual doesn't update for each pattern"): TRACK ROUTING left open while the pattern
   changes (PTN + [TRIG] 2, then 1) is drawn again at once with that pattern's routes (route.c rt_watch);
+- 0.648-t14 (owner, 2026-12-08: "when the menu is open, I want it to just, by default, highlight and invert the
+  colors of the track it's on"): with no [TRIG] held, the box of the track the UI is on (0x42431a6c) is the filled
+  (inverted) one and the other fifteen are outlines: on open; after the owner's example (each [TRIG] let go); after
+  [TRK] + [TRIG] 5 with TRACK ROUTING open (drawn again at once, no route changed, no [TRIG] taken as held); after
+  [TRK] + [TRIG] 9 in the SETUP list, reopened; and back on track 1. A [TRIG] held: that track's box is the filled
+  one, the UI's track's an outline (as before);
 - no read below 0x40000000 by our code, no EXCEPTION. The screens are kept (--png-dir).
 """
 
@@ -53,6 +59,28 @@ OWNER = {0: [1], 3: [4, 5], 10: [9, 11, 12, 15], 12: [14]}     # his example, tr
 PATTERN_ROWS = 5                    # v0.642: stock's SETUP builder makes five section-1 rows before the TRACK section
 # dnfw.mfx2.program's (this python has no numpy for that module; test_route_layout holds them equal)
 ROUTE_MAGIC, ROUTE_WORDS, ROUTE_MASKS, ROUTE_ORDER = 0x5254, 15, 1, 9
+UI_TRACK = 0x42431A6C               # 0.648-t14: the track the UI is on, a byte 0..15 (page.c UI_TRACK)
+
+
+def box_fills(lit):
+    """0.648-t14: TRACK ROUTING's sixteen boxes (route_layout.h: x 5 + 15 c, 13 wide, 9 rows: screen rows 20..28 for
+    tracks 1..8, 44..52 for 9..16), LIT the frame's lit (x, y): -> each box's inside (inside its border), the part
+    lit. A filled (inverted) box is lit but its digit (0.79..0.90 in T14's run); an outline is dark but its digit
+    (0.09..0.26)"""
+    out = []
+    for t in range(16):
+        x0, top = 5 + 15 * (t & 7), 20 if t < 8 else 44
+        inner = [(x, y) for x in range(x0 + 1, x0 + 12) for y in range(top + 1, top + 8)]
+        out.append(sum(1 for q in inner if q in lit) / len(inner))
+    return out
+
+
+def filled_boxes(lit):
+    """the tracks whose box is filled, or None if any box is neither clearly filled nor clearly an outline"""
+    f = box_fills(lit)
+    if any(0.4 <= v <= 0.6 for v in f):
+        return None
+    return [t for t, v in enumerate(f) if v > 0.6]
 
 
 def fx_boxes_centred(lit, rows):
@@ -119,6 +147,14 @@ def main() -> int:
     def trig(k):
         return S.code_key(S.TRIG1 + k)
 
+    def frame_px():
+        return set(P.panel.lit(bytes(P.capture.frames[-1]))) if P.capture and P.capture.frames else set()
+
+    def ui_track():
+        return bytes(r.uc.mem_read(UI_TRACK, 1))[0]
+
+    shot_px: dict[str, set] = {}                # 0.648-t14: each held [TRIG]'s screen, for its filled box
+
     def route(src, dsts, shot=None):
         send(trig(src), True, 3_000_000)
         ok = held() == src
@@ -128,6 +164,7 @@ def main() -> int:
         ok = ok and held() == src
         if shot:
             P.screen(shot)
+            shot_px[shot] = frame_px()
         send(trig(src), False, 3_000_000)
         return ok and held() == -1
 
@@ -145,9 +182,13 @@ def main() -> int:
     n0 = draws[0]
     P.tap(YES, after=8_000_000)
     P.screen("route_01_open")
+    open_px, ui0 = frame_px(), ui_track()
     facts["SETUP opens and ROUTE AUDIO TO, the TRACK section's first row (before PLAY MODE), opens our screen"] = (
         u32(lay["rt_view"]) != 0 and draws[0] > n0 and not r.faults)
     facts["nothing routed at the start"] = masks() == {}
+    notes["0.648-t14 open: UI track, box fills"] = [ui0, [round(v, 2) for v in box_fills(open_px)]]
+    facts["0.648-t14: TRACK ROUTING opens with the box of the track the UI is on filled (inverted), the other "
+          "fifteen outlines"] = ui0 < 16 and held() == -1 and filled_boxes(open_px) == [ui0]
 
     r.step = "owner"
     held_ok = route(0, [1], "route_02_hold1")
@@ -156,10 +197,21 @@ def main() -> int:
     held_ok &= route(12, [14])
     P.settle(4_000_000)
     P.screen("route_04_owner_example")
+    owner_px = frame_px()
     got = masks()
     notes["owner"] = got
     facts["the owner's example routed exactly: 1>2, 4>5 6, 11>10 12 13 16, 13>15"] = got == OWNER
     facts["a held [TRIG] is the held track until it is let go"] = held_ok
+    # 0.648-t14: [TRIG] 1 held (the UI's own track) and [TRIG] 11 held: the held one's box the filled one, the UI's
+    # track's an outline while 11 is held; all let go, the UI's track's box again (the routes' lanes drawn)
+    notes["0.648-t14 held 1, held 11, let go: filled"] = [filled_boxes(shot_px.get("route_02_hold1", set())),
+                                                         filled_boxes(shot_px.get("route_03_hold11", set())),
+                                                         filled_boxes(owner_px)]
+    facts["0.648-t14: a [TRIG] held, its box is the filled one (the UI's track's an outline); all let go, the UI's "
+          "track's box again"] = (
+        ui0 == 0 and filled_boxes(shot_px.get("route_02_hold1", set())) == [0]
+        and filled_boxes(shot_px.get("route_03_hold11", set())) == [10]
+        and filled_boxes(owner_px) == [ui0] and ui_track() == ui0)
 
     r.step = "refused"
     ref0 = u32(lay["rt_refused"])
@@ -196,6 +248,51 @@ def main() -> int:
     P.tap(YES, after=8_000_000)
     P.screen("route_08_reopened")
     facts["NO closes it, YES opens it again with the routes kept"] = draws[0] > n1 and masks() == five
+
+    # 0.648-t14: another track chosen, stock's way ([TRK] held, a [TRIG]): with TRACK ROUTING open (stock takes the
+    # [TRIG] while [TRK] is down: no route, nothing held; route.c rt_watch draws it again), and in the SETUP list
+    # with it closed (drawn by its own open); then track 1 again, TRACK ROUTING open over SETUP as the steps below
+    # expect
+    r.step = "0.648-t14 track"
+    trk_key = S.code_key(16)
+
+    def pick_track(k):                                          # [TRK] held, [TRIG] K, both let go
+        send(trk_key, True, 4_000_000)
+        send(trig(k), True, 3_000_000)
+        send(trig(k), False, 3_000_000)
+        send(trk_key, False, 6_000_000)
+    rf0, d_t0 = u32(lay["rt_refused"]), draws[0]
+    pick_track(4)
+    P.screen("route_08b_open_track5")
+    px_t5, ui_t5, held_t5, masks_t5, d_t5 = frame_px(), ui_track(), held(), masks(), draws[0]
+    pick_track(0)
+    P.screen("route_08c_open_track1")
+    px_t1, ui_t1, d_t1 = frame_px(), ui_track(), draws[0]
+    P.tap(NO, after=8_000_000)                                  # closed: the SETUP list
+    pick_track(8)
+    ui_t9 = ui_track()
+    P.tap(YES, after=8_000_000)
+    P.screen("route_08d_reopened_track9")
+    px_t9 = frame_px()
+    P.tap(NO, after=8_000_000)
+    pick_track(0)
+    P.tap(YES, after=8_000_000)
+    P.screen("route_08e_reopened_track1")
+    px_b1 = frame_px()
+    notes["0.648-t14 track: UI, filled"] = {"open, track 5": [ui_t5, filled_boxes(px_t5)],
+                                            "open, track 1": [ui_t1, filled_boxes(px_t1)],
+                                            "reopened, track 9": [ui_t9, filled_boxes(px_t9)],
+                                            "reopened, track 1": [ui_track(), filled_boxes(px_b1)],
+                                            "draws": [d_t0, d_t5, d_t1], "held": held_t5,
+                                            "refused": u32(lay["rt_refused"]) - rf0}
+    facts["0.648-t14: [TRK] + [TRIG] 5 with TRACK ROUTING open: drawn again at once, box 5 the filled one, no route "
+          "changed, no [TRIG] held"] = (
+        ui_t5 == 4 and filled_boxes(px_t5) == [4] and held_t5 == -1 and masks_t5 == five and d_t5 > d_t0
+        and u32(lay["rt_refused"]) == rf0)
+    facts["0.648-t14: track 1 again (open): box 1; [TRK] + [TRIG] 9 in the SETUP list, reopened: box 9; track 1 "
+          "again, reopened: box 1; the routes kept"] = (
+        ui_t1 == 0 and filled_boxes(px_t1) == [0] and d_t1 > d_t5 and ui_t9 == 8 and filled_boxes(px_t9) == [8]
+        and ui_track() == 0 and filled_boxes(px_b1) == [0] and masks() == five and held() == -1)
 
     # v0.641 (owner, 2026-11-25: "center the numbers of the tracks ins and outs on the FX instrument to its
     # bounding box"): track 1 is the FX machine on this power-on; 1 > 2 puts one OUT box on its page

@@ -35,6 +35,7 @@ typedef unsigned char u8;
 /* 0.648-t11 (option B3): each track's filter type, as the kit holds it (slide.c's SAMP_KIT, fmt.c's SOUND_FILTER) */
 #define RT_KIT (*(u8 *volatile *)0x800052a0u)
 #define RT_SOUND_FILTER 0xDF
+#define RT_UI_TRACK (*(volatile u8 *)0x42431A6Cu)    /* the track the UI is on, 0..15 (page.c UI_TRACK) */
 static int rt_cpu_over(const u16 *m)
 {
     signed char kind[RL_N];
@@ -567,21 +568,21 @@ __attribute__((noipa)) static int px(void *c, int x, int y)     /* the canvas's 
 }
 
 /* v0.645 (owner, 2026-11-27: "Add a page indicator on the right so users can see that the second FX page contains
- * track routing"): the FX page is page 1 of 2, TRACK ROUTING page 2 ([FX] again, or YES, opens it): two marks at
- * the right edge, x 125..127 (dark on both screens: the FX page's grid ends at x 121, TRACK ROUTING's boxes at
- * 122), the page shown solid, the other an outline; page 1's beside the grid's top row, page 2's its bottom row
- * (canvas rows count from the bottom) */
+ * track routing"): the FX page is page 1 of 2, TRACK ROUTING page 2 ([FX] again, or YES, opens it).
+ * 0.648-t14 (owner, 2026-12-08: "the menu that goes to the track routing page is still long. That needs to be dots
+ * like everything else"): v0.645's two 3 x 17 bars are gone; stock's own page dots instead, the routine our other
+ * pages call (page.c PAGE_DOTS, 0x4006598a): two pages, this one a 3 x 3 square, the other a dot, 7 rows apart,
+ * at x 125..127, canvas rows 22..31 (dark on both screens: the FX page's grid ends at x 121, TRACK ROUTING's boxes
+ * at 122; the title bar and the refusal box are elsewhere). The routine reads only its canvas, count, page and
+ * spacing (its stack +4..+16); its first argument, a view, it never reads (OS 1.11, disassembled), so none is
+ * passed: the FX page's view is stock's, TRACK ROUTING's our TRACK LAYERING one */
 #define PG_X0 125
 #define PG_X1 127
+#define PAGE_DOTS ((void (*)(void *, void *, int, int, int))0x4006598Au)
 u32 rt_marks D = 0;
 static void page_marks(void *c, int page)
 {
-    static const int lo[2] = {33, 7}, hi[2] = {49, 23};
-    for (int k = 0; k < 2; k++)
-        for (int y = lo[k]; y <= hi[k]; y++)
-            for (int x = PG_X0; x <= PG_X1; x++)
-                if (k == page || x != PG_X0 + 1 || y == lo[k] || y == hi[k])
-                    SET_PIXEL(c, x, y, 1);
+    PAGE_DOTS(0, c, 2, page, 7);
     rt_marks++;
 }
 
@@ -649,7 +650,11 @@ static void box_draw(void *c, int t)
     static const char *const empty = none;     /* a std::string: BOX reads it only for state 0 */
     int x0 = RL_BOX_X(t & 7), y0 = t >= 8 ? RL_ROW1_Y : RL_ROW0_Y;
     TEXT(c, BOX_FONT, x0 + 6, y0 + 2, 2, "%d", t + 1);     /* v0.642: 9 rows tall, the digit centred in it */
-    BOX(c, x0, y0, 12, RL_BOX_H, &empty, t == rt_held ? 1 : 4, 1);   /* 1 filled (inverted), 4 its outline */
+    /* 0.648-t14 (owner, 2026-12-08: "when the menu is open, I want it to just, by default, highlight and invert the
+     * colors of the track it's on"): no [TRIG] held, the track the UI is on is the filled box; a [TRIG] held, that
+     * track's, as before */
+    int on = rt_held >= 0 && rt_held < RL_N ? t == rt_held : t == (int)RT_UI_TRACK;
+    BOX(c, x0, y0, 12, RL_BOX_H, &empty, on ? 1 : 4, 1);   /* 1 filled (inverted), 4 its outline */
 }
 
 /* v0.642 (owner, 2026-11-25: "an indicator at the top that just says Track Routing. When you hold them,
@@ -740,6 +745,7 @@ static u32 watch_sig D = 0;
 static int watch_left D = 0;
 static u32 watch_gen D = 0;
 static int watch_pat D = -2;
+static int watch_trk D = -1;                    /* 0.648-t14: the UI's track its last draw filled */
 u32 rt_pat_redraws D = 0;                       /* v0.644: redraws asked for a pattern change (the gate's check) */
 void rt_watch(void)
 {
@@ -750,9 +756,11 @@ void rt_watch(void)
     }
     int pat = rt_pat_cur;
     u32 gen = rt_gen;
+    int trk = (int)RT_UI_TRACK;
     if (watch_pat == -2) {                      /* just opened: what it shows now is what it drew */
         watch_pat = pat;
         watch_gen = gen;
+        watch_trk = trk;
     } else if (pat != watch_pat || gen != watch_gen) {
         if (pat != watch_pat) {
             planned = 0;                        /* the routes are another pattern's: re-planned at the draw */
@@ -760,6 +768,10 @@ void rt_watch(void)
         }
         watch_pat = pat;
         watch_gen = gen;
+        VIEW_DIRTY(rt_view);
+    }
+    if (trk != watch_trk) {                     /* 0.648-t14: another track: its box is the filled one */
+        watch_trk = trk;
         VIEW_DIRTY(rt_view);
     }
     const u8 *o = title_obj();

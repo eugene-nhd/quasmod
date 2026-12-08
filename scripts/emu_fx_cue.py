@@ -13,6 +13,12 @@ in page 2".
 - a knob turned there shows its value in its cell, and the marks are still there;
 - [FX] again opens TRACK ROUTING, its marks the second page's; NO goes back, the FX page's marks again;
 - no read below 0x40000000 by our code, no EXCEPTION. The screens are kept (--png-dir).
+
+0.648-t14 (owner, 2026-12-08: "the menu that goes to the track routing page is still long. That needs to be dots
+like everything else"): the marks are stock's own page dots now (route.c page_marks calls stock's routine, as our
+other pages do), so this checks them pixel for pixel as stock draws a two-page screen (stock's FLTR page, OS 1.11,
+in the emulator: page 1 a 3 x 3 square at x 125..127, screen rows 32..34, and one pixel at (126, 40); page 2 one
+pixel at (126, 33) and the square at rows 39..41). The v0.645 bars (3 x 17) fail it.
 """
 
 from __future__ import annotations
@@ -59,8 +65,9 @@ def main() -> int:
         P.settle(1_500_000)
 
     def marks(px):
-        """the right edge's page marks (x 125..127, below the bar): [(top row, bottom row, solid)], top to bottom;
-        solid: the middle column lit at the run's middle (an outline's is dark there)"""
+        """the right edge's page marks (x 125..127, below the bar): [(top row, bottom row, kind)], top to bottom;
+        kind (0.648-t14): "square" (every pixel of x 125..127 lit on every row of the run, 3 rows: the page shown),
+        "dot" (one row, only x 126 lit: another page), else "other" (v0.645's bars, or anything not stock's dots)"""
         rows = sorted({y for (x, y) in px if 125 <= x <= 127 and y >= 11})     # (the bar is rows 0..9)
         runs, start = [], None
         for y in rows + [None]:
@@ -71,17 +78,29 @@ def main() -> int:
                 start = prev = y
             else:
                 prev = y
-        return [(a, b, (126, (a + b) // 2) in px) for a, b in runs if a is not None]
+
+        def kind(a, b):
+            cols = [{x for x in (125, 126, 127) if (x, y) in px} for y in range(a, b + 1)]
+            if b - a == 2 and all(c == {125, 126, 127} for c in cols):
+                return "square"
+            if a == b and cols[0] == {126}:
+                return "dot"
+            return "other"
+        return [(a, b, kind(a, b)) for a, b in runs if a is not None]
 
     def bar_text_right(px):
         """the bar's right part (x 70..126, rows 1..8) beside MASTER FX: its dark pixels (letters on the white box)"""
         return sum(1 for x in range(70, 127) for y in range(1, 9) if (x, y) not in px)
 
+    # 0.648-t14: stock's two-page dots exactly (stock's FLTR page 1 and 2, OS 1.11, in the emulator)
+    STOCK_PAGE_ONE = [(32, 34, "square"), (40, 40, "dot")]
+    STOCK_PAGE_TWO = [(33, 33, "dot"), (39, 41, "square")]
+
     def page_one(m):
-        return len(m) == 2 and m[0][2] and not m[1][2] and m[0][1] < m[1][0]
+        return m == STOCK_PAGE_ONE
 
     def page_two(m):
-        return len(m) == 2 and not m[0][2] and m[1][2] and m[0][1] < m[1][0]
+        return m == STOCK_PAGE_TWO
 
     r.step = "fx page"
     h0 = u32("rt_hints")
@@ -113,14 +132,15 @@ def main() -> int:
     if "rt_fx_title" in lay or "rt_fx_titles" in lay:
         notes["leftover"] = "rt_fx_title still in the build"
 
-    facts["v0.645: the FX page: two page marks at the right edge, the first solid"] = (
+    facts["0.648-t14: the FX page: stock's page dots at the right edge, page 1 of 2 (as stock's FLTR page 1)"] = (
         (h1 or 0) > (h0 or 0) and page_one(marks(px1)))
     facts["v0.645: no YES:ROUTING text in the FX page's bar (nothing right of MASTER FX)"] = (
         bar_text_right(px1) == 0 and "rt_fx_title" not in lay)
-    facts["v0.645: a knob turned shows its value in its cell, the marks still there"] = (
+    facts["0.648-t14: a knob turned shows its value in its cell, the dots still there"] = (
         notes["knob: cells changed"] > 0 and page_one(marks(px2)))
-    facts["v0.645: TRACK ROUTING (the FX page's [FX] again): its marks show the second page"] = page_two(marks(px3))
-    facts["v0.645: NO back to the FX page: its marks again"] = page_one(marks(px4))
+    facts["0.648-t14: TRACK ROUTING (the FX page's [FX] again): stock's dots, page 2 of 2 (as stock's FLTR page 2)"] = (
+        page_two(marks(px3)))
+    facts["0.648-t14: NO back to the FX page: its dots again"] = page_one(marks(px4))
     facts["no read below 0x40000000 by our code"] = not r.low
     facts["no EXCEPTION"] = not r.faults
     notes["low"], notes["faults"] = r.low[:4], r.faults[:4]

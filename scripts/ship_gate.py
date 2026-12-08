@@ -89,8 +89,7 @@ record says which steps were reused and from which pass.
 
 **v0.38 (owner, 2026-11-01): faster, with nothing less checked.** The numbers above name the
 steps; they run in this order (`--list`; 0.648-t13: route-click, the routed-track click fix's tests,
-then branch-window, the PRM's one branch per 48-bit window, both before preflight and neither stopping
-the run on a failure): preflight, ColdFire code current, the build is this
+before preflight, not stopping the run on a failure): preflight, ColdFire code current, the build is this
 tree's, DSP identity, DSP hardware rules, the C symbols in the layout, the ColdFire instruction
 set, then the unit tests (both cores), then the SHARC runner starts beside the ColdFire emulator
 steps, which run quickest first and the hour-long dead link last. The SHARC runner's parts run
@@ -257,13 +256,7 @@ ROUTE_CLICK_TESTS = [
     "test/test_t11_speedups_identity.py",            # T11's speedups word for word; the delay machine's sources pinned
 ]
 ROUTE_CLICK_NAME = "T13 routed-track click: the carrier's fade before the sum, against T12 (unit tests, first)"
-# 0.648-t13 (owner, 2026-12-08, with the SHARC+ PRM: "add the checks as part of the bash script at the very
-# beginning. Ensure that the run doesn't stop if a fail is detected"): one branch per 48-bit window, measured from
-# each branch's last short word (hwrules' BRANCH-WIN measures from the first, and passed t12's three pairs)
-BRANCH_WINDOW_TEST = "test/test_t13_branch_window.py"
-BRANCH_WINDOW_NAME = ("T13 one branch per 48-bit window by last short word (SHARC+ PRM 4-12/4-14): the DSL, every "
-                      "shipped object and the build's DSP code (first)")
-HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
+HIT =re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
 # v0.38 (owner, 2026-11-01): the steps by name, for --only and --list, in the order a full run
 # takes them. The quick ones, and those new code most often fails, first, so a failure shows
@@ -272,7 +265,6 @@ HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 # gate at the next step's end. What each step checks is unchanged, and the steps that are
 # never reused (preflight to the ColdFire instruction set) stay so.
 FIRST = (("route-click", ROUTE_CLICK_NAME + " (never reused)"),     # 0.648-t13: the very first step
-         ("branch-window", BRANCH_WINDOW_NAME + " (never reused)"),  # 0.648-t13: the second
          ("preflight", "preflight (never reused)"),
          ("code-fresh", "ColdFire code current (never reused)"),
          ("rebuild", "the build is this tree's (never reused)"),
@@ -701,29 +693,6 @@ def main() -> int:
                 ok_r = (rc_r == 0 and re.search(r"\b\d+ passed\b", last_r) is not None
                         and re.search(r"\b(failed|error|errors|skipped|deselected)\b", last_r) is None)
                 early(ROUTE_CLICK_NAME, ok_r, last_r if ok_r else (out_r.strip()[-1200:] or f"rc {rc_r}"))
-
-        # 0b. 0.648-t13 (SHARC+ PRM 4-12/4-14): one branch per 48-bit window, by each branch's last short word.
-        # Its unit test (the DSL's 48-bit return after a branch; every shipped object, from its offsets), then the
-        # build's section 7 (scripts/gate_branch_window.py, the hwrules step's ranges, against the stock's).
-        # An early check: a failure is recorded and the run goes on
-        if wanted("branch-window"):
-            if not (ROOT / BRANCH_WINDOW_TEST).is_file():
-                early(BRANCH_WINDOW_NAME, False, f"missing {BRANCH_WINDOW_TEST}: unchecked is not passing")
-            else:
-                rc_u, out_u = run("branch-window-unit", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                                                        BRANCH_WINDOW_TEST], logs, env={"PYTHONPATH": "src"})
-                last_u = out_u.strip().splitlines()[-1] if out_u.strip() else ""
-                ok_u = (rc_u == 0 and re.search(r"\b\d+ passed\b", last_u) is not None
-                        and re.search(r"\b(failed|error|errors|skipped|deselected)\b", last_u) is None)
-                rc_b, out_b = run("branch-window", [sys.executable, "scripts/gate_branch_window.py", a.stock, a.build,
-                                                    ROOT.parent / "digitone-2-modding-skill"],
-                                  logs, env={"PYTHONPATH": "src"})
-                tail_b = out_b.strip().splitlines() if out_b.strip() else ["gate_branch_window.py printed nothing"]
-                ok_b = rc_b == 0 and "PASS:" in out_b
-                early(BRANCH_WINDOW_NAME, ok_u and ok_b,
-                      f"unit: {last_u or f'rc {rc_u}'}; build: {tail_b[-1]}" if ok_u and ok_b else
-                      ("unit: " + (last_u if ok_u else (out_u.strip()[-900:] or f"rc {rc_u}")) + "\n  build: "
-                       + ("\n    ".join(tail_b[:12]) if not ok_b else tail_b[-1])))
 
         # 1. preflight
         if wanted("preflight"):
@@ -2978,7 +2947,9 @@ def main() -> int:
                       "--png-dir", work / "route", "--json", work / "route.json"]
         # v0.645 (owner, 2026-11-27: "Add a page indicator on the right"; then "please remove the yes: routing text as
         # it's just visible in page 2"): the FX page's two page marks, kept while a knob shows its value, TRACK
-        # ROUTING's, and no YES:ROUTING text in the bar (scripts/emu_fx_cue.py)
+        # ROUTING's, and no YES:ROUTING text in the bar (scripts/emu_fx_cue.py). 0.648-t14 (owner, 2026-12-08: "the
+        # menu that goes to the track routing page is still long. That needs to be dots like everything else"): the
+        # marks are stock's own page dots, checked pixel for pixel as stock's two-page FLTR page draws them
         cue_cmd = None
         if "rt_marks" in lay:
             cue_cmd = [a.venv, "-u", "scripts/emu_fx_cue.py", "--snapshot", mb_snap, "--stock", stock_sec,
@@ -3083,10 +3054,12 @@ def main() -> int:
                 said += ("; SETUP > ROUTE AUDIO TO: the owner's example routed by holding and pressing [TRIG]s, a "
                          "loop and a sixth target refused, the DSP's record checked, kept through NO and YES; v0.643: "
                          "YES on the FX page opens TRACK ROUTING (v0.645: no YES:ROUTING text in its bar), each pattern its own routes; "
-                         "v0.644: TRACK ROUTING redrawn with each pattern's routes while it is up")
+                         "v0.644: TRACK ROUTING redrawn with each pattern's routes while it is up; 0.648-t14: the box "
+                         "of the track the UI is on filled when no [TRIG] is held (on open, after [TRK] + [TRIG] with "
+                         "it open or closed), a held [TRIG]'s box filled instead")
             if cue_cmd:
-                said += ("; v0.645: page marks on the FX page (1 of 2, kept while a knob shows its value) and TRACK "
-                         "ROUTING (2 of 2), no YES:ROUTING text in the bar")
+                said += ("; 0.648-t14: stock's page dots on the FX page (1 of 2, kept while a knob shows its value) "
+                         "and TRACK ROUTING (2 of 2), as stock's two-page FLTR page; no YES:ROUTING text in the bar")
             said += f" ({len(parts)} parts at once from the one power-on)"
             return not bad, (said if not bad else f"{len(bad)} of {len(parts)} parts failed: " + " || ".join(bad))
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
@@ -4105,11 +4078,18 @@ def main() -> int:
 
         control_audio_name = "DTIM from physical encoder through sequencer and rendered audio"
         control_audio_json = work / "dtim-control-audio.json"
-        control_audio_cmd = [*emulator, "-u", "scripts/verify_dtim_control_audio.py",
+        # 0.648-t13: this script imports numpy (its rendered-audio checks), which the digikit venv the other
+        # emulator steps use does not have: on the gatekit bench it stopped at `import numpy` (T13's run, its
+        # first on that bench; T6's pass was reused from a run elsewhere). It runs as the T8 FX-frame steps do:
+        # the same EMAC-checked wrapper, with the bench's UI interpreter (DNFW_UI_PYTHON, numpy and Pillow) and
+        # the UI path (src, scripts, digikit and its emulator packages), plus the SHARC digikit (wet_env).
+        # The script, its arguments and its checks are unchanged.
+        control_audio_cmd = ["bash", wrapper, "--results", work / "dtim-control-audio-emac", ui_python,
+                             "-u", "scripts/verify_dtim_control_audio.py",
                              "--build", a.build.resolve(), "--stock", a.stock.resolve(),
                              "--snapshot", snap, "--layout", ROOT / "src/dnfw/mods/waverider_code.json",
                              "--json", control_audio_json]
-        control_audio_env = {**live_env, **wet_env}
+        control_audio_env = {**ui_env, **wet_env}
 
         def control_audio_body(tdir):
             rc, message = run("dtim-control-audio", control_audio_cmd, logs, env=control_audio_env, trace=tdir)

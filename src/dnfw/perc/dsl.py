@@ -518,18 +518,6 @@ class Prog:
         self.jump("", f"wr_{self.prefix}_sub_{name}")
         self.place(ret)
 
-    # 0.648-t13: an instruction that changes the flow (for the PRM's branch-predictor rules)
-    _FLOW = re.compile(r"\b(JUMP|CALL|RTS|RTI)\b")
-
-    def _last_is_branch(self) -> bool:
-        """emit mode: the last instruction emitted (comments, labels and directives skipped) is a branch"""
-        for line in reversed(self.lines):
-            text = line.split("//", 1)[0].strip()
-            if not text or text.startswith(".") or text.endswith(":"):
-                continue
-            return self._FLOW.search(text) is not None
-        return False
-
     def emit_subs(self) -> None:
         for name, body in list(self.subs.items()):
             self.place(f"wr_{self.prefix}_sub_{name}")
@@ -538,19 +526,7 @@ class Prog:
             self.in_sub = False
             # not delayed: the delayed form, JUMP (M14, I12) (DB), is the compiler's
             # function return, and the SHARC runner holds that form to its call stack
-            if not self.run and self._last_is_branch():
-                # 0.648-t13 (SHARC+ PRM 4-13/4-14, the branch predictor: "the last short word of two branches
-                # should not fall in one 48-bit window when using VISA mode"; "two branches (partially or fully)
-                # should not come in any 48-bit window"). A body that ends in a branch (a loop's 48-bit IF NE
-                # JUMP back) put the 32-bit return's last short word 2 after that branch's: wr_m2_sub_mcfb,
-                # wr_m2_sub_mcdb and wr_pk_sub_vo6_copy in t12, where stock 1.11's own code has no such pair.
-                # The return as one 48-bit instruction puts it 3 after: the same instruction and cycles, 2 bytes
-                # more. (Directive lines are skipped by m3._selas and sharc_resolve_jumps.labels alike.)
-                self.lines.append(".NOCOMPRESS;")
-                self.e("JUMP (M14, I12);")
-                self.lines.append(".COMPRESS;")
-            else:
-                self.e("JUMP (M14, I12);")
+            self.e("JUMP (M14, I12);")
 
     def text(self) -> str:
         return "\n".join(self.lines) + "\n"

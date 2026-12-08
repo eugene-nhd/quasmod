@@ -727,10 +727,7 @@ def _check_idle_site(stock: bytes, obj: dict) -> None:
 # into the same L1 block (e.g. 36 bytes at 0x2dd328): the memory after boot is the
 # same, byte for byte, and the stream is shorter -- the DSP upload budget is the
 # stream's length (2026-10-14).
-# 0.648-t13: 36, stock's own smallest (its stream has 37 fill blocks, 7 under 64 bytes: five of 36, one of 40,
-# one of 48). One run of ours, 36..63 bytes, becomes a fill: 20 bytes of the 1 MiB upload freed, the memory after
-# boot the same byte for byte (was 64)
-FILL_MIN = 36
+FILL_MIN = 64
 
 
 def _blocks(at: int, payload: bytes) -> bytes:
