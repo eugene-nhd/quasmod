@@ -55,7 +55,7 @@ wr_m2z_loop_1.:
       R12 = 0x1;
       R1 = R1 AND R12;
       R1 = PASS R1;
-      IF EQ JUMP 0xbd809f;                   // -> wr_m2z_else_2.
+      IF EQ JUMP 0xbd809d;                   // -> wr_m2z_else_2.
       R8 = DM(0x2e1df4);
       R13 = LSHIFT R8 BY 8;
       R12 = 0x257ee8;
@@ -66,8 +66,7 @@ wr_m2z_loop_1.:
 .GLOBAL wr_m2z_loop_3.;
 wr_m2z_loop_3.:
       DM(I1, M6) = F0;
-      R12 = 0x1;
-      R10 = R10 - R12;
+      R10 = R10 - 1;
       IF NE JUMP 0xbd8098;                   // -> wr_m2z_loop_3.
 .GLOBAL wr_m2z_else_2.;
 wr_m2z_else_2.:
@@ -76,7 +75,7 @@ wr_m2z_else_2.:
       R8 = R8 + R12;
       DM(0x2e1df4) = R8;
       R0 = DM(0x2e1df0);
-      R0 = R0 - R12;
+      R0 = R0 - 1;
       DM(0x2e1df0) = R0;
       IF NE JUMP 0xbd8074;                   // -> wr_m2z_loop_1.
       R0 = 0x0;

@@ -30,6 +30,19 @@ typedef unsigned char u8;
 #define SET_PIXEL ((void (*)(void *, int, int, int))0x40113B90u)
 #define RL_PUT(ctx, x, y) SET_PIXEL((ctx), (x), (y), 1)
 #include "route_layout.h"
+#include "route_cpu.h"
+
+/* 0.648-t11 (option B3): each track's filter type, as the kit holds it (slide.c's SAMP_KIT, fmt.c's SOUND_FILTER) */
+#define RT_KIT (*(u8 *volatile *)0x800052a0u)
+#define RT_SOUND_FILTER 0xDF
+static int rt_cpu_over(const u16 *m)
+{
+    signed char kind[RL_N];
+    u8 *kit = RT_KIT;
+    for (int t = 0; t < RL_N; t++)
+        kind[t] = kit ? (signed char)kit[52 + 1163 * t + RT_SOUND_FILTER] : -1;
+    return rc_over((const unsigned short *)m, kind);
+}
 
 #define NOW (*(volatile u32 *)0x4058E8D4u)              /* the UI's clock (1,500 a second) */
 
@@ -399,7 +412,8 @@ static void replan(void)
     planned = 1;
 }
 
-/* S -> T added or taken away. -> 0, or why not ("MAX 5", "LOOP", "FULL") */
+/* S -> T added or taken away. -> 0, or why not ("MAX 5", "LOOP", "CPU", "FULL"). 0.648-t11: CPU, the effects the
+ * routes would then run could not all fit a frame (route_cpu.h); taking a route away is never refused */
 static const char *toggle_(int s, int t)
 {
     if (s < 0 || s >= RL_N || t < 0 || t >= RL_N || s == t)
@@ -415,6 +429,8 @@ static const char *toggle_(int s, int t)
         for (int u = 0; u < RL_N; u++)
             cand.mask[u] = rt_mask[u];
         cand.mask[s] |= (u16)(1u << t);
+        if (rt_cpu_over(cand.mask))
+            return "CPU";
         rl_solve(&cand);
         rt_solves++;
         if (!cand.fits)

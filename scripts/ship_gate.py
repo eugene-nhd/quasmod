@@ -233,6 +233,10 @@ TESTS += [
     "test/test_t8_route_bookkeeping.py",             # exact routing fan-in, fewer DDR accesses
     "test/test_t8_route_validation.py",              # exact ordered routes, carrier checks and fan-out cap
     "test/test_t8_fx_signatures.py",                 # FX zero signatures equal ordinary scans, even with unequal pointers
+    "test/test_t10_inject_identity.py",              # 0.648-t10: ping's one-pass inject, word for word T10a's
+    "test/test_t11_route_cpu.py",                    # 0.648-t11: the routing screen's CPU limit = the DSP's estimates
+    "test/test_t11_guard_floors.py",                 # 0.648-t11: the Monomachine machines' own guard floors
+    "test/test_t11_speedups_identity.py",            # 0.648-t11: the speedups word for word t11's; delay untouched; 3P/32
 ]
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
@@ -260,6 +264,11 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("fxload-chain", "routed FX chains: the guard and the effects' deadline, no overrun (SHARC)"),
        ("fxload-sampler", "the Digitakt's sample machines into MnM Reverb, routed and in their own slot (SHARC)"),
        ("fxload-load", "routed FX chains in a fuller project: no frame overrun (SHARC)"),
+       ("fxload-longchain", "T11 long FX chains (5 and 8 x MnM F+D, 6 x Reverb): none left dry, no overrun (SHARC)"),
+       ("voicecost-mnmA", "T11 Monomachine floors: SID, WAVE, DDRW, DENS worst block within floor / 1.25 (SHARC)"),
+       ("voicecost-mnmB", "T11 Monomachine floors: VO-6 and FM+ worst block within floor / 1.25 (SHARC)"),
+       ("voicecost-smpA", "T11 sample voices: WERP, STRETCH, REPITCH: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
+       ("voicecost-smpB", "T11 sample voices: GRID, SLICE: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
        ("t8-reverb-amp", "T8 reverb FX trigger envelopes on assembled DSP (SHARC)"),
        ("t8-fx-stress", "T8 audible stock-FM and routed FX stress without dropped voices (SHARC)"),
        ("t8-encoders", "T8 PLAY locks and native encoder packets (ColdFire)"),
@@ -271,6 +280,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("delayctrl", "BUG-05 / FR-03 DTIM fine input and note divisions (ColdFire)"),
        ("dtim-wet", "Monomachine DTIM wet pitch, sample counts and instruction budget (SHARC)"),
        ("dtim-native", "DTIM playback against the original Monomachine DSP"),
+       ("dtim-github", "Monomachine delay DSP sample-identical to GitHub v0.648 (SHARC)"),
        ("dtim-control-audio", "DTIM from physical encoder through sequencer and rendered audio"),
        ("functurn", "FUNC + turn (ColdFire)"),
        ("aniz", "start-up animation, every frame"),
@@ -2448,7 +2458,9 @@ def main() -> int:
         # v0.645 (owner, 2026-11-27: "test the Mono Machine reverb with the routings on Digitakt instruments within
         # (Sampler instruments)"): fxload-sampler
         fx_parts = {"fxload-route": ("R1,C1,C1o,C5", 120), "fxload-chain": ("C0,C2v,C3,C4v", 120),
-                    "fxload-sampler": ("S1,S2,S3,S4", 120), "fxload-load": ("C4,C2+4FM,C4+4FM", 48)}
+                    "fxload-sampler": ("S1,S2,S3,S4", 120), "fxload-load": ("C4,C2+4FM,C4+4FM", 48),
+                    # 0.648-t11 (owner, 2026-12-07: "I can't seem to chain more than four tracks at once"): B1 + B2
+                    "fxload-longchain": ("K5,K8,KR6", 48)}
         for fx_id, (fx_only, fx_blocks) in fx_parts.items():
             fx_js = work / f"{fx_id}.json"
             fx_cmd = [a.sharc_py, "-u", "scripts/emu_fx_load.py", "--image", a.stock, "--digikit", a.digikit_sharc,
@@ -2469,6 +2481,23 @@ def main() -> int:
                     return True, "; ".join(nums) or "every criterion met"
                 return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
             later(fx_id, dict(EMU)[fx_id], dict(EMU)[fx_id], [fx_cmd], fx_body)
+
+        # 0.648-t11 (owner, 2026-12-07, option A2; C2 measured, not taken): the guard's per-machine floors and the sample floor against
+        # each machine's worst block, measured as the guard measures it (scripts/emu_voice_costs.py)
+        for vc_group in ("mnmA", "mnmB", "smpA", "smpB"):
+            vc_id = f"voicecost-{vc_group}"
+            vc_js = work / f"{vc_id}.json"
+            vc_cmd = [a.sharc_py, "-u", "scripts/emu_voice_costs.py", "--image", a.stock, "--digikit", a.digikit_sharc,
+                      "--group", vc_group, "--check", "--json", vc_js]
+
+            def vc_body(tdir, vc_id=vc_id, vc_cmd=vc_cmd):
+                rc, out = run(vc_id, vc_cmd, logs, trace=tdir)
+                good = rc == 0 and "voice costs: PASS" in out
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+                if good:
+                    return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
+                return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
+            later(vc_id, dict(EMU)[vc_id], dict(EMU)[vc_id], [vc_cmd], vc_body)
 
         t8_amp_json = work / "t8-reverb-amp.json"
         t8_amp_globals = work / "t8-amp-native-globals.json"
@@ -3491,6 +3520,36 @@ def main() -> int:
 
         later("dtim-native", native_name, native_name,
               [native_cmd, [sha, wet_env["DNFW_DIGIKIT_SHARC"]]], native_body)
+
+        # 0.648-t10 (owner, 2026-12-07: "NEVER TOUCH DTIM or ALTER HOW IT SOUNDS"; "It used to be good
+        # with what's on the GitHub build"): the candidate's own assembled effects routine renders 38
+        # delay scenarios (types 12, 13 and 14) sample for sample as the published GitHub v0.648 image
+        # did: every output word, the whole delay ring and every delay state word
+        github_name = "Monomachine delay DSP sample-identical to GitHub v0.648 (SHARC)"
+        github_json = work / "dtim-github.json"
+        github_ref = ROOT / "test/v0648_reference/dtim_github_v0648.json"
+        github_cmd = [sys.executable, "-u", "scripts/verify_dtim_github.py", "--build", a.build.resolve(),
+                      "--json", github_json, "--jobs", "3"]
+
+        def github_body(tdir):
+            rc, message = run("dtim-github", github_cmd, logs, env=wet_env, trace=tdir)
+            if rc or not github_json.is_file():
+                return False, message[-1800:]
+            evidence = json.loads(github_json.read_text())
+            reference = json.loads(github_ref.read_text())
+            cases = evidence.get("cases", {})
+            matches = (evidence.get("ok") is True and evidence.get("build_sha256") == sha
+                       and evidence.get("section7_sha256") == hashlib.sha256(sec7).hexdigest()
+                       and evidence.get("reference_sha256") == hashlib.sha256(github_ref.read_bytes()).hexdigest()
+                       == "b0836e55ec7569be45aeecd594ecd8f711bc118828682a62e278f27870a36b87"
+                       and len(cases) == 38 and set(cases) == set(reference["scenarios"])
+                       and all(row.get("ok") is True and all(row.get("checks", {}).get(key) is True
+                                                             for key in ("blocks", "output", "ring", "state"))
+                               for row in cases.values()))
+            return matches, message[-1800:]
+
+        later("dtim-github", github_name, github_name,
+              [github_cmd, [sha, wet_env["DNFW_DIGIKIT_SHARC"]]], github_body)
 
 
         # v0.647: real ColdFire control and sequencer paths.

@@ -423,9 +423,11 @@ class Prog:
         else:
             self.place(skip)
 
-    def loop(self, counter: int, n_from: int, body, one: int = 12) -> None:
+    def loop(self, counter: int, n_from: int, body, one: int = 12, fast: bool | None = None) -> None:
         """for (counter = n_from; counter; counter--) body(). COUNTER is a scratch word
-        address (the body may use every register). ONE: a register body() leaves free."""
+        address (the body may use every register). ONE: a register body() leaves free.
+        FAST (0.648-t10): this loop's own count steps by Rn = Rn - 1 whatever the program's
+        `fast` is (None: the program's); the body is emitted as the program's, untouched."""
         self.iconst(0, n_from)
         self.st(counter, 0)
         top = self.label("loop")
@@ -434,28 +436,28 @@ class Prog:
             while True:
                 body()
                 self.ld(0, counter)
-                self._step_down(0, one)
+                self._step_down(0, one, fast)
                 self.st(counter, 0)
                 if self.r[0] == 0:
                     break
             return
         body()
         self.ld(0, counter)
-        self._step_down(0, one)
+        self._step_down(0, one, fast)
         self.st(counter, 0)
         self.jump("NE", top)
 
-    def _step_down(self, reg: int, one: int) -> None:
+    def _step_down(self, reg: int, one: int, fast: bool | None = None) -> None:
         """a loop's count, one less (v0.649 FAST: Rreg = Rreg - 1; before, and with FAST off: Rone = 1,
-        Rreg = Rreg - Rone)"""
-        if self.fast:
+        Rreg = Rreg - Rone). 0.648-t10: FAST given here wins over the program's"""
+        if self.fast if fast is None else fast:
             self.dec(reg)
         else:
             self.iconst(one, 1)
             self.iop(reg, reg, "-", one)
 
     def loop_r(self, counter: int, n_from: int | None, body, one: int = 12,
-               zero_ok: bool = False) -> None:
+               zero_ok: bool = False, fast: bool | None = None) -> None:
         """v0.42: loop() with the count in register COUNTER (no scratch word: two L2 accesses
         an iteration fewer). BODY must leave COUNTER alone (ONE it may use). N_FROM None: the
         count is in COUNTER already.
@@ -465,7 +467,7 @@ class Prog:
         effect's room cleared with a count of 0, writing zeros through memory). Run mode skips
         the same way and counts it in LOOP_GUARD_HITS: the tests hold that to 0, so a guard that
         fires is still a bug upstream, only no longer a hang. ZERO_OK: a count of 0 is one the
-        caller means (no rounds), not counted; less than 0 still is."""
+        caller means (no rounds), not counted; less than 0 still is. FAST: as loop()'s."""
         skip = None
         if n_from is not None:
             self.iconst(counter, n_from)
@@ -486,12 +488,12 @@ class Prog:
                 before = self.r[counter]
                 body()
                 assert self.r[counter] == before, f"loop_r: the body changed its count R{counter}"
-                self._step_down(counter, one)
+                self._step_down(counter, one, fast)
                 if self.r[counter] == 0:
                     break
             return
         body()
-        self._step_down(counter, one)
+        self._step_down(counter, one, fast)
         self.jump("NE", top)
         if skip is not None:
             self.place(skip)

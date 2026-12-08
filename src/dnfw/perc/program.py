@@ -86,6 +86,9 @@ STEAL_STRIKES = 2
 # stretch (a gap in a loop, leading silence) never rests it. 0 for the Machinedrum's and the
 # Monomachine's slots: their count as before
 GATE_OFF = 0x3180
+# 0.648-t11 (owner, option A2): this block's floor for the slot being admitted, its machine's (guard.FLOOR_MNM; FLOOR
+# for PERC's own and any other), written in the slot loop before guard.around reads it. One word after GATE's 16
+FLOOR_OFF = 0x31C0
 # 0.648-t6: a Monomachine slot plays once the Digibank stand-in is whole (dnfw.mnm.dpro.ready: L.DG w = 32)
 MNM_BANK_DONE = 32
 MNM_QUIET_LEVEL = 2.0 ** -16                # -96 dB: an AMP envelope's tail and a filter's are under it
@@ -132,6 +135,35 @@ def raw_type(p: Prog, d: int) -> None:
     p.iop(10, 9, "+", 9)
     half(p, d, 148, 10)
 
+
+
+def mnm_floors() -> dict[int, int]:
+    """0.648-t11 (A2): Monomachine machine type -> its guard floor (guard.FLOOR_MNM by name, at most guard.FLOOR;
+    a machine not measured keeps FLOOR)"""
+    from . import guard as G
+    from ..mnm import machines as MMx
+    return {ty: min(G.FLOOR_MNM.get(name, G.FLOOR), G.FLOOR) for ty, name in zip(MMx.TYPES, MMx.NAMES)}
+
+
+def _machine_floor(p: Prog, L) -> None:
+    """0.648-t11 (A2): the floor of the machine slot t plays this block (R2, raw_type's) into the scratch's
+    FLOOR_OFF word: guard.FLOOR, or its Monomachine machine's (mnm_floors). Runs between raw_type, which
+    clobbered R0, R1, R10, R12, and _render_type, which sets R3 and R12 afresh: clobbers R10, R12 only.
+    0.648-t11 (owner: "Yes, margin + speedups"): the comparisons only for a type at or above the first with a
+    floor of its own: a native slot (types below the Monomachine's) pays 5 instructions, not 26. R10 and the word
+    are as before for every type; R12 (dead: _render_type loads it before it reads it) may differ."""
+    from . import guard as G
+    p.iconst(10, G.FLOOR)
+    own = [(ty, fl) for ty, fl in sorted(mnm_floors().items()) if fl != G.FLOOR]
+
+    def scan():
+        for ty, fl in own:
+            p.iconst(12, ty)
+            p.if_(2, "EQ", 12, lambda fl=fl: p.iconst(10, fl), kind="i")
+    if own:
+        p.iconst(12, own[0][0])
+        p.if_(2, "GE", 12, scan, kind="i")
+    p.st(L.md.mnm.scratch + FLOOR_OFF, 10)
 
 
 def _render_type(p: Prog) -> None:
@@ -834,6 +866,7 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     p.iop(12, 11, "+", 12)
     p.seti(4, 12, "record: 0x2554b8 + 0x234 t")
     raw_type(p, 2)
+    _machine_floor(p, L)                       # 0.648-t11: this slot's floor, its machine's (A2)
     _render_type(p)                           # R2=5, R3=1 for Monomachine; native range skips the chain
     p.ipass(0, 2)
     p.iconst(12, MACHINE_TYPE)
@@ -859,7 +892,8 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     G.around(p, L.C["t"], G.COST_PERC, BUFFERS, lambda: voice(p, L),   # v0.27: if it fits in the frame
              rests=L.md.mnm.scratch + RESTS_OFF, rest_blocks=MNM_QUIET_BLOCKS,   # v0.36: else, the second
              strikes=L.md.mnm.scratch + STRIKES_OFF, steal_at=STEAL_STRIKES,       # time in a note, stolen
-             limit=G.LIMIT_PERC)                                                    # v0.49: after the samples' share
+             limit=G.LIMIT_PERC,                                                    # v0.49: after the samples' share
+             floor_word=L.md.mnm.scratch + FLOOR_OFF)                               # 0.648-t11: its machine's floor
     p.jump("", nxt)
     # not PERC: its voice is silenced, so a track that comes back to PERC starts clean
     # (v0.12: v0.11 resumed what it had left ringing)

@@ -92,6 +92,21 @@ FLOOR = 60_000                   # what a Machinedrum or Monomachine voice is ex
 # had played, and the runner's stress step G left the ONESHOT out: a P-I voice whose machine changed between
 # blocks ran past PERC's limit, into the time held for the sample)
 FLOOR_SMP = 30_000
+# 0.648-t11 (owner, 2026-12-07, option C2: "Sample voices at 1.25 x last, floor 1.25 x the measured worst"): NOT
+# taken. Its premise was a sample voice's worst block of 18.3k (the cost words); but a retrigger's block (two notes,
+# dnfw.sampler.program's settle) stores half what it cost, and costs 30k..37.7k (scripts/emu_voice_costs.py, timed
+# clock: WERP 2 x 18,853). A floor of 1.25 x 18.3k = 23k would expect a retrigger 10k..15k a voice under its cost,
+# against the reserve the voices' guard keeps free (P/8 then; 3P/32 since). So the expected stays t10's: the last block's cost x 1.5, at least
+# FLOOR_SMP. SMP_MARGIN_SHIFT: the expected = last + last >> it (1: x 1.5)
+SMP_MARGIN_SHIFT = 1
+# 0.648-t11 (owner, option A2: "Per-machine floor"): a Monomachine voice's floor is its own machine's, the
+# machine the frame gives the slot this block (so a lock that changes the machine is held to the new one's):
+# 1.5 x the worst block measured for it, never above FLOOR. PERC's own machines (the Machinedrum's, type 5) keep
+# FLOOR. Measured 2026-12-07 (scripts/emu_voice_costs.py, groups mnmA and mnmB, timed clock, a note every 8
+# blocks): every machine's worst is its first block once the slot becomes that machine, 35,487..35,558 (its
+# state set up); VO-6's is a steady block, 43,119 (x 1.5 over FLOOR: FLOOR). Rounded up to 100s.
+FLOOR_MNM: dict[str, int] = {"SID 6581": 53_300, "DPRO-WAVE": 53_300, "DPRO-DDRW": 53_300, "DPRO-DENS": 53_300,
+                             "VO-6": 60_000, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400}
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000
 
 
@@ -150,7 +165,7 @@ def entry(p) -> None:
 
 
 def tail_limit(p) -> None:
-    """v0.32: LIMIT = min(0.6 P, max(P - TAIL - P/8, P/4)), P the frame's length (R9 on entry).
+    """v0.32: LIMIT = min(0.6 P, max(P - TAIL - 3P/32, P/4)) (0.648-t11; P/8 until t10), P the frame's length (R9 on entry).
     TAIL: the last frame's busy stretch after our entry (idle_load's AFTER moved on: the idle
     task ran since) less our own time then (OURS_END - PREV_MARK), held at its peak and eased
     by 1/4096 a frame; a reading that is not between 0 and 0.7 P is not taken. With no reading
@@ -188,8 +203,10 @@ def tail_limit(p) -> None:
     p.ld(10, MARK)
     p.st(PREV_MARK, 10)
     p.e("R10 = R13 - R8;", "P - TAIL")
-    p.lsh(11, 13, -3)
-    p.e("R10 = R10 - R11;", "less P/8")
+    p.lsh(11, 13, -4)                          # 0.648-t11 (owner, 2026-12-07: "Yes, margin + speedups"): the
+    p.e("R10 = R10 - R11;", "less P/16")       # reserve is 3P/32 (P/16 + P/32; v0.32..t10: P/8). 8FM left the
+    p.lsh(11, 13, -5)                          # sample voice out on the block after each note by <= 4,938 against
+    p.e("R10 = R10 - R11;", "and P/32: 3P/32")  # P/8; all of it the stock's FM note-on, none of it ours
     p.lsh(11, 13, -2)
     p.e("COMP(R10, R11);")
     p.jump("GE", done)
@@ -381,8 +398,8 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
                 p.iop(12, 11, "+", 12)
                 p.seti(4, 12)
                 p.ldi(13, 0, 4, "its last cost")
-                p.lsh(12, 13, -1)
-                p.iop(13, 13, "+", 12)         # x 1.5
+                p.lsh(12, 13, -SMP_MARGIN_SHIFT)
+                p.iop(13, 13, "+", 12)         # x 1.5 (SMP_MARGIN_SHIFT; 0.648-t11's C2 not taken)
                 p.iconst(12, FLOOR_SMP)        # v0.646: the samples' time held at FLOOR_SMP at least (was FLOOR)
                 p.iop(13, 13, "MAX", 12)
                 p.ld(8, RESERVE)
@@ -405,7 +422,8 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
 
 def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = None,
            rest_blocks: int = 0, strikes: int | None = None, steal_at: int = 1,
-           limit: int = LIMIT, struck: int | None = None, stop=None, floor: int = FLOOR) -> None:
+           limit: int = LIMIT, struck: int | None = None, stop=None, floor: int = FLOOR,
+           settle=None, floor_word: int | None = None, margin_shift: int = 1) -> None:
     """VOICE() if it fits, else the slot's buffer zeroed and the skip counted. T_WORD:
     the scratch word holding the slot; COST: the slots' cost words; BUFFERS: the track
     buffers' pointers (0x254a60). v0.36: RESTS (the slots' rest counters) given, a voice
@@ -416,7 +434,12 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     STOP (a sample voice): left out a second time in one note (STRUCK's bit t set by the
     first), STOP() ends the voice until its next note, instead of a crunchy flicker. v0.646: FLOOR the
     least it is expected to cost (a sample voice's FLOOR_SMP); a slot not ACTIVE is left out quietly
-    when it does not fit (no strike, no stop, no steal, not counted, not flagged)."""
+    when it does not fit (no strike, no stop, no steal, not counted, not flagged). 0.648-t10: SETTLE,
+    when given, runs after a played voice's cost is stored (R8 the cost, I5 its cost word): the caller
+    may store a truer cost for the next block (a sample voice's two-note retrigger block). 0.648-t11:
+    FLOOR_WORD, when given, the word holding this voice's floor this block (the caller's per-machine
+    floor, A2), read in place of FLOOR; MARGIN_SHIFT the expected cost's margin, last + last >> it
+    (1: x 1.5, every voice's; guard.SMP_MARGIN_SHIFT, a sample voice's)."""
     skip = p.label("gskip")
     done = p.label("gdone")
     quiet = p.label("gquiet")
@@ -430,9 +453,12 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     p.iop(9, 10, "+", 9)
     p.seti(5, 9)
     p.ldi(9, 0, 5, "this slot's last cost")
-    p.lsh(10, 9, -1)
-    p.iop(9, 9, "+", 10)                       # x 1.5
-    p.iconst(10, floor)                        # v0.646: the caller's floor (a sample voice's: FLOOR_SMP)
+    p.lsh(10, 9, -margin_shift)
+    p.iop(9, 9, "+", 10)                       # x 1.5 (MARGIN_SHIFT 1)
+    if floor_word is None:
+        p.iconst(10, floor)                    # v0.646: the caller's floor (a sample voice's: FLOOR_SMP)
+    else:
+        p.ld(10, floor_word, "0.648-t11: this voice's machine's floor (A2)")
     p.iop(9, 9, "MAX", 10)
     p.iop(8, 8, "+", 9)
     p.ld(10, limit)
@@ -448,6 +474,8 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     p.iop(9, 10, "+", 9)
     p.seti(5, 9)
     p.sti(0, 5, 8)
+    if settle is not None:
+        settle()
     p.jump("", done)
     p.place(skip)
     p.comment("no time left in this frame: the voice is silent this block (its state kept),")

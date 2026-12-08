@@ -3070,8 +3070,17 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
         p.seti(2, 12)
         p.iconst(0, 0)
         vs(p, "on", 0)
+    def settle():
+        # 0.648-t10: a retrigger's block renders two notes (the old one fading out, then the new one:
+        # C['add'] set by a_pass). The next block renders the new note alone, so keep half the
+        # measured cost as the slot's: x 1.5 of both notes expected a single note to cost about
+        # three times its own (T9's gate: 53,704 expected, 17,457 spent), and left it out. A block
+        # with one note keeps its measured cost exactly as before.
+        p.ld(0, L.C["add"])
+        p.ifz(0, "NE", lambda: (p.lsh(8, 8, -1), p.sti(0, 5, 8)))
     G.around(p, L.C["t"], G.COST_SMP, PP.BUFFERS, lambda: stereo_voice(p, L),   # FR-02: both sides inside the existing voice guard
-             struck=G.STRUCK, stop=stop, floor=G.FLOOR_SMP)                 # v0.646: a sample voice's own floor
+             struck=G.STRUCK, stop=stop, floor=G.FLOOR_SMP,                 # v0.646: a sample voice's own floor
+             settle=settle, margin_shift=G.SMP_MARGIN_SHIFT)                # x 1.5 (C2 not taken)
     p.jump("", nxt)
     p.place(other)                           # not a sample machine: its voice off
     stereo_free_t(p, L)

@@ -63,7 +63,9 @@ def test_routing_bit_identity_and_redundant_ddr_elimination(mode):
             assert sum(inj <= a < inj+128 for a in old.writes) == 64
             assert sum(inj <= a < inj+128 for a in new.reads) == 0
             assert sum(inj <= a < inj+128 for a in new.writes) == 32
-            assert old_steps - new_steps == 134
+            # T8: 134 fewer; 0.648-t10: the 32-sample add loop's count steps by Rn = Rn - 1 (loop_r fast=True),
+            # one instruction a sample, 32 more; every memory word read and written as above
+            assert old_steps - new_steps == 134 + 32
         elif mode == 'fanin':
             assert old.reads == new.reads and old.writes == new.writes
 

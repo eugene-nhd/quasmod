@@ -115,6 +115,18 @@ CONFIGS["S3"] = ("ONESHOT with MnM Reverb in its own filter slot (no route)", {}
                  {0: (P2.REVERB, REVERB)})
 CONFIGS["S4"] = ("ONESHOT playing; the route to MnM Reverb put in at block 20, out at 60",
                  {FX1: (P2.REVERB, REVERB)}, lambda b: {0: [FX1]} if ROUTE_ON <= b < ROUTE_OFF else {})
+# 0.648-t11 (owner, 2026-12-07: "I can't seem to chain more than four tracks at once ... ideally, I should be able to
+# rack or route as many tracks as I want without issue"; options B1 + B2): long chains of the heavier effects, the
+# ONESHOT into FX tracks 4.. in a row. Until 0.648-t10 a fifth MNM F+D (K5) was left dry every block at 0.77 load and
+# three of five REVERBs ran. Checked (LONG): no overrun, no voice left out, no effect left dry once the chain is up
+# (after SETTLE blocks: the effects' budget grows P/16 a frame from what they took, dnfw.mfx2.program.deadline)
+_LONG_FX = (4, 5, 6, 7, 8, 9, 10, 11)
+for _n, _k, _c, _cnt in (("K5", P2.MCHN2, FILT, 5), ("K8", P2.MCHN2, FILT, 8), ("KR6", P2.REVERB, REVERB, 6)):
+    _ts = _LONG_FX[:_cnt]
+    CONFIGS[_n] = (f"ONESHOT -> {_cnt} x { {P2.MCHN2: 'MnM F+D', P2.REVERB: 'Reverb'}[_k] } chained (0.648-t11)",
+                   {t: (_k, _c) for t in _ts}, {0: [_ts[0]], **{a: [b] for a, b in zip(_ts, _ts[1:])}})
+LONG = ("K5", "K8", "KR6")
+SETTLE = 16
 ONCE = ("R1", "S4")                          # the configurations whose notes come once, at block 1
 CONFIGS["R1"] = ("ONESHOT playing; the route to the FX track (MnM Filter open) put in at block 20, out at 60",
                  {4: (P2.MFILT, OPEN_FILT)}, lambda b: {0: [4]} if ROUTE_ON <= b < ROUTE_OFF else {})
@@ -735,6 +747,11 @@ def check(cfgs: dict) -> dict:
           f"({len(c.get('ddr_pages_written', {}))} pages{', outside: ' + ' '.join(out[:4]) if out else ''})"] = not out
         if name in LIGHT:
             f[f"{name}: no voice left out, no effect left dry"] = c["voices_left_out"] == 0 and c["tracks_left_dry"] == 0
+        if name in LONG:                         # 0.648-t11: once the chain is up, every effect runs every block
+            rows = c.get("per_block", [])
+            late = (rows[-1]["mfx_skips"] - rows[SETTLE]["mfx_skips"]) if len(rows) > SETTLE else None
+            f[f"{name}: no voice left out; no effect left dry after block {SETTLE} ({late} dry; "
+              f"{c['tracks_left_dry']} in all)"] = c["voices_left_out"] == 0 and late == 0
         if name == "C1o":
             r = c.get("exact_filter", {}).get("residual_db")
             f[f"C1o: MnM Filter open = the exact filter on the DSP's own coefficients ({r} dB under it)"] = (

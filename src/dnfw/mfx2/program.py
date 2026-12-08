@@ -155,7 +155,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            "injm", *(f"injv{u}" for u in range(16)), *(f"sa{u}" for u in range(16)), *(f"sb{u}" for u in range(16)),
            "ju", "jn", "jv", "jp", "ninj", "nstale",
            "amp_mask", *(f"amp_sustain{v}" for v in range(16)),
-           "reverb_amp", "reverb_seen")
+           "reverb_amp", "reverb_seen",
+           "fxpeak")                                # 0.648-t11: the effects' own time, held at its peak (deadline)
 
 
 class Layout:
@@ -278,9 +279,18 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # frame, held at its peak and eased by 1/4096 a frame, at least P/8; DL at least P/4. P the frame's
 # length the voices' guard measured (666,667 until it has). Emit only: the runner's clock does not
 # move, so there every effect runs (the model's); its mfx2 step feeds the clock to make one skip.
-EST = {CHORUS: 24_000, FLANGER: 22_000, PHASER: 22_000, REVERB: 48_000, MFILT: 12_000, MDLY: 16_000,
-       MCHN: 28_000, MCHN2: 36_000}                                          # cycles a voice, x ~2 the instructions
+# 0.648-t11 (owner, 2026-12-07, option B1): EST each effect's measured cost x 1.25, cycles a track (until t10 hand
+# estimates, x ~2 the instructions: MNM F+D v2 36,000, REVERB 48,000). Measured on emu_fx_load's timed clock
+# with every effect admitted: chains of 2 and of 6 tracks of one effect, ONESHOT feeding the first; a track's
+# cost = the worst block's difference / 4 (the effects' own time, EMUCLK from ENTRY to the exit): CHORUS 17,936,
+# FLANGER 17,118, PHASER 14,714, REVERB 25,488, MFILT 8,168, MDLY 12,000, MCHN 16,921, MCHN2 20,012; the pass's own
+# work 6,803 a frame (csrc/waverider/route_cpu.h's RC_OVERHEAD, x 1.25). Rounded up to 100s.
+EST = {CHORUS: 22_500, FLANGER: 21_400, PHASER: 18_400, REVERB: 31_900, MFILT: 10_300, MDLY: 15_000,
+       MCHN: 21_200, MCHN2: 25_100}
 P_DEFAULT = 666_667
+# 0.648-t11 (B2): the effects' budget, in sixteenths of the frame: at least 3 (t10's fixed budget), at most 5; between,
+# the effects' held peak + 1/16 (deadline). The code makes them by shifts: 3/16 = 1/8 + 1/16, 5/16 = 1/4 + 1/16
+DL_LEAST_SIXTEENTHS, DL_MOST_SIXTEENTHS, DL_STEP_SIXTEENTHS = 3, 5, 1
 # v0.637d (the owner's unit: with Overbridge's USB connected an effect left no sound, back once the USB
 # was unplugged): v0.637b/c cleared CBUFEN, BDCST1/9 and BR0/8 for the effects' whole run. An interrupt
 # that lands in it (Overbridge's USB and TDM ones, only live with the USB connected) runs in the mode it
@@ -290,19 +300,25 @@ P_DEFAULT = 666_667
 MODE1_OFF = 0x200000                                                  # PEYEN
 
 
-def deadline(p: Prog) -> None:
-    """At the entry: ENTRY = EMUCLK, and DL = 3/16 of the frame (PERIOD, or P_DEFAULT when PERIOD is
-    0 or out of reason). v0.637, the owner's unit (2026-11-24: every effect silent): the first build
-    counted the effects' time from MARK0 and left a track dry once MARK0 + its cost passed a deadline
-    near the frame's end. On the instrument the effects run where MARK0 is a frame old, so every
-    track was always late, and the emulator (whose clock stands still) never showed it. Now the
-    effects' own time is what is limited: they may take 3/16 of a frame between them, wherever in
-    the frame they run (the voices' guard sees the rest: their TAIL includes the effects).
+def deadline(p: Prog, L: "Layout") -> None:
+    """At the entry: ENTRY = EMUCLK, and DL the effects' budget this frame. v0.637, the owner's unit (2026-11-24:
+    every effect silent): the first build counted the effects' time from MARK0 and left a track dry once MARK0 +
+    its cost passed a deadline near the frame's end. On the instrument the effects run where MARK0 is a frame
+    old, so every track was always late, and the emulator (whose clock stands still) never showed it. Now the
+    effects' own time is what is limited, wherever in the frame they run (the voices' guard sees the rest: their
+    TAIL includes the effects).
+    0.648-t11 (owner, 2026-12-07, options B1 + B2: "I can't seem to chain more than four tracks at once"): until
+    t10 DL was a fixed 3/16 of the frame, and a fifth MNM F+D in a chain was left dry every block at 0.77 load.
+    DL is now FXPEAK + P/16, held to 3/16 P .. 5/16 P: FXPEAK the effects' own time (finish), held at its peak and
+    eased by 1/4096 a frame as the voices' TAIL is. So the effects may take up to 5/16 of the frame, but never
+    more than P/16 over what they took before: the voices' guard keeps 3P/32 of the frame free over its TAIL (P/8
+    until t10; owner, 2026-12-07), and the effects' time can grow by at most P/16 of it from one frame to the next,
+    before TAIL has seen it: P/32 stays free even then.
     Clobbers R8, R10, R11, R13."""
     if p.run:
         return
-    p.comment("v0.637: the effects' budget (dnfw.mfx2.program.deadline)")
-    gotp, bad, low = (p.label(x) for x in ("pgot", "pbad", "plow"))
+    p.comment("v0.637: the effects' budget (dnfw.mfx2.program.deadline); 0.648-t11: FXPEAK + P/16 in 3/16..5/16 P")
+    gotp, bad, lo_ok, hi_ok = (p.label(x) for x in ("pgot", "pbad", "dllo", "dlhi"))
     p.e("R11 = EMUCLK;")
     p.st(G.MFX_ENTRY, 11)
     p.ld(13, G.PERIOD)
@@ -315,9 +331,22 @@ def deadline(p: Prog) -> None:
     p.place(bad)
     p.iconst(13, P_DEFAULT)
     p.place(gotp)
-    p.lsh(10, 13, -3)
+    p.ld(10, L.X["fxpeak"])
     p.lsh(11, 13, -4)
-    p.e("R10 = R10 + R11;", "3/16 of the frame (the stock's silent frame alone is 62 % of it)")
+    p.e("R10 = R10 + R11;", "the effects' peak + P/16")
+    p.lsh(11, 13, -3)
+    p.lsh(8, 13, -4)
+    p.e("R11 = R11 + R8;", "3/16 P, the least")
+    p.e("COMP(R10, R11);")
+    p.jump("GE", lo_ok)
+    p.e("R10 = PASS R11;")
+    p.place(lo_ok)
+    p.lsh(11, 13, -2)
+    p.e("R11 = R11 + R8;", "5/16 P, the most")
+    p.e("COMP(R10, R11);")
+    p.jump("LE", hi_ok)
+    p.e("R10 = PASS R11;")
+    p.place(hi_ok)
     p.st(G.MFX_DL, 10)
 
 
@@ -346,14 +375,32 @@ def in_time(p: Prog, kind: int, then) -> None:
     p.place(done)
 
 
-def finish(p: Prog) -> None:
-    """At the exit: our effects' end, from MARK, for the next frame's POST. Clobbers R10, R11."""
+def finish(p: Prog, L: "Layout") -> None:
+    """At the exit: our effects' end, from MARK, for the next frame's POST; 0.648-t11: FXPEAK, the effects' own
+    time this frame (EMUCLK - ENTRY) if over the peak, else the peak eased by 1/4096 (deadline). A reading
+    that is not between 0 and P_DEFAULT is not taken. Clobbers R10, R11, R13."""
     if p.run:
         return
+    take, keep = p.label("pktake"), p.label("pkkeep")
     p.e("R10 = EMUCLK;")
     p.ld(11, G.MARK)
-    p.e("R10 = R10 - R11;")
-    p.st(G.MFX_REL, 10)
+    p.e("R11 = R10 - R11;")
+    p.st(G.MFX_REL, 11)
+    p.ld(11, G.MFX_ENTRY)
+    p.e("R10 = R10 - R11;", "0.648-t11: the effects' own time this frame")
+    p.jump("LE", keep)
+    p.iconst(11, P_DEFAULT)
+    p.e("COMP(R10, R11);")
+    p.jump("GE", keep)
+    p.ld(13, L.X["fxpeak"])
+    p.lsh(11, 13, -12)
+    p.e("R13 = R13 - R11;", "the peak eased by 1/4096 (about 3 s)")
+    p.e("COMP(R10, R13);")
+    p.jump("GT", take)
+    p.e("R10 = PASS R13;")
+    p.place(take)
+    p.st(L.X["fxpeak"], 10)
+    p.place(keep)
 
 
 def _init(p: Prog, L: Layout, kind: int) -> None:
@@ -854,7 +901,7 @@ def _voices(p: Prog, L: Layout) -> None:
         p.iconst(12, A[arr])
         p.seti(1, 12)
         p.iconst(0, v)
-        p.loop_r(10, 16, lambda: p.stpost(1, 0), one=12)
+        p.loop_r(10, 16, lambda: p.stpost(1, 0), one=12, fast=True)
     p.ld(0, PP.TRIG_WORD)
     p.lsh(0, 0, -16)
     p.st(X["trig16"], 0, "the note-on mask, a bit a voice")
@@ -933,7 +980,7 @@ def _voices(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["v"], 8)
-    p.loop(X["k"], 16, voice)
+    p.loop(X["k"], 16, voice, fast=True)
 
     # the carriers: kept while still their track's, else the newest voice (NONE when the track has none)
     p.iconst(0, 0)
@@ -967,7 +1014,7 @@ def _voices(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["t"], 8)
-    p.loop(X["k"], 16, carrier)
+    p.loop(X["k"], 16, carrier, fast=True)
 
 
 def _routes(p: Prog, L: Layout) -> None:
@@ -984,7 +1031,7 @@ def _routes(p: Prog, L: Layout) -> None:
     p.st(X["inm"], 0)
     p.iconst(12, A["TGT"])
     p.seti(1, 12)
-    p.loop_r(10, 16, lambda: p.stpost(1, 0), one=12)
+    p.loop_r(10, 16, lambda: p.stpost(1, 0), one=12, fast=True)
     p.ld(0, X["w0"])
     p.lsh(0, 0, -16)
     p.iconst(1, ROUTE_MAGIC)
@@ -1021,7 +1068,7 @@ def _routes(p: Prog, L: Layout) -> None:
                 p.iconst(12, 1)
                 p.iop(8, 8, "+", 12)
                 p.st(X["i"], 8)
-            p.loop(X["k"], 16, place)
+            p.loop(X["k"], 16, place, fast=True)
             p.ld(0, X["seen"])
             p.iconst(1, 0xFFFF)
             p.if_(0, "EQ", 1, lambda: (p.iconst(0, 1), p.st(X["rv"], 0)), kind="i")
@@ -1101,7 +1148,7 @@ def _routes(p: Prog, L: Layout) -> None:
                         p.st(X["outm"], 0)
                     p.ifz(4, "NE", bit)
                     p.lsh(15, 15, -1)
-                p.loop_r(14, 16, target)
+                p.loop_r(14, 16, target, fast=True)
                 p.iconst(0, 16)
                 p.st(X["u"], 0)
                 p.iconst(0, 0)
@@ -1112,7 +1159,7 @@ def _routes(p: Prog, L: Layout) -> None:
             p.iconst(12, 1)
             p.iop(8, 8, "+", 12)
             p.st(X["t"], 8)
-        p.loop(X["k"], 16, one)
+        p.loop(X["k"], 16, one, fast=True)
     p.ld(0, X["rv"])
     p.ifz(0, "NE", targets)
     p.ld(0, X["rv"])
@@ -1221,7 +1268,7 @@ def _effects_scan(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["t"], 8)
-    p.loop(X["k"], 16, one)
+    p.loop(X["k"], 16, one, fast=True)
 
 
 def _gather(p: Prog, L: Layout) -> None:
@@ -1303,7 +1350,7 @@ def _gather(p: Prog, L: Layout) -> None:
                         p.fop(0, 0, "+", 2)
                         p.stpost(3, 0)
                         p.stpost(1, 5)
-                    p.loop_r(10, 64, add, one=12)
+                    p.loop_r(10, 64, add, one=12, fast=True)
                 p.ld(2, X["full"])
                 p.ifz(2, "NE", summed)
             p.if_(9, "EQ", 8, carrier, other, kind="i")
@@ -1314,7 +1361,7 @@ def _gather(p: Prog, L: Layout) -> None:
             p.ldi(0, 0, 1)                       # routed audio its chain made of last block's INJ, and it
             p.seti(1, 0)                         # is summed onto the carrier as any voice of the track
             p.iconst(0, 0)
-            p.loop_r(10, 32, lambda: p.stpost(1, 0), one=12)
+            p.loop_r(10, 32, lambda: p.stpost(1, 0), one=12, fast=True)
             mine()
 
         def either():
@@ -1325,7 +1372,7 @@ def _gather(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["v"], 8)
-    p.loop(X["i"], 16, voice)
+    p.loop(X["i"], 16, voice, fast=True)
 
 
 def _guard(p: Prog, L: Layout, reset: bool) -> None:
@@ -1336,21 +1383,24 @@ def _guard(p: Prog, L: Layout, reset: bool) -> None:
     p.ld(8, X["c"])
     _lanes(p, 1, 8)
     p.iconst(2, 0)
-    p.iconst(13, 0xFF)
+    # 0.648-t11 (owner: "Yes, margin + speedups"): the largest exponent byte as the largest (w AND 0x7FFFFFFF),
+    # shifted once after the loop: x >> 23 is monotone on 0..2^31-1, so max((w >> 23) AND 0xFF) = (max(w AND
+    # 0x7FFFFFFF)) >> 23, the same byte for every word (zeros, denormals, infinities, NaNs). One instruction less a word
+    p.iconst(13, 0x7FFFFFFF)
 
     def one():
         p.ldpost(0, 1)
-        p.lsh(0, 0, -23)
         p.iop(0, 0, "AND", 13)
         p.iop(2, 2, "MAX", 0)
-    p.loop_r(10, 64, one, one=12)
+    p.loop_r(10, 64, one, one=12, fast=True)
+    p.lsh(2, 2, -23)
     p.iconst(12, 0x83)
 
     def blown():
         p.ld(8, X["c"])
         _lanes(p, 1, 8)
         p.iconst(0, 0)
-        p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12)
+        p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12, fast=True)
         if reset:
             p.ld(9, X["t"])
             _at(p, 2, L.state, 9, 8)
@@ -1371,14 +1421,17 @@ def _scan(p: Prog, L: Layout, d: int) -> None:
     p.ld(8, X["c"])
     _lanes(p, 1, 8)
     p.iconst(d, 0)
-    p.iconst(13, 0xFF)
+    # 0.648-t11 (owner: "Yes, margin + speedups"): the largest exponent byte as the largest (w AND 0x7FFFFFFF),
+    # shifted once after the loop: x >> 23 is monotone on 0..2^31-1, so max((w >> 23) AND 0xFF) = (max(w AND
+    # 0x7FFFFFFF)) >> 23, the same byte for every word (zeros, denormals, infinities, NaNs). One instruction less a word
+    p.iconst(13, 0x7FFFFFFF)
 
     def one():
         p.ldpost(0, 1)
-        p.lsh(0, 0, -23)
         p.iop(0, 0, "AND", 13)
         p.iop(d, d, "MAX", 0)
-    p.loop_r(10, 64, one, one=12)
+    p.loop_r(10, 64, one, one=12, fast=True)
+    p.lsh(d, d, -23)
 
 
 def _gain(p: Prog, d: int, base: int, rv: int) -> None:
@@ -1499,7 +1552,7 @@ def _route_out(p: Prog, L: Layout) -> None:
                         p.ldi(2, 0, 3)
                     p.fop(0, 0, "+", 7 if first else 2)
                     p.stpost(3, 0)
-                p.loop_r(10, 32, one, one=12)
+                p.loop_r(10, 32, one, one=12, fast=True)
             p.ifz(7, "EQ", lambda: add(True), lambda: add(False))
             p.ld(8, X["u"])
             p.iconst(1, 1)
@@ -1536,7 +1589,7 @@ def _route_all(p: Prog, L: Layout) -> None:
             _route_out(p, L)
         p.ifz(4, "NE", out)
         p.lsh(15, 15, -1)
-    p.loop_r(14, 16, target)
+    p.loop_r(14, 16, target, fast=True)
     # Preserve the original completed-loop scratch values.
     p.iconst(0, 16)
     p.st(X["u"], 0)
@@ -1545,7 +1598,7 @@ def _route_all(p: Prog, L: Layout) -> None:
     p.ld(8, X["c"])
     _lanes(p, 1, 8)
     p.iconst(0, 0)
-    p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12)
+    p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12, fast=True)
     p.ld(8, X["c"])
     p.iconst(1, 1)
     _sh(p, 1, 1, 8)
@@ -1564,7 +1617,7 @@ def _sig(p: Prog) -> None:
         p.ldpost(0, 1)
         p.iop(8, 8, "+", 0)
         p.iop(9, 9, "+", 8)
-    p.loop_r(10, 32, one, one=12)
+    p.loop_r(10, 32, one, one=12, fast=True)     # 0.648-t10: the count by Rn = Rn - 1 (bit-exact)
 
 
 def _signatures(p: Prog, L: Layout) -> None:
@@ -1607,7 +1660,7 @@ def _signatures(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["t"], 8)
-    p.loop(X["k"], 16, one)
+    p.loop(X["k"], 16, one, fast=True)
 
 
 # v0.645 (owner, 2026-11-27: "When a track is routed to FX, mute its direct output immediately and pass its audio to
@@ -1698,7 +1751,7 @@ def _close_fx_amps(p: Prog, L: Layout) -> None:
             p.lsh(8, 8, -1)
             p.iconst(12, 1)
             p.iop(9, 9, "+", 12)
-        p.loop_r(10, 16, voice)
+        p.loop_r(10, 16, voice, fast=True)
         p.iconst(0, 0)
         p.st(L.X["amp_mask"], 0)
     p.ifz(8, "NE", some)
@@ -1749,76 +1802,115 @@ def inject(p: Prog, L: Layout) -> None:
                     _at(p, 1, X["sb0"], 11)
                     p.ldi(1, 0, 1)
 
-                    def stale():
-                        p.ld(8, X["nstale"])
+                    def count(word):
+                        p.ld(8, X[word])
                         p.iconst(12, 1)
                         p.iop(8, 8, "+", 12)
-                        p.st(X["nstale"], 8)
-                        p.ld(0, X["jp"])
-                        p.seti(1, 0)
-                        p.iconst(0, 0)
-                        p.loop_r(10, 32, lambda: p.stpost(1, 0), one=12)
-                    def maybe_stale():
-                        # The sampler freshly renders or clears both sides of a stereo
-                        # voice every frame, even if its left channel repeats exactly.
-                        if SM.STEREO:
-                            p.ld(11, ST.INJ_SLOT)
-                            p.ifz(11, "LT", stale)
-                        else:
-                            stale()
-                    p.if_(8, "EQ", 0, lambda: p.if_(9, "EQ", 1, maybe_stale, kind="i"), kind="i")
-                    p.ld(8, X["ju"])
-                    _inj(p, L, 3, 8)
-                    p.iconst(2, 0)
-                    p.iconst(13, 0xFF)
+                        p.st(X[word], 8)
 
-                    def ex():
-                        p.ldpost(0, 3)
-                        p.lsh(0, 0, -23)
-                        p.iop(0, 0, "AND", 13)
-                        p.iop(2, 2, "MAX", 0)
-                    p.loop_r(10, 32, ex, one=12)
-                    p.iconst(12, INJ_LIMIT)
-
-                    def add():
-                        p.ld(8, X["ninj"])
-                        p.iconst(12, 1)
-                        p.iop(8, 8, "+", 12)
-                        p.st(X["ninj"], 8)
-                        p.ld(0, X["jp"])
-                        p.seti(1, 0)
-                        p.ld(8, X["ju"])
-                        _inj(p, L, 3, 8)
-
-                        def a1():
-                            p.ldi(0, 0, 1)
-                            p.ldpost(2, 3)
-                            p.fop(0, 0, "+", 2)
-                            p.stpost(1, 0)
-                        p.loop_r(10, 32, a1, one=12)
-                        if SM.STEREO:
-                            def add_right():
-                                ST.right_pointer(p, 0, 0)
-                                p.seti(1, 0)
-                                p.ld(8, X["ju"])
-                                _inj(p, L, 3, 8)
-                                p.loop_r(10, 32, a1, one=12)
-                            p.ld(0, ST.INJ_SLOT)
-                            p.ifz(0, "GE", add_right)
+                    def fx_amp_after_add():
                         # v0.645: into an FX machine's voice: its amp held open (_amp_hold)
                         p.ld(9, X["jv"])
                         PP.raw_type(p, 2)
                         p.iconst(12, FX_TYPE)
                         p.ld(9, X["jv"])
                         p.if_(2, "EQ", 12, lambda: _fx_amp(p, L), kind="i")
-                    p.if_(2, "LT", 12, add, kind="i")
+
+                    def stale():
+                        # 0.648-t10: a stale block (no render since our pass left it) was zeroed (32 writes),
+                        # INJ scanned (32 reads), then read back as zeros and INJ added (64 reads, 32 writes):
+                        # 160 DDR words. Here one pass reads INJ once and writes +0.0 + INJ, the same sum in the
+                        # same operand order as add()'s (the zeroed word first); if INJ then fails the check,
+                        # the block is zeroed, as it was left before. Every word, count and flag as before
+                        count("nstale")
+                        p.ld(0, X["jp"])
+                        p.seti(1, 0)
+                        p.ld(8, X["ju"])
+                        _inj(p, L, 3, 8)
+                        p.iconst(2, 0)
+                        p.iconst(13, 0x7FFFFFFF)      # 0.648-t11: the exponent as _scan's (one instruction less)
+                        p.iconst(4, 0, "+0.0: the zeroed word")
+
+                        def one_s():
+                            p.ldpost(0, 3)
+                            p.iop(5, 0, "AND", 13)
+                            p.iop(2, 2, "MAX", 5)
+                            p.fop(0, 4, "+", 0)
+                            p.stpost(1, 0)
+                        p.loop_r(10, 32, one_s, one=12, fast=True)
+                        p.lsh(2, 2, -23)
+                        p.iconst(12, INJ_LIMIT)
+
+                        def passed():
+                            count("ninj")
+                            fx_amp_after_add()
+
+                        def failed():
+                            p.ld(0, X["jp"])
+                            p.seti(1, 0)
+                            p.iconst(0, 0)
+                            p.loop_r(10, 32, lambda: p.stpost(1, 0), one=12, fast=True)
+                        p.if_(2, "LT", 12, passed, failed, kind="i")
+
+                    def fresh():
+                        p.ld(8, X["ju"])
+                        _inj(p, L, 3, 8)
+                        p.iconst(2, 0)
+                        p.iconst(13, 0x7FFFFFFF)      # 0.648-t11: the exponent as _scan's (one instruction less)
+
+                        def ex():
+                            p.ldpost(0, 3)
+                            p.iop(0, 0, "AND", 13)
+                            p.iop(2, 2, "MAX", 0)
+                        p.loop_r(10, 32, ex, one=12, fast=True)
+                        p.lsh(2, 2, -23)
+                        p.iconst(12, INJ_LIMIT)
+
+                        def add():
+                            count("ninj")
+                            p.ld(0, X["jp"])
+                            p.seti(1, 0)
+                            p.ld(8, X["ju"])
+                            _inj(p, L, 3, 8)
+
+                            def a1():
+                                p.ldi(0, 0, 1)
+                                p.ldpost(2, 3)
+                                p.fop(0, 0, "+", 2)
+                                p.stpost(1, 0)
+                            p.loop_r(10, 32, a1, one=12, fast=True)
+                            if SM.STEREO:
+                                def add_right():
+                                    ST.right_pointer(p, 0, 0)
+                                    p.seti(1, 0)
+                                    p.ld(8, X["ju"])
+                                    _inj(p, L, 3, 8)
+                                    p.loop_r(10, 32, a1, one=12, fast=True)
+                                p.ld(0, ST.INJ_SLOT)
+                                p.ifz(0, "GE", add_right)
+                            fx_amp_after_add()
+                        p.if_(2, "LT", 12, add, kind="i")
+
+                    # R4: 1 when the block is stale (its signature as our pass left it)
+                    p.iconst(4, 0)
+
+                    def flag():
+                        # The sampler freshly renders or clears both sides of a stereo
+                        # voice every frame, even if its left channel repeats exactly.
+                        if SM.STEREO:
+                            p.ld(11, ST.INJ_SLOT)
+                            p.ifz(11, "LT", lambda: p.iconst(4, 1))
+                        else:
+                            p.iconst(4, 1)
+                    p.if_(8, "EQ", 0, lambda: p.if_(9, "EQ", 1, flag, kind="i"), kind="i")
+                    p.ifz(4, "NE", stale, fresh)
                 p.if_(8, "EQ", 9, same, kind="i")
             p.ifz(0, "NE", go)
             p.ld(8, X["ju"])
             p.iconst(12, 1)
             p.iop(8, 8, "+", 12)
             p.st(X["ju"], 8)
-        p.loop(X["jn"], 16, one)
+        p.loop(X["jn"], 16, one, fast=True)
         p.iconst(0, 0)
         p.st(X["injm"], 0, "injected: once")
     p.ifz(0, "NE", some)
@@ -1892,7 +1984,7 @@ def frame(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["t"], 8)
-    p.loop(X["k"], 16, gather_one)
+    p.loop(X["k"], 16, gather_one, fast=True)
 
     p.iconst(0, 0)
     p.st(X["i"], 0)
@@ -2027,7 +2119,7 @@ def frame(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["i"], 8)
-    p.loop(X["k"], 16, process_one)
+    p.loop(X["k"], 16, process_one, fast=True)
     _signatures(p, L)
 
 
@@ -2051,9 +2143,9 @@ def program(L: Layout) -> str:
     p.e("M14 = 1;", "the subroutines' return stride (dnfw.perc.dsl.call); stock's back at the exit")
     for k in range(5):
         p.e(f"L{k} = 0;", "no circular wrap on our I0..I4 (CBUFEN stays as stock has it)" if k == 0 else "")
-    deadline(p)
+    deadline(p, L)
     frame(p, L)
-    finish(p)
+    finish(p, L)
     restore(p, L)
     p.e("POP STS;", "stock's ASTAT and MODE1 back")
     p.e("NOP;", "its MODE1 in force before stock's own instruction")
@@ -2089,13 +2181,13 @@ def zero(p: Prog, L: Layout) -> None:
             p.ld(8, X["zv"])
             _lanes(p, 1, 8)
             p.iconst(0, 0)
-            p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12)
+            p.loop_r(10, 64, lambda: p.stpost(1, 0), one=12, fast=True)
         p.ifz(1, "NE", wipe)
         p.ld(8, X["zv"])
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["zv"], 8)
-    p.loop(X["zk"], 16, one)
+    p.loop(X["zk"], 16, one, fast=True)
     p.iconst(0, 0)
     p.st(X["zmask"], 0)
 
