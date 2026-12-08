@@ -1271,11 +1271,45 @@ def _effects_scan(p: Prog, L: Layout) -> None:
     p.loop(X["k"], 16, one, fast=True)
 
 
+def _carrier_first(p: Prog, L: Layout) -> None:
+    """0.648-t13 (owner, 2026-12-07: "no matter the attack and release status, a routed track will click";
+    "Happens on a trigger"): the carrier's (X c) own flags, before any other voice is summed onto it. Its
+    lanes faded if it is flagged (stock's fade of a retriggered voice), its mono block too, and its flags
+    cleared. Until T12 this ran when the voice loop reached the carrier, so every voice of a lower number
+    was already in its lanes and was faded with it: the track's other notes dipped to nothing for one block
+    (0.67 ms), a click on each trig that retriggered the carrier while they rang. Only the carrier's own old
+    note fades now, as stock fades it. The same operations as before, on X c in place of X v. X c is always
+    one of the track's voices here: frame() gathers only a track with voices (OWN t nonzero), and _voices
+    keeps CAR t while it is the track's, else makes it NEW t, the track's newest voice.
+    R9 is loaded with X c once: no helper below writes R9 (_byte: R1 R12 R13 I1 and its Rd, R0 here; _lanes and
+    _at: R12 R13; _fade: R0 R2 R4 R10 R12 Ii; _clear_byte: R0 R1 R12 R13 I1), so T12's five reloads of the same
+    word (30 bytes of the DSP upload) are left out. Clobbers R0, R1, R2, R4, R9, R10, R12, R13, I1"""
+    X = L.X
+
+    def faded():
+        _lanes(p, 1, 9)
+        _fade(p, 1, FADE_A)
+    p.ld(9, X["c"])
+    _byte(p, 0, FLAG_A, 9)
+    p.ifz(0, "NE", faded)
+    _byte(p, 0, FLAG_A, 9)
+
+    def mono():
+        _at(p, 1, VOICE_BLOCKS, 9)
+        p.ldi(0, 0, 1)
+        p.seti(1, 0)
+        _fade(p, 1, FADE_B, stride_r=None)
+        _clear_byte(p, FLAG_A, 9)
+    p.ifz(0, "NE", mono)
+    _clear_byte(p, FLAG_S, 9)
+
+
 def _gather(p: Prog, L: Layout) -> None:
     """Pass 1, track X t (involved: an effect, routed, routed to). Its flagged voices' blocks are faded as
     stock's sums would fade them, the carrier's also in its mono block, and its flags cleared: its lanes
     are about to hold the whole track, which stock must not fade. X full (an effect or a route out): every
-    other voice of the track summed onto the carrier, and its lanes zeroed"""
+    other voice of the track summed onto the carrier, and its lanes zeroed. 0.648-t13: the carrier's own
+    flags first (_carrier_first), before the loop sums any voice onto it"""
     A, X = L.A, L.X
     p.ld(8, X["t"])
     _at(p, 1, A["CAR"], 8)
@@ -1291,6 +1325,7 @@ def _gather(p: Prog, L: Layout) -> None:
     p.iconst(12, 1)
     p.iop(0, 0, "AND", 12)
     p.st(X["isfx"], 0, "the FX machine's track: its own sound is silence")
+    _carrier_first(p, L)
     p.iconst(0, 0)
     p.st(X["v"], 0)
 
@@ -1318,23 +1353,6 @@ def _gather(p: Prog, L: Layout) -> None:
                 _byte(p, 0, FLAG_A, 9)
                 p.ifz(0, "NE", faded)
 
-            def carrier():
-                a_flag()
-                p.ld(9, X["v"])
-                _byte(p, 0, FLAG_A, 9)
-
-                def mono():
-                    p.ld(9, X["v"])
-                    _at(p, 1, VOICE_BLOCKS, 9)
-                    p.ldi(0, 0, 1)
-                    p.seti(1, 0)
-                    _fade(p, 1, FADE_B, stride_r=None)
-                    p.ld(9, X["v"])
-                    _clear_byte(p, FLAG_A, 9)
-                p.ifz(0, "NE", mono)
-                p.ld(9, X["v"])
-                _clear_byte(p, FLAG_S, 9)
-
             def other():
                 def summed():
                     a_flag()
@@ -1353,7 +1371,7 @@ def _gather(p: Prog, L: Layout) -> None:
                     p.loop_r(10, 64, add, one=12, fast=True)
                 p.ld(2, X["full"])
                 p.ifz(2, "NE", summed)
-            p.if_(9, "EQ", 8, carrier, other, kind="i")
+            p.if_(9, "NE", 8, other, kind="i")          # 0.648-t13: the carrier's flags already done
 
         def fx_voice():                          # v0.640: its mono block zeroed every block, after use
             p.ld(9, X["v"])                      # (nothing renders the FX machine: what a type before it
@@ -1647,6 +1665,8 @@ def _signatures(p: Prog, L: Layout) -> None:
             # track. NEW is one of those owners; subsequent mono fades
             # multiply by positive factors, and pass 2 never writes mono.
             # This holds even when VOICE_BLOCKS points somewhere else.
+            # (0.648-t13: the carrier's mono fade now comes before the
+            # loop's clearing, so the clearing is last: still zero.)
             # Non-FX recipients still need the ordinary sample signature.
             _bit(p, 0, X["fxm"], 8)
             p.ifz(0, "NE", lambda: (p.iconst(8, 0), p.iconst(9, 0)), measured)

@@ -73,6 +73,11 @@ sha256, each gate's result, the date) and print `CLEARED TO FLASH`. Anything els
 prints `DO NOT FLASH` and exits non-zero. A build changed after its gate needs a new
 gate: the record names the sha256 it cleared.
 
+0.648-t13 (owner, 2026-12-08): a failed step no longer stops the run. It is recorded, every later step still
+runs, and the run ends with `GATE FAILED` listing every failed step (exit 1, no record beside the build), with every
+step's result in `logs/gate-results.json`. A step that raises fails alone (its traceback in `logs/crash-*.log`).
+`DNFW_GATE_STOP_AT_FIRST=1` restores the old stop at the first failure.
+
 It takes about an hour, mostly the two ColdFire emulator runs. Run it unattended.
 
 **v0.25 (the owner's go-ahead, 2026-10-25): the SHARC runner runs beside the ColdFire
@@ -83,7 +88,9 @@ the native libraries and programs they ran, and this script's own inputs, each h
 record says which steps were reused and from which pass.
 
 **v0.38 (owner, 2026-11-01): faster, with nothing less checked.** The numbers above name the
-steps; they run in this order (`--list`): preflight, ColdFire code current, the build is this
+steps; they run in this order (`--list`; 0.648-t13: route-click, the routed-track click fix's tests,
+then branch-window, the PRM's one branch per 48-bit window, both before preflight and neither stopping
+the run on a failure): preflight, ColdFire code current, the build is this
 tree's, DSP identity, DSP hardware rules, the C symbols in the layout, the ColdFire instruction
 set, then the unit tests (both cores), then the SHARC runner starts beside the ColdFire emulator
 steps, which run quickest first and the hour-long dead link last. The SHARC runner's parts run
@@ -238,7 +245,24 @@ TESTS += [
     "test/test_t11_guard_floors.py",                 # 0.648-t11: the Monomachine machines' own guard floors
     "test/test_t11_speedups_identity.py",            # 0.648-t11: the speedups word for word t11's; delay untouched; 3P/32
     "test/test_t12_samp_live_lock.py",               # 0.648-t12: SAMP's knob records LIVE locks; nothing else changed
+    "test/test_t13_keep_going.py",                   # 0.648-t13: a failed step is recorded and the gate goes on
 ]
+# 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
+# the routed-track click fix's tests, the gate's first step (route-click), before preflight
+ROUTE_CLICK_TESTS = [
+    "test/test_t13_route_click.py",                  # the click, against T12's _gather (test/data/t13, verbatim)
+    "test/test_mfx2_tracks.py",                      # the tracks, routes and FX machine around _gather
+    "test/test_t8_route_bookkeeping.py",             # exact routing, whole frames with flags and moved voices
+    "test/test_t10_inject_identity.py",              # ping's inject, word for word
+    "test/test_t11_speedups_identity.py",            # T11's speedups word for word; the delay machine's sources pinned
+]
+ROUTE_CLICK_NAME = "T13 routed-track click: the carrier's fade before the sum, against T12 (unit tests, first)"
+# 0.648-t13 (owner, 2026-12-08, with the SHARC+ PRM: "add the checks as part of the bash script at the very
+# beginning. Ensure that the run doesn't stop if a fail is detected"): one branch per 48-bit window, measured from
+# each branch's last short word (hwrules' BRANCH-WIN measures from the first, and passed t12's three pairs)
+BRANCH_WINDOW_TEST = "test/test_t13_branch_window.py"
+BRANCH_WINDOW_NAME = ("T13 one branch per 48-bit window by last short word (SHARC+ PRM 4-12/4-14): the DSL, every "
+                      "shipped object and the build's DSP code (first)")
 HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 
 # v0.38 (owner, 2026-11-01): the steps by name, for --only and --list, in the order a full run
@@ -247,7 +271,9 @@ HIT = re.compile(r"^\s+([0-9a-f]{8}):", re.M)
 # tests, on its own core beside the ColdFire emulator steps, and a part that fails stops the
 # gate at the next step's end. What each step checks is unchanged, and the steps that are
 # never reused (preflight to the ColdFire instruction set) stay so.
-FIRST = (("preflight", "preflight (never reused)"),
+FIRST = (("route-click", ROUTE_CLICK_NAME + " (never reused)"),     # 0.648-t13: the very first step
+         ("branch-window", BRANCH_WINDOW_NAME + " (never reused)"),  # 0.648-t13: the second
+         ("preflight", "preflight (never reused)"),
          ("code-fresh", "ColdFire code current (never reused)"),
          ("rebuild", "the build is this tree's (never reused)"),
          ("dsp-identity", "DSP identity (never reused)"),
@@ -399,6 +425,13 @@ class Stop(Exception):
     pass
 
 
+# 0.648-t13 (owner, 2026-12-08: "Make sure that the gate keeps the run going even after a fail is detected, as you
+# would need to evaluate the fails yourself"): a failed step is recorded and every later step still runs, so one run
+# shows every failure. The verdict is unchanged: any failure ends the run with GATE FAILED and DO NOT FLASH, exit 1,
+# and no record beside the build. DNFW_GATE_STOP_AT_FIRST=1 restores the old stop at the first failure
+KEEP_GOING = os.environ.get("DNFW_GATE_STOP_AT_FIRST") != "1"
+
+
 LOWTRAP: dict[int, list[str]] = {}         # v0.46: wild reads seen, per thread (emulib/lowtrap.py)
 LIVE: list[subprocess.Popen] = []            # steps running (the SHARC runner beside the rest)
 
@@ -518,12 +551,43 @@ def main() -> int:
           + (f"  ONLY: {', '.join(sorted(only))} (a partial run: never a gate pass)\n" if only is not None else ""),
           flush=True)
     results: dict[str, str] = {}
+    failed: list[str] = []                      # 0.648-t13: every failed step, in order (KEEP_GOING)
 
     def gate(name, ok, detail):
         results[name] = ("PASS: " if ok else "FAIL: ") + detail
         print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}\n", flush=True)
         if not ok:
-            raise Stop(name)
+            if name not in failed:
+                failed.append(name)
+            if not KEEP_GOING:
+                raise Stop(name)
+            print("  (the run goes on: every step runs, so one run shows every failure; this build cannot "
+                  "clear)\n", flush=True)
+
+    def write_results(verdict):
+        """0.648-t13: every step's result in one file in the logs (the launcher's ZIP carries the logs), whatever the
+        verdict: for reading the failures afterwards. Not a gate record: that is only ever written beside a build
+        that cleared"""
+        try:
+            (logs / "gate-results.json").write_text(json.dumps(
+                {"build": a.build.name, "sha256": sha, "verdict": verdict, "keep_going": KEEP_GOING,
+                 "failed": failed, "early_failed": early_failed, "results": results,
+                 "reused": reused, "date": datetime.datetime.now().isoformat(timespec="seconds")}, indent=2))
+        except Exception as e:                  # noqa: BLE001
+            print(f"  (gate-results.json not written: {e})", flush=True)
+
+    early_failed: list[str] = []
+
+    def early(name, ok, detail):
+        """0.648-t13 (owner, 2026-12-08: "you will add the checks as part of the bash script at the very
+        beginning. Ensure that the run doesn't stop if a fail is detected"): an early check records its
+        result and the run goes on, so one run shows every failure. Any failure still ends the run with
+        GATE FAILED and DO NOT FLASH, and no record is written beside the build"""
+        results[name] = ("PASS: " if ok else "FAIL: ") + detail
+        print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}\n"
+              + ("" if ok else "  (an early check: the run goes on, but this build cannot clear)\n"), flush=True)
+        if not ok:
+            early_failed.append(name)
 
     reused: dict[str, str] = {}
     setup_mods: set[str] = set()                # the repository's modules once the setup is done
@@ -542,7 +606,18 @@ def main() -> int:
             return True, rec["detail"] + " [reused: no input changed]"
         tdir = work / "traces" / "".join(c if c.isalnum() else "_" for c in name)
         LOWTRAP.pop(threading.get_ident(), None)
-        ok, detail = body(tdir)
+        if KEEP_GOING:                          # 0.648-t13: a step that raises fails alone; the run goes on
+            try:
+                ok, detail = body(tdir)
+            except Stop:
+                raise
+            except Exception as e:              # noqa: BLE001
+                import traceback                # noqa: PLC0415
+                tb = traceback.format_exc()
+                (logs / f"crash-{''.join(c if c.isalnum() else '_' for c in name)}.log").write_text(tb)
+                ok, detail = False, f"the step raised {type(e).__name__}: {e} | {tb.strip().splitlines()[-3:]}"
+        else:
+            ok, detail = body(tdir)
         wild = LOWTRAP.pop(threading.get_ident(), None)
         if wild:                                # v0.46: whatever the step found, a wild read fails it
             ok, detail = False, "a read below 0x40000000 by our code (the v0.44 freeze's kind): " + "; ".join(wild)
@@ -573,7 +648,10 @@ def main() -> int:
     sharc_want: list = []
 
     def sharc_failed():
-        """a SHARC part has failed: stop now, not after the ColdFire steps"""
+        """a SHARC part has failed: stop now, not after the ColdFire steps (0.648-t13, KEEP_GOING: nothing here;
+        every part runs and the SHARC runner's verdict, every part's, is taken at the end)"""
+        if KEEP_GOING:
+            return
         bad = [d for ok, d in list(sharc_box) if not ok]
         if bad:
             gate("SHARC runner", False, bad[0])
@@ -603,6 +681,49 @@ def main() -> int:
         import gate_sharc                       # noqa: PLC0415
         from dnfw.mods import waverider as W    # noqa: PLC0415
         lay = W.SPEC.get("layout", {})
+
+        # 0. 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of
+        # the run"): the routed-track click fix's tests before anything else, so a failure shows in minutes.
+        # Never reused. A subprocess, as the unit step's: nothing of ours is imported here. The unit step
+        # later runs its own list (TESTS) unchanged
+        if wanted("route-click"):
+            import importlib.util               # noqa: PLC0415
+            missing_r = [t for t in ROUTE_CLICK_TESTS if not (ROOT / t).is_file()]
+            if missing_r:
+                early(ROUTE_CLICK_NAME, False, f"missing {missing_r}: unchecked is not passing")
+            else:
+                jobs_r = (["-n", os.environ.get("DNFW_UNIT_JOBS", "2"), "--dist", "load"]
+                          if importlib.util.find_spec("xdist") is not None else [])
+                rc_r, out_r = run("route-click", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                                  "-m", "not slow", *jobs_r, *ROUTE_CLICK_TESTS],
+                                  logs, env={"PYTHONPATH": "src"})
+                last_r = out_r.strip().splitlines()[-1] if out_r.strip() else ""
+                ok_r = (rc_r == 0 and re.search(r"\b\d+ passed\b", last_r) is not None
+                        and re.search(r"\b(failed|error|errors|skipped|deselected)\b", last_r) is None)
+                early(ROUTE_CLICK_NAME, ok_r, last_r if ok_r else (out_r.strip()[-1200:] or f"rc {rc_r}"))
+
+        # 0b. 0.648-t13 (SHARC+ PRM 4-12/4-14): one branch per 48-bit window, by each branch's last short word.
+        # Its unit test (the DSL's 48-bit return after a branch; every shipped object, from its offsets), then the
+        # build's section 7 (scripts/gate_branch_window.py, the hwrules step's ranges, against the stock's).
+        # An early check: a failure is recorded and the run goes on
+        if wanted("branch-window"):
+            if not (ROOT / BRANCH_WINDOW_TEST).is_file():
+                early(BRANCH_WINDOW_NAME, False, f"missing {BRANCH_WINDOW_TEST}: unchecked is not passing")
+            else:
+                rc_u, out_u = run("branch-window-unit", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                                        BRANCH_WINDOW_TEST], logs, env={"PYTHONPATH": "src"})
+                last_u = out_u.strip().splitlines()[-1] if out_u.strip() else ""
+                ok_u = (rc_u == 0 and re.search(r"\b\d+ passed\b", last_u) is not None
+                        and re.search(r"\b(failed|error|errors|skipped|deselected)\b", last_u) is None)
+                rc_b, out_b = run("branch-window", [sys.executable, "scripts/gate_branch_window.py", a.stock, a.build,
+                                                    ROOT.parent / "digitone-2-modding-skill"],
+                                  logs, env={"PYTHONPATH": "src"})
+                tail_b = out_b.strip().splitlines() if out_b.strip() else ["gate_branch_window.py printed nothing"]
+                ok_b = rc_b == 0 and "PASS:" in out_b
+                early(BRANCH_WINDOW_NAME, ok_u and ok_b,
+                      f"unit: {last_u or f'rc {rc_u}'}; build: {tail_b[-1]}" if ok_u and ok_b else
+                      ("unit: " + (last_u if ok_u else (out_u.strip()[-900:] or f"rc {rc_u}")) + "\n  build: "
+                       + ("\n    ".join(tail_b[:12]) if not ok_b else tail_b[-1])))
 
         # 1. preflight
         if wanted("preflight"):
@@ -654,14 +775,14 @@ def main() -> int:
                 # cached on its own; the verdict is every part's. v0.637 (the owner: "multiple sharc
                 # tests to run simultaneously"): up to --sharc-jobs parts at once, each its own
                 # process (a part's checks do not depend on the order); after a failure no part
-                # not yet started starts
+                # not yet started starts (0.648-t13, KEEP_GOING: every part runs)
                 import concurrent.futures as _cf  # noqa: PLC0415
                 jobs = a.sharc_jobs or sharc_jobs_auto()
                 print(f"  (SHARC runner: {len(sharc_want)} part(s), {jobs} at once)", flush=True)
-                failed = threading.Event()
+                part_failed = threading.Event()
 
                 def one(steps):
-                    if failed.is_set():
+                    if part_failed.is_set() and not KEEP_GOING:
                         return
                     cmd = gate_sharc.command(a.stock, a.digikit_sharc, steps, "part_" + "_".join(steps),
                                              python=a.sharc_py)
@@ -676,7 +797,7 @@ def main() -> int:
                     sharc_box.append((ok, f"{','.join(steps)}: {detail}"))
                     print(f"  (SHARC runner, {','.join(steps)}: {'PASS' if ok else 'FAIL'})", flush=True)
                     if not ok:
-                        failed.set()
+                        part_failed.set()
                 try:
                     with _cf.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
                         list(pool.map(one, sharc_want))
@@ -692,6 +813,7 @@ def main() -> int:
         # (v0.38: before the emulator steps; it reads only the C and the layout)
         if wanted("symbols"):
             csrc_text = "".join(f.read_text() for f in (ROOT / "csrc").rglob("*.c"))
+            sym_bad = False
             for sym, what in (("smp_question_up", "stock questions and held keys (ColdFire)"),
                               ("smp_machine_commit", "SAMP kept across sample machines (ColdFire)"),
                               ("smp_knob_at", "FUNC + turn (ColdFire)"),
@@ -702,8 +824,10 @@ def main() -> int:
                               ("slc_live_sends", "SLICE editor: live edits, zero-crossing snap, deep zoom, a played slice picked (ColdFire)")):
                 if re.search(rf"\b{sym}\b", csrc_text) and sym not in lay:
                     gate(what, False, f"{sym} is in the C but not in the layout: the check cannot run")
-            results["symbols"] = "PASS: every C-keyed check has its symbol in the layout"
-            print("[PASS] symbols: every C-keyed check has its symbol in the layout\n", flush=True)
+                    sym_bad = True
+            if not sym_bad:                     # 0.648-t13 (KEEP_GOING): no PASS line after a failed symbol
+                results["symbols"] = "PASS: every C-keyed check has its symbol in the layout"
+                print("[PASS] symbols: every C-keyed check has its symbol in the layout\n", flush=True)
 
         # 4. ColdFire instruction set
         # (va, offset of its image in sec3, length) for every CODE chunk, from the
@@ -746,13 +870,14 @@ def main() -> int:
                                             "--against", work / "stock_section_3_MAIN_OS.bin"], logs)
             if rc == 2:
                 gate("ColdFire: MAIN OS", False, "no objdump: unchecked is not passing")
-            hits = [int(h, 16) for h in HIT.findall(out)] if rc else []
-            stock_end = MAIN_BASE + len(stock3)
-            bad = [h for h in hits if h < stock_end or any(
-                MAIN_BASE + at <= h < MAIN_BASE + at + n for at, n in executed)]
-            gate("ColdFire: MAIN OS", not bad,
-                 f"{len(hits)} hit(s), all in appended data that never executes" if not bad
-                 else f"{len(bad)} in executed code, first at {bad[0]:#x}")
+            else:                               # 0.648-t13 (KEEP_GOING): not a second verdict under that name
+                hits = [int(h, 16) for h in HIT.findall(out)] if rc else []
+                stock_end = MAIN_BASE + len(stock3)
+                bad = [h for h in hits if h < stock_end or any(
+                    MAIN_BASE + at <= h < MAIN_BASE + at + n for at, n in executed)]
+                gate("ColdFire: MAIN OS", not bad,
+                     f"{len(hits)} hit(s), all in appended data that never executes" if not bad
+                     else f"{len(bad)} in executed code, first at {bad[0]:#x}")
 
         # 4b. v0.41 (docs/ROADMAP.md 1b, docs/overbridge.md): no byte the build changes lies in an
         # instruction Overbridge's audio path can run (scripts/gate_overbridge.py: from the mode-6
@@ -3830,10 +3955,15 @@ def main() -> int:
             rc, result = run("DTIM emulator calibration", [*emulator, "-c", "pass"], logs, env=EMU_ENV)
             if rc:
                 gate("ColdFire emulator calibration", False, result[-1200:])
-            inputs = [ROOT / wrapper, HERE / "emulib/emac_vectors.py", HERE / "emulib/coldfire_emac.c",
-                      calibration / "native.json"]
-            inputs.extend(path for path in sorted(calibration.iterdir()) if path.name != "native.json")
-            calibration_key = [sha, *[f"{p.name}={hashlib.sha256(p.read_bytes()).hexdigest()}" for p in inputs]]
+            try:
+                inputs = [ROOT / wrapper, HERE / "emulib/emac_vectors.py", HERE / "emulib/coldfire_emac.c",
+                          calibration / "native.json"]
+                inputs.extend(path for path in sorted(calibration.iterdir()) if path.name != "native.json")
+                calibration_key = [sha, *[f"{p.name}={hashlib.sha256(p.read_bytes()).hexdigest()}" for p in inputs]]
+            except OSError as e:                # 0.648-t13 (KEEP_GOING): its steps then fail on their own
+                if not rc:
+                    raise
+                calibration_key = [sha, f"calibration failed: {e}"]
 
         t8_frame_json = work / "t8-dcut-frame.json"
         t8_frame_cmd = [*emulator, "-u", "scripts/emu_t8_dcut_frames.py", "--build", a.build,
@@ -4106,7 +4236,27 @@ def main() -> int:
     except Stop as s:
         for proc in list(LIVE):                 # the SHARC runner, if it is still going
             proc.kill()
-        print(f"\nGATE FAILED at: {s}\n\n  DO NOT FLASH {a.build.name}.\n  Logs: {logs}")
+        also = f" (early checks failed too: {', '.join(early_failed)})" if early_failed else ""
+        print(f"\nGATE FAILED at: {s}{also}\n\n  DO NOT FLASH {a.build.name}.\n  Logs: {logs}")
+        write_results("GATE FAILED (stopped at the first failure)")
+        return 1
+    except Exception as e:                      # noqa: BLE001
+        # 0.648-t13: the gate's own code raised outside any step: what ran so far is still reported, and it is a
+        # failure (an unchecked step is not a passing one)
+        import traceback                        # noqa: PLC0415
+        tb = traceback.format_exc()
+        (logs / "crash-ship_gate.log").write_text(tb)
+        for proc in list(LIVE):
+            proc.kill()
+        failed.append(f"the gate itself raised {type(e).__name__}: {e} (the steps after it did not run)")
+        print(tb, flush=True)
+
+    every = early_failed + [f for f in failed if f not in early_failed]
+    if every:                                   # 0.648-t13: the run went on; it still cannot clear
+        print(f"\nGATE FAILED: {len(every)} failed step(s) (every other step ran):\n"
+              + "".join(f"  - {f}\n" for f in every)
+              + f"\n  DO NOT FLASH {a.build.name}.\n  Logs: {logs}\n  Every step's result: {logs / 'gate-results.json'}")
+        write_results("GATE FAILED")
         return 1
 
     if only is not None:
@@ -4131,6 +4281,7 @@ def main() -> int:
     out.write_text(json.dumps(record, indent=2))
     print(f"ALL GATES PASS on sha256 {sha[:16]}…\n  record: {out}\n\n"
           f"  CLEARED TO FLASH: {a.build.name}\n  (only this exact file; any change needs a new gate)")
+    write_results("CLEARED TO FLASH")
     return 0
 
 
