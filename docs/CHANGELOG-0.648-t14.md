@@ -20,16 +20,17 @@ Gate: CLEARED TO FLASH with the gatekit on 2026-12-09. 94 checks: 93 PASS, 1 n/a
   a trig held. Each held step and each lock keeps its own value. (t8)
 - **Busy projects.** With 8 FM voices, a filter and a reverb all running, the sample voice is no longer
   cut for a moment after each note. (t11)
-- **Long effect chains.** The routing screen now refuses a chain the DSP can't run. Before, such a chain
-  quietly left tracks dry. One chain can hold up to 7 MnM F+D v2, 6 Reverb, 8 Chorus, 9 Flanger,
-  10 Phaser or 13 MnM Delay. (t11)
+- **Long effect chains.** The routing screen now refuses a route the DSP can't run (it shows CPU).
+  Before, such routes quietly left tracks dry. The limit counts the effects of every routed track
+  together: up to 7 MnM F+D v2, 9 MnM F+D, 6 Reverb, 8 Chorus, 9 Flanger, 10 Phaser or 13 MnM Delay,
+  and a mix of effects adds up. (t11)
 
 ## Changes
 
 - **TRACK ROUTING and FX pages.** These pages now show the same page dots as the rest of the OS,
   instead of long bars. When the routing menu opens, the box of the track you are on is highlighted
   (inverted). (t14)
-- **D CUT is now bipolar: -127 to +127, with 0 at the center.**
+- **D CUT (MnM F+D v2) is now bipolar: -127 to +127, with 0 at the center.**
   - Negative values are low-pass; positive values are a new high-pass. In the delay, high-pass shapes
     the echoes you hear without filtering what is fed back.
   - Old presets and locks keep their low-pass meaning.
@@ -47,6 +48,9 @@ Gate: CLEARED TO FLASH with the gatekit on 2026-12-09. 94 checks: 93 PASS, 1 n/a
 
 ## Unchanged
 
-- DTIM and the Monomachine delay machine (MNM DLY, F+D, F+D v2) are byte-for-byte v0.648, and
-  their audio is checked against v0.648 on every gate run.
+- DTIM is not retuned: its timing, uneven sample-rate character and knob feel are as on v0.648.
+- The Monomachine delay sounds as on GitHub v0.648: MNM DLY, MnM F+D, and MnM F+D v2 with D CUT at
+  0 or below. Every gate run checks this sample for sample against v0.648 across many settings,
+  sweeps and locks (output, delay memory and state). Its code only gained the D CUT high-pass, which
+  colours just the echoes you hear.
 - The sampler page layouts and graphics are unchanged.
