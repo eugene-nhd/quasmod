@@ -1,6 +1,6 @@
-# Monomachine FX and routing for Digitone II
+# DN2MK2-MNMFX: Monomachine FX and routing for Digitone II
 
-This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. Its latest stable release is **v0.648** on the `mnm-fx-routing` branch. It shares the upstream history through v0.63.
+This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. Its latest release is **[DN2MK2-MNMFX v0.648-t14](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648-t14)** on the `mnm-fx-routing` branch ([changes since v0.648-t6](docs/CHANGELOG-0.648-t14.md)). The previous stable release, **v0.648**, is described below. It shares the upstream history through v0.63.
 
 - **Six Monomachine effects** in the track FLTR slot include Chorus, Flanger, Phaser, Ring Mod, Reverb and Flt+Dly. FX TRIG restarts the modulation sweep or chokes the reverb tail.
 - **Track routing** saves up to five destinations per track with each pattern. An FX machine lets a track serve as an effects bus.
@@ -13,7 +13,7 @@ Version 0.648 improves the slice editor, sample selection, held-trig parameter l
 
 If you installed the cleared **0.648 T2 RC7**, you already have the stable firmware. The unit displays its original build ID, `0.648-t2`.
 
-[GitHub release v0.648](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648) · [Release record and hardware checks](FIRMWARE.md#v0648) · [Contributor guide](START-HERE.md) · [Registries](docs/registry/)
+[GitHub release v0.648-t14](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648-t14) · [GitHub release v0.648](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648) · [Release record and hardware checks](FIRMWARE.md#v0648) · [Contributor guide](START-HERE.md) · [Registries](docs/registry/)
 
 ---
 
