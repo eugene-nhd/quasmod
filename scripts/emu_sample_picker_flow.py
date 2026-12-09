@@ -261,6 +261,10 @@ def run(args, layout, *, empty=False):
     manager_checks = {}
     if empty:
         step('40-open-for-empty',('knob',1))
+        # 0.648-t8's sample drawer moves a row per four raw counts (smp_page.c
+        # smp_src_travel, code 4; kept by the owner, 2026-12-08). Twenty counts are
+        # five rows whatever the carry (0..3): A007 to A012, then A017.
+        step('41a-select-a012',('knob',20))
         step('41-select-empty-a017',('knob',20))
         step('42-yes-on-empty',('tap',10))
         step('43-open-incoming',('tap',10))
@@ -273,9 +277,12 @@ def run(args, layout, *, empty=False):
             p.settle(1_000_000)
         step('47-verify-target')
         step('48-open-for-off',('knob',-1))
-        # The panel processor clamps a single encoder packet to 30 counts.
+        # The panel processor clamps a single encoder packet to 30 counts. At four
+        # counts a row (0.648-t8), two packets of 30 are fifteen rows whatever the
+        # carry: A017 to A002; eight more counts are two rows: OFF.
+        step('49b-turn-toward-a002',('knob',-30))
         step('49a-turn-to-a002',('knob',-30))
-        step('49-select-off',('knob',-4))
+        step('49-select-off',('knob',-8))
         step('50-confirm-off',('tap',10))
         step('51-open-at-off',('knob',1))
         step('52-func',('press',17))

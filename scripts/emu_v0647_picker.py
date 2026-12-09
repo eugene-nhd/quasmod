@@ -146,10 +146,20 @@ def run(args, report):
     def tap(n):
         p.tap(key(n),after=10_000_000 if args.case=='choices' else 3_000_000)
     def turn(delta=1):
-        # The first detent opens the picker. Subsequent rows take two raw counts.
-        counts = 2 * delta if m.long(layout['smp_lst_open']) else delta
-        m.pc=p.panelin.encoder(m.m,p.profile,3,counts)
-        tick(5_000_000 if args.case=='choices' else 2_000_000)
+        # The first detent opens the picker. Subsequent rows take four raw counts:
+        # 0.648-t8's quarter-count sample drawer (smp_page.c smp_src_travel, code 4),
+        # kept by the owner (2026-12-08). Four counts are one row whatever the
+        # carry (0..3) left by the turn before. The panel clamps a packet to 30
+        # counts, so an open list's turn goes in packets of at most 7 rows (28).
+        if not m.long(layout['smp_lst_open']):
+            m.pc=p.panelin.encoder(m.m,p.profile,3,delta)
+            tick(5_000_000 if args.case=='choices' else 2_000_000)
+            return
+        while delta:
+            rows=max(-7,min(7,delta))
+            m.pc=p.panelin.encoder(m.m,p.profile,3,4*rows)
+            tick(5_000_000 if args.case=='choices' else 2_000_000)
+            delta-=rows
     def hold(n):
         p.hold(key(n),6_000_000 if args.case=='choices' else 5_000_000)
     def release(n):
