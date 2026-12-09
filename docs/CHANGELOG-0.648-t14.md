@@ -1,4 +1,4 @@
-# DN2mod v0.648-t14 (MNMFX), changes since v0.648-t6
+# DN2MK2-MNMFX v0.648-t14, changes since v0.648-t6
 
 Firmware: `DN2mod_v0.648-t14_MNMFX_OS1.11.syx` for Digitone II OS 1.11
 SHA-256: `a3dab0f77390401f5e72cd57ebdbce53f01d46dda290fd9669f1a6b926c01f65`
