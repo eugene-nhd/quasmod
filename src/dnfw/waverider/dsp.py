@@ -75,7 +75,9 @@ STATE_DM, STATE_BYTES = 0x2DDE00, 0x380      # save area, PERC's scratch, idle_l
 # 0x200fa000..0x200fdfff; the I-cache (enabled by the startup, docs/waverider-dsp-silence.md)
 # serves it. Its voices' state and scratch stay in L1, its tables in DDR.
 PERC_L2_LOAD = 0x200C0000
-PERC_L2_SPAN = 0x24000                       # 144 KB (v0.59: FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
+PERC_L2_SPAN = 0x26000                       # 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
+# 0.648-t17: it ends at 0x200e6000, inside 0x200e4000..0x200ea000, where the sample machines' code ran on units
+# v0.59..v0.73, and below _check_l2's ceiling (64 KB under the non-cacheable window)
 PERC_SW = 0xB80000 + (PERC_L2_LOAD - 0x20000000) // 2       # 0xbe0000
 L2_IMAGE_END = 0x2008823C                    # the stock stream's last L2 byte
 L2_NOCACHE = 0x200FA000                      # the startup's non-cacheable L2 window starts here
@@ -206,6 +208,10 @@ EFX_TABLES_OFF = (_mdc.TABLE_LAYOUT["_end"][0] - _mdc.TABLE_LAYOUT[_mdc.SHIPPED]
 MFX2_TABLES_DDR = SMP_POOL_DDR + _smm.TABLE_AREA + EFX_TABLES_OFF    # CHORUS's LP, REVERB's (3.75 KB)
 MC_TABLES_DDR = MFX2_TABLES_DDR + 0x1000                             # MNM FILT / DLY's (6.5 KB)
 DX_TABLES_DDR = MFX2_TABLES_DDR + 0x3000                             # 0.648-t16: DYNAMIX's (2 KB)
+# 0.648-t17: SWAVE's (dnfw.mnm.rom.swave_words, 16.6 KB; sw_tables_bytes) after DYNAMIX's, in the same chunk. In the
+# Machinedrum/Monomachine zpack they took the shipped tables past a 4 KB step: EFX_TABLES_OFF, and with it every
+# effect's table address in mfx2.asm, would have moved. Here nothing before them moves
+SW_TABLES_DDR = MFX2_TABLES_DDR + 0x4000
 MFX2_READY_DDR = SMP_POOL_DDR + _smm.TABLE_READY
 MFX2_ROUTES_DDR = SMP_POOL_DDR + 0xF40                               # the route record (dnfw.mfx2.program)
 MFX2_TRACKS_DM = 0x2E3900                    # v0.640: the tracks' words (512 B; zeros: ping.asm's padding)
@@ -459,6 +465,16 @@ def efx_tables_bytes() -> bytes:
     assert len(b) <= DX_TABLES_DDR - MC_TABLES_DDR
     return (a + bytes(MC_TABLES_DDR - MFX2_TABLES_DDR - len(a)) + b + bytes(DX_TABLES_DDR - MC_TABLES_DDR - len(b))
             + _dx_tables())
+
+
+def sw_tables_bytes() -> bytes:
+    """0.648-t17: SWAVE's tables as the table chunk carries them at SW_TABLES_DDR (after efx_tables_bytes and
+    zeros): dnfw.mnm.rom.swave_words in dnfw.mnm.core.SW_TABLES's order, each FLOAT w BY -23, as table_fill stores
+    the Monomachine's other tables (exact: |w| < 2^23)"""
+    from ..mnm import rom as _rom
+    words = _rom.swave_words()
+    assert all(-(1 << 23) <= w < (1 << 23) for w in words)
+    return struct.pack(f"<{len(words)}f", *(w * 2.0 ** -23 for w in words))
 
 
 def _dx_tables() -> bytes:

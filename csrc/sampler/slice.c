@@ -17,6 +17,7 @@
  */
 #include "wr_gen.h"
 #include "slice_select.h"
+#include "slice_keys.h"
 #include "slice_zoom.h"
 #include "slice_view.h"
 
@@ -1565,7 +1566,31 @@ int slc_pop(u8 *it)
  * the note stock gives [TRIG 9] (the octave's lowest; KB_C0 at the middle octave). */
 #define GRID_TYPE 12                            /* dnfw.sampler.machines.TYPE_OF["GRID"] */
 #define KB_C0 60u
+#define KB_FIRST 8u                              /* [TRIG 9]: the keyboard's first key (0.648-t17) */
 u32 slc_kb_c __attribute__((section(".data"))) = 0;
+
+/* 0.648-t17: the active track's slices when its keyboard picks them (a SLICE or GRID track whose SLCE is NOTE: GRID's
+ * count, SLICE's sample's own, as the DSP has them: the pool entry's count, slice_table), else 0. Reads no +Drive. */
+static int key_slices(void)
+{
+    u32 t = ACTIVE_TRACK;
+    if (!KIT || t > 15)
+        return 0;
+    volatile u8 *s = (volatile u8 *)SOUND(t);
+    int ty = (signed char)s[0xDE];
+    if ((ty != SLICE_TYPE && ty != GRID_TYPE) || smp_slice_number(SOUND_VALUE(SOUND(t), SMP_SLICE_ID)) != 0)
+        return 0;
+    if (ty == GRID_TYPE) {
+        int gi = SOUND_VALUE(SOUND(t), SMP_GRID_ID) / 24;
+        return smp_grids[gi > 4 ? 4 : gi];
+    }
+    int k = SOUND_VALUE(SOUND(t), SMP_SAMP_ID) - 1;   /* SAMP 0 is OFF */
+    int n = 0;
+    if (k >= 0)
+        smp_slices(k, &n);
+    return n;
+}
+
 u32 slc_keynotes(u32 kbd, u32 *vec, u32 k)
 {
     /* v0.48 (impbox; the owner: "keep the dt2 stock behavior for slices"): every key plays
@@ -1574,8 +1599,33 @@ u32 slc_keynotes(u32 kbd, u32 *vec, u32 k)
      * trig with that note (v0.26..v0.47 ranked the lit keys' notes instead, which put the
      * keyboard's C one slice off a C trig's, and on the last slice). The DSP turns the note
      * into its slice. Kept as the site's target (coldfire.py KEYNOTES_SITE): stock's call */
+    /* 0.648-t17 (the owner chose this, 2026-12-11: a 5th slice took over the keyboard's C): on a SLICE or GRID
+     * track at NOTE, each of stock's notes for the key becomes the note slice_keys.h gives, so the keyboard's
+     * first key ([TRIG 9], its C) plays slice 1 and each semitone up the next, whatever the count. Stock's notes
+     * for [TRIG 9] come from stock's own call, into an EMPTY vector stock grows on the heap and we free with its
+     * operator delete (v0.38: never a vector of ours that stock could reallocate). The DSP and the notes the
+     * sequencer holds are unchanged; every other track, SLCE and key: stock's notes as they are */
     slc_kb_c = k;
-    return KEYNOTES(kbd, vec, k);
+    u32 got = KEYNOTES(kbd, vec, k);
+    if (!got || !vec || !vec[0] || vec[1] <= vec[0])
+        return got;
+    int n = key_slices();
+    if (n < 1)
+        return got;
+    int first;
+    if (k == KB_FIRST) {
+        first = (int)*(u32 *)vec[0];
+    } else {
+        u32 tv[3] = {0, 0, 0};
+        u32 g9 = KEYNOTES(kbd, tv, KB_FIRST);
+        first = g9 && tv[0] && tv[1] > tv[0] ? (int)*(u32 *)tv[0] : -1;
+        VEC_FREE(tv[0]);
+    }
+    if (first < 0)
+        return got;
+    for (u32 a = vec[0]; a + 4u <= vec[1]; a += 4u)
+        *(u32 *)a = (u32)slc_key_note((int)*(u32 *)a, first, n);
+    return got;
 }
 
 /* TRIAL (v0.633 port, not final): the handoff's link.c calls these; their real bodies come with

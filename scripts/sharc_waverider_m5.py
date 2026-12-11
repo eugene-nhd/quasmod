@@ -145,6 +145,10 @@ def init_on(snap, m2mach, image: Image, warm: bool = False):
     efx = dsp.efx_tables_bytes()
     for k in range(0, len(efx), 4):
         m2.poke(runner.state, dsp.MFX2_TABLES_DDR + k, struct.unpack_from("<I", efx, k)[0])
+    # 0.648-t17: then SWAVE's, at SW_TABLES_DDR (dsp.sw_tables_bytes)
+    swt = dsp.sw_tables_bytes()
+    for k in range(0, len(swt), 4):
+        m2.poke(runner.state, dsp.SW_TABLES_DDR + k, struct.unpack_from("<I", swt, k)[0])
     m2.poke(runner.state, Lm.ready, SM.TABLE_MAGIC)
     if warm:
         # v0.17: the Machinedrum's sine and tables as the DSP has them 0.7 s after power-on

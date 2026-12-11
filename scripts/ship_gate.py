@@ -247,6 +247,10 @@ TESTS += [
     "test/test_t13_keep_going.py",                   # 0.648-t13: a failed step is recorded and the gate goes on
     "test/test_t15_overload_cap.py",                 # 0.648-t15: the effects' frame cap, its assembly against the formula
     "test/test_t16_dynamix.py",                      # 0.648-t16: MnM Dynamix against the Monomachine's; 48k, bounds, tables
+    "test/test_t17_gnd.py",                          # 0.648-t17: GND-SIN/NOIS registered; every other machine T16's; ghost logo
+    "test/test_t17_swave.py",                        # 0.648-t17: SWAVE SAW/PULS/ENS: pitch, voice path, bounds, memory, logo
+    "test/test_t17_settle.py",                       # T17 round 2: the guard's settled-voice estimate (run mode)
+    "test/test_slice_keys.py",                       # T17 round 3: the slice keyboard (slice_keys.h) and the DSP's slice
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -298,12 +302,43 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
                           "Dynamix -> Reverb (SHARC)"),
        ("fxload-xdynamix", "T16 overload: 8 x MnM Dynamix with 4 FM Tone: no overrun, every block at most 0.97 of the "
                            "frame (SHARC)"),
+       # 0.648-t17 (owner, 2026-12-09: GND-SIN, GND-NOIS; "MUST MATCH MONOMACHINE DSP", "no overruns")
+       ("gnd-ref", "T17 GND-SIN and GND-NOIS against the Monomachine: all 110 cases word for word (golden runs by "
+                   "SHA-256); one-LSB controls caught"),
+       ("gnd-overload", "T17 GND voices: 4 (none left out); 15 at once; 6 x Reverb with 6 GND tracks: no overrun, "
+                        "every block at most 0.97 of the frame (SHARC)"),
+       # 0.648-t17 (owner, 2026-12-09: SWAVE-SAW, SWAVE-PUL, SWAVE-ENS with chorus)
+       ("swave-ref", "T17 SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (and ENS's chorus) against the Monomachine: all 358 cases "
+                     "word for word (golden runs by SHA-256); one-LSB controls caught"),
+       ("swave-exact", "T17 SWAVE's DSP code word for word its model in the SHARC runner: defaults, every knob up "
+                       "and down, heaviest knobs on the top note retriggered with knobs turning, the kernel copied at "
+                       "power-on and lost (SHARC)"),
+       ("swave-overload", "T17 SWAVE voices: 4 (none left out); 15 at once, heaviest on the top note; 6 x Reverb with "
+                          "6 SWAVE tracks: no overrun, every block at most 0.97 of the frame (SHARC)"),
        ("dsp-upload", "T16 DSP program upload through the 2 MiB buffer: every byte pushed is section 7's, the heap and "
                       "the freed block as before (ColdFire)"),
        ("voicecost-mnmA", "T11 Monomachine floors: SID, WAVE, DDRW, DENS worst block within floor / 1.25 (SHARC)"),
        ("voicecost-mnmB", "T11 Monomachine floors: VO-6 and FM+ worst block within floor / 1.25 (SHARC)"),
+       ("voicecost-mnmC", "T17 Monomachine floors: GND-SIN and GND-NOIS worst block within floor / 1.25 (SHARC)"),
+       ("voicecost-mnmD", "T17 Monomachine floors: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (defaults) worst block within "
+                          "floor / 1.25 (SHARC)"),
+       ("voicecost-mnmDX", "T17 Monomachine floors: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS, heaviest knobs on the top note, "
+                           "worst block within floor / 1.25 (SHARC)"),
        ("voicecost-smpA", "T11 sample voices: WERP, STRETCH, REPITCH: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
        ("voicecost-smpB", "T11 sample voices: GRID, SLICE: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
+       # T17 round 2 (owner, 2026-12-10: "tries to reduce dropouts and like audio mutes ... more accurate")
+       ("settle-mnmA", "T17 round 2 guard estimate: SID, WAVE, DDRW, DENS never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
+       ("settle-mnmB", "T17 round 2 guard estimate: VO-6 and FM+ never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
+       ("settle-mnmC", "T17 round 2 guard estimate: GND-SIN and GND-NOIS never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
+       ("settle-mnmD", "T17 round 2 guard estimate: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (defaults) never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
+       ("settle-mnmDX", "T17 round 2 guard estimate: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (heaviest, top note) never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
+       ("settle-sweepA", "T17 round 2 guard estimate, knobs and note swung with no note between: SID, WAVE, DDRW, DENS never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
+       ("settle-sweepB", "T17 round 2 guard estimate, knobs and note swung with no note between: VO-6 and FM+ never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
+       ("settle-sweepC", "T17 round 2 guard estimate, knobs and note swung with no note between: GND-SIN and GND-NOIS never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
+       ("settle-sweepD", "T17 round 2 guard estimate, knobs and note swung with no note between: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (defaults) never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
+       ("held-LN", "T17 round 2: GND-NOIS held on tracks 8-15 while tracks 1-7 start notes: at least as many voice-blocks sound as T17 (held and all); no overrun (SHARC)"),
+       ("held-LS", "T17 round 2: SWAVE-SAW held on tracks 8-12 while GND-NOIS on 1-7 start notes: at least as many voice-blocks sound as T17 (held and all); no overrun (SHARC)"),
+       ("held-LM", "T17 round 2: GND-SIN held on tracks 5-15 while SWAVE-PULS on 1-4 start notes: at least as many voice-blocks sound as T17 (held and all); no overrun (SHARC)"),
        ("t8-reverb-amp", "T8 reverb FX trigger envelopes on assembled DSP (SHARC)"),
        ("t8-fx-stress", "T8 audible stock-FM and routed FX stress without dropped voices (SHARC)"),
        ("t8-encoders", "T8 PLAY locks and native encoder packets (ColdFire)"),
@@ -334,6 +369,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("recflow", "recorder flow (ColdFire)"),
        ("stockname", "stock NAME screen: NO, and its fallback (ColdFire)"),
        ("slice", "SLICE menus and SLICES keys (ColdFire)"),
+       ("slicekeys", "SLICE and GRID keyboard at SLCE NOTE: the first key plays slice 1 (ColdFire)"),   # 0.648-t17
        ("samplist", "sample list, browser, playhead (ColdFire)"),
        ("grid-gestures", "PAGE looping and trig parameter locks through the panel (ColdFire)"),
        ("grid-dsp", "GRID slice selection, playback boundaries and sample output (SHARC)"),
@@ -970,6 +1006,29 @@ def main() -> int:
             return good, " | ".join(lines)[:900] if lines else out[-800:]
         later("dynamix-ref", dict(EMU)["dynamix-ref"], "MnM Dynamix reference", [dx_cmd], dx_body)
 
+        # 5f. 0.648-t17: GND-SIN and GND-NOIS against the Monomachine (scripts/t17_gnd_ref.py): the DSP code's DSL on the
+        # golden runs (kept in this machine, never in the repository), every word; the runs required by their SHA-256
+        gn_js = work / "gnd-ref.json"
+        gn_cmd = [sys.executable, "-u", "scripts/t17_gnd_ref.py", "--json", gn_js]
+
+        def gn_body(tdir):
+            rc, out = run("gnd_ref", gn_cmd, logs, trace=tdir)
+            good = rc == 0 and "gnd reference: PASS" in out
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+            return good, " | ".join(lines)[:900] if lines else out[-800:]
+        later("gnd-ref", dict(EMU)["gnd-ref"], "GND reference", [gn_cmd], gn_body)
+
+        # 5g. 0.648-t17: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS against the Monomachine (scripts/t17_swave_ref.py): as 5f
+        sw_js = work / "swave-ref.json"
+        sw_cmd = [sys.executable, "-u", "scripts/t17_swave_ref.py", "--json", sw_js]
+
+        def sw_body(tdir):
+            rc, out = run("swave_ref", sw_cmd, logs, trace=tdir)
+            good = rc == 0 and "swave reference: PASS" in out
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+            return good, " | ".join(lines)[:900] if lines else out[-800:]
+        later("swave-ref", dict(EMU)["swave-ref"], "SWAVE reference", [sw_cmd], sw_body)
+
         # 6. engine + LOAD/SAVE
         # PERC (5), the Monomachine's (6, 7, v0.26: 14..) and the sample machines (8..13,
         # v0.13; 13 SLICE, v0.19) are kept by LOAD; the first type past ours still loads as
@@ -1488,18 +1547,52 @@ def main() -> int:
                              # note, the DSP the slice (note - C1) wrapped. The notes are
                              # stock's: the same snapshot, keys (trig 9, 10, 2) and call site
                              # on stock OS 1.11 give 60, 63, 75 (its project's KEYBOARD is a
-                             # scale, not chromatic; measured 2026-11-10)
+                             # scale, not chromatic; measured 2026-11-10). 0.648-t17: here no slot's
+                             # slices are known (the emulator loads no +Drive image), so the keys
+                             # still send stock's notes; the mapped notes: the slicekeys step
                              "slice notes": notes == [60, 63, 75]}
                     good = all(facts.values()) and busy_ok
                     why = str(facts) + f" notes {notes}" + busy_why
                 return good, ("menu, grid dialog and editor drawn; RIGHT picks slice 2, E moves its start, NO "
-                 "closes; FUNC + RIGHT selects the new right half, repeated FUNC + LEFT deletes each selection and moves left; FUNC + E moves at the normal step; KEYBOARD on a SLICE track: each key its own note, stock's (trig 9, 10, 2: 60, 63, 75, as stock OS 1.11 gives), the slice that note's, as the DT2's"
+                 "closes; FUNC + RIGHT selects the new right half, repeated FUNC + LEFT deletes each selection and moves left; FUNC + E moves at the normal step; KEYBOARD on a SLICE track with no slices known: each key its own note, stock's (trig 9, 10, 2: 60, 63, 75, as stock OS 1.11 gives)"
                               + ("; v0.40: EDIT SLICE POINTS and CREATE SLICE GRID (TR.DET OFF, ON, after CLEAR) reach the "
                                  "editor every time while the loader, TRIM's read, LOAD TO PROJECT, a preview, refused reads, "
                                  "a take saving and normalising, a project switch are in flight; LINKED START/END move the "
                                  "neighbour, bounded; UNLINKED as before" if busy_cmd else "")
                               if good else why)
             later("slice", "SLICE menus and SLICES keys (ColdFire)", "SLICE menus and SLICES keys (ColdFire)", [slc_cmd, busy_cmd, held_cmd, sorted(EMU_ENV.items())], slc_body)
+
+        # 6e-k. 0.648-t17 (the owner, 2026-12-11, "fix 1", for a user's report: "If i have 4 slices, they map
+        # chrmatically starting C, C#, D, D2. when I add the 5th slice, it takes over C, and slice 1 is now C#"):
+        # KEYBOARD on a SLICE or GRID track at SLCE NOTE: the first key ([TRIG 9]) plays slice 1 and each semitone up
+        # the next, whatever the count; up to 13 slices at every octave, with more each octave up moves on 12. One run
+        # (scripts/slice_keys_gate.py): the 16 keys under 20 setups (GRID 4..64, SLICE 5, 13, 14, three octaves; SLCE a
+        # fixed slice, SAMP OFF, no slices, the snapshot's own machines: stock's notes), every note-on against the
+        # rule written out there, every note-off its note-on's, a key held across a count change
+        if "smp_dir_ok" in lay and (ROOT / "csrc/sampler/slice_keys.h").exists():
+            import slice_keys_gate as SKG       # noqa: PLC0415
+            from dnfw.sampler import machines as SMx    # noqa: PLC0415
+            sk_slot = {"SLCE": SMx.RECORDS[SMx.SLICE_REC][0], "GRID": SMx.RECORDS[SMx.GRID_REC][0],
+                       "SAMP": SMx.RECORDS[SMx.SAMP_REC][0]}
+            sk_js = work / "slicekeys.json"
+            sk_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
+                      "--snapshot", snap, "--steps", SKG.steps(lay, sk_slot), "--regs-at", SKG.ON_VA,
+                      "--regs-at", SKG.OFF_VA, "--regs-last", "400", "--count", SKG.SITE_VA, "--args-at", SKG.OCT_VA, "--json", sk_js]
+
+            def sk_body(tdir):
+                rc, out = run("slice keys", sk_cmd, logs, env=EMU_ENV, trace=tdir)
+                if rc != 0 or not sk_js.exists():
+                    return False, out[-1200:]
+                f = SKG.facts(json.loads(sk_js.read_text()))
+                good = len(f) > 3 and all(f.values())
+                return good, ("KEYBOARD on SLICE and GRID at SLCE NOTE: [TRIG 9] plays slice 1 and each semitone the "
+                              "next (GRID 4..64, SLICE 5, 13, 14; an octave up and down: 12 slices on or back), each key the nearest "
+                              "note of its slice; SLCE a fixed slice, SAMP OFF, no slices, other machines: stock's "
+                              "notes; every note-off its note-on's, a key held across a count change too"
+                              if good else str({k: v for k, v in f.items() if not v}))
+            later("slicekeys", "SLICE and GRID keyboard at SLCE NOTE: the first key plays slice 1 (ColdFire)",
+                  "SLICE and GRID keyboard at SLCE NOTE: the first key plays slice 1 (ColdFire)",
+                  [sk_cmd, sorted(EMU_ENV.items())], sk_body)
 
         # 6g. v0.25, GRID's ALLOCATE SLICE (YES on a GRID track's page): trigs placed on steps
         # 1, 3, 5 in GRID RECORDING; CREATE LINEAR LOCKS locks slices 1, 2, 3 on them (the
@@ -2628,7 +2721,7 @@ def main() -> int:
 
         # 0.648-t11 (owner, 2026-12-07, option A2; C2 measured, not taken): the guard's per-machine floors and the sample floor against
         # each machine's worst block, measured as the guard measures it (scripts/emu_voice_costs.py)
-        for vc_group in ("mnmA", "mnmB", "smpA", "smpB"):
+        for vc_group in ("mnmA", "mnmB", "mnmC", "mnmD", "mnmDX", "smpA", "smpB"):     # 0.648-t17: mnmC GND; mnmD(X) SWAVE
             vc_id = f"voicecost-{vc_group}"
             vc_js = work / f"{vc_id}.json"
             vc_cmd = [a.sharc_py, "-u", "scripts/emu_voice_costs.py", "--image", a.stock, "--digikit", a.digikit_sharc,
@@ -2642,6 +2735,81 @@ def main() -> int:
                     return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
                 return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
             later(vc_id, dict(EMU)[vc_id], dict(EMU)[vc_id], [vc_cmd], vc_body)
+
+        # T17 round 2 (owner, 2026-12-10: fewer mutes, "more accurate"): the settled-voice estimate against each
+        # Monomachine voice's real cost, block by block (scripts/emu_t17_settle.py)
+        for st_group, st_sweep in (("mnmA", False), ("mnmB", False), ("mnmC", False), ("mnmD", False), ("mnmDX", False),
+                                   ("mnmA", True), ("mnmB", True), ("mnmC", True), ("mnmD", True)):
+            st_id = f"settle-sweep{st_group[3:]}" if st_sweep else f"settle-{st_group}"
+            st_js = work / f"{st_id}.json"
+            st_cmd = [a.sharc_py, "-u", "scripts/emu_t17_settle.py", "--image", a.stock, "--digikit", a.digikit_sharc,
+                      "--group", st_group, "--check", "--json", st_js] + (["--sweep"] if st_sweep else [])
+
+            def st_body(tdir, st_id=st_id, st_cmd=st_cmd):
+                rc, out = run(st_id, st_cmd, logs, trace=tdir)
+                good = rc == 0 and "settle: PASS" in out
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+                if good:
+                    return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
+                return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
+            later(st_id, dict(EMU)[st_id], dict(EMU)[st_id], [st_cmd], st_body)
+
+        # T17 round 2: voices held on later tracks while earlier tracks start notes (scripts/emu_t17_held.py)
+        for hd_proj in ("LN", "LS", "LM"):
+            hd_id = f"held-{hd_proj}"
+            hd_cmd = [a.sharc_py, "-u", "scripts/emu_t17_held.py", "--image", a.stock, "--digikit", a.digikit_sharc,
+                      "--only", hd_proj, "--check", "--json", work / f"{hd_id}.json"]
+
+            def hd_body(tdir, hd_id=hd_id, hd_cmd=hd_cmd):
+                rc, out = run(hd_id, hd_cmd, logs, trace=tdir)
+                good = rc == 0 and "held: PASS" in out
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+                if good:
+                    return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
+                return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
+            later(hd_id, dict(EMU)[hd_id], dict(EMU)[hd_id], [hd_cmd], hd_body)
+
+        # 0.648-t17: the GND voices past what a frame holds (scripts/emu_t17_gnd_overload.py)
+        go_js = work / "gnd-overload.json"
+        go_cmd = [a.sharc_py, "-u", "scripts/emu_t17_gnd_overload.py", "--image", a.stock, "--digikit", a.digikit_sharc,
+                  "--blocks", "96", "--json", go_js]
+
+        def go_body(tdir):
+            rc, out = run("gnd-overload", go_cmd, logs, trace=tdir)
+            good = rc == 0 and "gnd overload: PASS" in out
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+            if good:
+                return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
+            return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
+        later("gnd-overload", dict(EMU)["gnd-overload"], dict(EMU)["gnd-overload"], [go_cmd], go_body)
+
+        # 0.648-t17: the SWAVE voices past what a frame holds (scripts/emu_t17_swave_overload.py)
+        so_js = work / "swave-overload.json"
+        so_cmd = [a.sharc_py, "-u", "scripts/emu_t17_swave_overload.py", "--image", a.stock, "--digikit",
+                  a.digikit_sharc, "--blocks", "96", "--json", so_js]
+
+        def so_body(tdir):
+            rc, out = run("swave-overload", so_cmd, logs, trace=tdir)
+            good = rc == 0 and "swave overload: PASS" in out
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+            if good:
+                return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
+            return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
+        later("swave-overload", dict(EMU)["swave-overload"], dict(EMU)["swave-overload"], [so_cmd], so_body)
+
+        # 0.648-t17: SWAVE's DSP code against its model past the Monomachine step's runs (scripts/emu_t17_swave_exact.py)
+        se_js = work / "swave-exact.json"
+        se_cmd = [a.sharc_py, "-u", "scripts/emu_t17_swave_exact.py", "--image", a.stock, "--digikit",
+                  a.digikit_sharc, "--json", se_js]
+
+        def se_body(tdir):
+            rc, out = run("swave-exact", se_cmd, logs, trace=tdir)
+            good = rc == 0 and "swave exact (emulator): PASS" in out
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+            if good:
+                return True, f"{len(lines)} checks, every voice-block bit-exact"
+            return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
+        later("swave-exact", dict(EMU)["swave-exact"], dict(EMU)["swave-exact"], [se_cmd], se_body)
 
         t8_amp_json = work / "t8-reverb-amp.json"
         t8_amp_globals = work / "t8-amp-native-globals.json"

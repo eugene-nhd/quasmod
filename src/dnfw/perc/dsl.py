@@ -255,6 +255,23 @@ class Prog:
                  "MIN": lambda: min(s32(x), s32(y)), "MAX": lambda: max(s32(x), s32(y))}[op]()
             self.setR(d, v)
 
+    def add_if_carry(self, t: int, a: int, b: int, d: int, note: str = "") -> None:
+        """0.648-t17: Rt = Ra + Rb, then IF AC Rd = Rd + 1: Rd gains the add's carry out of bit 31 (ASTAT's AC, set by
+        the add and read by the very next instruction; MODE1's ALUSAT clear in our code, so the add wraps). The
+        conditional +1 is if_inc's form (IF LT Rd = Rd + 1 after a COMP) on the carry's condition. Always emitted as
+        this pair, so nothing sets AC between them. Not the ALU's add-with-carry, Rn = Rx + Ry + CI: selas packs
+        that into a 16-bit compute (Type 2c) whose opcode 7 is the integer multiply (PRM Table 18-2), which selmap
+        reads back as the add, so the gate's decode step cannot see it (the SHARC runner executes the multiply).
+        a in R8..R15 (G5)"""
+        assert 8 <= a <= 15, "integer adds take R8..R15 first (docs/waverider-m5-dsp.md, G5)"
+        self.e(f"R{t} = R{a} + R{b};", note)
+        self.e(f"IF AC R{d} = R{d} + 1;")
+        if self.run:
+            u = (self.r[a] & 0xFFFFFFFF) + (self.r[b] & 0xFFFFFFFF)
+            self.setR(t, u)
+            if u >> 32:
+                self.setR(d, self.r[d] + 1)
+
     def inc(self, d: int, note: str = "") -> None:
         """v0.649: Rd = Rd + 1 (the ALU's increment; flags as an add). R12 untouched."""
         self.e(f"R{d} = R{d} + 1;", note)

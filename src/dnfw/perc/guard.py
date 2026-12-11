@@ -109,8 +109,14 @@ SMP_MARGIN_SHIFT = 1
 # FLOOR. Measured 2026-12-07 (scripts/emu_voice_costs.py, groups mnmA and mnmB, timed clock, a note every 8
 # blocks): every machine's worst is its first block once the slot becomes that machine, 35,487..35,558 (its
 # state set up); VO-6's is a steady block, 43,119 (x 1.5 over FLOOR: FLOOR). Rounded up to 100s.
+# 0.648-t17: GND-SIN and GND-NOIS measured the same way (group mnmC, 2026-12-10): worst 35,475 and 35,481, each its
+# first block (steady 6,827 and 11,651). Their floor is FLOOR (60,000, more margin than measured), as VO-6's: a floor
+# below FLOOR would put two more comparisons in the floor chain of every slot from type 6 up, every machine's
+# (_machine_floor compares only the floors under FLOOR).
 FLOOR_MNM: dict[str, int] = {"SID 6581": 53_300, "DPRO-WAVE": 53_300, "DPRO-DDRW": 53_300, "DPRO-DENS": 53_300,
-                             "VO-6": 60_000, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400}
+                             "VO-6": 60_000, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400,
+                             "GND-SIN": 60_000, "GND-NOIS": 60_000,
+                             "SWAVE-SAW": 60_000, "SWAVE-PULS": 60_000, "SWAVE-ENS": 60_000}
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000
 
 
@@ -339,15 +345,9 @@ def _perc_member(p, perc_types) -> None:
     p.iconst(7, 0)
     if not perc_types:
         return
-    def inside_bounds():
-        for ty in perc_types:
-            p.iconst(12, ty)
-            p.if_(2, "EQ", 12, lambda: p.iconst(7, 1), kind="i")
-    def above_minimum():
-        p.iconst(12, max(perc_types))
-        p.if_(2, "LE", 12, inside_bounds, kind="i")
-    p.iconst(12, min(perc_types))
-    p.if_(2, "GE", 12, above_minimum, kind="i")
+    # 0.648-t17: T16's range and chain for T16's types; GND's (above the FX machine's) out of line (perc/cold.py)
+    from .cold import range_chain
+    range_chain(p, 2, perc_types, lambda ty: p.iconst(7, 1))
 
 
 def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word: int,

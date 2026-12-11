@@ -607,6 +607,8 @@ stock's notes. Stock does the rest (held keys, MIDI out, live recording: the not
 and replay the same slices). The stock TRIG MODE menu has a SLICES entry the DN2 build
 disables (value 1024, refused by its setter); it is left alone. The keys' LEDs still show
 the keyboard.
+(v0.48: the keys send stock's notes; 0.648-t17: the first key plays slice 1 at any count, see
+"0.648-t17: the SLICE and GRID keyboard starts at slice 1" below.)
 
 ## v0.25: the playhead, the DT2's sample list and browser, modulated SAMP
 
@@ -708,6 +710,7 @@ the keyboard.
 - **KEYBOARD**, SLICE at NOTE, GRID as well as SLICE: [TRIG] k plays slice k, and the
   keyboard's octave (stock's: KEYBOARD + UP/DOWN) moves the keys on by 16 slices an octave
   (the octave read from the note stock gives [TRIG 9]: 60 at the middle octave).
+  (Superseded: v0.48 stock's notes; 0.648-t17, below.)
 - **GRID's icon** on page 1: its slice count as a grid of cells, 2 x 1 to 8 x 8.
 - **FILE NAME's grid** (the owner's photo of the DT2's): while FUNC is held, the name sits
   over a grid of the characters a slot name takes (A-Z, - _, 0-9, space); FUNC + the arrows
@@ -844,3 +847,43 @@ highest there, zoom 0 reads nothing; a note on the track's voice picks `(note - 
 track's note or a fixed SLCE picks nothing; NO closes with the table kept, on the +Drive too;
 in CREATE SLICE GRID, FUNC + E goes 13 → 16 → 32 → 16 → 8 → 4 → 2 → 2 and five detents to 64,
 while E alone moves one (the negative control).
+
+## 0.648-t17: the SLICE and GRID keyboard starts at slice 1
+
+A user's report (2026-12-11), passed on by the owner: "If i have 4 slices, they map chrmatically starting C, C#, D, D2.
+when I add the 5th slice, it takes over C, and slice 1 is now C#". Since v0.48 the keyboard sent stock's notes and the
+DSP played slice (note - C1) mod the slices, so slice 1 sat on the keyboard's C only when the count divided the distance
+from C1 (4 slices did; 5 did not). The owner chose to change the keyboard only ("fix 1").
+
+- **On a SLICE or GRID track whose SLCE is NOTE** (raw 0 or 1, as the DSP reads it), KEYBOARD's first key ([TRIG 9], C
+  on the chromatic keyboard) plays slice 1 and each semitone up the next, wrapping after the last, whatever the count.
+  Up to 13 slices (all of them on the 13 keys from C to C) every octave is the same. With more, the first key at the
+  middle octave (stock's note 60 for [TRIG 9]: C4 to B4 counts as the middle octave) plays slice 1 and each octave up
+  moves on 12 slices (down: back, wrapping), so all 64 can be reached. On a scale keyboard the slices follow the
+  semitones the keys play, so a scale skips slices.
+- **How.** `slc_keynotes` (slice.c, still the target of the KeyboardView's call at `0x40058be8`) asks stock for the
+  key's notes as before, then rewrites each one in place with `slc_key_note` (`csrc/sampler/slice_keys.h`, pure
+  integer code): the note nearest stock's (the lower of two as near), in 0..127, that the DSP's rule turns into the
+  key's slice. Stock's note for [TRIG 9] comes from a second stock call into an empty vector stock grows on the heap,
+  freed with its own operator delete (v0.38's rule: never a vector of ours that stock could reallocate). The count is
+  GRID's (`smp_grids`, as the page shows it) or the SLICE sample's own (`smp_slices`: the pool entry's count, the one
+  the DSP plays; nothing is read from the +Drive). No count (no slices, SAMP OFF, the directory not loaded), a fixed
+  SLCE, any other machine or track: stock's notes, untouched.
+- **What stays.** The DSP (byte for byte), notes the sequencer holds and notes typed into trigs (they keep the DT2's
+  rule, so existing projects sound the same), MIDI in. A key played into the sequencer records the note it sent, which
+  replays its slice. A key let go turns off the note it turned on: stock keeps each key's note at the press
+  (the KeyboardView's list at +0xA8, released through `0x400577e6`), so a count changed while a key is held cannot
+  leave a note hanging. A chord key's notes all move by the same amount, so a chord keeps its shape.
+- **The cost.** The note a key sends can be up to half the slice count away from stock's (C sends 88 with 64
+  slices). The slice keeps its pitch (SLCE NOTE never moved it), but anything that follows the note, such as the MnM
+  ring modulator's KTRK, follows the note sent. A C trig typed into the sequencer can play a different slice than the
+  keyboard's C.
+
+**Gate:** unit test `test_slice_keys.py` (the header compiled: every count 1..64, every keyboard first note from 0 to
+127 by octave and key, every note; the nearest note; slice 1 on the first key, all 64 reached by octave; a chord keeps
+its shape; the DSP program itself plays the key's slice). Emulator step `slicekeys` (`scripts/slice_keys_gate.py`): on
+the gate's snapshot (a folded minor pentatonic keyboard), the 16 [TRIG] keys under 17 setups (GRID 4, 8, 16, 64; SLICE
+5, 13 (SLCE raw 1), 14; an octave up with GRID 4, 16, 64 and SLICE 5; SLCE a fixed slice, SAMP OFF, a slot with no
+slices, no directory, the snapshot's own machines), each note-on against the rule written out in Python, every
+note-off its note-on's, and a key held while GRID goes from 16 to 4. Step 6e's keyboard fact (no slices known: stock's
+60, 63, 75) is unchanged.

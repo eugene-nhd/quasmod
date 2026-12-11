@@ -13,6 +13,7 @@ import math
 
 from . import machines as M
 from .dsl import Prog
+from . import cold as CO
 from ..md import voice as MDV
 from ..md import core as MDK
 
@@ -46,7 +47,13 @@ MNM_LEVELS = (5.4, 11.5, 0.95, 2.0, 16.5)
 MNM_COST = {"SID 6581": 60_000, "DPRO-WAVE": 34_000, "DPRO-DDRW": 78_000, "DPRO-DENS": 70_000,
             "VO-6": 75_000,
             # v0.59: FM+ (the model's steps a DN2 block: STAT ~8,100, PAR ~12,100, DYN ~8,200)
-            "FM+STAT": 30_000, "FM+PAR": 40_000, "FM+DYN": 30_000}
+            "FM+STAT": 30_000, "FM+PAR": 40_000, "FM+DYN": 30_000,
+            # T17: GND (test_perc_live's cost test's worst, x 1.5 as FM+'s: SIN 13,139, NOIS 18,262; FM+STAT 19,942)
+            "GND-SIN": 20_000, "GND-NOIS": 28_000,
+            # T17: SWAVE (the most steps a DN2 block the model took, x 1.5 as GND's, rounded up to 1,000s: every knob
+            # setting tried at notes up to the DN2's top, F 0x5800, each its first block, init and all; SAW 42,370, PULS
+            # 46,014, ENS 36,047 -- as DDRW's, DENS's and VO-6's; the kernel to SW_K at power-on, dnfw.mnm.dpro.build)
+            "SWAVE-SAW": 64_000, "SWAVE-PULS": 70_000, "SWAVE-ENS": 55_000}
 # v0.36: no longer the limit (the owner and misterairplane: two voices at most on a Monomachine
 # track). 150,000 fitted 2 SID / VO-6 / DENS and 1 DDRW whatever the DSP's real time; it came
 # before the frame guard (v0.27), which measures the frame and leaves out (v0.36: steals) the
@@ -89,6 +96,26 @@ GATE_OFF = 0x3180
 # 0.648-t11 (owner, option A2): this block's floor for the slot being admitted, its machine's (guard.FLOOR_MNM; FLOOR
 # for PERC's own and any other), written in the slot loop before guard.around reads it. One word after GATE's 16
 FLOOR_OFF = 0x31C0
+# T17 round 2 (owner, 2026-12-10: "tries to reduce dropouts and like audio mutes ... optimized to be more accurate"): a
+# slot's settle words, SETTLE_STRIDE bytes a slot from SETTLE_OFF in the Monomachine scratch (L2, zeros at load; to
+# 0x3a08 of its 0x4000), a Monomachine voice's only: the frame's words its voice reads as it last played (SET_WORDS
+# from the word holding byte SET_FROM of its knobs, every knob and effect knob in bytes 218..263; the word holding its
+# type in the header, 148 + 2 t; its note cell), how many blocks it has played since one of them or a note last
+# changed (SET_RUN, at most SETTLE_AFTER; 0 after a block it played but rested in or was wiped in), the costs of its
+# last two played blocks (SET_PREV, SET_LAST: guard.around's own measure, never an eased cost word), this block's
+# count before it plays (SET_CAND), and the frame it last played in
+# (SET_STAMP, SETTLE_FRAMES's count then: a voice that did not play the frame before, left out, not ours or a
+# Machinedrum machine's, starts its count again). After the slots' words: SETTLE_FRAMES, the frames, one more at each
+# PERC entry; SETTLE_ME, 1 while the slot being played is a Monomachine voice (settle_check), 0 for a Machinedrum
+# voice (the slot loop), read by settle_played. guard.around then expects a settled voice (SETTLE_AFTER such blocks,
+# nothing changed since) to cost what it cost, not its machine's floor: see settle_check
+SETTLE_OFF, SETTLE_STRIDE = 0x3200, 128
+SET_FROM, SET_WORDS = 216, 13
+SET_TYPE, SET_NOTE, SET_RUN, SET_PREV, SET_CAND, SET_STAMP, SET_LAST = 13, 14, 15, 16, 17, 18, 19
+SETTLE_AFTER = 3
+SETTLE_FRAMES_OFF = SETTLE_OFF + 16 * SETTLE_STRIDE
+SETTLE_ME_OFF = SETTLE_FRAMES_OFF + 4
+assert FLOOR_OFF + 4 <= SETTLE_OFF and SETTLE_ME_OFF + 4 <= 0x4000 and 4 * (SET_LAST + 1) <= SETTLE_STRIDE
 # 0.648-t6: a Monomachine slot plays once the Digibank stand-in is whole (dnfw.mnm.dpro.ready: L.DG w = 32)
 MNM_BANK_DONE = 32
 MNM_QUIET_LEVEL = 2.0 ** -16                # -96 dB: an AMP envelope's tail and a filter's are under it
@@ -166,6 +193,160 @@ def _machine_floor(p: Prog, L) -> None:
     p.st(L.md.mnm.scratch + FLOOR_OFF, 10)
 
 
+def _settle_base(p: Prog, L) -> None:
+    """I2 = slot C['t']'s settle words; R9 = t. Clobbers R11, R12."""
+    p.ld(9, L.C["t"])
+    p.lsh(12, 9, 7)
+    p.iconst(11, L.md.mnm.scratch + SETTLE_OFF)
+    p.iop(12, 11, "+", 12)
+    p.seti(2, 12, "T17 r2: the slot's settle words")
+
+
+def settle_check(p: Prog, L) -> None:
+    """T17 round 2 (owner, 2026-12-10: fewer mutes, "more accurate"): before guard.around, this slot's floor word
+    (_machine_floor's: its machine's worst block x 1.5, measured at the defaults) becomes 1.5 x the cost of the block
+    before its last, if that is less, when the Monomachine voice has settled: it played (and rendered: not resting)
+    its last SETTLE_AFTER (3) blocks, and nothing it reads has changed since the first of them nor changes now: no
+    note, the same knobs, effect knobs, type and note cell (and it played the frame before this one: SET_STAMP,
+    SETTLE_FRAMES's count less one). Three, not two: a change can show in the voice's cost a block after the frame
+    shows it (VO-6, every knob swung to 127: 36k in the block its frame changed, 69k the next, 83k the one after), so
+    the two blocks whose costs are used both ran a block or more after the change. The guard expects max(1.5 x the
+    last block's cost, the floor word), so a settled voice is expected to cost 1.5 x the larger of its last two
+    blocks, but never more than T17 expected of it (the machine's floor caps the older block's share): less than T17
+    for a voice that costs under 2/3 of its floor (most), T17's own estimate for one that costs more (VO-6 at full
+    knobs, 78-96k a block: in the block after its quiet one T17 expects its floor, 60k, as before).
+    Why the two blocks' costs: a Monomachine voice renders its machine's 32 samples only in a block whose read
+    position has reached 35 (md.voice.block; 29.4 a block, the 44.1 to 48 kHz step), 11 blocks of 12; in the twelfth
+    it costs only its frame (3.7k), and two such blocks never come in a row (the position is 29.4 or more after any
+    block), so of two played blocks one rendered. A change shows in the first block that renders after it.
+    Any change, or a note, starts the count again: that block and the next two are held to the floor, as in T17.
+    The costs are settle_played's (SET_PREV, SET_LAST: what guard.around measured), never an eased cost word.
+    A slot not ACTIVE this block (guard.ACTIVE's bit clear: resting and not noted, its voice silent until a note)
+    skips the check: SETTLE_ME 0, so settle_played leaves its words alone, its floor its machine's; the note that
+    wakes it is a change, and its stamp is old. Each address register is set 5 or more instructions before it is
+    used (PRM table 4-38: no DAG stall). Sets SETTLE_ME (settle_played's: bit t, not 0, for a slot checked). Emit
+    only (the slot loop, for a Monomachine slot). Clobbers R0, R1, R8-R14, I1, I2."""
+    from . import guard as G
+    p.ld(9, L.C["t"])
+    p.iconst(1, 1)
+    _shift_by(p, 1, 9)                         # R1: bit t
+    p.ld(0, G.ACTIVE)
+    p.iop(0, 0, "AND", 1)                      # sounding or noted this block (the guard's ACTIVE)
+    p.st(L.md.mnm.scratch + SETTLE_ME_OFF, 0)  # settle_played counts it only if so (bit t, not 0)
+    p.ifz(0, "NE", lambda: _settle_check(p, L))
+
+
+def _settle_check(p: Prog, L) -> None:
+    """settle_check's for a slot ACTIVE this block. Clobbers R0, R1, R8-R14, I1, I2."""
+    _settle_base(p, L)                         # R9 = t, I2 = its settle words
+    p.lsh(12, 9, 2)
+    p.iconst(11, NOTE_CELLS)
+    p.iop(12, 11, "+", 12)
+    p.seti(1, 12, "T17 r2: the slot's note cell")
+    p.iconst(14, 0)                            # R14: the differences, ORed
+    p.iop(10, 9, "+", 9)                       # R10: the word holding its type
+    p.iconst(12, M.FRAME + 148)
+    p.iop(10, 12, "+", 10)
+    p.iconst(12, -4)
+    p.iop(10, 10, "AND", 12)
+    p.ldi(11, 0, 1)                            # R11: the note cell (kept for a change)
+    p.ldi(1, SET_NOTE, 2)
+    p.iop(0, 11, "-", 1)
+    p.iop(14, 14, "OR", 0)
+    p.seti(1, 10, "T17 r2: the word holding the slot's type")
+    t146(p, 10, 9)                             # R10: the first of its knobs' words
+    p.iconst(12, M.FRAME + SET_FROM)
+    p.iop(10, 12, "+", 10)
+    p.iconst(12, -4)
+    p.iop(10, 10, "AND", 12)
+    p.ldi(8, 0, 1)                             # R8: the type word (kept for a change)
+    p.ldi(1, SET_TYPE, 2)
+    p.iop(0, 8, "-", 1)
+    p.iop(14, 14, "OR", 0)
+    p.seti(1, 10, "T17 r2: the slot's knobs' words")
+    p.ld(0, TRIG_WORD)                         # a note
+    p.lsh(0, 0, -16)
+    p.iconst(1, 1)
+    _shift_by(p, 1, 9)
+    p.iop(0, 0, "AND", 1)
+    p.iop(14, 14, "OR", 0)
+    p.ld(0, L.md.mnm.scratch + SETTLE_FRAMES_OFF)   # played the frame before: the frames less its stamp, 1
+    p.ldi(1, SET_STAMP, 2)
+    p.iop(0, 0, "-", 1)
+    p.iconst(12, 1)
+    p.iop(0, 0, "-", 12)
+    p.iop(14, 14, "OR", 0)
+    for k in range(SET_WORDS):
+        p.ldi(0, k, 1)
+        p.ldi(1, k, 2)
+        p.iop(0, 0, "-", 1)
+        p.iop(14, 14, "OR", 0)
+
+    def changed():                             # kept afresh; the count from 0
+        for k in range(SET_WORDS):
+            p.ldi(0, k, 1)
+            p.sti(k, 2, 0)
+        p.sti(SET_TYPE, 2, 8)
+        p.sti(SET_NOTE, 2, 11)
+        p.iconst(0, 0)
+        p.sti(SET_CAND, 2, 0)
+
+    def same():
+        p.ldi(0, SET_RUN, 2)
+        p.sti(SET_CAND, 2, 0)
+    p.ifz(14, "NE", changed, same)
+
+    def settled():                             # the floor word: 1.5 x the block before the last, if less
+        p.ldi(8, SET_PREV, 2)
+        p.lsh(10, 8, -1)
+        p.iop(8, 8, "+", 10)
+        p.ld(10, L.md.mnm.scratch + FLOOR_OFF)  # its machine's floor (_machine_floor's): never more than T17
+        p.iop(8, 8, "MIN", 10)
+        p.st(L.md.mnm.scratch + FLOOR_OFF, 8)
+    p.ldi(0, SET_CAND, 2)
+    p.iconst(12, SETTLE_AFTER)
+    p.if_(0, "GE", 12, settled, kind="i")
+    p.iconst(0, 0)
+    p.sti(SET_RUN, 2, 0)                       # 0 unless it plays (settle_played)
+
+
+def settle_played(p: Prog, L) -> None:
+    """T17 round 2: guard.around's SETTLE hook for a PERC slot, after a played voice's cost is stored (R8 the cost);
+    a Monomachine voice's only, checked this block (SETTLE_ME not 0: a Machinedrum voice's words, and a slot's not
+    ACTIVE, are left alone): SET_RUN = its count + 1
+    (at most SETTLE_AFTER) if it rendered (C['mskip'] clear: not resting, not over the budget) and is still on (its
+    'on' word set: out_guard clears it when it wipes a voice that went non-finite, and the next block starts it
+    afresh), else 0; SET_STAMP = this frame (SETTLE_FRAMES); SET_PREV = SET_LAST, SET_LAST = R8. Each address
+    register is set 5 or more instructions before it is used. Clobbers R0, R1, R9, R11-R13, I2."""
+    p.ld(0, L.md.mnm.scratch + SETTLE_ME_OFF)
+    p.ifz(0, "NE", lambda: _settle_count(p, L))
+
+
+def _settle_count(p: Prog, L) -> None:
+    p.ld(12, L.C["sbase"])
+    p.seti(2, 12, "T17 r2: the voice's state")
+    p.ld(9, L.C["t"])
+    p.lsh(11, 9, 7)
+    p.iconst(12, L.md.mnm.scratch + SETTLE_OFF)
+    p.iop(11, 12, "+", 11)                     # R11: its settle words
+    p.ld(1, L.C["mskip"])
+    M.v(p, 13, "on")                           # R13: 0 if the output guard wiped it
+    p.seti(2, 11, "T17 r2: the slot's settle words")
+    p.ld(12, L.md.mnm.scratch + SETTLE_FRAMES_OFF)
+    p.iconst(9, 1)
+    p.iconst(11, SETTLE_AFTER)
+    p.ifz(1, "NE", lambda: p.iconst(13, 0))   # resting or over the budget: not counted, as a wiped voice
+    p.ldi(0, SET_CAND, 2)
+    p.iop(0, 9, "+", 0)
+    p.iop(0, 0, "MIN", 11)
+    p.ifz(13, "EQ", lambda: p.iconst(0, 0))
+    p.sti(SET_RUN, 2, 0)
+    p.sti(SET_STAMP, 2, 12)
+    p.ldi(0, SET_LAST, 2)
+    p.sti(SET_PREV, 2, 0)
+    p.sti(SET_LAST, 2, 8)
+
+
 def _render_type(p: Prog) -> None:
     """Classify R2 exactly as the original main-loop comparison chain.
 
@@ -174,16 +355,9 @@ def _render_type(p: Prog) -> None:
     Preserve its full register result: R2, R3 and final R12; no memory changes.
     """
     p.iconst(3, 0)
-    def scan():
-        for typ in MNM_TYPES:
-            p.iconst(12, typ)
-            p.if_(2, "EQ", 12, lambda: (p.iconst(2, MACHINE_TYPE), p.iconst(3, 1)), kind="i")
     if MNM_TYPES:
-        p.iconst(12, min(MNM_TYPES))
-        def above_min():
-            p.iconst(12, max(MNM_TYPES))
-            p.if_(2, "LE", 12, scan, kind="i")
-        p.if_(2, "GE", 12, above_min, kind="i")
+        # 0.648-t17: T16's range and chain for T16's types; GND's (above the FX machine's) out of line (perc/cold.py)
+        CO.range_chain(p, 2, MNM_TYPES, lambda typ: (p.iconst(2, MACHINE_TYPE), p.iconst(3, 1)))
         p.iconst(12, next(reversed(MNM_TYPES)))
 
 
@@ -208,16 +382,27 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
         if not classes or classes[-1][1] != value:
             classes.append((typ, value))
 
-    def emit_class(lo, hi):
+    # 0.648-t17: the tree over the classes up to the FX machine's type is T16's, instruction for instruction; the
+    # classes above it (GND's) are a tree of their own under the FX machine's leaf, behind one comparison
+    # (perc/cold.py: the FX machine's slots, three instructions more; every type below it, T16's)
+    upper = [c for c in classes if c[0] > CO.FX_TYPE]
+    classes = [c for c in classes if c[0] <= CO.FX_TYPE]
+    assert not upper or classes[-1] == (CO.FX_TYPE, (0, 0))
+
+    def emit_class(lo, hi, cls=None):
+        cls = classes if cls is None else cls
         if hi - lo == 1:
-            cost, ours = classes[lo][1]
+            cost, ours = cls[lo][1]
             p.iconst(4, cost)
             p.iconst(14, ours)
+            if upper and cls is classes and lo == len(classes) - 1:
+                p.iconst(12, upper[0][0])
+                p.if_(2, "GE", 12, lambda: emit_class(0, len(upper), upper), kind="i")
             return
         mid = (lo + hi) // 2
-        p.iconst(12, classes[mid][0])
-        p.if_(2, "LT", 12, lambda: emit_class(lo, mid),
-              lambda: emit_class(mid, hi), kind="i")
+        p.iconst(12, cls[mid][0])
+        p.if_(2, "LT", 12, lambda: emit_class(lo, mid, cls),
+              lambda: emit_class(mid, hi, cls), kind="i")
 
     cost_word = (MNM_COSTS_OFF - MNM_KEYS_OFF) // 4
     rest_word = (RESTS_OFF - MNM_KEYS_OFF) // 4
@@ -359,9 +544,9 @@ def voice(p: Prog, L: M.Layout, t: int | None = None) -> None:
     p.ld(9, C["t"], "t")
     raw_type(p, 2)
     p.iconst(0, 0)
-    for typ, k in MNM_TYPES.items():
-        p.iconst(12, typ)
-        p.if_(2, "EQ", 12, lambda k=k: p.iconst(0, k + 1), kind="i")
+    # 0.648-t17: T16's chain for T16's types, instruction for instruction (FM+DYN's 20 one more); GND's and
+    # SWAVE's (above the FX machine's) out of line (perc/cold.py scan)
+    CO.scan(p, 2, MNM_TYPES, lambda typ: p.iconst(0, MNM_TYPES[typ] + 1))
     p.st(C["mnm"], 0)
     p.ld(9, C["t"], "t")
     p.lsh(12, 9, 7)
@@ -848,6 +1033,10 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
                  SV["on"], TRIG_WORD, lambda p, d, k: half(p, d, 148, k),   # v0.49: the samples' time first
                  perc_types=(MACHINE_TYPE, *MNM_TYPES), rests=L.md.mnm.scratch + RESTS_OFF,   # v0.646: and which
                  quiet_blocks=MNM_QUIET_BLOCKS)                                              # voices are playing
+    p.ld(0, L.md.mnm.scratch + SETTLE_FRAMES_OFF)   # T17 round 2: one frame more (the settle stamps' clock)
+    p.iconst(12, 1)
+    p.iop(0, 12, "+", 0)
+    p.st(L.md.mnm.scratch + SETTLE_FRAMES_OFF, 0)
     p.iconst(0, 0)
     p.st(L.md.mnm.scratch + PERC_I, 0)
     top = p.label("slot")
@@ -889,11 +1078,16 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
         p.e("COMP(R0, R12);")
         p.jump("LT", other)
     p.ifz(3, "NE", mnm_wait)
+    def not_mnm():                             # T17 round 2: a Machinedrum voice: T17's floor, its words alone
+        p.iconst(0, 0)
+        p.st(L.md.mnm.scratch + SETTLE_ME_OFF, 0)
+    p.ifz(3, "NE", lambda: settle_check(p, L), not_mnm)   # T17 round 2: a settled voice's floor is its cost x 1.5
     G.around(p, L.C["t"], G.COST_PERC, BUFFERS, lambda: voice(p, L),   # v0.27: if it fits in the frame
              rests=L.md.mnm.scratch + RESTS_OFF, rest_blocks=MNM_QUIET_BLOCKS,   # v0.36: else, the second
              strikes=L.md.mnm.scratch + STRIKES_OFF, steal_at=STEAL_STRIKES,       # time in a note, stolen
              limit=G.LIMIT_PERC,                                                    # v0.49: after the samples' share
-             floor_word=L.md.mnm.scratch + FLOOR_OFF)                               # 0.648-t11: its machine's floor
+             floor_word=L.md.mnm.scratch + FLOOR_OFF,                               # 0.648-t11: its machine's floor
+             settle=lambda: settle_played(p, L))                                    # T17 round 2: its count
     p.jump("", nxt)
     # not PERC: its voice is silenced, so a track that comes back to PERC starts clean
     # (v0.12: v0.11 resumed what it had left ringing)
@@ -915,6 +1109,7 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     p.jump("LT", top)
     p.e(f"JUMP {rings_sw:#x};", "smp.asm's wr_smp, then PING (which restores)")
     p.emit_subs()
+    CO.emit(p)                                 # 0.648-t17: the type checks above the FX machine's (perc/cold.py)
     p.raw(".wr_perc..end:")
     p.raw("      .type wr_perc.,STT_FUNC;")
     return p.text()

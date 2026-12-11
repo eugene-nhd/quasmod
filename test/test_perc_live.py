@@ -297,9 +297,16 @@ def test_v026_the_monomachine_machines_play_the_dn2s_note():
              "VO-6": (64, 64, 127, 0, 0, 0, 0, 64),
              # v0.59 FM+: the carrier alone (every operator's level 0)
              "FM+STAT": (0, 64, 0, 0, 0, 0, 64, 64), "FM+PAR": (0, 0, 0, 0, 0, 0, 64, 64),
-             "FM+DYN": (0, 64, 0, 64, 0, 0, 0, 64)}
+             "FM+DYN": (0, 64, 0, 64, 0, 0, 0, 64),
+             # 0.648-t17 GND-SIN: its one knob, TUNE 64. GND-NOIS is noise, with no note to hold it to
+             "GND-SIN": (0, 0, 0, 0, 0, 0, 0, 64),
+             # 0.648-t17 SWAVE: SAW's base saw alone, PULS's square alone, ENS's one oscillator (PCH OFF), no chorus
+             "SWAVE-SAW": (0, 0, 0, 0, 0, 0, 0, 64), "SWAVE-PULS": (0, 0, 0, 0, 64, 0, 0, 64),
+             "SWAVE-ENS": (63, 63, 63, 0, 64, 0, 0, 64)}
     for typ, k in PP.MNM_TYPES.items():
         name = MNM.NAMES[k]
+        if name == "GND-NOIS":
+            continue
         f = []
         for note in (60, 72):
             h = PL.Harness()

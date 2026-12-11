@@ -67,7 +67,7 @@ class Layout:
     internal samples (up to 192); C, the decimators' coefficients; the tables (`tables`)."""
 
     def __init__(self, perc, scratch: int, tables: int, dt_at: int | None = None,
-                 render: int | None = None):
+                 render: int | None = None, sw_at: int | None = None):
         self.perc, self.md = perc, perc.md          # PERC's layout (its EXP2, RECIP) and its MD voices'
         self.scratch, self.tables = scratch, tables
         # v0.43: the render scratch (IN .. DG, RENDER_BYTES) at RENDER (L1) when given; the
@@ -114,6 +114,16 @@ class Layout:
         # (rom.TIME, read by its P:0x147B9A), after FM+'s; every earlier table stays where it was
         self.TIME_RECIP = t
         assert t + 4 * TIME_WORDS <= self.DIGI
+        # T17, SWAVE-SAW/PULS/ENS (dnfw.mnm.swave): the tables they read besides the others'
+        # (rom.swave_words), at SW_AT: on the DSP the table chunk's, after DYNAMIX's (dnfw.waverider.dsp
+        # SW_TABLES_DDR: not in the zpack, so every table above stays where it was); else (the bench) after
+        # the TIME words
+        u = t + 4 * TIME_WORDS if sw_at is None else sw_at
+        self.SW = {}
+        for name, n in SW_TABLES:
+            self.SW[name] = u
+            u += 4 * n
+        assert sw_at is not None or u <= self.DIGI
 
 
 # v0.43: the bytes of the render scratch Layout lays out (IN .. DG), what dsp.MNM_RENDER_BYTES holds
@@ -131,6 +141,9 @@ VO_TABLES = (("c1", 4 * 0x620), ("cos", 0x614), ("blit", 0x333 - 0x131 + 1), ("l
 # the listed ratios, TONE's coefficients, DYN's envelope multipliers
 FM_TABLES = (("sine", 8193), ("flist", 24), ("tone", 128), ("envt", 129))
 TIME_WORDS = 128
+# T17: SWAVE's tables (rom.swave_words): the exp table, the detuned saws' periods (down, up),
+# ENS's chord periods, the integrator's leak by pitch, the DC filter's by pitch
+SW_TABLES = (("exp", 2048), ("pd", 128), ("pu", 128), ("pp", 128), ("leak", 216), ("dc", 0x640))
 DIGI_WORDS = 32 * 2048
 DIGI_OFF = 0x46000
 """The stand-in's 256 KB (32 x 2048 words, built by the DSP: dnfw.mnm.dpro.build), from the

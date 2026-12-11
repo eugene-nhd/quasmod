@@ -510,6 +510,10 @@ def build(p: Prog, L: C.Layout) -> None:
                     p.ldpost(3, 1)
                     p.stpost(2, 3)
                 p.loop(W["osc"], L.DT_WORDS, word)
+                # 0.648-t17: and SWAVE's step kernel to SW_K (L2), as integers, once: at power-on, so no
+                # SWAVE note's block pays it (a SWAVE init copies it only if it is not there: dnfw.mnm.swave)
+                from . import swave
+                swave.kernel_once(p, L)
                 p.iconst(1, 1)
                 p.st(L.DG["c"], 1)
             p.ld(1, L.DG["c"])
@@ -579,5 +583,12 @@ def bench_words(L: C.Layout) -> dict[int, int]:
         k0 = (L.DT_FROM - L.tables) // 4
         for j in range(L.DT_WORDS):
             out[L.DT_AT + 4 * j] = bits(words[k0 + j] * C.Q23)
+        # 0.648-t17: and SWAVE's kernel in SW_K with its magic word, as build()'s copy leaves them
+        from . import swave
+        kv = (L.VO["blit"] - L.tables) // 4
+        k = swave.sw_k(L)
+        for j in range(swave.K_WORDS):
+            out[k + 4 * j] = words[kv + j] & 0xFFFFFFFF
+        out[k + 4 * swave.K_WORDS] = swave.K_MAGIC
         out[L.DG["c"]] = 1
     return out

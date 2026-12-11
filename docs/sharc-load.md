@@ -241,6 +241,63 @@ And only a voice that is sounding or noted this block is counted, flagged for th
 DSP OVERLOAD, struck, stopped or stolen when it does not fit: ACTIVE, set at PERC's entry.
 A slot of ours that is silent is left out quietly.)
 
+**T17 round 2: a settled Monomachine voice is expected to cost what it costs** (owner,
+2026-12-10: "tries to reduce dropouts and like audio mutes ... optimized to be more accurate").
+Since 0.648-t11 a Monomachine voice was expected to cost at least its machine's floor
+(FLOOR_MNM: 1.5 x its worst block at the defaults, 53,300..60,000), every block. That worst
+block is the one where a slot becomes the machine (its state set up, about 35,500); most voices
+cost 7,000..36,000 a block after it. So a voice already playing on a later track, near the
+limit, was left out when the voices before it in the frame started notes, twice, and stolen
+until its next note, with 16,000..34,000 cycles still free: a held pad going silent when other
+tracks are hit. Now, before `guard.around`, `perc.program.settle_check` compares what the voice
+reads with what it read when it last played: its knobs' and effect knobs' words (the frame's
+bytes 216..267 of the slot), the word holding its type, its note cell, this block's note, and
+whether it played the frame before. A voice that played and rendered its last three blocks
+(SETTLE_AFTER) with nothing of that changed has its floor set to 1.5 x the cost of the block
+before its last, if that is less than its machine's floor; `around` expects max(1.5 x the last
+block, that): 1.5 x the larger of its last two blocks, never more than T17 expected of it. Two
+blocks' costs because the voice's machine renders only when its read position reaches 35 (the
+44.1 to 48 kHz step, 29.4 a block): one block in twelve it renders nothing and costs only its
+frame (3,700), and two such blocks never follow each other. Three blocks since a change because
+a change can show in the voice's cost a block after the frame shows it (VO-6, every knob swung
+from the defaults to 127: 36,000 in the block the frame changed, 69,000 the next, 83,000 the one
+after). Capped at the machine's floor so that no voice is ever expected to cost more than in
+T17, and so left out more: the first build of round 2 followed a heavy voice above its floor
+(SWAVE PULS at its heaviest, 15 voices: 73 voice-blocks left out against T17's 59). Anything
+changed, a note, a block left out, resting, wiped by the output guard, not ours or a Machinedrum
+machine's, and the voice is held to its machine's floor for that block and the next two, as
+before. A Machinedrum voice keeps T17's estimate (SETTLE_ME clear: its settle words are left
+alone), so does a slot not ACTIVE this block (resting, not noted: its check is skipped, the note
+that wakes it is a change), and a slot not ours runs T17's instructions. The reserve after our
+voices (3P/32), the tail held at its peak and the sample voices' floors are as they were. Cost:
+about 140 instructions a block for each Monomachine voice sounding (the 13 knob words compared),
+4 a frame (the frame count), 4 to 7 a Machinedrum voice. Words: 16 slots x 32 words at the
+Monomachine scratch's 0x3200 (L2), then the frame count and SETTLE_ME. Measured (SHARC runner,
+64 blocks, every machine at its defaults; tracks held from block 1 while the tracks before them
+are noted from block 17 every 24): GND-NOIS held on tracks 8..15 while GND-NOIS on 1..7 start
+notes, 310 voice-blocks of the held tracks sound against T17's 171 (tracks 10..12 no longer
+stolen when 1..7 start; 632 against 493 in all); SWAVE-SAW held on 8..12 while GND-NOIS on 1..7
+start, 310 against 175; GND-SIN held on 5..15 while SWAVE-PULS on 1..4 start, 496 as T17 (it
+fitted already). (The first on this build; the other two on round 2's first build, the cap
+changing nothing for voices this light.) With every track noted in the same block (15 GND-NOIS, 15 SWAVE-PULS), the
+voices at the frame's end never play three blocks, so never settle: the same voices sound as in
+T17, give or take the check's cost at the edge. Checked: `test/test_t17_settle.py` (the code in
+run mode), the gate's `settle-*` steps (`scripts/emu_t17_settle.py`: every played block of every
+Monomachine machine's voices, plain and with knobs and note swung with no note between, never
+cost more than round 2 expected where it expected less than T17) and `held-*` steps
+(`scripts/emu_t17_held.py`: the three projects above, at least as many voice-blocks sounding as
+T17, no overrun).
+
+**Found by the sweep, not changed (T17's own):** VO-6 with every knob at 127 costs up to
+96,000 a block, more than its machine's floor (60,000, measured at the defaults). The guard
+expects max(1.5 x the last block, 60,000) of it, settled or not, so a knob change that more than
+doubles its cost (36,000 to 69,000), or the block after a quiet one, can cost up to 28,000 more
+than expected, as in T17; the gate's settle steps list such blocks, with how far over, as T17's.
+In the SHARC runner, on T17 as first delivered, 4, 8 and 15 such VO-6 voices noted together
+every 8 blocks run with no overrun (peak 0.864, 0.875, 0.909 of the frame), the reserve after
+our voices taking it up. Raising VO-6's floor would cover it, at the cost of more VO-6 notes
+left out at its usual settings: the owner's call.
+
 **Words** (DM, free between PERC's scratch and idle_load's state): LIMIT 0x2de000, the
 last MARK0 0x2de004, skips 0x2de008, the voice's start 0x2de00c, the frame's length
 0x2de010, the zeroing loop's count 0x2de014, PERC's slots' costs 0x2de040, the sample

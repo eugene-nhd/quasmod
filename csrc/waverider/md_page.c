@@ -394,11 +394,14 @@ int md_page_draw(void *view, void *c, int page, int type)
  *   MW_VU     a needle at the bottom of a box, left to right (DENS's PCH2..4)
  *   MW_SWITCH a round switch, a line through it pointing at the position (SID's, WPRS, SYNC, V-SW)
  * An unused place (---, DENS's chorus) is left empty. */
-/* v0.59: FM+ STAT, PAR, DYN (each array exactly MNM_N long: the compiler refuses a longer one,
+/* v0.59: FM+ STAT, PAR, DYN; T17: GND SIN, NOIS; SWAVE SAW, PULS, ENS (each array exactly MNM_N long: the compiler refuses a longer one,
  * and _Static_assert below a shorter) */
-static const char *const mnm_family[] = {"SID", "DIGIPRO", "DIGIPRO", "DIGIPRO", "VO", "FM+", "FM+", "FM+"};
-static const char *const mnm_fam_short[] = {"SID", "DPRO", "DPRO", "DPRO", "VO", "FM+", "FM+", "FM+"};
-static const char *const mnm_mach_short[] = {"6581", "WAVE", "DDRW", "DENS", "VO-6", "STAT", "PAR", "DYN"};
+static const char *const mnm_family[] = {"SID", "DIGIPRO", "DIGIPRO", "DIGIPRO", "VO", "FM+", "FM+", "FM+", "GND", "GND",
+                                         "SWAVE", "SWAVE", "SWAVE"};
+static const char *const mnm_fam_short[] = {"SID", "DPRO", "DPRO", "DPRO", "VO", "FM+", "FM+", "FM+", "GND", "GND",
+                                            "SWAV", "SWAV", "SWAV"};
+static const char *const mnm_mach_short[] = {"6581", "WAVE", "DDRW", "DENS", "VO-6", "STAT", "PAR", "DYN", "SIN", "NOIS",
+                                             "SAW", "PULS", "ENS"};
 _Static_assert(sizeof mnm_family / sizeof *mnm_family == MNM_N, "mnm_family: one a machine");
 _Static_assert(sizeof mnm_fam_short / sizeof *mnm_fam_short == MNM_N, "mnm_fam_short: one a machine");
 _Static_assert(sizeof mnm_mach_short / sizeof *mnm_mach_short == MNM_N, "mnm_mach_short: one a machine");
@@ -820,6 +823,7 @@ static const msel_logo_t *msel_logo_of(void *view)
         case 16: return &msel_logos[MSEL_L_VO];                     /* VO-6 */
         case 18: case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];   /* FM+ STAT, PAR, DYN */
         case 21: return &msel_logos[MSEL_L_FX];                      /* v0.645: FX, its own (v0.640: the M) */
+        case 24: case 25: case 26: return &msel_logos[MSEL_L_SWAVE];    /* T17: SWAVE SAW, PULS, ENS */
         default: return 0;
         }
     if (col == 1 && t >= 6 && t <= 15)                              /* CHORUS .. REVERB, MNM FILT, DLY, F+D, DYNAMIX */
