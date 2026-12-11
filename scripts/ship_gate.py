@@ -246,6 +246,7 @@ TESTS += [
     "test/test_t12_samp_live_lock.py",               # 0.648-t12: SAMP's knob records LIVE locks; nothing else changed
     "test/test_t13_keep_going.py",                   # 0.648-t13: a failed step is recorded and the gate goes on
     "test/test_t15_overload_cap.py",                 # 0.648-t15: the effects' frame cap, its assembly against the formula
+    "test/test_t16_dynamix.py",                      # 0.648-t16: MnM Dynamix against the Monomachine's; 48k, bounds, tables
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -290,6 +291,15 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
                           "every block at most 0.97 of the frame (SHARC)"),
        ("fxload-xmix", "T15 overload: 7 x MnM F+D with 5 FM Tone; 8 WERP into Filter -> Reverb: no overrun, "
                        "every block at most 0.97 of the frame (SHARC)"),
+       # 0.648-t16 (owner, 2026-12-09: FX-DYNAMIX, "Most Important one")
+       ("dynamix-ref", "T16 MnM Dynamix against the Monomachine: the model its code word for word, the DSP code on all "
+                       "180 cases at each floor"),
+       ("fxload-dynamix", "T16 MnM Dynamix chained 2, 6 and 8 (none left dry, its estimate held to its cost); Filter -> "
+                          "Dynamix -> Reverb (SHARC)"),
+       ("fxload-xdynamix", "T16 overload: 8 x MnM Dynamix with 4 FM Tone: no overrun, every block at most 0.97 of the "
+                           "frame (SHARC)"),
+       ("dsp-upload", "T16 DSP program upload through the 2 MiB buffer: every byte pushed is section 7's, the heap and "
+                      "the freed block as before (ColdFire)"),
        ("voicecost-mnmA", "T11 Monomachine floors: SID, WAVE, DDRW, DENS worst block within floor / 1.25 (SHARC)"),
        ("voicecost-mnmB", "T11 Monomachine floors: VO-6 and FM+ worst block within floor / 1.25 (SHARC)"),
        ("voicecost-smpA", "T11 sample voices: WERP, STRETCH, REPITCH: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
@@ -932,6 +942,34 @@ def main() -> int:
         later("depack", "the instrument's own depacker on every repacked section", "repacked sections",
               [depack_cmd], depack_body)
 
+        # 5d. 0.648-t16 (dnfw.dspupload): the uploader's 2 MiB program buffer, watched once from reset
+        up_cmd = [a.venv, "-u", "scripts/emu_dsp_upload.py", a.build]
+
+        def up_body(tdir):
+            rc, out = run("dsp_upload", up_cmd, logs, trace=tdir)
+            good = rc == 0 and out.strip().endswith("DSP UPLOAD PASS")
+            return good, ("returns 0; every byte pushed is the header and section 7; the buffer at 0x4484abf0; the "
+                          "shim once; the heap's free lists and the block's upper 1 MiB as before" if good else
+                          " | ".join(ln.strip() for ln in out.splitlines() if ln.strip().startswith("FAIL"))[:900]
+                          or out[-800:])
+        later("dsp-upload", dict(EMU)["dsp-upload"], "DSP upload", [up_cmd], up_body)
+
+        # 5e. 0.648-t16: MnM Dynamix against the Monomachine (scripts/t16_dynamix_ref.py): the model word for word
+        # against the records of the Monomachine's own code (kept in this machine, never in the repository), then the
+        # DSP code's DSL on all 180 cases
+        dx_records = ROOT.parent / "mnm-dynamix" / "run1.res"
+        dx_js = work / "dynamix-ref.json"
+        dx_cmd = [sys.executable, "-u", "scripts/t16_dynamix_ref.py", "--records", dx_records, "--json", dx_js]
+
+        def dx_body(tdir):
+            if not dx_records.exists():
+                return False, f"the Monomachine's records are not here ({dx_records})"
+            rc, out = run("dynamix_ref", dx_cmd, logs, trace=tdir)
+            good = rc == 0 and "T16 DYNAMIX reference: PASS" in out
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+            return good, " | ".join(lines)[:900] if lines else out[-800:]
+        later("dynamix-ref", dict(EMU)["dynamix-ref"], "MnM Dynamix reference", [dx_cmd], dx_body)
+
         # 6. engine + LOAD/SAVE
         # PERC (5), the Monomachine's (6, 7, v0.26: 14..) and the sample machines (8..13,
         # v0.13; 13 SLICE, v0.19) are kept by LOAD; the first type past ours still loads as
@@ -951,7 +989,7 @@ def main() -> int:
         # 11 and above load as Multi-Mode
         from dnfw.mfx import coldfire as _mfc   # noqa: PLC0415
         fmax = _mfc.NEW_FILTERS[-1] if "mfx_slot" in W.SPEC.get("layout", {}) else 5
-        types += ["--filter-type", "2"] + ([x for t in (6, 7, 8, 9, 10, 11) for x in ("--filter-type", str(t))]
+        types += ["--filter-type", "2"] + ([x for t in (6, 7, 8, 9, 10, 11, 15) for x in ("--filter-type", str(t))]
                                            + ["--filter-max", str(fmax)] if dsp_changed else [])
         eng_cmd = [a.venv, "-u", "scripts/emu_boot_engine.py", "--build", bdir, "--frames", "8", *types]
 
@@ -2564,7 +2602,9 @@ def main() -> int:
                     # 0.648-t11 (owner, 2026-12-07: "I can't seem to chain more than four tracks at once"): B1 + B2
                     "fxload-longchain": ("K5,K8,KR6", 48),
                     # 0.648-t15 (owner, 2026-12-09: "Main goal: No overruns"): 96 blocks, the notes at 1, 41 and 81
-                    "fxload-xreverb": ("XR6F,XR6S,XR6M", 96), "fxload-xmix": ("XK7F,XS8", 96)}
+                    "fxload-xreverb": ("XR6F,XR6S,XR6M", 96), "fxload-xmix": ("XK7F,XS8", 96),
+                    # 0.648-t16: MnM Dynamix (its cost measured on D2 and D6 at 48 blocks)
+                    "fxload-dynamix": ("D2,D6,KD8,CD", 48), "fxload-xdynamix": ("XD8F", 96)}
         for fx_id, (fx_only, fx_blocks) in fx_parts.items():
             fx_js = work / f"{fx_id}.json"
             fx_cmd = [a.sharc_py, "-u", "scripts/emu_fx_load.py", "--image", a.stock, "--digikit", a.digikit_sharc,
@@ -2938,7 +2978,9 @@ def main() -> int:
             fl_picks = [t for t in _mfl.LIST_NEW if t >= 0]
             n_fl = len(fl_picks) + 1
             n_stock = sum(1 for t in fl_picks if t not in _mfl.NEW_FILTERS)
-            fl_cuts = [0, n_stock, *range(n_stock + 2, n_fl - 2, 2), n_fl]
+            # 0.648-t16: n_fl - 1, so 14 rows (MnM Dynamix the 13th) end in a shard of two as the others, not four
+            # (T15 13 rows: the same cuts as before, 0 6 8 10 13)
+            fl_cuts = [0, n_stock, *range(n_stock + 2, n_fl - 1, 2), n_fl]
             mf_cmds = [(f"the FLTR list {lo + 1}-{hi}",
                         [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
                          "--filters", ",".join(map(str, fl_picks)), "--filter-range", f"{lo}:{hi}",

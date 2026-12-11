@@ -3,7 +3,7 @@
 // edit by hand. The SHARC runner holds it to that program's run, bit for bit.
 //
 // Entered once a block from smp.asm's tail (JUMP 0x170280), after every machine of ours
-// has rendered: for each track on filter type 6..14 it processes the track's buffer in
+// has rendered: for each track on filter type 6..15 it processes the track's buffer in
 // place; then it restores the registers PERC saved at 0x2dde00, re-runs the two stock
 // instructions the entry JUMP replaced, and rejoins the per-track chain at 0x1c944c.
 
@@ -612,7 +612,7 @@ wr_fx_else_47.:
       R12 = 0x6;
       COMP(R8, R12);
       IF LT JUMP 0x170d4c;                   // -> wr_fx_else_48.
-      R12 = 0xe;
+      R12 = 0xf;
       COMP(R8, R12);
       IF GT JUMP 0x170d45;                   // -> wr_fx_else_49.
       R12 = 0x9;

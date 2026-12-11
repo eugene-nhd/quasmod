@@ -39,9 +39,10 @@ FIRST = CHORUS
 MFILT, MDLY = 11, 12                    # v0.637: the Monomachine's FILT and its delay (dnfw.mfx2.mnmchain)
 MCHN = 13                               # v0.638: the two in one: FILT, then the delay, on the same voice
 MCHN2 = 14                              # revised Flt+Dly sound/lock interpretation
-LAST = MCHN2                             # the last effect built
+DYNAMIX = 15                            # 0.648-t16: the Monomachine's DYNAMIX (dnfw.mfx2.dynamix)
+LAST = DYNAMIX                           # the last effect built
 NAMES = {CHORUS: "CHORUS", FLANGER: "FLANGER", PHASER: "PHASER", RINGMOD: "RING MOD", REVERB: "REVERB",
-         MFILT: "MNM FILT", MDLY: "MNM DLY", MCHN: "MNM F+D", MCHN2: "MNM F+D v2"}
+         MFILT: "MNM FILT", MDLY: "MNM DLY", MCHN: "MNM F+D", MCHN2: "MNM F+D v2", DYNAMIX: "DYNAMIX"}
 
 RATE = 48000.0
 BLOCK = 32

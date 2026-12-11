@@ -21,6 +21,7 @@ band filter before the sum, open at the effect's start) and TRIG. No TYPE anywhe
     RING MOD     WAVE PTCH FINE MIX /  FREQ RESO -    KTRK      (v0.632's, not yet ported)
     REVERB       DEC  DAMP GATE MIX /  HP   LP   -    INP
     MNM DLY      DTIM DSND DFB  DBAS / DWID -    -    INP       (v0.644: INP; MNM FILT and F+D keep WOFS on H)
+    DYNAMIX      ATK  REL  THRS MIX  / RAT  GAIN RMS  INP       (0.648-t16: the Monomachine's order; page 2 unused)
     page 2       -    .    .    -   /  BASE WDTH -    TRIG
 
 TRIG (page 2, H) is the filter envelope's RESET, a stock ON/OFF: ON (the start value, v0.637),
@@ -79,6 +80,13 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
              TYPE: ("Env > Base", "BOFS"), DEPTH: ("Env > Width", "WOFS"), **_PAGE2,
              EDEL: ("Delay Time", "DTIM"), KEYT: ("Delay Feedback", "DFB"), BWRT: ("Ping-Pong", "PING"),
              RSET: ("Unused", "-"), BASE_ID: ("Input Level", "INP"), WDTH_ID: ("Delay Send", "DSND")},
+    # 0.648-t16 (owner, 2026-12-09: "FX-DYNAMIX ... (Most Important one)"): the Monomachine's DYNAMIX page, its eight in
+    # its order (dnfw.mfx2.dynamix: P0..P7 = ATK REL THRS MIX RAT GAIN RMS INP). Page 2 unused: no sweep to restart
+    # (TRIG), and the stock band filter is held open on its tracks as on MNM F+D's (dnfw.mfx.program, types from MCHN)
+    X.DYNAMIX: {ATK: ("Attack", "ATK"), DEC: ("Release", "REL"), SUS: ("Threshold", "THRS"),
+                REL: ("Dry/Wet Mix", "MIX"), FREQ: ("Ratio", "RAT"), RESO: ("Makeup Gain", "GAIN"),
+                TYPE: ("RMS Time", "RMS"), **INP, **_PAGE2,
+                RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
 }
 
 # v0.637 (owner: "width is not at 100% by default ... Trig needs to be on ... by default"): the
@@ -98,6 +106,9 @@ START = {
     X.MDLY: {ATK: 64, DEC: 32, SUS: 28, REL: 0, FREQ: 127},
     # v0.638: FILT's start, then the delay's: DTIM 64 (a beat), DFB 28, PING OFF
     X.MCHN: {ATK: 0, DEC: 127, SUS: 0, REL: 0, FREQ: 0, RESO: 32, TYPE: 64, EDEL: 64, KEYT: 28, BWRT: 0},
+    # 0.648-t16: DYNAMIX's own (its record in MnM OS 1.32B): ATK 64 REL 64 THRS 64 MIX 127 RAT 0 GAIN 0 RMS 0; INP 64
+    # (START_ALL's H): a unity path at the start, as on the Monomachine
+    X.DYNAMIX: {ATK: 64, DEC: 64, SUS: 64, REL: 127, FREQ: 0, RESO: 0, TYPE: 0},
 }
 SETS[X.MCHN2] = {**SETS[X.MCHN], BWRT: ("Delay Cutoff", "DCUT"), RSET: ("Delay Resonance", "DRES")}
 START[X.MCHN2] = {**START[X.MCHN], BWRT: 127, RSET: 0, WDTH_ID: 64}

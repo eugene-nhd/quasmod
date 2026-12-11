@@ -20,8 +20,11 @@ So, as rules:
    the device decide its bootstrap needs upgrading).
 3. Every section other than 3 and 7 is byte-identical to stock.
 4. The DSP program fits the buffers MAIN OS uploads it through: stored size at
-   most 1 MiB, unpacked size at most 1 MiB less the one-byte header the uploader
-   writes first (read from `0x400cf34c`; see SHARC_MAX_UNPACKED).
+   most 1 MiB, unpacked size at most the program buffer less the one-byte header
+   the uploader writes first (`0x400cf34c`; see SHARC_MAX_UNPACKED). 0.648-t16:
+   the program buffer is read from **the build's own uploader**: 1 MiB when its
+   six instructions are stock's, 2 MiB when they are exactly `dnfw.dspupload`'s
+   change with its shim in place, and anything else is refused.
 5. The build verifies: checksums, padding, Elektron's limits, the HMAC.
 
 Nothing here reads an instrument or sends anything. It is a gate on bytes.
@@ -32,8 +35,10 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 
+from . import dspupload
 from .firmware.load import load
 from .firmware.verify import verify
+from .patch import area
 
 PRODUCT = 52                 # Digitone II
 VERSION = "1.11"
@@ -62,6 +67,31 @@ SHARC_BUFFER = 1 << 20       # MAIN OS mallocs 1 MiB to push section 7 to the SH
 # then compares length + 1 with 1 MiB (0x400cf5e4). The depack has already written by
 # then, so an image over the limit overruns the heap before the check can refuse it.
 SHARC_MAX_UNPACKED = SHARC_BUFFER - 1
+# 0.648-t16: the program's buffer can be 2 MiB (dnfw.dspupload); build_checks reads which from the build itself
+MAIN_OS_VA = 0x40000400      # where MAIN OS runs
+
+
+def main_os_reader(content: bytes, stock_length: int):
+    """MAIN OS as built -> READ(va, n): its bytes at VA as they run, from the image itself (below STOCK_LENGTH)
+    or from a CODE chunk of the appended area (where the loader copies it); b"" where neither holds all N"""
+    images = []
+    if len(content) > stock_length:
+        try:
+            for cid, data in area.parse(bytes(content[stock_length:])):
+                if cid == area.CODE:
+                    c = area.CodeChunk.unpack(data)
+                    images.append((c.load, c.image))
+        except (area.AreaError, ValueError):
+            images = []
+
+    def read(va: int, n: int) -> bytes:
+        if MAIN_OS_VA <= va and va + n <= MAIN_OS_VA + min(len(content), stock_length):
+            return bytes(content[va - MAIN_OS_VA:va - MAIN_OS_VA + n])
+        for load, image in images:
+            if load <= va and va + n <= load + len(image):
+                return bytes(image[va - load:va - load + n])
+        return b""
+    return read
 
 # The OS's USB upgrade (Elektron Transfer, OsUpgradeStart/Write/End) decodes every
 # 0x7E data packet's 101 bytes into a static buffer at 0x4038aed4 (the receive state
@@ -140,9 +170,13 @@ def build_checks(stock, built_bytes: bytes) -> list[Check]:
     if dsp is not None:
         n = len(dsp.unpack())
         stored = len(dsp.raw_payload)
-        out.append(Check("DSP program fits the 1 MiB upload buffer",
-                         n <= SHARC_MAX_UNPACKED and stored <= SHARC_BUFFER,
-                         f"{n:,} unpacked of {SHARC_MAX_UNPACKED:,}; {stored:,} stored of {SHARC_BUFFER:,}"))
+        mos, smos = b.find(3), s.find(3)
+        bound, why = (dspupload.program_bound(main_os_reader(mos.unpack(), len(smos.unpack())))
+                      if mos is not None and smos is not None else (None, "no MAIN OS"))
+        out.append(Check("DSP program fits the upload buffers the build's own uploader allocates",
+                         bound is not None and n <= bound and stored <= SHARC_BUFFER,
+                         (f"{n:,} unpacked of {bound:,}, {why}" if bound is not None else why)
+                         + f"; {stored:,} stored of {SHARC_BUFFER:,}"))
     report = verify(built)
     bad = [c.name for c in report.checks if not c.ok]
     out.append(Check("integrity and signature", not bad,

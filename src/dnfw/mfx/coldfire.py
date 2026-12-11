@@ -44,6 +44,7 @@ from __future__ import annotations
 import struct
 
 from . import program as X
+from .. import dspupload as UP          # 0.648-t16: the DSP program upload buffer, 2 MiB
 
 BASE = 0x40000400
 NEW_FILTERS = tuple(range(X.FIRST, X.LAST + 1))    # the Monomachine's effects, in the FLTR list's order
@@ -53,7 +54,8 @@ CLONE = 0                               # Multi-Mode
 NAMES = {X.CHORUS: ("MnM Chorus", "CHOR"), X.FLANGER: ("MnM Flanger", "FLNG"), X.PHASER: ("MnM Phaser", "PHAS"),
          X.RINGMOD: ("MnM Ring Mod", "RING"), X.REVERB: ("MnM Reverb", "REVB"),
          X.MFILT: ("MnM Filter", "MFLT"), X.MDLY: ("MnM Delay", "MDLY"),
-         X.MCHN: ("MnM Flt+Dly v1", "MF+D"), X.MCHN2: ("MnM Flt+Dly", "MF+D")}                                  # v0.638
+         X.MCHN: ("MnM Flt+Dly v1", "MF+D"), X.MCHN2: ("MnM Flt+Dly", "MF+D"),                                 # v0.638
+         X.DYNAMIX: ("MnM Dynamix", "DYNX")}                                                                    # 0.648-t16
 
 LOAD = 0x4670F000                       # Waverider's region (pages.LOAD..C_END), its last 4 KB
 END = 0x4670F800                        # the machines chunk (dnfw.waverider.coldfire.MCHUNK) starts here
@@ -171,6 +173,9 @@ mfx_graph:
     bcs.s   2f
     jmp     {GRAPH_CASES:#010x}
 2:  jmp     {GRAPH_NONE:#010x}
+
+| 0.648-t16: the DSP program buffer's free, from the uploader {UP.PROGRAM_FREE + 2:#010x} by jsr (dnfw.dspupload)
+{UP.SHIM_SOURCE}
 mfx_code_end:
 
     .align 2
@@ -181,7 +186,7 @@ mfx_list_end:
     .align 2
 mfx_names:
 """
-LABELS = (("mfx_slot", "mfx_over", "mfx_graph", "mfx_code_end", "mfx_list", "mfx_list_end")
+LABELS = (("mfx_slot", "mfx_over", "mfx_graph", "dspup_free", "mfx_code_end", "mfx_list", "mfx_list_end")
           + tuple(f"name_{c}_{t}" for t in NEW_FILTERS for c in ("long", "short")) + ("mfx_names",))
 
 
@@ -227,6 +232,10 @@ def compose(content: bytearray, edit, assemble) -> dict:
     if LOAD + len(code) > END:
         raise ComposeError(f"the effects' chunk ends past {END:#010x}")
     layout["mfx_end"] = LOAD + len(code)
+    at = layout["dspup_free"] - LOAD
+    if head[at:at + len(UP.SHIM)] != UP.SHIM:
+        raise ComposeError(f"the upload buffer's shim assembled to {head[at:at + len(UP.SHIM)].hex()}, "
+                           f"not {UP.SHIM.hex()}")
 
     # 1. the list
     n = len(LIST_NEW)
@@ -260,5 +269,18 @@ def compose(content: bytearray, edit, assemble) -> dict:
 
     edit(GRAPH_SITE, bytes.fromhex("4ef9") + _long(layout["mfx_graph"]) + bytes.fromhex("4e71"),
          f"the FLTR page's response curve: filters {NEW_FILTERS[0]}..{NEW_FILTERS[-1]} draw Multi-Mode's", GRAPH_STOCK)
+
+    # 5. 0.648-t16: the DSP program's upload buffer, 1 MiB -> 2 MiB (dnfw.dspupload): its request and its check,
+    # and its free through the shim, which clears the block's upper 1 MiB first. The stored section's buffer, its
+    # check and its free stay stock's (read here: the preflight finds the bound from these six)
+    want = UP.changed(layout["dspup_free"])
+    for va in (UP.STORED_REQ, UP.STORED_CHECK, UP.STORED_FREE):
+        _need(content, va, UP.STOCK[va], "the DSP uploader: the stored section's buffer, kept")
+    edit(UP.PROGRAM_REQ, want[UP.PROGRAM_REQ], "DSP uploader: the program's buffer, 1 MiB -> 2 MiB (0.648-t16)",
+         UP.STOCK[UP.PROGRAM_REQ])
+    edit(UP.PROGRAM_CHECK, want[UP.PROGRAM_CHECK], "DSP uploader: the program's check after the depack, "
+         "1 MiB -> 2 MiB (0.648-t16)", UP.STOCK[UP.PROGRAM_CHECK])
+    edit(UP.PROGRAM_FREE, want[UP.PROGRAM_FREE], "DSP uploader: the program's buffer freed through the shim, "
+         "which clears its upper 1 MiB first (0.648-t16)", UP.STOCK[UP.PROGRAM_FREE])
 
     return {"layout": layout, "chunk": {"load": LOAD, "code": bytes(code)}}

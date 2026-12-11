@@ -26,7 +26,7 @@ from __future__ import annotations
 from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Prog, s32
-from . import chorus as CH, flanger as FL, mnmchain as MC, phaser as PH, reverb as RV
+from . import chorus as CH, dynamix as DX, flanger as FL, mnmchain as MC, phaser as PH, reverb as RV
 
 SITE, SITE_STOCK = 0x1C304F, "R4 = PASS R1, R8 = DM(-31, I6);"   # v0.638 (was 0x1C2557, on TRACK_BUF)
 RETURN = SITE + 3
@@ -47,8 +47,12 @@ CHORUS, FLANGER, PHASER, RINGMOD, REVERB = 6, 7, 8, 9, 10
 MFILT, MDLY = MC.MFILT, MC.MDLY           # v0.637: the Monomachine's FILT and delay (dnfw.mfx2.mnmchain)
 MCHN = MC.MCHN                            # v0.638: FILT then the delay, one voice
 MCHN2 = MC.MCHN2
-OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN, MCHN2)
-LAST = MCHN2
+# 0.648-t16 (owner, 2026-12-09: "FX-DYNAMIX -- Compressor/limiter/expander (Most Important one)"): the Monomachine's
+# DYNAMIX (dnfw.mfx2.dynamix), its tables (DX_TABLES_OFF on from the effects' tables) and its code ours as the others'
+DYNAMIX = 15
+OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN, MCHN2, DYNAMIX)
+LAST = DYNAMIX
+DX_TABLES_OFF = 0x3000                   # from the effects' tables (dnfw.waverider.dsp.DX_TABLES_DDR)
 # v0.640 (owner, 2026-11-24: "just because Unison is set to 16 means that the Monomachine effects should
 # not have 16 instances of it running. Absolutely not. It should just be one"): one instance a TRACK. The
 # track's voices are summed onto one voice's lanes, its CARRIER, and the effect runs there once; the mixer
@@ -134,7 +138,7 @@ SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12
 # selache's own disassembler agree), so v0.636/v0.637 saved MMASK twice and never gave stock its ASTAT back
 # the lines' words to clear, by effect (+ guard words)
 CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, MDLY: 2 * (MC.N + 1),
-         MCHN: 2 * (MC.N + 1), MCHN2: 2 * (MC.N + 1)}
+         MCHN: 2 * (MC.N + 1), MCHN2: 2 * (MC.N + 1), DYNAMIX: 0}
 
 
 TABLES_BEFORE_MC = 128 + 64 * 11 + 128      # CHORUS's LP (128), REVERB's (DAMP 320, DEC 384, LP 128)
@@ -163,7 +167,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
 class Layout:
     def __init__(self, state: int, scratch: int, bufs: int, tables: int, rate: float = 48000.0,
                  mc_tables: int | None = None, level: float = LANE_LEVEL, trk: int | None = None,
-                 misc: int | None = None, routes: int | None = None, ready: int | None = None):
+                 misc: int | None = None, routes: int | None = None, ready: int | None = None,
+                 dx_tables: int | None = None):
         self.state, self.scratch, self.bufs, self.tables = state, scratch, bufs, tables
         self.save = scratch                                     # SAVED, then the loop's words
         self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room", "trig"])}
@@ -178,6 +183,9 @@ class Layout:
         self.rv = RV.Layout(fx, tables + 4 * 128, 0, rate, level=lv)         # bufs per track: set at run time
         self.mc = MC.Layout(fx, mc_tables if mc_tables is not None else tables + 4 * TABLES_BEFORE_MC,  # v0.637
                             level=level)
+        # 0.648-t16: DYNAMIX, at the four ported effects' level; its knobs are params()' words (L.ch.C's P0..P7)
+        self.dx = DX.Layout(fx, dx_tables if dx_tables is not None else tables + DX_TABLES_OFF, rate, level=lv)
+        assert all(self.dx.C[f"P{k}"] == self.ch.C[f"P{k}"] for k in range(8)), "DYNAMIX reads params()' knobs"
         self.rate = rate
         CLEAR[REVERB] = (self.rv.end - 0) // 4
         # v0.640: the tracks' words (L1): the carrier a track, a voice's last note, the voices a track, the
@@ -197,7 +205,7 @@ def regions(L: "Layout") -> dict:
     """{name: (first byte, end)} of the program's L1 words: the saved registers and the loop's words, the
     effects' shared scratch (to the furthest word any effect touches, REVERB's output array included), the
     tracks' state, the tracks' words, the per-block words"""
-    fx_end = max(max(lay.C.values()) + 4 for lay in (L.ch, L.fl, L.ph, L.rv, L.mc))
+    fx_end = max(max(lay.C.values()) + 4 for lay in (L.ch, L.fl, L.ph, L.rv, L.mc, L.dx))
     fx_end = max(fx_end, L.rv.C["arr"] + 4 * RV.ARR_WORDS)
     return {"saved and loop words": (L.scratch, L.fx), "effects' scratch": (L.fx, fx_end),
             "tracks' state": (L.state, L.state + 16 * STATE_STRIDE), "tracks' words": (L.trk, L.trk + 0x40 * len(A_NAMES)),
@@ -285,9 +293,10 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # with every effect admitted: chains of 2 and of 6 tracks of one effect, ONESHOT feeding the first; a track's
 # cost = the worst block's difference / 4 (the effects' own time, EMUCLK from ENTRY to the exit): CHORUS 17,936,
 # FLANGER 17,118, PHASER 14,714, REVERB 25,488, MFILT 8,168, MDLY 12,000, MCHN 16,921, MCHN2 20,012; the pass's own
-# work 6,803 a frame (csrc/waverider/route_cpu.h's RC_OVERHEAD, x 1.25). Rounded up to 100s.
+# work 6,803 a frame (csrc/waverider/route_cpu.h's RC_OVERHEAD, x 1.25). Rounded up to 100s. 0.648-t16: DYNAMIX
+# the same way (emu_fx_load's D2 and D6, 48 blocks): 8,034..8,101 a track a frame, the worst block's 8,101.
 EST = {CHORUS: 22_500, FLANGER: 21_400, PHASER: 18_400, REVERB: 31_900, MFILT: 10_300, MDLY: 15_000,
-       MCHN: 21_200, MCHN2: 25_100}
+       MCHN: 21_200, MCHN2: 25_100, DYNAMIX: 10_200}
 P_DEFAULT = 666_667
 # 0.648-t11 (B2): the effects' budget, in sixteenths of the frame: at least 3 (t10's fixed budget), at most 5; between,
 # the effects' held peak + 1/16 (deadline). The code makes them by shifts: 3/16 = 1/8 + 1/16, 5/16 = 1/4 + 1/16
@@ -487,6 +496,9 @@ def _run(p: Prog, L: Layout, kind: int) -> None:
     if kind in (MFILT, MDLY, MCHN, MCHN2):
         _run_mc(p, L, kind)
         return
+    if kind == DYNAMIX:
+        _run_dx(p, L)
+        return
     mod, lay = {CHORUS: (CH, L.ch), FLANGER: (FL, L.fl), PHASER: (PH, L.ph), REVERB: (RV, L.rv)}[kind]
     C = lay.C
     if kind in (CHORUS, FLANGER):
@@ -505,6 +517,27 @@ def _run(p: Prog, L: Layout, kind: int) -> None:
     p.iop(8, 8, "+", 12)
     p.seti(0, 8)
     p.call(f"blk{kind}", lambda: mod.block(p, lay))
+
+
+def _run_dx(p: Prog, L: Layout) -> None:
+    """0.648-t16: DYNAMIX, two MnM blocks on the track's buffer; as MNM FILT's (v0.637), the tables' last word
+    first: not MAGIC (the table chunk not in, or not ours), the track stays dry and no table is read"""
+    lay = L.dx
+
+    def blocks():
+        p.ld(8, L.W["buf"])
+        p.seti(0, 8)
+        p.call(f"blk{DYNAMIX}", lambda: DX.block(p, lay))
+        p.ld(8, L.W["buf"])
+        p.iconst(12, 64)
+        p.iop(8, 8, "+", 12)
+        p.seti(0, 8)
+        p.call(f"blk{DYNAMIX}", lambda: DX.block(p, lay))
+    p.iconst(12, lay.magic)
+    p.seti(1, 12)
+    p.ldi(0, 0, 1)
+    p.iconst(1, DX.MAGIC_BITS)
+    p.if_(0, "EQ", 1, blocks, kind="i")
 
 
 def _run_mc(p: Prog, L: Layout, kind: int) -> None:
@@ -814,10 +847,12 @@ def track(p: Prog, L: Layout) -> None:
                 p.iconst(12, MDLY)
                 p.if_(8, "EQ", 12, lambda: p.iconst(0, 1), kind="i")
                 p.ifz(0, "NE", lambda: _inp(p, L))
-                # v0.645: MNM F+D's INP, its own (page 2's E)
+                # v0.645: MNM F+D's INP, its own (page 2's E). 0.648-t16: MNM F+D's only (MCHN..MCHN2): DYNAMIX's
+                # INP is its own (dnfw.mfx2.dynamix: the Monomachine's x 4 INP^2, on its dry side too)
                 p.ld(8, W["kind"])
                 p.iconst(12, MCHN)
-                p.if_(8, "GE", 12, lambda: _inp_chain(p, L), kind="i")
+                p.iconst(13, MCHN2)
+                p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, lambda: _inp_chain(p, L), kind="i"), kind="i")
                 p.ld(9, L.X["pv"])
             p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, maybe, kind="i"), kind="i")
         p.ld(8, W["kind"])
@@ -1989,7 +2024,7 @@ def dsp_layout() -> Layout:
     from ..waverider import dsp
     return Layout(dsp.MFX2_STATE_DM, dsp.MFX2_SCRATCH_DM, dsp.MFX2_BUF_DDR, dsp.MFX2_TABLES_DDR,
                   mc_tables=dsp.MC_TABLES_DDR, trk=dsp.MFX2_TRACKS_DM, misc=dsp.MFX2_MISC_DM,
-                  routes=dsp.MFX2_ROUTES_DDR, ready=dsp.MFX2_READY_DDR)
+                  routes=dsp.MFX2_ROUTES_DDR, ready=dsp.MFX2_READY_DDR, dx_tables=dsp.DX_TABLES_DDR)
 
 
 def frame(p: Prog, L: Layout) -> None:

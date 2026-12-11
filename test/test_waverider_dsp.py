@@ -206,8 +206,11 @@ def test_ddr_spans_are_clear_of_the_stock_image_and_the_engine():
     # the image: they come in the power-on table chunk, at the pool's table area, after the Machinedrum's
     from dnfw.mfx2 import mnmchain as MC
     from dnfw.sampler import machines as SMM
+    from dnfw.mfx2 import dynamix as DX
     efx = dsp.efx_tables_bytes()
-    assert len(efx) == 0x1000 + 4 * MC.TABLE_WORDS and efx[:4 * (128 + 64 * 11 + 128)].count(0) < len(efx) // 2
+    # 0.648-t16: then DYNAMIX's at DX_TABLES_DDR (MNM FILT / DLY's end before it)
+    assert 0x1000 + 4 * MC.TABLE_WORDS <= dsp.DX_TABLES_DDR - dsp.MFX2_TABLES_DDR == 0x3000
+    assert len(efx) == 0x3000 + 4 * DX.TABLE_WORDS and efx[:4 * (128 + 64 * 11 + 128)].count(0) < len(efx) // 2
     assert dsp.MFX2_TABLES_DDR + len(efx) <= dsp.SMP_POOL_DDR + SMM.TABLE_AREA + SMM.TABLE_ROOM
     assert not any(ddr[-1][2])
     assert not any(ddr[3][2]) and not any(ddr[4][2])      # the MD's tables (the DSP fills them), P-I's lines

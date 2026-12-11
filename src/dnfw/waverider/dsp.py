@@ -205,6 +205,7 @@ from ..sampler import machines as _smm                               # noqa: E40
 EFX_TABLES_OFF = (_mdc.TABLE_LAYOUT["_end"][0] - _mdc.TABLE_LAYOUT[_mdc.SHIPPED][0] + 0xFFF) & ~0xFFF
 MFX2_TABLES_DDR = SMP_POOL_DDR + _smm.TABLE_AREA + EFX_TABLES_OFF    # CHORUS's LP, REVERB's (3.75 KB)
 MC_TABLES_DDR = MFX2_TABLES_DDR + 0x1000                             # MNM FILT / DLY's (6.5 KB)
+DX_TABLES_DDR = MFX2_TABLES_DDR + 0x3000                             # 0.648-t16: DYNAMIX's (2 KB)
 MFX2_READY_DDR = SMP_POOL_DDR + _smm.TABLE_READY
 MFX2_ROUTES_DDR = SMP_POOL_DDR + 0xF40                               # the route record (dnfw.mfx2.program)
 MFX2_TRACKS_DM = 0x2E3900                    # v0.640: the tracks' words (512 B; zeros: ping.asm's padding)
@@ -450,10 +451,23 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
 
 def efx_tables_bytes() -> bytes:
     """v0.640: the effects' tables as the table chunk carries them, from MFX2_TABLES_DDR on: CHORUS's LP and
-    REVERB's, then (at MC_TABLES_DDR) MNM FILT's and MNM DLY's, the last word MAGIC"""
+    REVERB's, then (at MC_TABLES_DDR) MNM FILT's and MNM DLY's, the last word MAGIC; 0.648-t16: then (at
+    DX_TABLES_DDR) DYNAMIX's, its last word its own MAGIC"""
     a = _mfx2_tables()
     assert len(a) <= MC_TABLES_DDR - MFX2_TABLES_DDR
-    return a + bytes(MC_TABLES_DDR - MFX2_TABLES_DDR - len(a)) + _mc_tables()
+    b = _mc_tables()
+    assert len(b) <= DX_TABLES_DDR - MC_TABLES_DDR
+    return (a + bytes(MC_TABLES_DDR - MFX2_TABLES_DDR - len(a)) + b + bytes(DX_TABLES_DDR - MC_TABLES_DDR - len(b))
+            + _dx_tables())
+
+
+def _dx_tables() -> bytes:
+    """0.648-t16: DYNAMIX's (dnfw.mfx2.dynamix.tables, at 48 kHz) from the owner's Monomachine OS: 513 words"""
+    from ..mfx2 import dynamix as _dx
+    from ..mnm import rom as _rom
+    words = _dx.tables(_rom.words, 48000.0)
+    assert len(words) == _dx.TABLE_WORDS
+    return struct.pack(f"<{len(words)}I", *words)
 
 
 def _mc_tables() -> bytes:
