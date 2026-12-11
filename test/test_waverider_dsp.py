@@ -249,6 +249,17 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
     # nothing reads or writes L2 above the image's end, 0x2008823c
     # v0.13: the sample machines' code follows PERC's span
     spans = dsp.l2_spans()
+    # 0.648-t18: mfx2e.asm (MNM DLY's EQ and SRR) right after PERC's span, below the uncached window's 64 KB
+    eqs = [x for x in spans if x[1] == dsp.MFX2E_L2_LOAD]
+    assert len(eqs) == 1
+    _w, at, payload = eqs[0]
+    code = dsp.objects()["mfx2e"]
+    assert at == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN and len(payload) == dsp.MFX2E_L2_SPAN
+    assert payload[:len(code)] == code and not any(payload[len(code):]) and len(payload) - len(code) >= 64
+    assert at + len(payload) <= dsp.L2_NOCACHE - 0x10000
+    assert bootstream.read_span(built, at, len(payload)) == payload
+    assert dsp.l2_sw_to_load(dsp.MFX2E_SW) == dsp.MFX2E_L2_LOAD
+    spans = [x for x in spans if x[1] != dsp.MFX2E_L2_LOAD]
     data = spans[2:]                             # v0.32: the voices' state, zeros, below the code
     spans = spans[:2]
     assert [(at, len(pl)) for _, at, pl in spans] == [(dsp.PERC_L2_LOAD, dsp.PERC_L2_SPAN),

@@ -122,7 +122,9 @@ def test_every_sharc_program_but_perc_is_t16s_file():
     assert "mfx2.asm" in want and "ping.asm" in want and len(want) >= 30
     d = ROOT / "csrc" / "waverider" / "sharc"
     changed = sorted(n for n, h in want.items() if hashlib.sha256((d / n).read_bytes()).hexdigest() != h)
-    assert not changed, changed
+    # 0.648-t18: mfx2.asm (and its jump list) call MNM DLY's EQ and SRR and hold its raised estimate; without those
+    # two it is still T16's file, byte for byte (test_t18_mdly_eqsrr.test_mfx2_is_t16s_but_the_eqsrr_call)
+    assert changed in ([], ["mfx2.asm", "mfx2.json"]), changed
 
 
 def _logo(text: str):

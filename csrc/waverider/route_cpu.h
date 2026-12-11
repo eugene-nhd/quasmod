@@ -23,7 +23,7 @@
 #define RC_EST_PHASER 18400u
 #define RC_EST_REVERB 31900u
 #define RC_EST_MFILT 10300u
-#define RC_EST_MDLY 15000u
+#define RC_EST_MDLY 21000u                      /* 0.648-t18: with its EQ and SRR, at most 16,800 x 1.25 */
 #define RC_EST_MCHN 21200u
 #define RC_EST_MCHN2 25100u
 #define RC_EST_DYNAMIX 10200u                   /* 0.648-t16: 8,101 measured x 1.25 */

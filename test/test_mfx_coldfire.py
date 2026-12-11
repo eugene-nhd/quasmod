@@ -42,8 +42,10 @@ def test_the_effects_are_five_types_after_stocks_six():
     # v0.645 (owner: a spacer between Equalizer and Chorus; MnM Filter and MnM Delay no longer offered, MnM Flt+Dly
     # is both): the divider row, then the effects but those two, which stay types (loaded, played, named)
     assert C.LIST_NEW[6] == C.SPACER == -1
-    assert C.LIST_NEW[7:] == C.LISTED == (6, 7, 8, 9, 10, 14, 15)                # 0.648-t16: MnM Dynamix last
-    assert X.MFILT not in C.LIST_NEW and X.MDLY not in C.LIST_NEW and X.MCHN not in C.LIST_NEW and X.MCHN2 in C.LIST_NEW
+    # 0.648-t18 (owner, 2026-12-11, option 2: MnM Delay back in the FX list, with EQF, EQG and SRR): MNM DLY offered
+    # again, in its type's place
+    assert C.LIST_NEW[7:] == C.LISTED == (6, 7, 8, 9, 10, 12, 14, 15)            # 0.648-t16: MnM Dynamix last
+    assert X.MFILT not in C.LIST_NEW and X.MDLY in C.LIST_NEW and X.MCHN not in C.LIST_NEW and X.MCHN2 in C.LIST_NEW
     assert X.DYNAMIX == 15 and X.DYNAMIX in C.LIST_NEW
 
 
@@ -59,7 +61,7 @@ def test_chunk_place():
 def test_the_list():
     n = len(C.LIST_NEW)
     got = struct.unpack(f">{n}i", _at(LAY["mfx_list"], 4 * n))
-    assert got == (0, 1, 4, 3, 5, 2, -1, 6, 7, 8, 9, 10, 14, 15)      # v0.645: the spacer; no MNM FILT, MNM DLY; 0.648-t16: DYNAMIX
+    assert got == (0, 1, 4, 3, 5, 2, -1, 6, 7, 8, 9, 10, 12, 14, 15)  # v0.645: the spacer; no MNM FILT; 0.648-t16: DYNAMIX; 0.648-t18: MNM DLY
     assert LAY["mfx_list_end"] == LAY["mfx_list"] + 4 * n
     assert _edit(C.LIST_ALLOC)["new"] == "4878" + f"{4 * n:04x}" and _edit(C.LIST_ALLOC)["stock"] == "48780018"
     assert _edit(C.LIST_CAP)["new"] == "41e8" + f"{4 * n:04x}" and _edit(C.LIST_CAP)["stock"] == "41e80018"
@@ -122,7 +124,8 @@ def test_every_effect_names_every_cell_it_uses_and_nothing_else_renames_them():
             # v0.637: the Monomachine's FILTER and DELAY pages, as the MnM names them; the rest hidden;
             # v0.638: MNM F+D, FILT's page, then its delay's DTIM DFB PING on page 2
             want = {X.MFILT: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS"),
-                    X.MDLY: ("DTIM", "DSND", "DFB", "DBAS", "DWID", "INP"),     # v0.644: INP on H
+                    X.MDLY: ("DTIM", "DSND", "DFB", "DBAS", "DWID", "EQF", "EQG", "INP",   # v0.644: INP on H
+                             "SRR"),                         # 0.648-t18: EQF on F, EQG on G, SRR on page 2's A
                     X.MCHN: ("BASE", "WDTH", "HPQ", "LPQ", "ATK", "DEC", "BOFS", "WOFS", "DTIM", "DFB", "PING",
                              "INP", "DSND")}[t]                      # v0.645: page 2's E and F, INP and DSND
             shown = [names[r][1] for r in PG.PAGE_IDS if r in names and names[r][1] != "-"] \

@@ -247,7 +247,11 @@ def test_swave_tables_ride_the_chunk_at_their_own_place_and_nothing_before_them_
     assert data[:len(md)] == md and not any(data[len(md):dsp.EFX_TABLES_OFF])
     assert data[dsp.EFX_TABLES_OFF:dsp.EFX_TABLES_OFF + len(efx)] == efx
     assert dsp.EFX_TABLES_OFF + len(efx) <= off and not any(data[dsp.EFX_TABLES_OFF + len(efx):off])
-    assert data[off:] == dsp.sw_tables_bytes()
+    sw = dsp.sw_tables_bytes()
+    # 0.648-t18: then zeros and MNM DLY's EQ and SRR tables at EQS_TABLES_DDR, the chunk's last part now
+    eq_off = dsp.EFX_TABLES_OFF + dsp.EQS_TABLES_DDR - dsp.MFX2_TABLES_DDR
+    assert data[off:off + len(sw)] == sw and off + len(sw) <= eq_off and not any(data[off + len(sw):eq_off])
+    assert data[eq_off:] == dsp.eqs_tables_bytes()
     want = [struct.unpack("<I", struct.pack("<f", w * 2.0 ** -23))[0] for w in rom.swave_words()]
     assert list(struct.unpack_from(f"<{len(want)}I", data, off)) == want
     mL = PL.layout().md.mnm

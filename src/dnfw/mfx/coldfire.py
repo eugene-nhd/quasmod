@@ -68,8 +68,10 @@ LIST_STOCK = (0, 1, 4, 3, 5, 2)
 # the FLTR column's row draw, 0x4005a8d0, draws it so), then the effects but MNM FILT and MNM DLY. Those two stay
 # types (a sound or a kit that has one still loads and plays it: LOAD_BOUND, the DSP's program, their names and
 # pages), only no longer offered: MNM F+D is both (its delay's send on page 2: DSND 0, the filter alone)
+# 0.648-t18 (owner, 2026-12-11, option 2: "MnM Delay back in the FX list, its knobs where they are", with the
+# Monomachine's EQF, EQG and SRR added): MNM DLY is offered again, in its type's place (after MnM Reverb)
 SPACER = -1
-LISTED = tuple(t for t in NEW_FILTERS if t not in (X.MFILT, X.MDLY, X.MCHN))
+LISTED = tuple(t for t in NEW_FILTERS if t not in (X.MFILT, X.MCHN))
 LIST_NEW = LIST_STOCK + (SPACER,) + LISTED
 LIST_ALLOC = 0x4004DB0C                 # pea 0x18 -- the vector's storage
 LIST_END = 0x4004DB2C                   # pea 0x401ddd58 -- the copy's end

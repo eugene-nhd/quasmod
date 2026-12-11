@@ -47,6 +47,8 @@ def ranges() -> list[tuple[int, int, str]]:
         end = dsp.MFX2Z_SW + len(obj["mfx2z"]) // 2
         out.append((dsp.MFX2Z_SW, end, "mfx2z.asm"))
         out.append((dsp.MFX2Z_SITE_SW - 48, dsp.MFX2Z_SITE_SW + 48, "round the routing source-zero hook"))
+    if "mfx2e" in obj:                   # 0.648-t18: MNM DLY's EQ and SRR
+        out.append((dsp.MFX2E_SW, dsp.MFX2E_SW + len(obj["mfx2e"]) // 2, "mfx2e.asm"))
     for name, sw in (("the entry JUMP", dsp.ENTRY_SW), ("the machine lookup's base", dsp.LOOKUP_SITE_SW),
                      ("the filter map's base", dsp.FMAP_SITE_SW),          # v0.632
                      ("the idle loop's back edge", dsp.IDLE_SITE_SW), ("the handler's call", dsp.CALL_SITE_SW),

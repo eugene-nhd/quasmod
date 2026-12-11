@@ -202,6 +202,28 @@ def sample_selector_icon(panel, frame):
     return observed == expected
 
 
+MNM_ICON_TYPES = (22, 23)                   # 0.648-t18: GND SIN, NOIS: MACHINE SEL shows the Monomachine's logo
+
+
+def mnm_logo() -> set:
+    """0.648-t18: the Monomachine's logo as MACHINE SEL draws it, its lit pixels (x, row from the top): msel_logos.h's
+    MSEL_MNM at its own x and row (md_page.c's msel_picture: bit r of column c lit at x + c, row + r)"""
+    import re
+    text = (pathlib.Path(__file__).resolve().parents[1] / "csrc" / "waverider" / "msel_logos.h").read_text()
+    cols = [int(v, 16) for v in re.search(r"MSEL_MNM\[\d+\] = \{([^}]*)\}", text).group(1).replace(",", " ").split()]
+    x, row, w, h = (int(v) for v in re.search(r"\{(\d+), (\d+), (\d+), (\d+), MSEL_MNM\}", text).groups())
+    assert len(cols) == w and all(c >> h == 0 for c in cols)
+    return {(x + c, row + r) for c in range(w) for r in range(h) if cols[c] >> r & 1}
+
+
+def mnm_selector_icon(panel, frame):
+    """0.648-t18: MACHINE SEL's picture area (columns 0..46, rows 12..41, around the logo's 4..43 and 17..36) lit
+    exactly as the Monomachine's logo: every pixel of it and nothing else (stock's picture or another logo fails)"""
+    lit = set(panel.panel.lit(frame))
+    observed = {(x, y) for x, y in lit if 0 <= x < 47 and 12 <= y < 42}
+    return observed == mnm_logo()
+
+
 def sweep(a, stock, order, lo=0, hi=None) -> dict:
     """v0.644: picks LO..HI-1 of ORDER (all by default). A shard that starts past the first pick picks the row
     before its first one again (a lead-in, checked as any pick): every change from one row to the next is still
@@ -237,6 +259,9 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
         if 8 <= t <= 13:
             sample_icon_matches = sample_selector_icon(r.panel, menu)
             r.panel.screen(f"sample-selector-{t}")
+        mnm_icon = mnm_selector_icon(r.panel, menu)  # 0.648-t18: every row's, required of GND's (MNM_ICON_TYPES)
+        if t in MNM_ICON_TYPES:
+            r.panel.screen(f"mnm-selector-{t}")
         r.panel.tap(YES)
         r.panel.settle(10_000_000)
         got = r.types()[track]
@@ -269,15 +294,20 @@ def sweep(a, stock, order, lo=0, hi=None) -> dict:
             r.panel.tap(NO)
             r.panel.settle(10_000_000)
         row["sample_icon_matches"] = sample_icon_matches
-        row["ok"] = got == t and sample_icon_matches and row["menu_closed"] and row["fltr_drawn"] and row["syn_drawn"] and row["voices_ok"] and row["attack_ok"]
+        row["mnm_icon"] = mnm_icon
+        row["mnm_icon_ok"] = mnm_icon if t in MNM_ICON_TYPES else True
+        row["ok"] = got == t and sample_icon_matches and row["menu_closed"] and row["fltr_drawn"] and row["syn_drawn"] and row["voices_ok"] and row["attack_ok"] and row["mnm_icon_ok"]
         ok = ok and row["ok"]
         picks.append(row)
         print(f"  {'ok  ' if row['ok'] else 'FAIL'}  pick {i:2d}: type {t:2d} -> track {track + 1} has {got}"
               f"{'' if row['menu_closed'] else '; the menu did not close'}"
               f"{'' if row['fltr_drawn'] and row['syn_drawn'] else '; a page did not draw'}"
               f"; VOICES {row['voices'] or 'DYN'}{'' if row['voices_ok'] else ' (WRONG)'}"
-              f"; FR-04 ATK {row['attack']:#06x}{'' if row['attack_ok'] else ' (WRONG)'}", flush=True)
+              f"; FR-04 ATK {row['attack']:#06x}{'' if row['attack_ok'] else ' (WRONG)'}"
+              + (f"; Monomachine logo {'shown' if mnm_icon else 'NOT shown'}" if t in MNM_ICON_TYPES else ""), flush=True)
     facts = {"every row picked, in the list's order": ok and len(picks) == hi - start,
+             "0.648-t18: GND-SIN and GND-NOIS show the Monomachine's logo in MACHINE SEL, pixel for pixel":
+                 all(p["mnm_icon"] for p in picks if p["want"] in MNM_ICON_TYPES),
              "FR-04: fresh audio sounds created for each machine start with AMP ATK zero":
                  all(p["attack_ok"] for p in picks) and len(picks) == hi - start,
              "v0.640: every machine picked, stock's and ours, starts with VOICE SETUP's VOICES at 1 (v0.645: the FX "

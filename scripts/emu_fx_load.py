@@ -172,7 +172,25 @@ _xf, _xr = _x_chain(P2.MFILT, FILT, (4,))
 _xf[5], _xf[6] = (P2.DYNAMIX, DYNAMIX), (P2.REVERB, REVERB)
 _xr[4], _xr[5] = [5], [6]
 CONFIGS["CD"] = ("ONESHOT -> MnM Filter -> MnM Dynamix -> Reverb (0.648-t16)", _xf, _xr)
-OVERLOAD = ("XR6F", "XR6S", "XR6M", "XK7F", "XS8", "XD8F")
+# 0.648-t18 (owner, 2026-12-11: "add EQF, EQG, and SRR for the delay parameters"; option 2): MNM DLY (P2.MDLY), back
+# in the FX list, its Monomachine EQ and SRR before the delay: cells A..E DTIM DSND DFB DBAS DWID, F EQF, G EQG, H INP,
+# page 2's A SRR. A band boosted to the top (EQG 127) at a low EQF, INP at its top, SRR 0 (its slowest: every input
+# sample a step of the SRR's first stage), a long feedback. M2 and M6: chains of 2 and 6 (its cost, as each effect's
+# was measured for EST); KM8: 8 chained, held as the other LONG chains; XM8F: 8 chained with 4 FM Tone tracks, held
+# as OVERLOAD; CM: MnM Filter -> MnM Delay -> Reverb, held as LIGHT
+MDLY_EQS = dict(a=40, b=96, c=100, d=10, e=110, f=20, g=127, h=127, srr=0)
+for _n, _cnt in (("M2", 2), ("M6", 6), ("KM8", 8)):
+    _xf, _xr = _x_chain(P2.MDLY, MDLY_EQS, _LONG_FX[:_cnt])
+    CONFIGS[_n] = (f"ONESHOT -> {_cnt} x MnM Delay (EQ and SRR) chained (0.648-t18)", _xf, _xr)
+LONG = LONG + ("KM8",)
+_xf, _xr = _x_chain(P2.MDLY, MDLY_EQS, _LONG_FX)
+CONFIGS["XM8F"] = ("ONESHOT -> 8 x MnM Delay (EQ and SRR) chained, 4 FM Tone tracks (0.648-t18)", _xf, _xr,
+                   {t: 0 for t in (12, 1, 2, 3)})
+_xf, _xr = _x_chain(P2.MFILT, FILT, (4,))
+_xf[5], _xf[6] = (P2.MDLY, MDLY_EQS), (P2.REVERB, REVERB)
+_xr[4], _xr[5] = [5], [6]
+CONFIGS["CM"] = ("ONESHOT -> MnM Filter -> MnM Delay (EQ and SRR) -> Reverb (0.648-t18)", _xf, _xr)
+OVERLOAD = ("XR6F", "XR6S", "XR6M", "XK7F", "XS8", "XD8F", "XM8F")
 OVERLOAD_PEAK = 0.97
 ONCE = ("R1", "S4")                          # the configurations whose notes come once, at block 1
 CONFIGS["R1"] = ("ONESHOT playing; the route to the FX track (MnM Filter open) put in at block 20, out at 60",
@@ -776,7 +794,7 @@ def main(argv=None) -> int:
 # evidence for it"). Every configuration: no frame overrun. The light ones (the passage alone, or with its FX
 # tracks): no voice left out and no effect left dry either. The rest are numbers in the report (voices left out
 # and tracks left dry under the heavier projects: how often, where)
-LIGHT = ("C0", "C1", "C1o", "C2v", "C3", "C4v", "C5", "R1", "S1", "S2", "S3", "S4", "CD")
+LIGHT = ("C0", "C1", "C1o", "C2v", "C3", "C4v", "C5", "R1", "S1", "S2", "S3", "S4", "CD", "CM")
 
 
 def check(cfgs: dict) -> dict:
@@ -804,6 +822,11 @@ def check(cfgs: dict) -> dict:
             cost = max((y["effects"] - x["effects"]) / 4 for x, y in zip(a2, a6)) if a2 and a6 else None
             f[f"D2/D6: MnM Dynamix's cost a track a frame x 1.25 within its estimate ({cost} x 1.25 <= "
               f"EST {P2.EST[P2.DYNAMIX]})"] = cost is not None and 1.25 * cost <= P2.EST[P2.DYNAMIX]
+        if name == "M6" and cfgs.get("M2", {}).get("ok"):   # 0.648-t18: MNM DLY's EST with its EQ and SRR
+            a2, a6 = cfgs["M2"]["per_block"][2:], c["per_block"][2:]
+            cost = max((y["effects"] - x["effects"]) / 4 for x, y in zip(a2, a6)) if a2 and a6 else None
+            f[f"M2/M6: MnM Delay's cost (EQ and SRR on) a track a frame x 1.25 within its estimate ({cost} x 1.25 <= "
+              f"EST {P2.EST[P2.MDLY]})"] = cost is not None and 1.25 * cost <= P2.EST[P2.MDLY]
         if name in OVERLOAD:                     # 0.648-t15: past what a frame holds: no block near its end
             f[f"{name}: every block at most {OVERLOAD_PEAK} of the frame (peak {c['peak_load']}; voices left out "
               f"{c['voices_left_out']}, effect tracks left dry {c['tracks_left_dry']})"] = c["peak_load"] <= OVERLOAD_PEAK

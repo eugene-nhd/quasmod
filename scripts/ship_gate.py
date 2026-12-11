@@ -251,6 +251,8 @@ TESTS += [
     "test/test_t17_swave.py",                        # 0.648-t17: SWAVE SAW/PULS/ENS: pitch, voice path, bounds, memory, logo
     "test/test_t17_settle.py",                       # T17 round 2: the guard's settled-voice estimate (run mode)
     "test/test_slice_keys.py",                       # T17 round 3: the slice keyboard (slice_keys.h) and the DSP's slice
+    "test/test_t18_mdly_eqsrr.py",                   # 0.648-t18: MnM Delay's EQ and SRR; the delay reads every register as before
+    "test/test_t18_gnd_logo.py",                     # 0.648-t18: MACHINE SEL's Monomachine logo for GND-SIN and GND-NOIS
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -310,6 +312,13 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        # 0.648-t17 (owner, 2026-12-09: SWAVE-SAW, SWAVE-PUL, SWAVE-ENS with chorus)
        ("swave-ref", "T17 SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (and ENS's chorus) against the Monomachine: all 358 cases "
                      "word for word (golden runs by SHA-256); one-LSB controls caught"),
+       # 0.648-t18 (owner, 2026-12-11: "add EQF, EQG, and SRR for the delay parameters"; option 2)
+       ("mdly-eqsrr-ref", "T18 MnM Delay's EQ and SRR against the Monomachine: 160 SRR cases within 1e-5, 227 EQ cases "
+                          "within their floors (golden runs by SHA-256); controls caught; its cost within its estimate"),
+       ("fxload-mdly", "T18 MnM Delay with EQ and SRR chained 2, 6 and 8 (none left dry, its estimate held to its cost); "
+                       "Filter -> Delay -> Reverb (SHARC)"),
+       ("fxload-xmdly", "T18 overload: 8 x MnM Delay with EQ and SRR, with 4 FM Tone: no overrun, every block at most "
+                        "0.97 of the frame (SHARC)"),
        ("swave-exact", "T17 SWAVE's DSP code word for word its model in the SHARC runner: defaults, every knob up "
                        "and down, heaviest knobs on the top note retriggered with knobs turning, the kernel copied at "
                        "power-on and lost (SHARC)"),
@@ -353,6 +362,11 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("dtim-native", "DTIM playback against the original Monomachine DSP"),
        ("dtim-github", "Monomachine delay DSP sample-identical to GitHub v0.648 (SHARC)"),
        ("dtim-control-audio", "DTIM from physical encoder through sequencer and rendered audio"),
+       # 0.648-t18 (owner, 2026-12-11: "Ensure encoder detent accuracy when parameter locking as well")
+       ("plock-detents", "T18 encoder detents while parameter locking (MnM Delay's nine with EQF, EQG, SRR; GND-SIN, "
+                         "GND-NOIS; stock FM Tone and Multi-Mode): no drift while the knob rests, then after every slow detent "
+                         "the lock where the knob itself lands, by its own steps only, in its own slot, the sound untouched; "
+                         "fast turns: with the knob's direction only; FM Tone against the stock OS's own knob (ColdFire)"),
        ("functurn", "FUNC + turn (ColdFire)"),
        ("aniz", "start-up animation, every frame"),
        ("depack", "the instrument's own depacker on every repacked section"),
@@ -407,6 +421,47 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("seqload", "the sequencer under load with an FX route: pattern mode, a song's cue, the arp, pages (ColdFire)"),
        ("link16-dead", "sample link, dead link (ColdFire)"))
 EMU_ID = {n: i for i, n in EMU}
+# 0.648-t18 (owner, 2026-12-11: "Optimize the gate run"): EMU's SHARC emulator steps. Each reads only the build, the
+# stock image and the SHARC digikit, and writes its own report and log (nothing another step writes or reads), so with
+# DNFW_SHARC_STEP_JOBS above 1 they run that many at once beside the ColdFire steps, which stay one after another in
+# EMU's order. Every step still runs, judged by its own body exactly as before; their verdicts are recorded in EMU's
+# order once the ColdFire steps are done. DNFW_SHARC_STEP_JOBS unset or 1: every step one after another, as before.
+# So that no step has less memory or fewer cores than it had before: none starts until the SHARC runner's parts are
+# done (they size themselves by the memory free); none starts with less than SIDE_MEM_GB free (a SHARC part's
+# budget); none runs while a ColdFire step that starts its own processes (SIDE_ALONE) runs (the side lane drains
+# first); and dtim-github, which starts three itself, takes the whole side lane
+SIDE_STEPS = frozenset({
+    "fxload-route", "fxload-chain", "fxload-sampler", "fxload-load", "fxload-longchain", "fxload-xreverb", "fxload-xmix",
+    "fxload-dynamix", "fxload-xdynamix", "fxload-mdly", "fxload-xmdly", "gnd-overload", "swave-exact", "swave-overload",
+    "voicecost-mnmA", "voicecost-mnmB", "voicecost-mnmC", "voicecost-mnmD", "voicecost-mnmDX", "voicecost-smpA",
+    "voicecost-smpB", "settle-mnmA", "settle-mnmB", "settle-mnmC", "settle-mnmD", "settle-mnmDX", "settle-sweepA",
+    "settle-sweepB", "settle-sweepC", "settle-sweepD", "held-LN", "held-LS", "held-LM", "t8-reverb-amp", "t8-fx-stress",
+    "dtim-wet", "dtim-github", "grid-dsp", "slice-length-dsp"})
+SIDE_ALONE = frozenset({"swave-ref", "dtimplay", "live-record", "samp-live-lock", "machines", "plock-detents"})
+SIDE_WIDE = frozenset({"dtim-github"})
+SIDE_MEM_GB = 2.5
+assert SIDE_STEPS <= set(EMU_ID.values()) and all("SHARC" in n for i, n in EMU if i in SIDE_STEPS)
+assert SIDE_ALONE <= set(EMU_ID.values()) and not SIDE_ALONE & SIDE_STEPS and SIDE_WIDE <= SIDE_STEPS
+
+
+def side_jobs() -> int:
+    """0.648-t18: the SHARC emulator steps at once (DNFW_SHARC_STEP_JOBS, 1..4; default 1, one after another)"""
+    try:
+        n = int(os.environ.get("DNFW_SHARC_STEP_JOBS", "1"))
+    except ValueError:
+        n = 1
+    return max(1, min(4, n))
+
+
+def mem_available_gb() -> float:
+    """0.648-t18: the memory available now (/proc/meminfo), in GB"""
+    try:
+        for ln in pathlib.Path("/proc/meminfo").read_text().splitlines():
+            if ln.startswith("MemAvailable:"):
+                return int(ln.split()[1]) / 1e6
+    except OSError:
+        pass
+    return 8.0
 
 
 def sharc_ids() -> dict[str, list[str]]:
@@ -689,6 +744,7 @@ def main() -> int:
 
     sharc = None
     sharc_box: list = []                        # (ok, detail) of each SHARC part as it ends
+    side_stop = threading.Event()               # 0.648-t18: the SHARC emulator steps beside: start no more
     sharc_want: list = []
 
     def sharc_failed():
@@ -1028,6 +1084,18 @@ def main() -> int:
             lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
             return good, " | ".join(lines)[:900] if lines else out[-800:]
         later("swave-ref", dict(EMU)["swave-ref"], "SWAVE reference", [sw_cmd], sw_body)
+
+        # 5h. 0.648-t18: MnM Delay's EQ and SRR against the Monomachine (scripts/t18_eqsrr_ref.py): the DSP code's DSL
+        # on the golden runs (kept in this machine, never in the repository), the runs required by their SHA-256
+        eqs_js = work / "mdly-eqsrr-ref.json"
+        eqs_cmd = [sys.executable, "-u", "scripts/t18_eqsrr_ref.py", "--json", eqs_js]
+
+        def eqs_body(tdir):
+            rc, out = run("mdly_eqsrr_ref", eqs_cmd, logs, trace=tdir)
+            good = rc == 0 and "mdly eqsrr reference: PASS" in out
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
+            return good, " | ".join(lines)[:900] if lines else out[-800:]
+        later("mdly-eqsrr-ref", dict(EMU)["mdly-eqsrr-ref"], "MnM Delay EQ/SRR reference", [eqs_cmd], eqs_body)
 
         # 6. engine + LOAD/SAVE
         # PERC (5), the Monomachine's (6, 7, v0.26: 14..) and the sample machines (8..13,
@@ -2697,7 +2765,9 @@ def main() -> int:
                     # 0.648-t15 (owner, 2026-12-09: "Main goal: No overruns"): 96 blocks, the notes at 1, 41 and 81
                     "fxload-xreverb": ("XR6F,XR6S,XR6M", 96), "fxload-xmix": ("XK7F,XS8", 96),
                     # 0.648-t16: MnM Dynamix (its cost measured on D2 and D6 at 48 blocks)
-                    "fxload-dynamix": ("D2,D6,KD8,CD", 48), "fxload-xdynamix": ("XD8F", 96)}
+                    "fxload-dynamix": ("D2,D6,KD8,CD", 48), "fxload-xdynamix": ("XD8F", 96),
+                    # 0.648-t18: MnM Delay with its EQ and SRR (its cost measured on M2 and M6 at 48 blocks)
+                    "fxload-mdly": ("M2,M6,KM8,CM", 48), "fxload-xmdly": ("XM8F", 96)}
         for fx_id, (fx_only, fx_blocks) in fx_parts.items():
             fx_js = work / f"{fx_id}.json"
             fx_cmd = [a.sharc_py, "-u", "scripts/emu_fx_load.py", "--image", a.stock, "--digikit", a.digikit_sharc,
@@ -4139,7 +4209,8 @@ def main() -> int:
         playback_cmd = [*emulator, "-u", "scripts/emu_dtim_lock_playback.py", "--build", a.build,
                         "--stock", a.stock, "--snapshot", snap, "--json", playback_json]
         calibration_key = []
-        if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio", "t8-dcut-frame")):
+        if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio", "t8-dcut-frame",
+                                       "plock-detents")):
             # Reproduce the calibration in each fresh work directory before looking for
             # a reusable playback. The Linux wrapper also compiles and tests its EMAC
             # correction here. Changed outputs or wrapper code invalidate the pass.
@@ -4328,6 +4399,38 @@ def main() -> int:
         later("dtim-control-audio", control_audio_name, control_audio_name,
               [control_audio_cmd, [sha], sorted(control_audio_env.items()), calibration_key], control_audio_body)
 
+        # 0.648-t18 (owner, 2026-12-11: "Ensure encoder detent accuracy when parameter locking as well"; "do that in
+        # the final gate"): scripts/emu_plock_detents.py, each knob of its CASES turned one detent at a time with a
+        # trig held in GRID RECORDING and again with none held, from the same snapshot (8 up, 16 down, 8 up; slow, then
+        # fast): the lock made on the first detent in the knob's own slot, still while the knob rests, then after
+        # every slow detent where the knob itself lands (within a detent: the emulator's clock), by the knob's own
+        # step sizes only (DTIM's lock excepted: FR-03), the sound's value held while locking, every detent's lock
+        # moving only the way the knob turns; stock FM Tone's eight also on the stock OS: the knob lands as on stock,
+        # the lock where stock's own knob lands. (0.648-t18 fixed the held-step lock reader's swapped step and id that moved a lock
+        # one fine step on every held-back detent.) Through the EMAC-checked wrapper, as the other panel-and-sequencer
+        # steps; DNFW_PLOCK_DETENT_JOBS cases at once (default 4)
+        import emu_plock_detents as _pld        # noqa: PLC0415  (the setup's: its case list)
+        pld_json = work / "plock-detents.json"
+        pld_cmd = [*emulator, "-u", "scripts/emu_plock_detents.py", "--build", a.build.resolve(),
+                   "--stock", a.stock.resolve(), "--snapshot", snap, "--json", pld_json,
+                   "--jobs", os.environ.get("DNFW_PLOCK_DETENT_JOBS", "4")]
+
+        def pld_body(tdir):
+            rc, out = run("plock-detents", pld_cmd, logs, env=EMU_ENV, trace=tdir)
+            if not pld_json.is_file():
+                return False, out[-1600:]
+            report = json.loads(pld_json.read_text())
+            cases = report.get("cases", [])
+            good = (rc == 0 and report.get("passed") is True and report.get("build_sha256") == sha
+                    and [c.get("spec") for c in cases] == list(_pld.CASES) and all(c.get("passed") is True for c in cases))
+            bad = [c.get("spec") for c in cases if c.get("passed") is not True]
+            return good, (f"{len(cases)} knobs: each lock still while its knob rests, then where the knob lands, its own "
+                          "steps only, in its slot, the sound untouched; FM Tone as on the stock OS"
+                          if good else f"failed: {bad} | " + out[-1400:])
+
+        later("plock-detents", dict(EMU)["plock-detents"], "plock detents",
+              [pld_cmd, [sha], sorted(EMU_ENV.items()), calibration_key], pld_body)
+
         # the setup is done: from here on, nothing may import a module of ours (cached())
         setup_mods |= repo_modules()
 
@@ -4408,15 +4511,95 @@ def main() -> int:
             sharc.start()
 
         # 5, 5b, 6, 6b..6r. the ColdFire emulator steps, quickest first (EMU); after each, a
-        # SHARC part that has failed stops the gate
+        # SHARC part that has failed stops the gate. 0.648-t18: with DNFW_SHARC_STEP_JOBS above 1, EMU's SHARC
+        # emulator steps (SIDE_STEPS) run that many at once beside them, each by cached() and its own body as before;
+        # their verdicts are recorded in EMU's order after the ColdFire steps (without KEEP_GOING a failed one stops
+        # the gate at the next ColdFire step, as a SHARC part does)
         ran = set()
-        for sid, _gname in EMU:
-            if sid in plan and wanted(sid):
-                gname, cname, cmds, body = plan[sid]
-                sharc_failed()
+        todo = [sid for sid, _gname in EMU if sid in plan and wanted(sid)]
+        side_n = side_jobs()
+        side = [sid for sid in todo if side_n > 1 and sid in SIDE_STEPS]
+        side_done: dict[str, tuple] = {}
+        side_queue = list(side)
+        side_threads: list = []
+        side_cv = threading.Condition()
+        side_used = [0]                         # side slots in use (dtim-github: all of them)
+        side_paused = [False]                   # a SIDE_ALONE ColdFire step runs: no side step starts
+
+        def side_worker():
+            if sharc is not None:               # the SHARC runner's parts first: they sized themselves alone
+                sharc.join()
+            while True:
+                with side_cv:
+                    while True:
+                        if side_stop.is_set() or not side_queue:
+                            return
+                        need = side_n if side_queue[0] in SIDE_WIDE else 1
+                        if (not side_paused[0] and side_used[0] + need <= side_n
+                                and mem_available_gb() >= SIDE_MEM_GB):
+                            sid = side_queue.pop(0)
+                            side_used[0] += need
+                            break
+                        side_cv.wait(5)
+                _g, cname, cmds, body = plan[sid]
+                try:
+                    res = cached(cname, cmds, body)
+                except Exception as e:          # noqa: BLE001  (a step that raises fails alone: never a pass)
+                    res = (False, f"the step raised {type(e).__name__}: {e}")
+                with side_cv:
+                    side_done[sid] = res
+                    side_used[0] -= need
+                    side_cv.notify_all()
+
+        def side_alone(on):
+            """a SIDE_ALONE ColdFire step: on, no side step starts and the running ones end first; off, they go on"""
+            with side_cv:
+                side_paused[0] = on
+                side_cv.notify_all()
+                while on and side_used[0] > 0:
+                    side_cv.wait(5)
+
+        def side_failed():
+            if KEEP_GOING:
+                return
+            with side_cv:
+                bad = [sid for sid in side if sid in side_done and not side_done[sid][0]]
+            if bad:
+                side_stop.set()
+                gate(plan[bad[0]][0], *side_done[bad[0]])
+
+        if side:
+            print(f"  (the SHARC emulator steps: {len(side)}, up to {side_n} at once beside the ColdFire steps, once "
+                  "the SHARC runner is done)", flush=True)
+            side_threads = [threading.Thread(target=side_worker, daemon=True) for _ in range(side_n)]
+            for t in side_threads:
+                t.start()
+        for sid in todo:
+            if sid in side:
+                continue
+            gname, cname, cmds, body = plan[sid]
+            sharc_failed()
+            side_failed()
+            alone = bool(side) and sid in SIDE_ALONE
+            if alone:
+                print(f"  (the SHARC emulator steps beside wait while this one runs: it starts its own processes)",
+                      flush=True)
+                side_alone(True)
+            try:
                 gate(gname, *cached(cname, cmds, body))
+            finally:
+                if alone:
+                    side_alone(False)
+            ran.add(sid)
+            sharc_failed()
+            side_failed()
+        if side:
+            print("  (waiting for the SHARC emulator steps)", flush=True)
+            for t in side_threads:
+                t.join()
+            for sid in side:
+                gate(plan[sid][0], *side_done.get(sid, (False, "the step did not run")))
                 ran.add(sid)
-                sharc_failed()
 
         if sharc is not None:
             print("  (waiting for the SHARC runner)", flush=True)
@@ -4432,6 +4615,7 @@ def main() -> int:
                     ran.add("sharc:" + "+".join(steps))
 
     except Stop as s:
+        side_stop.set()                         # 0.648-t18: no SHARC emulator step starts after this
         for proc in list(LIVE):                 # the SHARC runner, if it is still going
             proc.kill()
         also = f" (early checks failed too: {', '.join(early_failed)})" if early_failed else ""
@@ -4444,6 +4628,7 @@ def main() -> int:
         import traceback                        # noqa: PLC0415
         tb = traceback.format_exc()
         (logs / "crash-ship_gate.log").write_text(tb)
+        side_stop.set()
         for proc in list(LIVE):
             proc.kill()
         failed.append(f"the gate itself raised {type(e).__name__}: {e} (the steps after it did not run)")
