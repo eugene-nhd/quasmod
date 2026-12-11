@@ -156,7 +156,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            "ju", "jn", "jv", "jp", "ninj", "nstale",
            "amp_mask", *(f"amp_sustain{v}" for v in range(16)),
            "reverb_amp", "reverb_seen",
-           "fxpeak")                                # 0.648-t11: the effects' own time, held at its peak (deadline)
+           "fxpeak",                                # 0.648-t11: the effects' own time, held at its peak (deadline)
+           "fxlast")                                # 0.648-t15: the effects' own time in the last frame (deadline)
 
 
 class Layout:
@@ -314,12 +315,27 @@ def deadline(p: Prog, L: "Layout") -> None:
     more than P/16 over what they took before: the voices' guard keeps 3P/32 of the frame free over its TAIL (P/8
     until t10; owner, 2026-12-07), and the effects' time can grow by at most P/16 of it from one frame to the next,
     before TAIL has seen it: P/32 stays free even then.
-    Clobbers R8, R10, R11, R13."""
+    0.648-t15 (owner, 2026-12-09: "No overruns"): DL is at most FXLAST + SPARE - P/16, what the effects took in the
+    last frame and that frame's spare time (dnfw.perc.guard.frame_spare), less P/16. Six REVERBs in a chain with
+    six FM Tone tracks playing, or six WERP voices, ran every frame past the frame's end (0.996..1.003 of it on
+    emu_fx_load's timed clock, peaks to 1.074): the voices' guard leaves only our own voices out, and it takes
+    no TAIL reading over 0.7 P. The frame now keeps P/16 free: the effects give back what the last frame ran
+    over that, the tracks last in the order left dry first. Below 3/16 P too, down to every track dry. Nothing
+    changes while a frame leaves P/16 plus an effect's estimate over its cost free (every load the gate held
+    to before: 0.904 of the frame at most), nor when either word is 0 (not measured: the runner's still clock).
+    And less how much later in the frame the effects start than in the last frame: their own period (this ENTRY
+    less the last) over the frame's length (PERIOD), when that is over P/64 and at most P/2 (more: an entry
+    missed, not a reading). A block whose voices start notes ran the effects up to 88,000 cycles later than the
+    block before, and six REVERBs with six WERP voices ran past the frame's end in that block (1.018 of it).
+    Measured from the effects' own entries, not from MARK0 (a frame old where the effects run: v0.637a).
+    Clobbers R8, R9, R10, R11, R12, R13."""
     if p.run:
         return
     p.comment("v0.637: the effects' budget (dnfw.mfx2.program.deadline); 0.648-t11: FXPEAK + P/16 in 3/16..5/16 P")
     gotp, bad, lo_ok, hi_ok = (p.label(x) for x in ("pgot", "pbad", "dllo", "dlhi"))
     p.e("R11 = EMUCLK;")
+    p.ld(12, G.MFX_ENTRY)
+    p.e("R12 = R11 - R12;", "0.648-t15: this entry less the last, the effects' own period (the cap below)")
     p.st(G.MFX_ENTRY, 11)
     p.ld(13, G.PERIOD)
     p.iconst(10, P_DEFAULT // 8)
@@ -347,6 +363,30 @@ def deadline(p: Prog, L: "Layout") -> None:
     p.jump("LE", hi_ok)
     p.e("R10 = PASS R11;")
     p.place(hi_ok)
+    capped = p.label("dlcap")                  # 0.648-t15: at most FXLAST + SPARE - P/16
+    p.ld(11, L.X["fxlast"])
+    p.e("R11 = PASS R11;")
+    p.jump("EQ", capped)                       # the effects' time never measured
+    p.ld(8, G.SPARE)
+    p.e("R8 = PASS R8;")
+    p.jump("EQ", capped)                       # no spare time measured
+    p.e("R11 = R11 + R8;", "0.648-t15: the effects' last time and the frame's spare time then")
+    p.lsh(8, 13, -4)
+    p.e("R11 = R11 - R8;", "less P/16")
+    noshift = p.label("dlnosh")                # 0.648-t15: less how much later than last frame they start
+    p.e("R8 = R12 - R13;", "the effects' period less the frame's length")
+    p.lsh(9, 13, -6)
+    p.e("COMP(R8, R9);")
+    p.jump("LE", noshift)                      # within P/64 (or earlier): none
+    p.lsh(9, 13, -1)
+    p.e("COMP(R8, R9);")
+    p.jump("GT", noshift)                      # over P/2: an entry missed, not a reading
+    p.e("R11 = R11 - R8;", "less how much later than in the last frame the effects start")
+    p.place(noshift)
+    p.e("COMP(R11, R10);")
+    p.jump("GE", capped)
+    p.e("R10 = PASS R11;")
+    p.place(capped)
     p.st(G.MFX_DL, 10)
 
 
@@ -392,6 +432,7 @@ def finish(p: Prog, L: "Layout") -> None:
     p.iconst(11, P_DEFAULT)
     p.e("COMP(R10, R11);")
     p.jump("GE", keep)
+    p.st(L.X["fxlast"], 10)                    # 0.648-t15: for the next frame's cap (deadline)
     p.ld(13, L.X["fxpeak"])
     p.lsh(11, 13, -12)
     p.e("R13 = R13 - R11;", "the peak eased by 1/4096 (about 3 s)")

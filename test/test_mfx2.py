@@ -250,7 +250,7 @@ def test_the_deadline_is_in_the_code():
     assert "MARK0" not in text and f"{G.MARK0:#x}" not in text.lower()
     # The intervening guard word belongs to completed-page telemetry in v0.647.
     assert G.MFX_ENTRY - G.MFX_DL == 8
-    for w in (G.MFX_DL, G.MFX_SKIPS, G.MFX_POST, G.MFX_REL, G.MFX_ENTRY):
+    for w in (G.MFX_DL, G.MFX_SKIPS, G.SPARE, G.MFX_REL, G.MFX_ENTRY):
         assert G.GUARD <= w < G.END <= 0x2DE100
     assert f"DM({G.MFX_DL:#x}) = R10;" in text
     committed = (ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm").read_text()

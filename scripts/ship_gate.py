@@ -245,6 +245,7 @@ TESTS += [
     "test/test_t11_speedups_identity.py",            # 0.648-t11: the speedups word for word t11's; delay untouched; 3P/32
     "test/test_t12_samp_live_lock.py",               # 0.648-t12: SAMP's knob records LIVE locks; nothing else changed
     "test/test_t13_keep_going.py",                   # 0.648-t13: a failed step is recorded and the gate goes on
+    "test/test_t15_overload_cap.py",                 # 0.648-t15: the effects' frame cap, its assembly against the formula
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -284,6 +285,11 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("fxload-sampler", "the Digitakt's sample machines into MnM Reverb, routed and in their own slot (SHARC)"),
        ("fxload-load", "routed FX chains in a fuller project: no frame overrun (SHARC)"),
        ("fxload-longchain", "T11 long FX chains (5 and 8 x MnM F+D, 6 x Reverb): none left dry, no overrun (SHARC)"),
+       # 0.648-t15 (owner, 2026-12-09: "Main goal: No overruns"): projects past any the gate held (emu_fx_load OVERLOAD)
+       ("fxload-xreverb", "T15 overload: 6 x Reverb chained with 6 FM Tone, 6 WERP or 3 + 3 tracks: no overrun, "
+                          "every block at most 0.97 of the frame (SHARC)"),
+       ("fxload-xmix", "T15 overload: 7 x MnM F+D with 5 FM Tone; 8 WERP into Filter -> Reverb: no overrun, "
+                       "every block at most 0.97 of the frame (SHARC)"),
        ("voicecost-mnmA", "T11 Monomachine floors: SID, WAVE, DDRW, DENS worst block within floor / 1.25 (SHARC)"),
        ("voicecost-mnmB", "T11 Monomachine floors: VO-6 and FM+ worst block within floor / 1.25 (SHARC)"),
        ("voicecost-smpA", "T11 sample voices: WERP, STRETCH, REPITCH: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
@@ -2556,7 +2562,9 @@ def main() -> int:
         fx_parts = {"fxload-route": ("R1,C1,C1o,C5", 120), "fxload-chain": ("C0,C2v,C3,C4v", 120),
                     "fxload-sampler": ("S1,S2,S3,S4", 120), "fxload-load": ("C4,C2+4FM,C4+4FM", 48),
                     # 0.648-t11 (owner, 2026-12-07: "I can't seem to chain more than four tracks at once"): B1 + B2
-                    "fxload-longchain": ("K5,K8,KR6", 48)}
+                    "fxload-longchain": ("K5,K8,KR6", 48),
+                    # 0.648-t15 (owner, 2026-12-09: "Main goal: No overruns"): 96 blocks, the notes at 1, 41 and 81
+                    "fxload-xreverb": ("XR6F,XR6S,XR6M", 96), "fxload-xmix": ("XK7F,XS8", 96)}
         for fx_id, (fx_only, fx_blocks) in fx_parts.items():
             fx_js = work / f"{fx_id}.json"
             fx_cmd = [a.sharc_py, "-u", "scripts/emu_fx_load.py", "--image", a.stock, "--digikit", a.digikit_sharc,
