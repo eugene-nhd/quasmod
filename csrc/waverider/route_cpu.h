@@ -4,7 +4,7 @@
  * fifth MNM F+D in a chain was left dry every block).
  *
  * A track's effect runs on the DSP once a block when the track is a route's source or target and its filter
- * slot holds one of the effects (types 6..14). RC_EST is each effect's expected cost, the DSP's own admission
+ * slot holds one of the effects (types 6..15). RC_EST is each effect's expected cost, the DSP's own admission
  * estimate (dnfw.mfx2.program.EST, measured per hop and x 1.25); RC_OVERHEAD the effect pass's own work;
  * RC_BUDGET the most the effects may take a frame (deadline: 5/16 of 666,667 cycles). The route is refused
  * when RC_OVERHEAD and the estimates of every involved track's effect pass RC_BUDGET. test/test_t11_route_cpu.py
@@ -23,15 +23,17 @@
 #define RC_EST_PHASER 18400u
 #define RC_EST_REVERB 31900u
 #define RC_EST_MFILT 10300u
-#define RC_EST_MDLY 15000u
+#define RC_EST_MDLY 21000u                      /* 0.648-t18: with its EQ and SRR, at most 16,800 x 1.25 */
 #define RC_EST_MCHN 21200u
 #define RC_EST_MCHN2 25100u
+#define RC_EST_DYNAMIX 10200u                   /* 0.648-t16: 8,101 measured x 1.25 */
 
-/* by filter type: 6 CHORUS, 7 FLANGER, 8 PHASER, 10 REVERB, 11 MNM FILT, 12 MNM DLY, 13 MNM F+D, 14 MNM F+D v2 */
+/* by filter type: 6 CHORUS, 7 FLANGER, 8 PHASER, 10 REVERB, 11 MNM FILT, 12 MNM DLY, 13 MNM F+D, 14 MNM F+D v2,
+ * 15 DYNAMIX (0.648-t16) */
 static const unsigned int rc_est[RC_N] = {
     0, 0, 0, 0, 0, 0,
     RC_EST_CHORUS, RC_EST_FLANGER, RC_EST_PHASER, 0, RC_EST_REVERB,
-    RC_EST_MFILT, RC_EST_MDLY, RC_EST_MCHN, RC_EST_MCHN2, 0,
+    RC_EST_MFILT, RC_EST_MDLY, RC_EST_MCHN, RC_EST_MCHN2, RC_EST_DYNAMIX,
 };
 
 /* the effects' expected cost a frame for routes MASK (MASK[s] bit t: s feeds t), KIND[t] track t's filter type */

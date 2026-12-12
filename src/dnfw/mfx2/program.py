@@ -26,7 +26,8 @@ from __future__ import annotations
 from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Prog, s32
-from . import chorus as CH, flanger as FL, mnmchain as MC, phaser as PH, reverb as RV
+from . import chorus as CH, dynamix as DX, flanger as FL, mnmchain as MC, phaser as PH, reverb as RV
+from . import mnmeqsrr as EQS
 
 SITE, SITE_STOCK = 0x1C304F, "R4 = PASS R1, R8 = DM(-31, I6);"   # v0.638 (was 0x1C2557, on TRACK_BUF)
 RETURN = SITE + 3
@@ -47,8 +48,17 @@ CHORUS, FLANGER, PHASER, RINGMOD, REVERB = 6, 7, 8, 9, 10
 MFILT, MDLY = MC.MFILT, MC.MDLY           # v0.637: the Monomachine's FILT and delay (dnfw.mfx2.mnmchain)
 MCHN = MC.MCHN                            # v0.638: FILT then the delay, one voice
 MCHN2 = MC.MCHN2
-OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN, MCHN2)
-LAST = MCHN2
+# 0.648-t16 (owner, 2026-12-09: "FX-DYNAMIX -- Compressor/limiter/expander (Most Important one)"): the Monomachine's
+# DYNAMIX (dnfw.mfx2.dynamix), its tables (DX_TABLES_OFF on from the effects' tables) and its code ours as the others'
+DYNAMIX = 15
+OURS = (CHORUS, FLANGER, PHASER, REVERB, MFILT, MDLY, MCHN, MCHN2, DYNAMIX)
+LAST = DYNAMIX
+DX_TABLES_OFF = 0x3000                   # from the effects' tables (dnfw.waverider.dsp.DX_TABLES_DDR)
+# 0.648-t18 (owner, 2026-12-11: EQF, EQG and SRR on MNM DLY): the Monomachine's EQ and SRR before its delay
+# (dnfw.mfx2.mnmeqsrr; _eqsrr), their tables EQS_TABLES_OFF on from the effects' tables, after SWAVE's; SRR is page
+# 2's A (the frame's EDEL word, MNM F+D's DTIM there)
+EQS_TABLES_OFF = 0x9000                  # (dnfw.waverider.dsp.EQS_TABLES_DDR)
+EQS_SRR_WORD = 308
 # v0.640 (owner, 2026-11-24: "just because Unison is set to 16 means that the Monomachine effects should
 # not have 16 instances of it running. Absolutely not. It should just be one"): one instance a TRACK. The
 # track's voices are summed onto one voice's lanes, its CARRIER, and the effect runs there once; the mixer
@@ -134,7 +144,7 @@ SAVED = [f"R{k}" for k in range(16)] + ["I0", "I1", "I2", "I3", "I4", "M6", "I12
 # selache's own disassembler agree), so v0.636/v0.637 saved MMASK twice and never gave stock its ASTAT back
 # the lines' words to clear, by effect (+ guard words)
 CLEAR = {CHORUS: 2 * (CH.N + 4), FLANGER: 2 * (FL.N + 8), PHASER: 0, MFILT: 0, MDLY: 2 * (MC.N + 1),
-         MCHN: 2 * (MC.N + 1), MCHN2: 2 * (MC.N + 1)}
+         MCHN: 2 * (MC.N + 1), MCHN2: 2 * (MC.N + 1), DYNAMIX: 0}
 
 
 TABLES_BEFORE_MC = 128 + 64 * 11 + 128      # CHORUS's LP (128), REVERB's (DAMP 320, DEC 384, LP 128)
@@ -156,13 +166,15 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            "ju", "jn", "jv", "jp", "ninj", "nstale",
            "amp_mask", *(f"amp_sustain{v}" for v in range(16)),
            "reverb_amp", "reverb_seen",
-           "fxpeak")                                # 0.648-t11: the effects' own time, held at its peak (deadline)
+           "fxpeak",                                # 0.648-t11: the effects' own time, held at its peak (deadline)
+           "fxlast")                                # 0.648-t15: the effects' own time in the last frame (deadline)
 
 
 class Layout:
     def __init__(self, state: int, scratch: int, bufs: int, tables: int, rate: float = 48000.0,
                  mc_tables: int | None = None, level: float = LANE_LEVEL, trk: int | None = None,
-                 misc: int | None = None, routes: int | None = None, ready: int | None = None):
+                 misc: int | None = None, routes: int | None = None, ready: int | None = None,
+                 dx_tables: int | None = None, eqs_tables: int | None = None):
         self.state, self.scratch, self.bufs, self.tables = state, scratch, bufs, tables
         self.save = scratch                                     # SAVED, then the loop's words
         self.W = {n: scratch + 4 * (len(SAVED) + i) for i, n in enumerate(["t", "kind", "clr", "buf", "room", "trig"])}
@@ -177,6 +189,13 @@ class Layout:
         self.rv = RV.Layout(fx, tables + 4 * 128, 0, rate, level=lv)         # bufs per track: set at run time
         self.mc = MC.Layout(fx, mc_tables if mc_tables is not None else tables + 4 * TABLES_BEFORE_MC,  # v0.637
                             level=level)
+        # 0.648-t16: DYNAMIX, at the four ported effects' level; its knobs are params()' words (L.ch.C's P0..P7)
+        self.dx = DX.Layout(fx, dx_tables if dx_tables is not None else tables + DX_TABLES_OFF, rate, level=lv)
+        assert all(self.dx.C[f"P{k}"] == self.ch.C[f"P{k}"] for k in range(8)), "DYNAMIX reads params()' knobs"
+        # 0.648-t18: MNM DLY's EQ and SRR, their words after MNM DLY's own (both live through its block)
+        self.eqs = EQS.Layout(max(self.mc.C.values()) + 4,
+                              eqs_tables if eqs_tables is not None else tables + EQS_TABLES_OFF, level=level)
+        assert all(self.mc.C[f"P{k}"] == self.ch.C[f"P{k}"] for k in range(8)), "MNM DLY reads params()' knobs"
         self.rate = rate
         CLEAR[REVERB] = (self.rv.end - 0) // 4
         # v0.640: the tracks' words (L1): the carrier a track, a voice's last note, the voices a track, the
@@ -196,7 +215,8 @@ def regions(L: "Layout") -> dict:
     """{name: (first byte, end)} of the program's L1 words: the saved registers and the loop's words, the
     effects' shared scratch (to the furthest word any effect touches, REVERB's output array included), the
     tracks' state, the tracks' words, the per-block words"""
-    fx_end = max(max(lay.C.values()) + 4 for lay in (L.ch, L.fl, L.ph, L.rv, L.mc))
+    fx_end = max(max(lay.C.values()) + 4 for lay in (L.ch, L.fl, L.ph, L.rv, L.mc, L.dx))
+    fx_end = max(fx_end, L.eqs.end)                                    # 0.648-t18
     fx_end = max(fx_end, L.rv.C["arr"] + 4 * RV.ARR_WORDS)
     return {"saved and loop words": (L.scratch, L.fx), "effects' scratch": (L.fx, fx_end),
             "tracks' state": (L.state, L.state + 16 * STATE_STRIDE), "tracks' words": (L.trk, L.trk + 0x40 * len(A_NAMES)),
@@ -284,9 +304,13 @@ PEND, CPOS = 63, 62                     # state words: the effect being cleared 
 # with every effect admitted: chains of 2 and of 6 tracks of one effect, ONESHOT feeding the first; a track's
 # cost = the worst block's difference / 4 (the effects' own time, EMUCLK from ENTRY to the exit): CHORUS 17,936,
 # FLANGER 17,118, PHASER 14,714, REVERB 25,488, MFILT 8,168, MDLY 12,000, MCHN 16,921, MCHN2 20,012; the pass's own
-# work 6,803 a frame (csrc/waverider/route_cpu.h's RC_OVERHEAD, x 1.25). Rounded up to 100s.
-EST = {CHORUS: 22_500, FLANGER: 21_400, PHASER: 18_400, REVERB: 31_900, MFILT: 10_300, MDLY: 15_000,
-       MCHN: 21_200, MCHN2: 25_100}
+# work 6,803 a frame (csrc/waverider/route_cpu.h's RC_OVERHEAD, x 1.25). Rounded up to 100s. 0.648-t16: DYNAMIX
+# the same way (emu_fx_load's D2 and D6, 48 blocks): 8,034..8,101 a track a frame, the worst block's 8,101.
+# 0.648-t18: MNM DLY with its EQ and SRR (they run on every MNM DLY track, whatever their knobs) the same way
+# (emu_fx_load's M2 and M6, 48 blocks, SRR 0: the most first-stage steps): 16,555..16,631, the worst block's 16,631,
+# before round 3 put I4 back after them (a dozen instructions a track a frame): 21,000 holds 16,800 (x 1.25)
+EST = {CHORUS: 22_500, FLANGER: 21_400, PHASER: 18_400, REVERB: 31_900, MFILT: 10_300, MDLY: 21_000,
+       MCHN: 21_200, MCHN2: 25_100, DYNAMIX: 10_200}
 P_DEFAULT = 666_667
 # 0.648-t11 (B2): the effects' budget, in sixteenths of the frame: at least 3 (t10's fixed budget), at most 5; between,
 # the effects' held peak + 1/16 (deadline). The code makes them by shifts: 3/16 = 1/8 + 1/16, 5/16 = 1/4 + 1/16
@@ -314,12 +338,27 @@ def deadline(p: Prog, L: "Layout") -> None:
     more than P/16 over what they took before: the voices' guard keeps 3P/32 of the frame free over its TAIL (P/8
     until t10; owner, 2026-12-07), and the effects' time can grow by at most P/16 of it from one frame to the next,
     before TAIL has seen it: P/32 stays free even then.
-    Clobbers R8, R10, R11, R13."""
+    0.648-t15 (owner, 2026-12-09: "No overruns"): DL is at most FXLAST + SPARE - P/16, what the effects took in the
+    last frame and that frame's spare time (dnfw.perc.guard.frame_spare), less P/16. Six REVERBs in a chain with
+    six FM Tone tracks playing, or six WERP voices, ran every frame past the frame's end (0.996..1.003 of it on
+    emu_fx_load's timed clock, peaks to 1.074): the voices' guard leaves only our own voices out, and it takes
+    no TAIL reading over 0.7 P. The frame now keeps P/16 free: the effects give back what the last frame ran
+    over that, the tracks last in the order left dry first. Below 3/16 P too, down to every track dry. Nothing
+    changes while a frame leaves P/16 plus an effect's estimate over its cost free (every load the gate held
+    to before: 0.904 of the frame at most), nor when either word is 0 (not measured: the runner's still clock).
+    And less how much later in the frame the effects start than in the last frame: their own period (this ENTRY
+    less the last) over the frame's length (PERIOD), when that is over P/64 and at most P/2 (more: an entry
+    missed, not a reading). A block whose voices start notes ran the effects up to 88,000 cycles later than the
+    block before, and six REVERBs with six WERP voices ran past the frame's end in that block (1.018 of it).
+    Measured from the effects' own entries, not from MARK0 (a frame old where the effects run: v0.637a).
+    Clobbers R8, R9, R10, R11, R12, R13."""
     if p.run:
         return
     p.comment("v0.637: the effects' budget (dnfw.mfx2.program.deadline); 0.648-t11: FXPEAK + P/16 in 3/16..5/16 P")
     gotp, bad, lo_ok, hi_ok = (p.label(x) for x in ("pgot", "pbad", "dllo", "dlhi"))
     p.e("R11 = EMUCLK;")
+    p.ld(12, G.MFX_ENTRY)
+    p.e("R12 = R11 - R12;", "0.648-t15: this entry less the last, the effects' own period (the cap below)")
     p.st(G.MFX_ENTRY, 11)
     p.ld(13, G.PERIOD)
     p.iconst(10, P_DEFAULT // 8)
@@ -347,6 +386,30 @@ def deadline(p: Prog, L: "Layout") -> None:
     p.jump("LE", hi_ok)
     p.e("R10 = PASS R11;")
     p.place(hi_ok)
+    capped = p.label("dlcap")                  # 0.648-t15: at most FXLAST + SPARE - P/16
+    p.ld(11, L.X["fxlast"])
+    p.e("R11 = PASS R11;")
+    p.jump("EQ", capped)                       # the effects' time never measured
+    p.ld(8, G.SPARE)
+    p.e("R8 = PASS R8;")
+    p.jump("EQ", capped)                       # no spare time measured
+    p.e("R11 = R11 + R8;", "0.648-t15: the effects' last time and the frame's spare time then")
+    p.lsh(8, 13, -4)
+    p.e("R11 = R11 - R8;", "less P/16")
+    noshift = p.label("dlnosh")                # 0.648-t15: less how much later than last frame they start
+    p.e("R8 = R12 - R13;", "the effects' period less the frame's length")
+    p.lsh(9, 13, -6)
+    p.e("COMP(R8, R9);")
+    p.jump("LE", noshift)                      # within P/64 (or earlier): none
+    p.lsh(9, 13, -1)
+    p.e("COMP(R8, R9);")
+    p.jump("GT", noshift)                      # over P/2: an entry missed, not a reading
+    p.e("R11 = R11 - R8;", "less how much later than in the last frame the effects start")
+    p.place(noshift)
+    p.e("COMP(R11, R10);")
+    p.jump("GE", capped)
+    p.e("R10 = PASS R11;")
+    p.place(capped)
     p.st(G.MFX_DL, 10)
 
 
@@ -392,6 +455,7 @@ def finish(p: Prog, L: "Layout") -> None:
     p.iconst(11, P_DEFAULT)
     p.e("COMP(R10, R11);")
     p.jump("GE", keep)
+    p.st(L.X["fxlast"], 10)                    # 0.648-t15: for the next frame's cap (deadline)
     p.ld(13, L.X["fxpeak"])
     p.lsh(11, 13, -12)
     p.e("R13 = R13 - R11;", "the peak eased by 1/4096 (about 3 s)")
@@ -444,7 +508,12 @@ def _init(p: Prog, L: Layout, kind: int) -> None:
 def _run(p: Prog, L: Layout, kind: int) -> None:
     """two MnM blocks on the track's buffer (I0 its L half); C lines/room from R13 (the track's room)"""
     if kind in (MFILT, MDLY, MCHN, MCHN2):
+        if kind == MDLY:
+            _eqsrr(p, L)                    # 0.648-t18: EQF, EQG and SRR first; the delay as it was
         _run_mc(p, L, kind)
+        return
+    if kind == DYNAMIX:
+        _run_dx(p, L)
         return
     mod, lay = {CHORUS: (CH, L.ch), FLANGER: (FL, L.fl), PHASER: (PH, L.ph), REVERB: (RV, L.rv)}[kind]
     C = lay.C
@@ -464,6 +533,118 @@ def _run(p: Prog, L: Layout, kind: int) -> None:
     p.iop(8, 8, "+", 12)
     p.seti(0, 8)
     p.call(f"blk{kind}", lambda: mod.block(p, lay))
+
+
+def _eqsrr(p: Prog, L: Layout) -> None:
+    """0.648-t18 (owner, 2026-12-11: "add EQF, EQG, and SRR for the delay parameters"; option 2): MNM DLY's EQ (EQF, F;
+    EQG, G: params()' P5, P6) and SRR (page 2's A: the newest voice's frame word EDEL, rounded), the Monomachine's
+    (dnfw.mfx2.mnmeqsrr), on the track's buffer before its delay; the delay (_run_mc, MNM DLY's own code) then runs
+    as it did. Their code (_eqsrr_body) is its own object, mfx2e.asm in L2 at dnfw.waverider.dsp.MFX2E_L2_LOAD
+    (mfx2.asm's span had 1,182 bytes left, the EQ and SRR are about 1.4 KB), a leaf subroutine called here as
+    dnfw.perc.dsl's call (the return address - 1 in I12; it ends `JUMP (M14, I12)`); run mode runs the body here.
+    R13 (the room), R9 (the newest voice) and I4 (its record: the delay reads DTIM there) as they were on exit.
+    Clobbers R0..R12, R14, R15, I0, I1, I3, I12"""
+    if p.run:
+        assert not p.in_sub
+        p.in_sub = True
+        _eqsrr_body(p, L)
+        p.in_sub = False
+    else:
+        from ..waverider import dsp
+        ret = p.label("ret")
+        p.known.clear()
+        p.lines.append("      R12 = 0x0;".ljust(40) + f"// return address - 1: {ret}. - 1")
+        p.e("I12 = R12;")
+        p.jump_abs("", dsp.MFX2E_SW, "wr_m2e_eqs: mfx2e.asm, MNM DLY's EQ and SRR")
+        p.place(ret)
+    p.ld(9, L.X["pv"])
+    # round 3: I4 back to the newest voice's record, as track() set it (record()): the delay reads its DTIM there
+    # (_run_mc_body, record A), and the EQ and SRR's DAGs use I4. test_the_delay_reads_every_register_as_track_left_it
+    p.lsh(12, 9, 9)
+    p.lsh(13, 9, 5)
+    p.iop(12, 12, "+", 13)
+    p.lsh(13, 9, 4)
+    p.iop(12, 12, "+", 13)
+    p.lsh(13, 9, 2)
+    p.iop(12, 12, "+", 13)
+    p.iconst(11, PP.RECORDS)
+    p.iop(12, 11, "+", 12)
+    p.seti(4, 12, "the newest voice's record again: 0x2554b8 + 0x234 v (DTIM's, for the delay)")
+    p.ld(13, L.W["room"])
+
+
+def _eqsrr_body(p: Prog, L: Layout) -> None:
+    """mfx2e.asm's: as MNM FILT's (v0.637), the tables' last word first, here their own: not their MAGIC (the table
+    chunk not in, or not ours), nothing is done (no table read) and the delay runs as before. Then the knobs
+    (mnmeqsrr.prepare) and the track's two MnM blocks of 16 (mnmeqsrr.block), in place. Calls nothing"""
+    E = L.eqs
+
+    def body():
+        p.ld(9, L.X["pv"])
+        _voice_frame(p)
+        PP.half(p, 0, EQS_SRR_WORD, 10)
+        p.iconst(12, 128)
+        p.iop(9, 12, "+", 0)
+        p.lsh(9, 9, -8, "SRR: the word rounded, 0..256 (held to 127 in prepare)")
+        EQS.prepare(p, E, L.ch.C, 9)
+        p.ld(8, L.W["buf"])
+        p.st(E.C["hp"], 8)
+
+        def half():
+            p.ld(8, E.C["hp"])
+            p.seti(0, 8)
+            EQS.block(p, E)
+            p.ld(8, E.C["hp"])
+            p.iconst(12, 64)
+            p.iop(8, 8, "+", 12)
+            p.st(E.C["hp"], 8)
+        p.loop(E.C["hn"], 2, half)
+    p.iconst(12, E.magic)
+    p.seti(1, 12)
+    p.ldi(0, 0, 1)
+    p.iconst(1, EQS.MAGIC_BITS)
+    p.if_(0, "EQ", 1, body, kind="i")
+
+
+def eqs_program(L: Layout) -> str:
+    """0.648-t18: mfx2e.asm, wr_m2e_eqs: MNM DLY's EQ and SRR (_eqsrr_body), a leaf subroutine of mfx2.asm's
+    (_eqsrr): entered with the return address - 1 in I12, mfx2.asm's modes and registers (M6 = M14 = 1, L0..L4 0,
+    PEYEN off), back by `JUMP (M14, I12)`"""
+    p = Prog("emit", prefix="m2e", fast=False)
+    p.raw("// mfx2e.asm -- 0.648-t18: MNM DLY's EQ and SRR, the Monomachine's, before its delay. GENERATED by")
+    p.raw("// dnfw.mfx2.program.eqs_program; do not edit.")
+    p.raw(".SECTION/PM seg_pmco;")
+    p.place("wr_m2e_eqs")
+    p.in_sub = True
+    _eqsrr_body(p, L)
+    p.in_sub = False
+    # the body ends in a loop's jump back: a NOP before the return, so the two branches' last short words do not
+    # share a 48-bit fetch window (PRM 4-12/4-14, the branch target buffer; as SWAVE's, swave._sub_end). A cycle a call
+    p.e("NOP;", "not two branches in one 48-bit window (PRM 4-12): the return after the jump back")
+    p.e("JUMP (M14, I12);", "back to mfx2.asm")
+    assert not p.subs
+    return p.text()
+
+
+def _run_dx(p: Prog, L: Layout) -> None:
+    """0.648-t16: DYNAMIX, two MnM blocks on the track's buffer; as MNM FILT's (v0.637), the tables' last word
+    first: not MAGIC (the table chunk not in, or not ours), the track stays dry and no table is read"""
+    lay = L.dx
+
+    def blocks():
+        p.ld(8, L.W["buf"])
+        p.seti(0, 8)
+        p.call(f"blk{DYNAMIX}", lambda: DX.block(p, lay))
+        p.ld(8, L.W["buf"])
+        p.iconst(12, 64)
+        p.iop(8, 8, "+", 12)
+        p.seti(0, 8)
+        p.call(f"blk{DYNAMIX}", lambda: DX.block(p, lay))
+    p.iconst(12, lay.magic)
+    p.seti(1, 12)
+    p.ldi(0, 0, 1)
+    p.iconst(1, DX.MAGIC_BITS)
+    p.if_(0, "EQ", 1, blocks, kind="i")
 
 
 def _run_mc(p: Prog, L: Layout, kind: int) -> None:
@@ -773,10 +954,12 @@ def track(p: Prog, L: Layout) -> None:
                 p.iconst(12, MDLY)
                 p.if_(8, "EQ", 12, lambda: p.iconst(0, 1), kind="i")
                 p.ifz(0, "NE", lambda: _inp(p, L))
-                # v0.645: MNM F+D's INP, its own (page 2's E)
+                # v0.645: MNM F+D's INP, its own (page 2's E). 0.648-t16: MNM F+D's only (MCHN..MCHN2): DYNAMIX's
+                # INP is its own (dnfw.mfx2.dynamix: the Monomachine's x 4 INP^2, on its dry side too)
                 p.ld(8, W["kind"])
                 p.iconst(12, MCHN)
-                p.if_(8, "GE", 12, lambda: _inp_chain(p, L), kind="i")
+                p.iconst(13, MCHN2)
+                p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, lambda: _inp_chain(p, L), kind="i"), kind="i")
                 p.ld(9, L.X["pv"])
             p.if_(8, "GE", 12, lambda: p.if_(8, "LE", 13, maybe, kind="i"), kind="i")
         p.ld(8, W["kind"])
@@ -1948,7 +2131,8 @@ def dsp_layout() -> Layout:
     from ..waverider import dsp
     return Layout(dsp.MFX2_STATE_DM, dsp.MFX2_SCRATCH_DM, dsp.MFX2_BUF_DDR, dsp.MFX2_TABLES_DDR,
                   mc_tables=dsp.MC_TABLES_DDR, trk=dsp.MFX2_TRACKS_DM, misc=dsp.MFX2_MISC_DM,
-                  routes=dsp.MFX2_ROUTES_DDR, ready=dsp.MFX2_READY_DDR)
+                  routes=dsp.MFX2_ROUTES_DDR, ready=dsp.MFX2_READY_DDR, dx_tables=dsp.DX_TABLES_DDR,
+                  eqs_tables=dsp.EQS_TABLES_DDR)
 
 
 def frame(p: Prog, L: Layout) -> None:

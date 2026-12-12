@@ -20,7 +20,9 @@ band filter before the sum, open at the effect's start) and TRIG. No TYPE anywhe
     PHASER       CNTR DEP  SPD  MIX /  FB   WID  -    INP
     RING MOD     WAVE PTCH FINE MIX /  FREQ RESO -    KTRK      (v0.632's, not yet ported)
     REVERB       DEC  DAMP GATE MIX /  HP   LP   -    INP
-    MNM DLY      DTIM DSND DFB  DBAS / DWID -    -    INP       (v0.644: INP; MNM FILT and F+D keep WOFS on H)
+    MNM DLY      DTIM DSND DFB  DBAS / DWID EQF  EQG  INP       (v0.644: INP; MNM FILT and F+D keep WOFS on H;
+                                                               0.648-t18: EQF, EQG; page 2's A SRR)
+    DYNAMIX      ATK  REL  THRS MIX  / RAT  GAIN RMS  INP       (0.648-t16: the Monomachine's order; page 2 unused)
     page 2       -    .    .    -   /  BASE WDTH -    TRIG
 
 TRIG (page 2, H) is the filter envelope's RESET, a stock ON/OFF: ON (the start value, v0.637),
@@ -60,10 +62,14 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
               RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
     # v0.644 (owner, 2026-11-27: "Ensure the input knobs work on each of the Monomachine effects"): H, unused until
     # now, is INP, where the four FX machines have it (dnfw.mfx2.program._inp: (INP / 64)^2 before the delay)
+    # 0.648-t18 (owner, 2026-12-11: "add EQF, EQG, and SRR for the delay parameters"; option 2: its knobs where they
+    # are, EQF on F, EQG on G, SRR on page 2): the Monomachine's EQ and sample-rate reduction before the delay
+    # (dnfw.mfx2.mnmeqsrr). SRR is page 2's A (EDEL: the frame word MNM F+D's DTIM is on)
     X.MDLY: {ATK: ("Delay Time", "DTIM"), DEC: ("Delay Send", "DSND"), SUS: ("Delay Feedback", "DFB"),
-             REL: ("Delay Base", "DBAS"), FREQ: ("Delay Width", "DWID"), RESO: ("Unused", "-"),
-             TYPE: ("Unused", "-"), **INP, **_PAGE2,
-             RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
+             REL: ("Delay Base", "DBAS"), FREQ: ("Delay Width", "DWID"), RESO: ("EQ Frequency", "EQF"),
+             TYPE: ("EQ Gain", "EQG"), **INP, **_PAGE2,
+             RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-"),
+             EDEL: ("Sample Rate Red", "SRR")},
     # v0.638 (owner, 2026-11-24: "I would like them to be combined together"): MNM F+D, the filter then
     # the delay on one voice, in stereo. Page 1 is MNM FILT's; page 2 the delay: DTIM on the envelope's
     # delay (A), DFB on key tracking (D, 0..100: 64 the echoes stay), PING on BW.RT (G, OFF: the voice's
@@ -79,6 +85,13 @@ SETS = {                  # filter type -> {record id: (long name, short name)},
              TYPE: ("Env > Base", "BOFS"), DEPTH: ("Env > Width", "WOFS"), **_PAGE2,
              EDEL: ("Delay Time", "DTIM"), KEYT: ("Delay Feedback", "DFB"), BWRT: ("Ping-Pong", "PING"),
              RSET: ("Unused", "-"), BASE_ID: ("Input Level", "INP"), WDTH_ID: ("Delay Send", "DSND")},
+    # 0.648-t16 (owner, 2026-12-09: "FX-DYNAMIX ... (Most Important one)"): the Monomachine's DYNAMIX page, its eight in
+    # its order (dnfw.mfx2.dynamix: P0..P7 = ATK REL THRS MIX RAT GAIN RMS INP). Page 2 unused: no sweep to restart
+    # (TRIG), and the stock band filter is held open on its tracks as on MNM F+D's (dnfw.mfx.program, types from MCHN)
+    X.DYNAMIX: {ATK: ("Attack", "ATK"), DEC: ("Release", "REL"), SUS: ("Threshold", "THRS"),
+                REL: ("Dry/Wet Mix", "MIX"), FREQ: ("Ratio", "RAT"), RESO: ("Makeup Gain", "GAIN"),
+                TYPE: ("RMS Time", "RMS"), **INP, **_PAGE2,
+                RSET: ("Unused", "-"), BASE_ID: ("Unused", "-"), WDTH_ID: ("Unused", "-")},
 }
 
 # v0.637 (owner: "width is not at 100% by default ... Trig needs to be on ... by default"): the
@@ -95,9 +108,14 @@ START = {
     # DEC 32 BOFS 64 WOFS 64; its delay's: DTIM 64, DSND -32 (the stereo image kept, half sent: the
     # MnM's 64 sends nothing, and a delay machine that sends nothing is silent), DFB 28, DBAS 0, DWID 127
     X.MFILT: {ATK: 0, DEC: 127, SUS: 0, REL: 0, FREQ: 0, RESO: 32, TYPE: 64},
-    X.MDLY: {ATK: 64, DEC: 32, SUS: 28, REL: 0, FREQ: 127},
+    # 0.648-t18: and its EQ's and SRR's (monomodule Machines.h, docs/v0636-worklog.md): EQF 64, EQG 64 (+0.9 dB at
+    # the band: EQG 63 is flat), SRR 0
+    X.MDLY: {ATK: 64, DEC: 32, SUS: 28, REL: 0, FREQ: 127, RESO: 64, TYPE: 64, EDEL: 0},
     # v0.638: FILT's start, then the delay's: DTIM 64 (a beat), DFB 28, PING OFF
     X.MCHN: {ATK: 0, DEC: 127, SUS: 0, REL: 0, FREQ: 0, RESO: 32, TYPE: 64, EDEL: 64, KEYT: 28, BWRT: 0},
+    # 0.648-t16: DYNAMIX's own (its record in MnM OS 1.32B): ATK 64 REL 64 THRS 64 MIX 127 RAT 0 GAIN 0 RMS 0; INP 64
+    # (START_ALL's H): a unity path at the start, as on the Monomachine
+    X.DYNAMIX: {ATK: 64, DEC: 64, SUS: 64, REL: 127, FREQ: 0, RESO: 0, TYPE: 0},
 }
 SETS[X.MCHN2] = {**SETS[X.MCHN], BWRT: ("Delay Cutoff", "DCUT"), RSET: ("Delay Resonance", "DRES")}
 START[X.MCHN2] = {**START[X.MCHN], BWRT: 127, RSET: 0, WDTH_ID: 64}

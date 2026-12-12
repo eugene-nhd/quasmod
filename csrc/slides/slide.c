@@ -838,12 +838,15 @@ int sl_first_lock_delta(void *view, unsigned int id, int scaled)
     int (*can_lock)(void *, u32) = methods[0x8c / 4];
     if (!(can_lock(view, id) & 0xff))
         return 0;
+    /* (view, step, id): its first act is can_lock(view, id) on the third argument. 0.648-t18: the step and
+     * the id were swapped here, so every step read as unassigned and every detent the scaler held back still
+     * moved the lock one fine step (owner, 2026-12-11: encoder detent accuracy while parameter locking). */
     int (*read_lock)(void *, u32, u32) = methods[0x90 / 4];
     for (u32 i = 0; i < 4; i++) {
         if (!selected[i])
             continue;
         for (u32 b = 0; b < 32; b++) {
-            if ((selected[i] & (1u << b)) && read_lock(view, id, i * 32 + b) < 0) {
+            if ((selected[i] & (1u << b)) && read_lock(view, i * 32 + b, id) < 0) {
                 int turn = *(const int *)(panel_turn + 16);
                 return turn < 0 ? -1 : 1;
             }

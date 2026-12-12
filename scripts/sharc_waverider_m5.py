@@ -145,6 +145,14 @@ def init_on(snap, m2mach, image: Image, warm: bool = False):
     efx = dsp.efx_tables_bytes()
     for k in range(0, len(efx), 4):
         m2.poke(runner.state, dsp.MFX2_TABLES_DDR + k, struct.unpack_from("<I", efx, k)[0])
+    # 0.648-t17: then SWAVE's, at SW_TABLES_DDR (dsp.sw_tables_bytes)
+    swt = dsp.sw_tables_bytes()
+    for k in range(0, len(swt), 4):
+        m2.poke(runner.state, dsp.SW_TABLES_DDR + k, struct.unpack_from("<I", swt, k)[0])
+    # 0.648-t18: then MNM DLY's EQ and SRR, at EQS_TABLES_DDR (dsp.eqs_tables_bytes)
+    eqt = dsp.eqs_tables_bytes()
+    for k in range(0, len(eqt), 4):
+        m2.poke(runner.state, dsp.EQS_TABLES_DDR + k, struct.unpack_from("<I", eqt, k)[0])
     m2.poke(runner.state, Lm.ready, SM.TABLE_MAGIC)
     if warm:
         # v0.17: the Machinedrum's sine and tables as the DSP has them 0.7 s after power-on
@@ -3751,12 +3759,13 @@ def ping_settings(kind: int, *, freq=0x4800, res=0x6000, drive=0x4000, atk=0x030
 
 # -- step 6: the Monomachine effects in the filter slot (v0.632, docs/mfx.md) --------------------------
 
-def mfx_settings(a=0, b=64, c=0, d=64, e=127, f=0, g=0, h=64, trig=False) -> dict:
+def mfx_settings(a=0, b=64, c=0, d=64, e=127, f=0, g=0, h=64, trig=False, srr=None) -> dict:
     """Frame parameter words for a FLTR page, by its cells A..H as the panel shows them (0..127; H
     0..127 with 64 its centre): the envelope's ATK DEC SUS REL, then FREQ RESO TYPE and the depth;
-    TRIG (page 2's RESET, param 75) OFF or ON (0x100)."""
+    TRIG (page 2's RESET, param 75) OFF or ON (0x100). 0.648-t18: SRR, where given, page 2's A (param 70, the
+    EDEL word: MNM DLY's sample-rate reduction)."""
     return {71: a << 8, 72: b << 8, 73: c << 8, 74: d << 8, 67: e << 8, 68: f << 8, 66: g << 8, 69: h << 8,
-            75: 0x100 if trig else 0}
+            75: 0x100 if trig else 0, **({} if srr is None else {70: srr << 8})}
 
 
 def run_mfx(init, sound, machines, blocks, plan, poke=None, feed=None):
@@ -4440,14 +4449,15 @@ def _tone(b: int, v: int, amp: float, left_only=False) -> tuple[list, list]:
     return L, R
 
 
-def run_mfx2(init, sound, machines, blocks, plan, feed=None, inject=None, warm=None, tempo=None):
+def run_mfx2(init, sound, machines, blocks, plan, feed=None, inject=None, warm=None, tempo=None, at_block=None):
     """v0.638: dnfw.mfx2 on the voices' stereo lanes (LANES + 256 v: L 32 floats, R 32), entered between
     the voices' call and the mixer's. At our entry (MFX2_SW): INJECT(b) -> {voice: (L, R)} written into
     those voices' lanes first (the effects' input, whatever the emulator's voices render), then every
     voice's lanes and the model (dnfw.mfx2.program.run_frame on the DSP's memory as it is there); where
     our tail jumps back (SITE + 3): the lanes and the state. WARM {voice: effect}: those voices' effects
     start cleared (their room zeroed, and the program's own params() and _init() run on the DSP's memory
-    before the first block), so they are heard from block 0. TEMPO: the frame's tempo word (BPM x 120)."""
+    before the first block), so they are heard from block 0. TEMPO: the frame's tempo word (BPM x 120).
+    AT_BLOCK(state, b) (0.648-t16): called at each entry first, before the injection and the model."""
     from dnfw.mfx2 import program as P2
     from dnfw.perc.dsl import Mem as _Mem, Prog as _Prog
     import gen_mfx2_asm as G2                     # noqa: PLC0415
@@ -4463,6 +4473,8 @@ def run_mfx2(init, sound, machines, blocks, plan, feed=None, inject=None, warm=N
     def at_entry(r):
         st = r.state
         b = len(taps)
+        if at_block:
+            at_block(st, b)
         if b == 0 and warm:
             for v, kind in warm.items():
                 room = L.bufs + P2.BUF_STRIDE * v
@@ -4536,8 +4548,9 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
               P2.PHASER: mfx_settings(a=70, b=100, c=80, d=100, e=20, f=90),
               P2.REVERB: mfx_settings(a=100, b=40, c=127, d=110, e=10, f=90),
               P2.MFILT: mfx_settings(a=20, b=50, c=30, d=100, e=10, f=60, g=64, h=110),
-              # MNM DLY: DTIM 0, DSND 96 (ping-pong), DFB 60, DBAS 10, DWID 110
-              P2.MDLY: mfx_settings(a=0, b=96, c=60, d=10, e=110),
+              # MNM DLY: DTIM 0, DSND 96 (ping-pong), DFB 60, DBAS 10, DWID 110; 0.648-t18: EQF 64, EQG 63 (flat),
+              # SRR 0 (slot 70): the delay's own checks here (its EQ and SRR: _mfx2_mdly_eqsrr)
+              P2.MDLY: mfx_settings(a=0, b=96, c=60, d=10, e=110, f=64, g=63, srr=0),
               # MNM F+D: FILT as above; page 2 DTIM 0 (slot 70), DFB 40 (79), PING ON (78)
               P2.MCHN: {**mfx_settings(a=20, b=80, c=30, d=60, e=10, f=60, g=64, h=110), 70: 0 << 8, 79: 40 << 8, 78: 0x100},
               P2.MCHN2: {**mfx_settings(a=0, b=127, c=0, d=0, e=0, f=0, g=64, h=64),
@@ -4545,7 +4558,7 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     # voice -> effect; 5 and 9..15 stock Multi-Mode (pass through); 8 MNM DLY from cold at block 2, the
     # image kept (DSND 32), cleared one 1,024-word slice a block (35 blocks, v0.642), then heard
     warm = {0: P2.CHORUS, 1: P2.FLANGER, 2: P2.PHASER, 3: P2.REVERB, 4: P2.MFILT, 6: P2.MDLY, 7: P2.MCHN, 10: P2.MCHN2}
-    cold8 = mfx_settings(a=0, b=32, c=60, d=0, e=127)
+    cold8 = mfx_settings(a=0, b=32, c=60, d=0, e=127, f=64, g=63, srr=0)      # 0.648-t18: EQ flat, SRR 0
     clear_blocks = -(-P2.CLEAR[P2.MDLY] // P2.SLICE)            # v0.642: 35 (17 until v0.641)
     start8 = 2
     run8 = start8 + clear_blocks + 1                           # its first block with the effect: 38
@@ -4605,7 +4618,9 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     for v in (6, 7):
         e1, e2 = side_energy(v, b1), side_energy(v, b2)
         pp[v] = (first_split(v), e1[0] > e1[1], e2[1] > e2[0])
-    l8 = first_on(8, 0, run8 + 2)
+    # 0.648-t18: from run8 + 3: SRR 0 is the Monomachine's 2 samples late, so the burst (blocks run8, run8 + 1) ends
+    # 2 samples into run8 + 2; its echo, one DTIM (150 samples) later, is still want_echo(run8)'s block
+    l8 = first_on(8, 0, run8 + 3)
     r8 = first_on(8, 1, 0)
     dry8 = all(taps[b]["after"][8] == taps[b]["before"][8] for b in range(run8))
     want_echo = lambda at: (32 * at + echo) // BLOCK                # noqa: E731
@@ -4628,7 +4643,8 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
             all(pp[v][0] == b1 and pp[v][1] and pp[v][2] for v in (6, 7)),
         f"MNM DLY from cold (voice 8, block {start8}): dry while its room is cleared ({clear_blocks} blocks of "
         f"{P2.SLICE} words), then with the image kept (DSND 32) a burst on the left comes back on the left "
-        "alone, one DTIM later": dry8 and l8 == want_echo(run8) and r8 is None,
+        "alone, one DTIM later (0.648-t18: EQ flat, SRR 0: the burst itself 2 samples late, as the "
+        "Monomachine's)": dry8 and l8 == want_echo(run8) and r8 is None,
         "every sample finite and within 8 x a voice's full scale in the lanes":
             all(math.isfinite(f32_of(g)) and abs(f32_of(g)) <= bound for x in taps for v in range(9) for g in x["after"][v]),
     }
@@ -4693,6 +4709,12 @@ def step_mfx2(init, sound, machines, blocks) -> dict:
     cchecks, cnums = _route_clear(init, sound, machines)
     checks.update(cchecks)
     tnums["clear"] = cnums
+    dchecks, dnums = _mfx2_dynamix(init, sound, machines)
+    checks.update(dchecks)
+    tnums["dynamix"] = dnums
+    echecks, enums = _mfx2_mdly_eqsrr(init, sound, machines)
+    checks.update(echecks)
+    tnums["mdly_eqsrr"] = enums
     return {"ok": all(checks.values()), "checks": checks, "tracks": tnums,
             "numbers": {"heard": heard, "pingpong_left_right_quiet": pp, "want_echo_block": want_echo(0),
                         "cold": {"start": start8, "first_effect_block": run8, "first_left_echo": l8, "right": r8},
@@ -4725,6 +4747,150 @@ def route_words(masks: dict, order=None) -> list:
         w[P2.ROUTE_ORDER + i // 4] |= t << (8 * (i & 3))
     w[-1] = sum(w[:-1]) & 0xFFFFFFFF
     return w
+
+
+def _mfx2_dynamix(init, sound, machines):
+    """0.648-t16: MnM Dynamix (dnfw.mfx2 DYNAMIX, filter type 15) on voices 11, 12 and 13, the assembled code held to
+    the model (dnfw.mfx2.program.run_frame on the DSP's memory there) bit for bit, lanes and state, every block: 11
+    compressing hard (THRS 40, RAT 100, ATK 20, GAIN 30), 12 the fastest limiter at its loudest (ATK REL THRS RMS 0,
+    RAT GAIN INP 127) on a full-scale tone, 13 the slowest (ATK REL THRS RMS 127) at half MIX and INP 1 on a quiet
+    one. Every other voice passes as it came. Then its tables' magic word cleared at block 3 (tables not loaded):
+    from that block its tracks pass dry, as the model says."""
+    from dnfw.mfx2 import program as P2
+    import gen_mfx2_asm as G2                     # noqa: PLC0415
+    L = G2.layout()
+    sets = {11: mfx_settings(a=20, b=60, c=40, d=127, e=100, f=30, g=0, h=64),
+            12: mfx_settings(a=0, b=0, c=0, d=127, e=127, f=127, g=0, h=127),
+            13: mfx_settings(a=127, b=127, c=127, d=64, e=64, f=64, g=127, h=1)}
+    amps = {11: 0.3, 12: 1.0, 13: 0.05, 5: 0.3}
+    n, nm, cut = 24, 8, 3
+
+    def plan(b):
+        trig = b % 8 == 1
+        pl = {v: (P2.DYNAMIX, st, trig) for v, st in sets.items()}
+        pl[5] = (0, mfx_settings(e=40), trig)        # a stock filter type: passes
+        return pl
+
+    def inject(b):
+        return {v: _tone(b, v, a * P2.LANE_LEVEL) for v, a in amps.items()}
+
+    def held(taps_):
+        return sum(1 for x in taps_ for v in range(16) for g, w in zip(x["after"][v], x["model"][v]) if g != w), \
+            sum(1 for x in taps_ for v in range(16) for g, w in zip(x["state"][v], x["model_state"][v]) if g != w)
+    run, taps = run_mfx2(init, sound, machines, n, plan, inject=inject, warm={v: P2.DYNAMIX for v in sets})
+    if not run["ok"] or len(taps) != n or any("after" not in x for x in taps):
+        return ({"T16 MnM Dynamix: the effects' run returned every block": False},
+                {"why": run.get("halt") or f"{len(taps)} entries of {n}"})
+    out_bad, st_bad = held(taps)
+    level = L.dx.level
+    heard = {v: max(abs(f32_of(g) - f32_of(w)) for x in taps[1:] for g, w in zip(x["after"][v], x["before"][v]))
+             for v in sets}
+    peak = max(abs(f32_of(g)) for x in taps for v in sets for g in x["after"][v])
+    finite = all(math.isfinite(f32_of(g)) for x in taps for v in sets for g in x["after"][v])
+    others = [v for v in range(16) if v not in sets]
+
+    def magic_off(st, b):
+        if b == cut:
+            m2.poke(st, L.dx.magic, 0)
+    mrun, mtaps = run_mfx2(init, sound, machines, nm, plan, inject=inject, warm={v: P2.DYNAMIX for v in sets},
+                           at_block=magic_off)
+    mok = mrun["ok"] and len(mtaps) == nm and all("after" in x for x in mtaps)
+    m_out, m_st = held(mtaps) if mok else (-1, -1)
+    dry = mok and all(mtaps[b]["after"][v] == mtaps[b]["before"][v] for b in range(cut, nm) for v in sets)
+    wet = mok and all(mtaps[b]["after"][v] != mtaps[b]["before"][v] for b in range(1, cut) for v in (11, 12))
+    checks = {
+        "T16 MnM Dynamix on voices 11..13 (a hard compressor; the fastest limiter at its loudest on a full-scale "
+        "tone; the slowest at INP 1 on a quiet one): every block's lanes the model's, bit for bit, and its state, "
+        "every word": out_bad == 0 and st_bad == 0,
+        "T16 MnM Dynamix changes each of its voices' lanes": all(h > 1e-6 for h in heard.values()),
+        f"T16 MnM Dynamix: every sample finite and within the lane's full scale ({level:.4f}; peak {peak:.4f})":
+            finite and peak <= level * (1 + 2 ** -22),
+        "T16 every voice not on MnM Dynamix passes as it came (a stock filter type, MIDI)":
+            all(x["after"][v] == x["before"][v] for x in taps for v in others),
+        f"T16 MnM Dynamix with its tables' magic word cleared at block {cut}: its tracks pass dry from that block "
+        "(heard before it), lanes and state the model's throughout": mok and dry and wet and m_out == 0 and m_st == 0,
+    }
+    return checks, {"out_mismatches": out_bad, "state_mismatches": st_bad, "heard": {str(k): round(v, 6) for k, v in heard.items()},
+                    "peak": round(peak, 6), "level": level, "magic_off": {"out_mismatches": m_out, "state_mismatches": m_st,
+                                                                          "dry_from_cut": dry, "wet_before": wet},
+                    "steps_max": max(x["steps"] for x in taps)}
+
+
+def _mfx2_mdly_eqsrr(init, sound, machines):
+    """0.648-t18: MNM DLY's EQ and SRR (dnfw.mfx2.mnmeqsrr; mfx2e.asm, its own code in L2) on voices 11, 12 and 13, the
+    assembled code held to the model (dnfw.mfx2.program.run_frame on the DSP's memory there) bit for bit, lanes and
+    state, every block: 11 at MNM DLY's start (EQF 64 EQG 64 SRR 0), 12 every knob at its top (EQF EQG SRR 127, INP
+    127: x3.94) on a full-scale tone, 13 EQF, EQG and SRR jumping every block (as parameter locks do: up and down,
+    0 and 127 among them) at DFB 127. Every other voice passes as it came. Then its tables' magic word cleared at
+    block 3 (the table chunk without them): from that block the EQ and SRR are left out and the delay runs as before,
+    as the model says."""
+    from dnfw.mfx2 import program as P2
+    import gen_mfx2_asm as G2                     # noqa: PLC0415
+    L = G2.layout()
+    jumps = (0, 127, 64, 1, 126, 33, 99, 0, 127, 2, 80, 127, 0, 63, 64, 17, 127, 0, 90, 5, 127, 127, 0, 45)
+
+    def sets(b):
+        j = jumps[b % len(jumps)]
+        k = jumps[(b * 7 + 3) % len(jumps)]
+        m = jumps[(b * 5 + 11) % len(jumps)]
+        return {11: mfx_settings(a=64, b=32, c=28, d=0, e=127, f=64, g=64, h=64, srr=0),
+                12: mfx_settings(a=0, b=96, c=100, d=127, e=127, f=127, g=127, h=127, srr=127),
+                13: mfx_settings(a=1, b=127, c=127, d=40, e=90, f=j, g=k, h=90, srr=m)}
+    amps = {11: 0.3, 12: 1.0, 13: 0.5, 5: 0.3}
+    n, nm, cut = 24, 8, 3
+
+    def plan(b):
+        trig = b % 8 == 1
+        pl = {v: (P2.MDLY, st, trig) for v, st in sets(b).items()}
+        pl[5] = (0, mfx_settings(e=40), trig)        # a stock filter type: passes
+        return pl
+
+    def inject(b):
+        return {v: _tone(b, v, a * P2.LANE_LEVEL) for v, a in amps.items()}
+
+    def held(taps_):
+        return sum(1 for x in taps_ for v in range(16) for g, w in zip(x["after"][v], x["model"][v]) if g != w), \
+            sum(1 for x in taps_ for v in range(16) for g, w in zip(x["state"][v], x["model_state"][v]) if g != w)
+    warm = {v: P2.MDLY for v in (11, 12, 13)}
+    run, taps = run_mfx2(init, sound, machines, n, plan, inject=inject, warm=warm)
+    if not run["ok"] or len(taps) != n or any("after" not in x for x in taps):
+        return ({"T18 MNM DLY's EQ and SRR: the effects' run returned every block": False},
+                {"why": run.get("halt") or f"{len(taps)} entries of {n}"})
+    out_bad, st_bad = held(taps)
+    bound = 8 * P2.LANE_LEVEL
+    heard = {v: max(abs(f32_of(g) - f32_of(w)) for x in taps[1:] for g, w in zip(x["after"][v], x["before"][v]))
+             for v in warm}
+    peak = max(abs(f32_of(g)) for x in taps for v in warm for g in x["after"][v])
+    finite = all(math.isfinite(f32_of(g)) for x in taps for v in warm for g in x["after"][v])
+    sfinite = all(math.isfinite(f32_of(w)) for x in taps for v in warm for w in x["state"][v][38:53])
+    others = [v for v in range(16) if v not in warm]
+
+    def magic_off(st, b):
+        if b == cut:
+            m2.poke(st, L.eqs.magic, 0)
+    mrun, mtaps = run_mfx2(init, sound, machines, nm, plan, inject=inject, warm=warm, at_block=magic_off)
+    mok = mrun["ok"] and len(mtaps) == nm and all("after" in x for x in mtaps)
+    m_out, m_st = held(mtaps) if mok else (-1, -1)
+    same_before = mok and all(mtaps[b]["after"][v] == taps[b]["after"][v] for b in range(cut) for v in warm)
+    apart_after = mok and all(any(mtaps[b]["after"][v] != taps[b]["after"][v] for b in range(cut, nm)) for v in (12, 13))
+    checks = {
+        "T18 MNM DLY's EQ and SRR (mfx2e.asm) on voices 11..13 (its start values; every knob at its top on a "
+        "full-scale tone at INP 127; EQF, EQG and SRR jumping every block): every block's lanes the model's, bit "
+        "for bit, and its state, every word": out_bad == 0 and st_bad == 0,
+        "T18 MNM DLY with its EQ and SRR changes each of its voices' lanes": all(h > 1e-6 for h in heard.values()),
+        f"T18 MNM DLY's EQ and SRR: every sample finite and within 8 x a voice's full scale ({bound:.4f}; peak "
+        f"{peak:.4f}), and their state words finite": finite and sfinite and peak <= bound * (1 + 2 ** -22),
+        "T18 every voice not on MNM DLY passes as it came (a stock filter type, MIDI)":
+            all(x["after"][v] == x["before"][v] for x in taps for v in others),
+        f"T18 MNM DLY with its EQ and SRR tables' magic word cleared at block {cut}: the same as with them before "
+        "that block, from it the EQ and SRR left out (the delay as before), lanes and state the model's throughout":
+            mok and m_out == 0 and m_st == 0 and same_before and apart_after,
+    }
+    return checks, {"out_mismatches": out_bad, "state_mismatches": st_bad,
+                    "heard": {str(k): round(v, 6) for k, v in heard.items()}, "peak": round(peak, 6),
+                    "magic_off": {"out_mismatches": m_out, "state_mismatches": m_st, "same_before": same_before,
+                                  "apart_after": apart_after},
+                    "steps_max": max(x["steps"] for x in taps)}
 
 
 def _mfx2_tracks(init, sound, machines):

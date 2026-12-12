@@ -57,18 +57,33 @@ static const unsigned int MSEL_MD[40] = {
     0x00ffff, 0x000fff, 0x0000ff, 0x00000f
 };
 
-/* FX, 30 x 28 (v0.645, owner, 2026-11-27: a new FX logo, then "I need the FX icon to look like this. Scaled
- * properly", with a picture of an italic fx): the FX machine, which takes the stock filters as well as the
- * Monomachine's effects, so not the M logo. His picture's glyph (256 x 238) box-filtered to 30 x 28, its
- * proportions kept, ink where a pixel is 45 % covered; centred in MACHINE SEL's picture area (x 0..46, rows
- * 7..43, above SYN) */
-static const unsigned int MSEL_FX[30] = {
-    0x6000000, 0xf000000, 0xf000000, 0xf000000, 0xf000000, 0x7000000, 0x7800400, 0x3f80600, 0x1ff8600, 0x0fffe00,
-    0x03fff80, 0x007ffe0, 0x0007ff8, 0x0000ffc, 0x018077e, 0x03c070e, 0x03c070f, 0x03c0f0f, 0x01e0f0f, 0x00f0f0f,
-    0x007ff06, 0x007ff00, 0x00ffe00, 0x03ffc00, 0x07fbe00, 0x0780e00, 0x0700f00, 0x0780700, 0x07c0700, 0x0380700
+/* FX, 28 x 28 (0.648-t17, owner, 2026-12-09: "I want the FX image to be replaced with image 1 ghost"; T17 round 2,
+ * 2026-12-11, with their picture: "ITS SUPPOSED TO LOOK LIKE THIS. FILL IN THE PUPILS"): the owner's ghost, read
+ * from their picture cell by cell (14 x 14) and drawn at 2 x, one bit: the body lit, the eye whites dark, each pupil a
+ * lit 2 x 2 dot with dark all round it (2026-12-11: "pupils are too big"), centred on the picture's pupil, in the
+ * eye's lower right. Centred where v0.645's italic fx was (its centre, x 24, row 26), in MACHINE SEL's picture
+ * area (x 0..46, rows 7..43, above SYN) */
+static const unsigned int MSEL_FX[28] = {
+    0x3fff000, 0x3fff000, 0xfffffc0, 0xfffffc0, 0xffffff0, 0xffffff0, 0x3ffc0fc, 0x3ffc0fc, 0x0ff003c, 0x0ff003c,
+    0x3ff003f, 0x3ff183f, 0xfffd8ff, 0xfffc0ff, 0xfffffff, 0xfffffff, 0x3ffffff, 0x3ffffff, 0x0ffc0fc, 0x0ffc0fc,
+    0x3ff003c, 0x3ff003c, 0xfff0030, 0xfff1830, 0xfffd8c0, 0xfffc0c0, 0x3fff000, 0x3fff000
 };
 
-enum { MSEL_L_MNM, MSEL_L_SID, MSEL_L_VO, MSEL_L_FMPLUS, MSEL_L_DIGIPRO, MSEL_L_MD, MSEL_L_FX, MSEL_LOGOS };
+/* SWAVE, 37 x 17 (0.648-t17, owner, 2026-12-09: "image 2 to be the second image (superwave)"): SuperWave, as the
+ * owner's picture has it (a 94 x 70 screenshot): "Super" over "Wave" on the left and a pulse wave of three arches, its
+ * full height, on the right, redrawn as one-pixel strokes; centred as the ghost (x 24, row 26). T17 round 2 (2026-12-11,
+ * with their picture marked: "ensure the superwave icon has a taper here, and more accurate spacing"): the wave's six
+ * legs evenly spaced, every 3 columns, its arches and troughs the same width as the picture has them (they were 5 and
+ * 3), and the first leg tapered where the owner marked it: it stops a row short and its foot is the column before it
+ * on the bottom row, rounded as the troughs are. The text is as before. SWAVE SAW, PULS, ENS */
+static const unsigned int MSEL_SWAVE[37] = {
+    0x0fe86, 0x10089, 0x0e089, 0x10071, 0x0fe00, 0x000fc, 0x1e880, 0x128fc, 0x1f800, 0x003fc,
+    0x0f884, 0x100fc, 0x0f800, 0x000fc, 0x1f894, 0x1289c, 0x13800, 0x000fc, 0x00004, 0x00004,
+    0x10000, 0x0fffe, 0x00001, 0x00001, 0x0fffe, 0x10000, 0x10000, 0x0fffe, 0x00001, 0x00001,
+    0x0fffe, 0x10000, 0x10000, 0x0fffe, 0x00001, 0x00001, 0x1fffe
+};
+
+enum { MSEL_L_MNM, MSEL_L_SID, MSEL_L_VO, MSEL_L_FMPLUS, MSEL_L_DIGIPRO, MSEL_L_MD, MSEL_L_FX, MSEL_L_SWAVE, MSEL_LOGOS };
 static const msel_logo_t msel_logos[MSEL_LOGOS] = {
     {4, 17, 40, 20, MSEL_MNM},   /* MNM */
     {4, 16, 40, 21, MSEL_SID},   /* SID */
@@ -76,5 +91,6 @@ static const msel_logo_t msel_logos[MSEL_LOGOS] = {
     {6, 20, 36, 13, MSEL_FMPLUS},   /* FM+ */
     {5, 21, 39, 15, MSEL_DIGIPRO},   /* DigiPRO */
     {4, 19, 40, 16, MSEL_MD},   /* MD */
-    {9, 12, 30, 28, MSEL_FX},   /* FX (v0.645) */
+    {10, 12, 28, 28, MSEL_FX},   /* FX (v0.645; 0.648-t17: the ghost) */
+    {6, 18, 37, 17, MSEL_SWAVE},   /* SWAVE (0.648-t17) */
 };

@@ -52,10 +52,17 @@ def layout() -> C.Layout:
 _TM: dict[int, int] = {}
 
 
+def sw_mem(L: C.Layout) -> dict[int, int]:
+    """T17: SWAVE's tables (rom.swave_words) at L.SW, FLOAT w BY -23 as the table chunk carries them
+    (dnfw.waverider.dsp.sw_tables_bytes) and as table_fill stores the others"""
+    return {L.SW["exp"] + 4 * k: bits(v * C.Q23) for k, v in enumerate(rom.swave_words())}
+
+
 def table_mem(L: C.Layout) -> dict[int, int]:
     if not _TM:
         for k, v in enumerate(rom.table_words()):     # as table_fill stores them
             _TM[L.tables + 4 * k] = bits(v * C.Q23)
+        _TM.update(sw_mem(L))                     # T17: SWAVE's
         from . import dpro
         _TM.update(dpro.bench_words(L))           # DPRO's stand-in, as the DSP builds it
         from ..perc import machines as PM

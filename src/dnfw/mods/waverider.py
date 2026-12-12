@@ -116,6 +116,14 @@ def _tables() -> tuple[int, bytes, str]:
     # v0.640: then the Monomachine effects' (dnfw.waverider.dsp.efx_tables_bytes), at EFX_TABLES_OFF
     from ..waverider import dsp as _dsp
     data += bytes(_dsp.EFX_TABLES_OFF - len(data)) + _dsp.efx_tables_bytes()
+    # 0.648-t17: then SWAVE's (dnfw.waverider.dsp.sw_tables_bytes), at SW_TABLES_DDR
+    sw_off = _dsp.EFX_TABLES_OFF + _dsp.SW_TABLES_DDR - _dsp.MFX2_TABLES_DDR
+    assert len(data) <= sw_off
+    data += bytes(sw_off - len(data)) + _dsp.sw_tables_bytes()
+    # 0.648-t18: then MNM DLY's EQ and SRR (dnfw.waverider.dsp.eqs_tables_bytes), at EQS_TABLES_DDR
+    eq_off = _dsp.EFX_TABLES_OFF + _dsp.EQS_TABLES_DDR - _dsp.MFX2_TABLES_DDR
+    assert len(data) <= eq_off
+    data += bytes(eq_off - len(data)) + _dsp.eqs_tables_bytes()
     if len(data) > SM.TABLE_ROOM - 512:
         raise ModError(f"the tables ({len(data):,} B) do not fit the DSP's table area")
     return (SM.TABLE_LOAD, struct.pack("<II", SM.TABLE_MAGIC, len(data)) + data,

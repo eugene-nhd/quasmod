@@ -49,7 +49,7 @@ LOAD = 0x4670C000                 # RAM above BSS, clear of every declared range
 # v0.13: the C page renderer is a CODE chunk of its own, well above the others (it outgrew
 # the room after this assembly, LOAD + 0x600 .. PING's chunk)
 C_LOAD = 0x46AC0000                # clear of the emulator harnesses' stack and scratch (0x46a00000..)
-C_SPAN = 0x34000                   # T8 input/DCUT controls; MD graphics still end below the pool mirror.
+C_SPAN = 0x35000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). MD graphics still end below the pool mirror.
 C_END = 0x46710000                # the platform runtime starts here
 ACTIVE_TRACK = 0x42431A6C         # byte: the UI's active track, 0..15
 KIT_POINTER = 0x800052A0          # the live kit; sound t at + 52 + 1163 t
@@ -138,10 +138,23 @@ MNM_LONG = {"PW": "Pulse Width", "PWAD": "PW Sweep", "PWRS": "PW Restart", "WAVE
             "1FRQ": "Op1 Freq", "1FIN": "Op1 Fine", "1ENV": "Op1 Env", "1FB": "Op1 Feedback",
             "2FRQ": "Op2 Freq", "2VOL": "Op2 Volume", "2ENV": "Op2 Env", "3FRQ": "Op3 Freq",
             "3ENV": "Op3 Env", "1FEN": "Op1 Freq Env", "1VOL": "Op1 Volume", "1VEN": "Op1 Vol Env",
-            "2FB": "Op2 Feedback"}
+            "2FB": "Op2 Feedback",
+            # GND-NOIS (T17)
+            "ST": "Stereo Width", "RED": "Noise Color",
+            # SWAVE SAW, PULS, ENS (T17; their manual's Appendix A)
+            "UNIL": "Unison Level", "UNIW": "Unison Width", "UNIX": "Unison Ext", "SUBX": "Square Sub",
+            "SUB1": "Sine Sub -1", "SUB2": "Sine Sub -2", "CHRL": "Chorus Level", "CHRW": "Chorus Width"}
 # parameters the port does not run (DENS's chorus is the Monomachine's effect after the
-# machine): drawn as "-", as an unused one
-MNM_UNPORTED = {"CHRL", "CHRW"}
+# machine; T17: GND-NOIS's STON sets only its right output, which a DN2 voice does not have): drawn
+# as "-", as an unused one
+MNM_UNPORTED = {"CHRL", "CHRW", "STON"}
+# T17: SWAVE-ENS runs its chorus (dnfw.mnm.swave: the Monomachine's, its left output): its CHRL and CHRW are shown
+MNM_PORTED_HERE = {("SWAVE-ENS", "CHRL"), ("SWAVE-ENS", "CHRW")}
+
+
+def _shown(M, sh: str) -> bool:
+    """whether machine M's parameter SH is drawn (else "-", unused)"""
+    return sh != "---" and (sh not in MNM_UNPORTED or (M.NAME, sh) in MNM_PORTED_HERE)
 
 
 def _pch_names() -> tuple[tuple[int, ...], tuple[str, ...]]:
@@ -184,6 +197,10 @@ MNM_CHOICES = {
     "FM+DYN": {"1FRQ": "lin2", "2FRQ": "sqr4"},
     "VO-6": {"V-SW": ("OFF", "ON"), "CONS": ("-", "B", "D", "F", "G", "H", "J", "K", "L", "M", "N",
                                             "P", "R", "RR", "S", "SJ", "T", "TJ", "TH", "V", "Z")},
+    # T17: SWAVE-PULS's PWRS a switch (64 up: on, as the DSP reads it); SWAVE-ENS's PCH2..4 DENS's pitches (the same
+    # ROM table: semitones -12..+12, the just ratios, OFF)
+    "SWAVE-PULS": {"PWRS": ("OFF", "ON")},
+    "SWAVE-ENS": {"PCH2": "pch", "PCH3": "pch", "PCH4": "pch"},
 }
 # v0.27: the controls the Monomachine draws as other than a knob (owner, 2026-10-27; 0 a knob,
 # 1 empty): 2 a grid the marker steps through row by row (DPRO-WAVE's WAVE, VO-6's CONS), 3 a
@@ -200,7 +217,10 @@ MNM_WIDGET = {("DPRO-WAVE", "WAVE"): 2, ("VO-6", "CONS"): 2,
               # continuous ones a meter's box (the value under it), as its manual draws them
               ("FM+STAT", "1FRQ"): 3, ("FM+STAT", "2FRQ"): 3,
               ("FM+PAR", "1FRQ"): 3, ("FM+PAR", "2FRQ"): 3, ("FM+PAR", "3FRQ"): 3,
-              ("FM+DYN", "1FRQ"): 4, ("FM+DYN", "2FRQ"): 4}
+              ("FM+DYN", "1FRQ"): 4, ("FM+DYN", "2FRQ"): 4,
+              # T17: SWAVE-PULS's PWRS a switch, as SID's; SWAVE-ENS's PCH2..4 the needle, as DENS's
+              ("SWAVE-PULS", "PWRS"): 5,
+              ("SWAVE-ENS", "PCH2"): 4, ("SWAVE-ENS", "PCH3"): 4, ("SWAVE-ENS", "PCH4"): 4}
 MNM_WAVES = 32
 MNM_PCH = 255                       # mnm_choices' mark: the choice by mnm_pch_idx[knob]
 MNM_FLIST = 254                     # v0.60: FM+'s listed ratio, by mnm_flist_idx[knob]
@@ -228,7 +248,7 @@ def _flist_names() -> tuple[tuple[int, ...], tuple[str, ...]]:
 # PERC's eight records each, labelled per machine
 MNM_KINDS = tuple(t - 4 for t in _mnm_types.TYPES)
 MNM_PAGE = PARAM_IDS
-MNM_LABELS = [{r: (sh if sh != "---" and sh not in MNM_UNPORTED else "-") for r, sh in zip(PARAM_IDS, M.PNAMES)}
+MNM_LABELS = [{r: (sh if _shown(M, sh) else "-") for r, sh in zip(PARAM_IDS, M.PNAMES)}
               for M in _mnm.MACHINES]
 MNM_TITLES = tuple(_mnm.LIST_NAMES[n][1] for n in _mnm.NAMES)
 MNM_SUBTITLES = tuple(_mnm.LIST_NAMES[n][0] for n in _mnm.NAMES)
@@ -237,10 +257,23 @@ MNM_SUBTITLES = tuple(_mnm.LIST_NAMES[n][0] for n in _mnm.NAMES)
 def mnm_named(k: int) -> dict[int, tuple[str, str]]:
     """record -> (long, short) on a Monomachine machine's track"""
     M = _mnm.MACHINES[k]
-    out = {r: ((MNM_LONG.get(sh, sh), sh) if sh != "---" and sh not in MNM_UNPORTED else (UNUSED_LONG, "-"))
+    out = {r: ((MNM_LONG.get(sh, sh), sh) if _shown(M, sh) else (UNUSED_LONG, "-"))
            for r, sh in zip(PARAM_IDS, M.PNAMES)}
     out.update({r: (UNUSED_LONG, UNUSED_SHORT) for r in range(238, 263) if r not in out})
     return out
+
+
+# 0.648-t17: these machines' choice lists point at a run of names already in the table (mnm_choice_at is a byte, and
+# the machines before them fill it to 260); every machine before them keeps its own runs, as T16's tables had them
+MNM_CHOICE_REUSE = {"SWAVE-SAW", "SWAVE-PULS", "SWAVE-ENS"}
+
+
+def _run_at(names: list, run: list) -> int:
+    """where RUN already stands in NAMES (its first place)"""
+    for i in range(len(names) - len(run) + 1):
+        if names[i:i + len(run)] == run:
+            return i
+    raise ValueError(f"no run {run[:3]}... in the choice names to point at")
 
 
 def mnm_c_header() -> str:
@@ -251,7 +284,11 @@ def mnm_c_header() -> str:
         n_row, at_row = [], []
         for sh in M.PNAMES:
             c = ch.get(sh, 0)
-            if c == "pch":
+            if M.NAME in MNM_CHOICE_REUSE and c not in (0, "lin2", "sqr4") and not isinstance(c, int):
+                run = list(_pch_names()[1] if c == "pch" else _flist_names()[1] if c == "flist" else c)
+                n_row.append(MNM_PCH if c == "pch" else MNM_FLIST if c == "flist" else len(run))
+                at_row.append(_run_at(names, run))
+            elif c == "pch":
                 n_row.append(MNM_PCH)
                 at_row.append(len(names))
                 names += list(_pch_names()[1])
@@ -271,10 +308,11 @@ def mnm_c_header() -> str:
                 names += list(c)
         rows_n.append(n_row)
         rows_at.append(at_row)
+    assert all(0 <= a <= 255 for r in rows_at for a in r), "mnm_choice_at is a byte"
 
     def arr(rows):
         return ", ".join("{" + ", ".join(map(str, r)) + "}" for r in rows)
-    labels = ", ".join("{" + ", ".join(q + (sh if sh != "---" and sh not in MNM_UNPORTED else "-") + q
+    labels = ", ".join("{" + ", ".join(q + (sh if _shown(M, sh) else "-") + q
                                        for sh in M.PNAMES) + "}" for M in _mnm.MACHINES)
     pidx = _pch_names()[0]
     lines = [
@@ -311,7 +349,7 @@ def mnm_c_header() -> str:
         f"static const unsigned short mnm_rid[8] = {{{', '.join(str(r) for r, _s, _lo, _t in _perc.PARAMS)}}};",
         f"static const unsigned short mnm_default[MNM_N][8] = {{{arr([[_knob_word(x, t, lo) for (_r, _s, lo, t), x in zip(_perc.PARAMS, _mnm.DEFAULTS[M.NAME])] for M in _mnm.MACHINES])}}};",
         "enum { MW_KNOB, MW_EMPTY, MW_GRID, MW_SLIDE, MW_VU, MW_SWITCH };",
-        f"static const unsigned char mnm_widget[MNM_N][8] = {{{arr([[MNM_WIDGET.get((M.NAME, sh), 1 if sh == '---' or sh in MNM_UNPORTED else 0) for sh in M.PNAMES] for M in _mnm.MACHINES])}}};",
+        f"static const unsigned char mnm_widget[MNM_N][8] = {{{arr([[MNM_WIDGET.get((M.NAME, sh), 0 if _shown(M, sh) else 1) for sh in M.PNAMES] for M in _mnm.MACHINES])}}};",
     ]
     return "\n".join(lines) + "\n"
 
@@ -737,10 +775,10 @@ wr_page:
 wr_label:
     bsr.w   is_wr
     tst.l   %d0
-    beq.s   9f
+    beq.w   9f                  | 0.648-t17: .w, ten Monomachine kinds put 9 past a byte's reach
     lea     labels,%a0
     subq.l  #1,%d0
-    beq.s   0f
+    beq.w   0f                  | 0.648-t17: .w, thirteen Monomachine kinds put 0 past a byte's reach
 | d0 = kind - 1. Only a Monomachine machine's kind (MNM_KINDS, each named below) reads
 | mnm_label_tables; every other kind -- the sample machines and any type added later --
 | gets the stock names (wr_names swapped them in). v0.44 tested ranges here (3..8 stock,

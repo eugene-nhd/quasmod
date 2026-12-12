@@ -21,7 +21,8 @@ unsigned int rc_run(const unsigned short *m, const signed char *k) { return rc_c
 int rc_refuse(const unsigned short *m, const signed char *k) { return rc_over(m, k); }
 '''
 KINDS = {"CHORUS": P2.CHORUS, "FLANGER": P2.FLANGER, "PHASER": P2.PHASER, "REVERB": P2.REVERB,
-         "MFILT": P2.MFILT, "MDLY": P2.MDLY, "MCHN": P2.MCHN, "MCHN2": P2.MCHN2}
+         "MFILT": P2.MFILT, "MDLY": P2.MDLY, "MCHN": P2.MCHN, "MCHN2": P2.MCHN2,
+         "DYNAMIX": P2.DYNAMIX}                                                     # 0.648-t16
 
 
 def _defines():

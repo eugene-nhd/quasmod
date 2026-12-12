@@ -230,6 +230,23 @@ def table_words() -> tuple[int, ...]:
     return wave_samples() + comb8() + dpro_words() + vo6_words() + fm_words() + tuple(s24(v) for v in words(*TIME))
 
 
+# T17, SWAVE-SAW/PULS/ENS (dnfw.mnm.swave): the tables their renders read (dnfw.mnm.core.SW_TABLES)
+SW_PD = (0x101B7B, 128)                       # SAW: the detuned saws' period ratios, down (by UNIW)
+SW_PU = (0x101C7B, 128)                       # ... and up
+SW_PP = (0x101A7B, 128)                       # ENS: a chord note's period ratio (by PCH)
+SW_LEAK = (0x143D06, 216)                     # SAW, ENS: the integrator's leak by pitch
+SW_DC = (0x1435C6, 0x640)                     # the DC filter's coefficient by pitch
+
+
+@functools.lru_cache(maxsize=1)
+def swave_words() -> tuple[int, ...]:
+    """SWAVE's tables in dnfw.mnm.core.SW_TABLES's order (signed 24-bit words): the kernels' exp table,
+    then SW_PD, SW_PU, SW_PP, SW_LEAK, SW_DC. Not in table_words (the zpack the DSP decodes): they ride the table
+    chunk after DYNAMIX's, at dnfw.waverider.dsp.SW_TABLES_DDR (dsp.sw_tables_bytes), so the Machinedrum's and
+    Monomachine's tables and the effects' stay where T16 had them."""
+    return tuple(s24(v) for t in (EXP, SW_PD, SW_PU, SW_PP, SW_LEAK, SW_DC) for v in words(*t))
+
+
 WAVE_WORDS = 33 * 512                         # the samples' words at the tables' start
 
 
@@ -419,3 +436,19 @@ def fm_sine() -> tuple[int, ...]:
 def fm_words() -> tuple[int, ...]:
     """FM+'s tables in dnfw.mnm.core.FM_TABLES's order (signed 24-bit words)."""
     return fm_sine() + tuple(s24(v) for v in words(*FM_FLIST) + words(*FM_TONE) + words(*FM_ENVT))
+
+
+# T17: GND-SIN's and GND-NOIS's constants, each read from its instruction (checked by its opcode)
+GND_SIN_X = 0x144CD0               # move #>X,x0: SIN's increment multiplier
+GND_NOIS_COEF = 0x144DB4           # move #>T,r2: NOIS's pink filter, its seven coefficients at T
+GND_NOIS_INT = 0x144E1A            # move #i,x0; move #>k,x1: NOIS's integrator's input and feedback gains
+
+
+@functools.lru_cache(maxsize=1)
+def gnd_words() -> tuple[int, tuple[int, ...], int, int]:
+    """(SIN's multiplier, NOIS's seven filter coefficients, its integrator's input gain (the short
+    immediate, left-justified) and feedback gain), signed 24-bit words."""
+    w, c, i = words(GND_SIN_X, 2), words(GND_NOIS_COEF, 2), words(GND_NOIS_INT, 3)
+    if (w[0], c[0], i[0] & 0xFF00FF, i[1]) != (0x44F400, 0x62F400, 0x240000, 0x45F400):
+        raise RomError("GND-SIN's and GND-NOIS's code is not where OS 1.32B has it")
+    return s24(w[1]), tuple(s24(v) for v in words(c[1], 7)), s24(((i[0] >> 8) & 0xFF) << 16), s24(i[2])

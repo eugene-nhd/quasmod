@@ -73,7 +73,11 @@ RES_I = GUARD + 0xE0             # perc_limit's loop counter
 # happen"): the post-sum effects (dnfw.mfx2.program) run after our voices, in the stock's tail, where
 # the voices' guard does not reach. They keep their own deadline (dnfw.mfx2.program.deadline)
 MFX_REL = GUARD + 0xE4           # EMUCLK at the effects' end, less MARK (the last frame's)
-MFX_POST = GUARD + 0xE8          # the stock's work after the effects, cycles, held at its peak
+# 0.648-t15 (owner, 2026-12-09: "No overruns"): the last frame's spare time, cycles from the end of its busy
+# stretch to this frame's MARK0 (below 0: it ran past this frame's start), measured at PERC's entry
+# (frame_spare) for the effects' deadline (dnfw.mfx2.program.deadline); 0: not measured. The word v0.637 kept
+# for MFX_POST, which nothing ever wrote or read
+SPARE = GUARD + 0xE8
 MFX_SKIPS = GUARD + 0xEC         # effect tracks left dry for want of time, cumulative
 MFX_DL = GUARD + 0xF0            # this frame's deadline for the effects, cycles after MARK0
 LATE_BLOCKS = GUARD + 0xF4       # completed SPORT pages whose render exceeded one full audio period
@@ -105,8 +109,14 @@ SMP_MARGIN_SHIFT = 1
 # FLOOR. Measured 2026-12-07 (scripts/emu_voice_costs.py, groups mnmA and mnmB, timed clock, a note every 8
 # blocks): every machine's worst is its first block once the slot becomes that machine, 35,487..35,558 (its
 # state set up); VO-6's is a steady block, 43,119 (x 1.5 over FLOOR: FLOOR). Rounded up to 100s.
+# 0.648-t17: GND-SIN and GND-NOIS measured the same way (group mnmC, 2026-12-10): worst 35,475 and 35,481, each its
+# first block (steady 6,827 and 11,651). Their floor is FLOOR (60,000, more margin than measured), as VO-6's: a floor
+# below FLOOR would put two more comparisons in the floor chain of every slot from type 6 up, every machine's
+# (_machine_floor compares only the floors under FLOOR).
 FLOOR_MNM: dict[str, int] = {"SID 6581": 53_300, "DPRO-WAVE": 53_300, "DPRO-DDRW": 53_300, "DPRO-DENS": 53_300,
-                             "VO-6": 60_000, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400}
+                             "VO-6": 60_000, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400,
+                             "GND-SIN": 60_000, "GND-NOIS": 60_000,
+                             "SWAVE-SAW": 60_000, "SWAVE-PULS": 60_000, "SWAVE-ENS": 60_000}
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000
 
 
@@ -164,6 +174,44 @@ def entry(p) -> None:
     p.place(ok)
 
 
+def frame_spare(p) -> None:
+    """0.648-t15 (owner, 2026-12-09: "No overruns"): SPARE, the last frame's spare time, for the effects' deadline
+    (dnfw.mfx2.program.deadline). Inside tail_limit, with R8 = AFTER's move since the last entry (its flags set)
+    and R13 = P. Keeps R8 and remakes its flags; clobbers R10, R11.
+    - AFTER moved (the idle task ran after the last frame's busy stretch): that stretch ended at PREV_MARK + the
+      move, so the spare time is MARK0 - PREV_MARK - the move. A reading not inside -P..P is not taken (nor 0,
+      which stands for "not measured").
+    - AFTER did not move (no idle time since the last entry): if this frame began late (its period over
+      FRAME_CYCLES + FRAME_CYCLES/64), the last frame ran past this one's start by as much, and the spare time
+      is FRAME_CYCLES - P, below 0. If not, nothing is known and SPARE is kept.
+    The runner, whose clock stands still, never comes here (entry() calls tail_limit only for a period between
+    PERIOD_MIN and PERIOD_MAX). On emu_fx_load's timed clock it reads P less the last block's cycles."""
+    late = p.label("splate")
+    done = p.label("spdone")
+    p.jump("EQ", late)
+    p.ld(10, MARK0)
+    p.ld(11, PREV_MARK)
+    p.e("R10 = R10 - R11;", "0.648-t15: MARK0 less the last frame's MARK")
+    p.e("R10 = R10 - R8;", "less the stretch after it: the last frame's spare time")
+    p.e("COMP(R10, R13);")
+    p.jump("GE", done)                         # a frame or more: not a reading
+    p.e("R11 = R10 + R13;")
+    p.jump("LE", done)                         # -P or less: not a reading
+    p.e("R10 = PASS R10;")
+    p.jump("EQ", done)                         # (0 stands for "not measured")
+    p.st(SPARE, 10)
+    p.jump("", done)
+    p.place(late)
+    p.iconst(10, FRAME_CYCLES + (FRAME_CYCLES >> 6))
+    p.e("COMP(R13, R10);")
+    p.jump("LE", done)                         # on time: nothing known
+    p.iconst(10, FRAME_CYCLES)
+    p.e("R10 = R10 - R13;", "began late: the last frame ran over by as much")
+    p.st(SPARE, 10)
+    p.place(done)
+    p.e("R8 = PASS R8;", "AFTER's move, its flags again")
+
+
 def tail_limit(p) -> None:
     """v0.32: LIMIT = min(0.6 P, max(P - TAIL - 3P/32, P/4)) (0.648-t11; P/8 until t10), P the frame's length (R9 on entry).
     TAIL: the last frame's busy stretch after our entry (idle_load's AFTER moved on: the idle
@@ -179,6 +227,7 @@ def tail_limit(p) -> None:
     p.ld(10, PREV_AFTER)
     p.st(PREV_AFTER, 8)
     p.e("R8 = R8 - R10;", "AFTER's move: the last stretch from our entry")
+    frame_spare(p)                             # 0.648-t15: the last frame's spare time, for the effects
     p.jump("EQ", no)
     p.ld(10, OURS_END)
     p.ld(11, PREV_MARK)
@@ -296,15 +345,9 @@ def _perc_member(p, perc_types) -> None:
     p.iconst(7, 0)
     if not perc_types:
         return
-    def inside_bounds():
-        for ty in perc_types:
-            p.iconst(12, ty)
-            p.if_(2, "EQ", 12, lambda: p.iconst(7, 1), kind="i")
-    def above_minimum():
-        p.iconst(12, max(perc_types))
-        p.if_(2, "LE", 12, inside_bounds, kind="i")
-    p.iconst(12, min(perc_types))
-    p.if_(2, "GE", 12, above_minimum, kind="i")
+    # 0.648-t17: T16's range and chain for T16's types; GND's (above the FX machine's) out of line (perc/cold.py)
+    from .cold import range_chain
+    range_chain(p, 2, perc_types, lambda ty: p.iconst(7, 1))
 
 
 def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word: int,

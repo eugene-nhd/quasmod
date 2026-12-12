@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import pytest
 
-from dnfw.mnm import bench, ddrw, dens, fm, rom, sid, vo6, wave
+from dnfw.mnm import bench, ddrw, dens, fm, gnd, rom, sid, swave, vo6, wave
 from dnfw.mnm import core as C
 
 MACHINES = {"WAVE": wave, "SID": sid, "DENS": dens, "DDRW": ddrw, "VO6": vo6,
-            "FMSTAT": fm.Stat, "FMPAR": fm.Par, "FMDYN": fm.Dyn}       # v0.59: FM+
+            "FMSTAT": fm.Stat, "FMPAR": fm.Par, "FMDYN": fm.Dyn,      # v0.59: FM+
+            "GNDSIN": gnd.Sin, "GNDNOIS": gnd.Nois,                    # 0.648-t17: GND
+            # 0.648-t17: SWAVE (each its cases and its cases at the DN2's pitch extremes; ENS with its chorus)
+            "SWSAW": swave.Saw, "SWPULS": swave.Puls, "SWENS": swave.EnsDry, "SWENSCHR": swave.Ens}
+EXACT = (gnd.Sin, gnd.Nois, swave.Saw, swave.Puls, swave.EnsDry, swave.Ens)    # 0.648-t17: every word
 pytestmark = pytest.mark.skipif(not (rom.available() and bench.GOLDEN.is_dir()),
                                 reason="needs the owner's Monomachine OS and the golden runs")
 
@@ -66,6 +70,9 @@ def test_against_the_monomachine(name, case):
         assert r["snr_db"] >= 60.0 or bench.likeness(ours, theirs)["ok"], r
         return
     assert r["snr_db"] >= 60.0 or r["rms_err"] < 2.0 ** -20, r
+    if M in EXACT:
+        # 0.648-t17: the GND and SWAVE machines are the Monomachine's words, every one (dnfw.mnm.gnd, swave)
+        assert ours == theirs, next(k for k, (a, b) in enumerate(zip(ours, theirs)) if a != b)
 
 
 def _chaotic(M, g) -> bool:
@@ -98,7 +105,8 @@ def test_trimmed_likeness_fails_a_wrong_level(name):
     assert not bench.likeness([v * 0.5 for v in ours], theirs)["ok"]
 
 
-@pytest.mark.parametrize("name", list(MACHINES))
+# 0.648-t17: NOIS has no pitch; SWAVE's increments are the Monomachine's own from F, word for word (test_t17_swave)
+@pytest.mark.parametrize("name", [n for n in MACHINES if n != "GNDNOIS" and not n.startswith("SW")])
 def test_pitch(name):
     """the float increments within 1e-4 of the integer ones (a fraction of a cent)"""
     from dnfw.mnm import exact as X

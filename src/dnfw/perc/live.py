@@ -35,7 +35,8 @@ def layout(state=None, scratch=None, tables=None, sin=None) -> M.Layout:
                     mnm_tables=dsp.MD_TABLES_DDR + MDC.TABLE_LAYOUT["mnm"][0],
                     mnm_dt=dsp.MNM_DT_L2, mnm_render=dsp.MNM_RENDER_DM, md_pi=dsp.PI_SCRATCH_DM,
                     md_shipped=dsp.SMP_POOL_DDR + SM.TABLE_AREA,
-                    md_ready=dsp.SMP_POOL_DDR + SM.TABLE_READY)
+                    md_ready=dsp.SMP_POOL_DDR + SM.TABLE_READY,
+                    mnm_sw=dsp.SW_TABLES_DDR)                      # T17: SWAVE's, after DYNAMIX's
 
 
 def table_words(L: M.Layout) -> dict[int, int]:
@@ -52,6 +53,8 @@ def table_words(L: M.Layout) -> dict[int, int]:
         out[base + 4 * k] = struct.unpack_from("<I", sdata, 4 * k)[0]
     from ..md import bench as MDB                 # the Machinedrum's tables, the sine filled (v0.17)
     out.update(MDB.table_mem(L.md))
+    from ..mnm import bench as MNB                # T17: SWAVE's, as the table chunk carries them
+    out.update(MNB.sw_mem(L.md.mnm))
     return out
 
 

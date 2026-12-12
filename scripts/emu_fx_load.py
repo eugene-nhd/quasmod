@@ -127,6 +127,71 @@ for _n, _k, _c, _cnt in (("K5", P2.MCHN2, FILT, 5), ("K8", P2.MCHN2, FILT, 8), (
                    {t: (_k, _c) for t in _ts}, {0: [_ts[0]], **{a: [b] for a, b in zip(_ts, _ts[1:])}})
 LONG = ("K5", "K8", "KR6")
 SETTLE = 16
+# 0.648-t15 (owner, 2026-12-09: "Main goal: No overruns"): projects past any the gate held, built to overload the frame.
+# Six REVERBs chained (the longest reverb chain the route screen allows) with the six other tracks below 13 playing FM
+# Tone (XR6F), WERP (XR6S) or three of each (XR6M); seven MNM F+D chained with five FM Tone tracks (XK7F); eight WERP
+# voices besides the ONESHOT, into MnM Filter -> Reverb (XS8). The notes start in one block, again every 40 blocks.
+# v0.648-t14 ran XR6F, XR6S and XR6M past the frame's end in 93, 68 and 68 of 96 blocks (peaks 1.036, 1.074, 1.05).
+# Checked (OVERLOAD): no overrun, and every block at most OVERLOAD_PEAK of the frame. The voices left out and the
+# effect tracks left dry are what the voices' guard and the effects' frame cap (dnfw.mfx2.program.deadline) give up
+# to keep it there; they are reported, not limited
+def _x_chain(kind, cells, tracks):
+    return {t: (kind, cells) for t in tracks}, {0: [tracks[0]], **{a: [b] for a, b in zip(tracks, tracks[1:])}}
+
+
+_X_WERP = SM.TYPE_OF["WERP"]
+_xf, _xr = _x_chain(P2.REVERB, REVERB, (4, 5, 6, 7, 8, 9))
+CONFIGS["XR6F"] = ("ONESHOT -> 6 x Reverb chained, 6 FM Tone tracks (0.648-t15)", _xf, _xr,
+                   {t: 0 for t in (10, 11, 12, 1, 2, 3)})
+CONFIGS["XR6S"] = ("ONESHOT -> 6 x Reverb chained, 6 WERP tracks (0.648-t15)", _xf, _xr,
+                   {t: _X_WERP for t in (10, 11, 12, 1, 2, 3)})
+CONFIGS["XR6M"] = ("ONESHOT -> 6 x Reverb chained, 3 FM Tone + 3 WERP tracks (0.648-t15)", _xf, _xr,
+                   {10: 0, 11: 0, 12: 0, 1: _X_WERP, 2: _X_WERP, 3: _X_WERP})
+_xf, _xr = _x_chain(P2.MCHN2, FILT, (4, 5, 6, 7, 8, 9, 10))
+CONFIGS["XK7F"] = ("ONESHOT -> 7 x MnM F+D chained, 5 FM Tone tracks (0.648-t15)", _xf, _xr,
+                   {t: 0 for t in (11, 12, 1, 2, 3)})
+_xf, _xr = _x_chain(P2.MFILT, FILT, (4,))
+_xf[5] = (P2.REVERB, REVERB)
+_xr[4] = [5]
+CONFIGS["XS8"] = ("ONESHOT -> MnM Filter -> Reverb, 8 WERP tracks (0.648-t15)", _xf, _xr,
+                  {t: _X_WERP for t in (1, 2, 3, 6, 7, 8, 9, 10)})
+# 0.648-t16: FX-DYNAMIX (P2.DYNAMIX), the Monomachine's compressor: cells A..H = ATK REL THRS MIX RAT GAIN RMS INP,
+# compressing hard (THRS 40, RAT 100), a fast attack, make-up gain. D2 and D6: chains of 2 and 6 (its cost, as each
+# effect's was measured for EST: the worst block's difference / 4); KD8: 8 chained, held as the other LONG chains
+# (every effect runs every block once the chain is up); XD8F: 8 chained with 4 FM Tone tracks, held as OVERLOAD;
+# CD: MnM Filter -> Dynamix -> Reverb, a chain as a user would make it, held as LIGHT
+DYNAMIX = dict(a=20, b=60, c=40, d=127, e=100, f=30, g=0, h=64)
+for _n, _cnt in (("D2", 2), ("D6", 6), ("KD8", 8)):
+    _xf, _xr = _x_chain(P2.DYNAMIX, DYNAMIX, _LONG_FX[:_cnt])
+    CONFIGS[_n] = (f"ONESHOT -> {_cnt} x MnM Dynamix chained (0.648-t16)", _xf, _xr)
+LONG = LONG + ("KD8",)
+_xf, _xr = _x_chain(P2.DYNAMIX, DYNAMIX, _LONG_FX)
+CONFIGS["XD8F"] = ("ONESHOT -> 8 x MnM Dynamix chained, 4 FM Tone tracks (0.648-t16)", _xf, _xr,
+                   {t: 0 for t in (12, 1, 2, 3)})
+_xf, _xr = _x_chain(P2.MFILT, FILT, (4,))
+_xf[5], _xf[6] = (P2.DYNAMIX, DYNAMIX), (P2.REVERB, REVERB)
+_xr[4], _xr[5] = [5], [6]
+CONFIGS["CD"] = ("ONESHOT -> MnM Filter -> MnM Dynamix -> Reverb (0.648-t16)", _xf, _xr)
+# 0.648-t18 (owner, 2026-12-11: "add EQF, EQG, and SRR for the delay parameters"; option 2): MNM DLY (P2.MDLY), back
+# in the FX list, its Monomachine EQ and SRR before the delay: cells A..E DTIM DSND DFB DBAS DWID, F EQF, G EQG, H INP,
+# page 2's A SRR. A band boosted to the top (EQG 127) at a low EQF, INP at its top, SRR 0 (its slowest: every input
+# sample a step of the SRR's first stage), a long feedback. M2 and M6: chains of 2 and 6 (its cost, as each effect's
+# was measured for EST); KM8: 8 chained, held as the other LONG chains; XM8F: 8 chained with 4 FM Tone tracks, held
+# as OVERLOAD; CM: MnM Filter -> MnM Delay -> Reverb, held as LIGHT
+MDLY_EQS = dict(a=40, b=96, c=100, d=10, e=110, f=20, g=127, h=127, srr=0)
+for _n, _cnt in (("M2", 2), ("M6", 6), ("KM8", 8)):
+    _xf, _xr = _x_chain(P2.MDLY, MDLY_EQS, _LONG_FX[:_cnt])
+    CONFIGS[_n] = (f"ONESHOT -> {_cnt} x MnM Delay (EQ and SRR) chained (0.648-t18)", _xf, _xr)
+LONG = LONG + ("KM8",)
+_xf, _xr = _x_chain(P2.MDLY, MDLY_EQS, _LONG_FX)
+CONFIGS["XM8F"] = ("ONESHOT -> 8 x MnM Delay (EQ and SRR) chained, 4 FM Tone tracks (0.648-t18)", _xf, _xr,
+                   {t: 0 for t in (12, 1, 2, 3)})
+_xf, _xr = _x_chain(P2.MFILT, FILT, (4,))
+_xf[5], _xf[6] = (P2.MDLY, MDLY_EQS), (P2.REVERB, REVERB)
+_xr[4], _xr[5] = [5], [6]
+CONFIGS["CM"] = ("ONESHOT -> MnM Filter -> MnM Delay (EQ and SRR) -> Reverb (0.648-t18)", _xf, _xr)
+OVERLOAD = ("XR6F", "XR6S", "XR6M", "XK7F", "XS8", "XD8F", "XM8F")
+OVERLOAD_PEAK = 0.97
 ONCE = ("R1", "S4")                          # the configurations whose notes come once, at block 1
 CONFIGS["R1"] = ("ONESHOT playing; the route to the FX track (MnM Filter open) put in at block 20, out at 60",
                  {4: (P2.MFILT, OPEN_FILT)}, lambda b: {0: [4]} if ROUTE_ON <= b < ROUTE_OFF else {})
@@ -729,7 +794,7 @@ def main(argv=None) -> int:
 # evidence for it"). Every configuration: no frame overrun. The light ones (the passage alone, or with its FX
 # tracks): no voice left out and no effect left dry either. The rest are numbers in the report (voices left out
 # and tracks left dry under the heavier projects: how often, where)
-LIGHT = ("C0", "C1", "C1o", "C2v", "C3", "C4v", "C5", "R1", "S1", "S2", "S3", "S4")
+LIGHT = ("C0", "C1", "C1o", "C2v", "C3", "C4v", "C5", "R1", "S1", "S2", "S3", "S4", "CD", "CM")
 
 
 def check(cfgs: dict) -> dict:
@@ -752,6 +817,19 @@ def check(cfgs: dict) -> dict:
             late = (rows[-1]["mfx_skips"] - rows[SETTLE]["mfx_skips"]) if len(rows) > SETTLE else None
             f[f"{name}: no voice left out; no effect left dry after block {SETTLE} ({late} dry; "
               f"{c['tracks_left_dry']} in all)"] = c["voices_left_out"] == 0 and late == 0
+        if name == "D6" and cfgs.get("D2", {}).get("ok"):   # 0.648-t16: DYNAMIX's EST, its measured cost x 1.25
+            a2, a6 = cfgs["D2"]["per_block"][2:], c["per_block"][2:]
+            cost = max((y["effects"] - x["effects"]) / 4 for x, y in zip(a2, a6)) if a2 and a6 else None
+            f[f"D2/D6: MnM Dynamix's cost a track a frame x 1.25 within its estimate ({cost} x 1.25 <= "
+              f"EST {P2.EST[P2.DYNAMIX]})"] = cost is not None and 1.25 * cost <= P2.EST[P2.DYNAMIX]
+        if name == "M6" and cfgs.get("M2", {}).get("ok"):   # 0.648-t18: MNM DLY's EST with its EQ and SRR
+            a2, a6 = cfgs["M2"]["per_block"][2:], c["per_block"][2:]
+            cost = max((y["effects"] - x["effects"]) / 4 for x, y in zip(a2, a6)) if a2 and a6 else None
+            f[f"M2/M6: MnM Delay's cost (EQ and SRR on) a track a frame x 1.25 within its estimate ({cost} x 1.25 <= "
+              f"EST {P2.EST[P2.MDLY]})"] = cost is not None and 1.25 * cost <= P2.EST[P2.MDLY]
+        if name in OVERLOAD:                     # 0.648-t15: past what a frame holds: no block near its end
+            f[f"{name}: every block at most {OVERLOAD_PEAK} of the frame (peak {c['peak_load']}; voices left out "
+              f"{c['voices_left_out']}, effect tracks left dry {c['tracks_left_dry']})"] = c["peak_load"] <= OVERLOAD_PEAK
         if name == "C1o":
             r = c.get("exact_filter", {}).get("residual_db")
             f[f"C1o: MnM Filter open = the exact filter on the DSP's own coefficients ({r} dB under it)"] = (

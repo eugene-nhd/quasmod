@@ -394,11 +394,14 @@ int md_page_draw(void *view, void *c, int page, int type)
  *   MW_VU     a needle at the bottom of a box, left to right (DENS's PCH2..4)
  *   MW_SWITCH a round switch, a line through it pointing at the position (SID's, WPRS, SYNC, V-SW)
  * An unused place (---, DENS's chorus) is left empty. */
-/* v0.59: FM+ STAT, PAR, DYN (each array exactly MNM_N long: the compiler refuses a longer one,
+/* v0.59: FM+ STAT, PAR, DYN; T17: GND SIN, NOIS; SWAVE SAW, PULS, ENS (each array exactly MNM_N long: the compiler refuses a longer one,
  * and _Static_assert below a shorter) */
-static const char *const mnm_family[] = {"SID", "DIGIPRO", "DIGIPRO", "DIGIPRO", "VO", "FM+", "FM+", "FM+"};
-static const char *const mnm_fam_short[] = {"SID", "DPRO", "DPRO", "DPRO", "VO", "FM+", "FM+", "FM+"};
-static const char *const mnm_mach_short[] = {"6581", "WAVE", "DDRW", "DENS", "VO-6", "STAT", "PAR", "DYN"};
+static const char *const mnm_family[] = {"SID", "DIGIPRO", "DIGIPRO", "DIGIPRO", "VO", "FM+", "FM+", "FM+", "GND", "GND",
+                                         "SWAVE", "SWAVE", "SWAVE"};
+static const char *const mnm_fam_short[] = {"SID", "DPRO", "DPRO", "DPRO", "VO", "FM+", "FM+", "FM+", "GND", "GND",
+                                            "SWAV", "SWAV", "SWAV"};
+static const char *const mnm_mach_short[] = {"6581", "WAVE", "DDRW", "DENS", "VO-6", "STAT", "PAR", "DYN", "SIN", "NOIS",
+                                             "SAW", "PULS", "ENS"};
 _Static_assert(sizeof mnm_family / sizeof *mnm_family == MNM_N, "mnm_family: one a machine");
 _Static_assert(sizeof mnm_fam_short / sizeof *mnm_fam_short == MNM_N, "mnm_fam_short: one a machine");
 _Static_assert(sizeof mnm_mach_short / sizeof *mnm_mach_short == MNM_N, "mnm_mach_short: one a machine");
@@ -651,8 +654,9 @@ int fx_page_draw(void *view, void *c)
  * choice (RSET OFF/ON, BW.RT); the value for the name while the page key is held, a p-locked
  * control lit, as on the Monomachine's pages. The left: the track and the effect, MNM, FX > it. */
 static const char *const mfx_box[] = {"CHORUS", "FLANGER", "PHASER", "RINGMOD", "REVERB", "FILTER", "DELAY",
-                                      "F+D V1", "FLT+DLY"};                                          /* v0.638 */
-static const char *const mfx_mach[] = {"CHOR", "FLNG", "PHAS", "RING", "REVB", "MFLT", "MDLY", "MF+D", "MF+D"};   /* v0.637 */
+                                      "F+D V1", "FLT+DLY", "DYNAMIX"};                    /* v0.638; 0.648-t16 */
+static const char *const mfx_mach[] = {"CHOR", "FLNG", "PHAS", "RING", "REVB", "MFLT", "MDLY", "MF+D", "MF+D",
+                                       "DYNX"};                                           /* v0.637; 0.648-t16 */
 _Static_assert(sizeof mfx_box / sizeof *mfx_box == MFX_SETS, "mfx_box: one an effect");
 _Static_assert(sizeof mfx_mach / sizeof *mfx_mach == MFX_SETS, "mfx_mach: one an effect");
 static const unsigned char mfx_ids[2][8] = {{45, 46, 47, 48, 36, 37, 38, 49},     /* A..D, E..H */
@@ -819,9 +823,11 @@ static const msel_logo_t *msel_logo_of(void *view)
         case 16: return &msel_logos[MSEL_L_VO];                     /* VO-6 */
         case 18: case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];   /* FM+ STAT, PAR, DYN */
         case 21: return &msel_logos[MSEL_L_FX];                      /* v0.645: FX, its own (v0.640: the M) */
+        case 22: case 23: return &msel_logos[MSEL_L_MNM];            /* 0.648-t18: GND SIN, NOIS, the Monomachine's */
+        case 24: case 25: case 26: return &msel_logos[MSEL_L_SWAVE];    /* T17: SWAVE SAW, PULS, ENS */
         default: return 0;
         }
-    if (col == 1 && t >= 6 && t <= 14)                              /* CHORUS .. REVERB, MNM FILT, DLY, F+D */
+    if (col == 1 && t >= 6 && t <= 15)                              /* CHORUS .. REVERB, MNM FILT, DLY, F+D, DYNAMIX */
         return &msel_logos[MSEL_L_MNM];
     return 0;
 }

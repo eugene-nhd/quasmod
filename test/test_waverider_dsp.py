@@ -206,8 +206,11 @@ def test_ddr_spans_are_clear_of_the_stock_image_and_the_engine():
     # the image: they come in the power-on table chunk, at the pool's table area, after the Machinedrum's
     from dnfw.mfx2 import mnmchain as MC
     from dnfw.sampler import machines as SMM
+    from dnfw.mfx2 import dynamix as DX
     efx = dsp.efx_tables_bytes()
-    assert len(efx) == 0x1000 + 4 * MC.TABLE_WORDS and efx[:4 * (128 + 64 * 11 + 128)].count(0) < len(efx) // 2
+    # 0.648-t16: then DYNAMIX's at DX_TABLES_DDR (MNM FILT / DLY's end before it)
+    assert 0x1000 + 4 * MC.TABLE_WORDS <= dsp.DX_TABLES_DDR - dsp.MFX2_TABLES_DDR == 0x3000
+    assert len(efx) == 0x3000 + 4 * DX.TABLE_WORDS and efx[:4 * (128 + 64 * 11 + 128)].count(0) < len(efx) // 2
     assert dsp.MFX2_TABLES_DDR + len(efx) <= dsp.SMP_POOL_DDR + SMM.TABLE_AREA + SMM.TABLE_ROOM
     assert not any(ddr[-1][2])
     assert not any(ddr[3][2]) and not any(ddr[4][2])      # the MD's tables (the DSP fills them), P-I's lines
@@ -246,6 +249,17 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
     # nothing reads or writes L2 above the image's end, 0x2008823c
     # v0.13: the sample machines' code follows PERC's span
     spans = dsp.l2_spans()
+    # 0.648-t18: mfx2e.asm (MNM DLY's EQ and SRR) right after PERC's span, below the uncached window's 64 KB
+    eqs = [x for x in spans if x[1] == dsp.MFX2E_L2_LOAD]
+    assert len(eqs) == 1
+    _w, at, payload = eqs[0]
+    code = dsp.objects()["mfx2e"]
+    assert at == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN and len(payload) == dsp.MFX2E_L2_SPAN
+    assert payload[:len(code)] == code and not any(payload[len(code):]) and len(payload) - len(code) >= 64
+    assert at + len(payload) <= dsp.L2_NOCACHE - 0x10000
+    assert bootstream.read_span(built, at, len(payload)) == payload
+    assert dsp.l2_sw_to_load(dsp.MFX2E_SW) == dsp.MFX2E_L2_LOAD
+    spans = [x for x in spans if x[1] != dsp.MFX2E_L2_LOAD]
     data = spans[2:]                             # v0.32: the voices' state, zeros, below the code
     spans = spans[:2]
     assert [(at, len(pl)) for _, at, pl in spans] == [(dsp.PERC_L2_LOAD, dsp.PERC_L2_SPAN),

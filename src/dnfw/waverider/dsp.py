@@ -75,7 +75,9 @@ STATE_DM, STATE_BYTES = 0x2DDE00, 0x380      # save area, PERC's scratch, idle_l
 # 0x200fa000..0x200fdfff; the I-cache (enabled by the startup, docs/waverider-dsp-silence.md)
 # serves it. Its voices' state and scratch stay in L1, its tables in DDR.
 PERC_L2_LOAD = 0x200C0000
-PERC_L2_SPAN = 0x24000                       # 144 KB (v0.59: FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
+PERC_L2_SPAN = 0x26000                       # 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
+# 0.648-t17: it ends at 0x200e6000, inside 0x200e4000..0x200ea000, where the sample machines' code ran on units
+# v0.59..v0.73, and below _check_l2's ceiling (64 KB under the non-cacheable window)
 PERC_SW = 0xB80000 + (PERC_L2_LOAD - 0x20000000) // 2       # 0xbe0000
 L2_IMAGE_END = 0x2008823C                    # the stock stream's last L2 byte
 L2_NOCACHE = 0x200FA000                      # the startup's non-cacheable L2 window starts here
@@ -205,6 +207,14 @@ from ..sampler import machines as _smm                               # noqa: E40
 EFX_TABLES_OFF = (_mdc.TABLE_LAYOUT["_end"][0] - _mdc.TABLE_LAYOUT[_mdc.SHIPPED][0] + 0xFFF) & ~0xFFF
 MFX2_TABLES_DDR = SMP_POOL_DDR + _smm.TABLE_AREA + EFX_TABLES_OFF    # CHORUS's LP, REVERB's (3.75 KB)
 MC_TABLES_DDR = MFX2_TABLES_DDR + 0x1000                             # MNM FILT / DLY's (6.5 KB)
+DX_TABLES_DDR = MFX2_TABLES_DDR + 0x3000                             # 0.648-t16: DYNAMIX's (2 KB)
+# 0.648-t17: SWAVE's (dnfw.mnm.rom.swave_words, 16.6 KB; sw_tables_bytes) after DYNAMIX's, in the same chunk. In the
+# Machinedrum/Monomachine zpack they took the shipped tables past a 4 KB step: EFX_TABLES_OFF, and with it every
+# effect's table address in mfx2.asm, would have moved. Here nothing before them moves
+SW_TABLES_DDR = MFX2_TABLES_DDR + 0x4000
+# 0.648-t18: MNM DLY's EQ and SRR (dnfw.mfx2.mnmeqsrr.tables, at 48 kHz: 12.4 KB) after SWAVE's (which end at
+# + 0x8260), in the same chunk; nothing before them moves (eqs_tables_bytes)
+EQS_TABLES_DDR = MFX2_TABLES_DDR + 0x9000
 MFX2_READY_DDR = SMP_POOL_DDR + _smm.TABLE_READY
 MFX2_ROUTES_DDR = SMP_POOL_DDR + 0xF40                               # the route record (dnfw.mfx2.program)
 MFX2_TRACKS_DM = 0x2E3900                    # v0.640: the tracks' words (512 B; zeros: ping.asm's padding)
@@ -217,6 +227,12 @@ MFX2_L2_SPAN = 0x6C00                        # ends at the unchanged route-zero 
 MFX2Z_L2_LOAD = MFX2_L2_LOAD + MFX2_L2_SPAN   # v0.642: mfx2z.asm (wr_m2_zero), 0x200b0000
 MFX2Z_L2_SPAN = 0x400
 MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
+# 0.648-t18: mfx2e.asm (wr_m2e_eqs, MNM DLY's EQ and SRR: dnfw.mfx2.program.eqs_program), a leaf subroutine of
+# mfx2.asm's (whose span had 1,182 bytes left), right after PERC's span: in 0x200e4000..0x200ea000, where the sample
+# machines' code ran on units v0.59..v0.73, below _check_l2's ceiling
+MFX2E_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN   # 0x200e6000
+MFX2E_L2_SPAN = 0x1000
+MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each
@@ -341,7 +357,7 @@ def objects() -> dict[str, bytes]:
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "fmap_ptr", "ping",
                          "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock",
-                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock")}
+                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock", "mfx2e")}
 
 
 def pvmix_object() -> bytes:
@@ -450,10 +466,43 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
 
 def efx_tables_bytes() -> bytes:
     """v0.640: the effects' tables as the table chunk carries them, from MFX2_TABLES_DDR on: CHORUS's LP and
-    REVERB's, then (at MC_TABLES_DDR) MNM FILT's and MNM DLY's, the last word MAGIC"""
+    REVERB's, then (at MC_TABLES_DDR) MNM FILT's and MNM DLY's, the last word MAGIC; 0.648-t16: then (at
+    DX_TABLES_DDR) DYNAMIX's, its last word its own MAGIC"""
     a = _mfx2_tables()
     assert len(a) <= MC_TABLES_DDR - MFX2_TABLES_DDR
-    return a + bytes(MC_TABLES_DDR - MFX2_TABLES_DDR - len(a)) + _mc_tables()
+    b = _mc_tables()
+    assert len(b) <= DX_TABLES_DDR - MC_TABLES_DDR
+    return (a + bytes(MC_TABLES_DDR - MFX2_TABLES_DDR - len(a)) + b + bytes(DX_TABLES_DDR - MC_TABLES_DDR - len(b))
+            + _dx_tables())
+
+
+def sw_tables_bytes() -> bytes:
+    """0.648-t17: SWAVE's tables as the table chunk carries them at SW_TABLES_DDR (after efx_tables_bytes and
+    zeros): dnfw.mnm.rom.swave_words in dnfw.mnm.core.SW_TABLES's order, each FLOAT w BY -23, as table_fill stores
+    the Monomachine's other tables (exact: |w| < 2^23)"""
+    from ..mnm import rom as _rom
+    words = _rom.swave_words()
+    assert all(-(1 << 23) <= w < (1 << 23) for w in words)
+    return struct.pack(f"<{len(words)}f", *(w * 2.0 ** -23 for w in words))
+
+
+def eqs_tables_bytes() -> bytes:
+    """0.648-t18: MNM DLY's EQ and SRR tables (dnfw.mfx2.mnmeqsrr.tables, at 48 kHz) as the table chunk carries them at
+    EQS_TABLES_DDR, from the owner's Monomachine OS; the last word their MAGIC"""
+    from ..mfx2 import mnmeqsrr as _eqs
+    from ..mnm import rom as _rom
+    vals = _eqs.tables(_rom.words, 48000.0)
+    assert len(vals) == _eqs.TABLE_WORDS
+    return struct.pack(f"<{len(vals)}f", *vals)
+
+
+def _dx_tables() -> bytes:
+    """0.648-t16: DYNAMIX's (dnfw.mfx2.dynamix.tables, at 48 kHz) from the owner's Monomachine OS: 513 words"""
+    from ..mfx2 import dynamix as _dx
+    from ..mnm import rom as _rom
+    words = _dx.tables(_rom.words, 48000.0)
+    assert len(words) == _dx.TABLE_WORDS
+    return struct.pack(f"<{len(words)}I", *words)
 
 
 def _mc_tables() -> bytes:
@@ -501,7 +550,8 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
     for what, name, at, span in (("perc.asm (wr_perc), in L2", "perc", PERC_L2_LOAD, PERC_L2_SPAN),
                                  ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
                                  ("mfx2.asm (wr_m2_entry), in L2 (v0.636)", "mfx2", MFX2_L2_LOAD, MFX2_L2_SPAN),
-                                 ("mfx2z.asm (wr_m2_zero), in L2 (v0.642)", "mfx2z", MFX2Z_L2_LOAD, MFX2Z_L2_SPAN)):
+                                 ("mfx2z.asm (wr_m2_zero), in L2 (v0.642)", "mfx2z", MFX2Z_L2_LOAD, MFX2Z_L2_SPAN),
+                                 ("mfx2e.asm (wr_m2e_eqs), in L2 (0.648-t18)", "mfx2e", MFX2E_L2_LOAD, MFX2E_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
             room = PVMIX_L2_LOAD - at

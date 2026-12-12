@@ -26,4 +26,6 @@ def test_all_native_type_words_full_register_and_state_contract():
         assert b.r[2] == (P.MACHINE_TYPE if typ in P.MNM_TYPES else typ)
         assert b.r[3] == int(typ in P.MNM_TYPES)
         if typ < min(P.MNM_TYPES):
-            assert a.steps - b.steps == 13
+            # the chain's two steps a Monomachine type, skipped: 13 with T14's eight types, 23 with T17's thirteen
+            # (0.648-t17: GND-SIN and GND-NOIS, types 22 and 23; SWAVE-SAW, -PULS, -ENS, types 24 to 26)
+            assert a.steps - b.steps == 23

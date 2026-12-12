@@ -1,9 +1,11 @@
 """0.648-t11 (owner, 2026-12-07, option A2; C2 measured and not taken): each voice's worst block cost, as the frame guard itself records it
 (guard.COST_PERC / COST_SMP), on emu_fx_load's timed clock, and the guard's floors held against it.
 
-    python scripts/emu_voice_costs.py --image ../Digitone_II_OS1.11.syx --group mnmA|mnmB|smpA|smpB [--check] [--json OUT]
+    python scripts/emu_voice_costs.py --image ../Digitone_II_OS1.11.syx --group mnmA|mnmB|mnmC|mnmD|mnmDX|smpA|smpB [--check] [--json OUT]
 
-Every Monomachine machine (groups mnmA, mnmB: four voices each) and every sample machine (smpA: three, smpB: two,
+Every Monomachine machine (groups mnmA, mnmB: four voices each; 0.648-t17, mnmC: GND-SIN and GND-NOIS; mnmD: SWAVE-SAW,
+SWAVE-PULS, SWAVE-ENS at their defaults; mnmDX: the three at their heaviest knobs on the DN2's top note, 127 and its
+finest fine tune, TUNE 127: every oscillator and sub heard, the most steps a block) and every sample machine (smpA: three, smpB: two,
 each with the passage's ONESHOT on track 0) plays on its own track and voice, a note every NOTE blocks, so note-on blocks are
 measured as well as the steady ones. A voice's cost word holds what its last played block cost (the guard measures
 it around the render, EMUCLK on the cost clock). --check: guard.FLOOR_MNM's floor of each Monomachine machine is at
@@ -30,13 +32,24 @@ from dnfw.perc import program as PP                  # noqa: E402
 R, FR, SM, G, dsp, m2 = E.R, E.FR, E.SM, E.G, E.dsp, E.m2
 NOTE = 8
 SMP_NAMES = ("WERP", "STRETCH", "REPITCH", "GRID", "SLICE")
+# 0.648-t17, mnmDX: each SWAVE machine's heaviest knobs (every oscillator and sub heard, the widest detune, TUNE 127)
+# and the DN2's top note (127 and fine 255/256)
+HEAVY = {"SWAVE-SAW": (127, 127, 127, 0, 127, 127, 127, 127), "SWAVE-PULS": (127, 127, 127, 127, 64, 127, 0, 127),
+         "SWAVE-ENS": (127, 127, 127, 64, 64, 127, 127, 127)}
+TOP_NOTE = 0x7FFF
 
 
 def group_tracks(group: str) -> dict:
     if group == "mnmA":
         return {4 + i: ("mnm", k) for i, k in enumerate(range(0, 4))}
     if group == "mnmB":
-        return {4 + i: ("mnm", k) for i, k in enumerate(range(4, len(MMx.NAMES)))}
+        return {4 + i: ("mnm", k) for i, k in enumerate(range(4, 8))}       # VO-6, FM+ (0.648-t17: to 8, as before GND)
+    if group == "mnmC":                                                     # 0.648-t17: GND-SIN, GND-NOIS
+        return {4 + i: ("mnm", k) for i, k in enumerate(range(8, 10))}
+    if group == "mnmD":                                                     # 0.648-t17: SWAVE SAW, PULS, ENS
+        return {4 + i: ("mnm", k) for i, k in enumerate(range(10, 13))}
+    if group == "mnmDX":                                                    # 0.648-t17: the same, heaviest, top note
+        return {4 + i: ("mnmx", k) for i, k in enumerate(range(10, 13))}
     if group == "smpA":
         return {4 + i: ("smp", n) for i, n in enumerate(SMP_NAMES[:3])}
     if group == "smpB":
@@ -52,10 +65,12 @@ def install(tracks: dict, rec: list) -> None:
             for t in range(1, 16):
                 f.header(FR.MACHINE, t, E.MIDI)
             for t, (kind, k) in tracks.items():
-                if kind == "mnm":
+                if kind in ("mnm", "mnmx"):
                     f.header(FR.MACHINE, t, MMx.TYPES[k])
-                    for slot, w in R.mnm_words(k).items():
+                    for slot, w in R.mnm_words(k, HEAVY[MMx.NAMES[k]] if kind == "mnmx" else None).items():
                         f.param(t, slot, w)
+                    if kind == "mnmx":
+                        f.header(FR.NOTE, t, TOP_NOTE)
                 else:
                     f.header(FR.MACHINE, t, SM.TYPE_OF[k])
                     f.sound(t, {**machines.get(1, {}), R.TUN1: R.TUN1_ZERO, **R.smp_words({SM.SAMP_REC: 4})})
@@ -107,10 +122,11 @@ def main(argv=None) -> int:
     timed = rec[a.blocks:2 * a.blocks]                  # emu_fx_load runs the clock still, then timed
     res = {"group": a.group, "note_every": NOTE, "blocks": a.blocks, "voices": {}}
     for t, (kind, k) in sorted(tracks.items()) + [(0, ("smp", "ONESHOT"))]:
-        key = "perc" if kind == "mnm" else "smp"
-        name = MMx.NAMES[k] if kind == "mnm" else k
+        key = "perc" if kind in ("mnm", "mnmx") else "smp"
+        name = MMx.NAMES[k] if kind in ("mnm", "mnmx") else k
         seq = [row[key][t] for row in timed]
-        res["voices"][name] = {"slot": t, "kind": kind, "worst": max(seq), "per_block": seq}
+        res["voices"][name] = {"slot": t, "kind": "mnm" if kind == "mnmx" else kind, "worst": max(seq),
+                               "per_block": seq}
     res["voices_left_out"] = timed[-1]["skips"] - timed[0]["skips"]
     floors = PP.mnm_floors()
     facts = {}
