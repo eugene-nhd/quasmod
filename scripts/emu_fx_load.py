@@ -338,7 +338,7 @@ def run(init, sound, machines, name, blocks, timed, counts):
         blk["in_pass"] = True
         lanes_in.append([[R.f32_of(m2.word(st, P2.LANES + 256 * v + 4 * k) or 0) for k in range(64)]
                          for v in range(VOICES)])
-        inj_seen.append([[R.f32_of(m2.word(st, L.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF + 4 * k) or 0)
+        inj_seen.append([[R.f32_of(m2.word(st, P2.injection_address(u) + 4 * k) or 0)
                           for k in range(BLOCK)] for u in range(VOICES)])
 
     @quiet
@@ -474,6 +474,8 @@ def loads(rows) -> dict:
     return {"peak_load": round(max(ends) / P, 3) if ends else None,
             "mean_load": round(sum(ends) / len(ends) / P, 3) if ends else None,
             "overruns": sum(1 for e in ends if e > P),
+            "initial_voice_skips": sk[0] if sk else None,
+            "initial_mfx_skips": ms[0] if ms else None,
             "voices_left_out": (sk[-1] - sk[0]) & 0xFFFFFFFF if sk else None,
             "tracks_left_dry": (ms[-1] - ms[0]) & 0xFFFFFFFF if ms else None,
             "peak_effects_cycles": max((r["effects"] or 0) for r in rows[2:]) if rows[2:] else None,
@@ -812,6 +814,13 @@ def check(cfgs: dict) -> dict:
           f"({len(c.get('ddr_pages_written', {}))} pages{', outside: ' + ' '.join(out[:4]) if out else ''})"] = not out
         if name in LIGHT:
             f[f"{name}: no voice left out, no effect left dry"] = c["voices_left_out"] == 0 and c["tracks_left_dry"] == 0
+        if name == "XM8F":
+            # The overload ceiling alone allowed six bypasses in 48 blocks.
+            # Check both playback counters and the timed vs untimed comparison.
+            f["XM8F: no skipped voice or dry effect during playback"] = (
+                c["voices_left_out"] == 0 and c["tracks_left_dry"] == 0)
+            f["XM8F: no differing lane block under the clock"] = (
+                c.get("artifact", {}).get("blocks") == 0)
         if name in LONG:                         # 0.648-t11: once the chain is up, every effect runs every block
             rows = c.get("per_block", [])
             late = (rows[-1]["mfx_skips"] - rows[SETTLE]["mfx_skips"]) if len(rows) > SETTLE else None

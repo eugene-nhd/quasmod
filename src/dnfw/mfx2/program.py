@@ -110,9 +110,19 @@ STATE_STRIDE = 256
 BUF_STRIDE = 0x40000                    # v0.642: 256 KB a track (0x20000 until v0.641): the MnM delay's two lines
 BUF_SHIFT = 18
 assert BUF_STRIDE == 1 << BUF_SHIFT
-# v0.642: what is routed to a track this block, for its voice's chain next block (inject): 32 floats at its
-# room's tail, past every effect's lines (Layout checks), so starting an effect never clears it
+# The former DDR slot is reserved for the historical assembly checks. The
+# active 16 x 32 word injection buffers now occupy the zero-filled L1 span
+# before the PERC save area. No delay-line address or length moves.
 INJ_OFF = BUF_STRIDE - 0x100
+INJ_BASE, INJ_SHIFT = 0x2DD600, 7
+
+
+def injection_address(track: int) -> int:
+    if not 0 <= track < 16:
+        raise ValueError("invalid injection track")
+    return INJ_BASE + (track << INJ_SHIFT)
+
+
 INJ_LIMIT = 0x85                        # an INJ word of 64 and more (exponent 0x85), or not finite: none added
 # v0.643 (owner, 2026-11-26: serial routing "quieter each hop"): the target's chain multiplies what comes in by
 # its AMP's VOL gain (stock's track record + 0x228, (VOL / 32768)^2: 0.7385 at the init sound's VOL 110, -2.6 dB
@@ -1574,7 +1584,35 @@ def _gather(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["v"], 8)
-    p.loop(X["i"], 16, voice, fast=True)
+    _gather_owned(p, L, voice)
+
+
+def _gather_owned(p: Prog, L: Layout, voice) -> None:
+    """A single owner is the carrier. Its flags were already processed by
+    _carrier_first. There is no other lane to sum. Retain the FX mono
+    clear and leave both loop counters as the full scan would."""
+    X = L.X
+    p.ld(8, X["seen"])
+    p.ipass(9, 8)
+    p.dec(9)
+    p.iop(0, 8, "AND", 9)
+
+    def single():
+        def clear():
+            p.ld(9, X["c"])
+            _at(p, 1, PP.BUFFERS, 9)
+            p.ldi(0, 0, 1)
+            p.seti(1, 0)
+            p.iconst(0, 0)
+            p.loop_r(10, 32, lambda: p.stpost(1, 0), fast=True)
+        p.ld(0, X["isfx"])
+        p.ifz(0, "NE", clear)
+        p.iconst(0, 16)
+        p.st(X["v"], 0)
+        p.iconst(0, 0)
+        p.st(X["i"], 0)
+    # frame calls _gather only when OWN is nonzero.
+    p.ifz(0, "EQ", single, lambda: p.loop(X["i"], 16, voice, fast=True))
 
 
 def _guard(p: Prog, L: Layout, reset: bool) -> None:
@@ -1652,9 +1690,9 @@ def _gain(p: Prog, d: int, base: int, rv: int) -> None:
 
 
 def _inj(p: Prog, L: Layout, i: int, ru: int) -> None:
-    """Ii = track Ru's routed-in block (INJ: 32 floats at its room's tail). Clobbers R12, R13"""
-    p.lsh(13, ru, BUF_SHIFT)
-    p.iconst(12, L.bufs + INJ_OFF)
+    """Ii = track Ru's 32-float injection block. Clobbers R12, R13."""
+    p.lsh(13, ru, INJ_SHIFT)
+    p.iconst(12, INJ_BASE)
     p.iop(13, 12, "+", 13)
     p.seti(i, 13)
 
@@ -2129,6 +2167,11 @@ def dsp_layout() -> Layout:
                   eqs_tables=dsp.EQS_TABLES_DDR)
 
 
+def _quiet_exponent(p: Prog, L: Layout) -> None:
+    """R2 already holds the largest exponent from _guard for every kind.
+    A blown block leaves R2 at zero. No lane write intervenes."""
+
+
 def frame(p: Prog, L: Layout) -> None:
     """v0.640: the voices into tracks (pass 0), the routes, the involved tracks gathered onto their
     carriers (pass 1), then each in the route order (sources before their targets): its effect once,
@@ -2252,12 +2295,7 @@ def frame(p: Prog, L: Layout) -> None:
                     p.ld(0, X["qin"])
 
                     def silent_in():
-                        # REVERB's guard already visited these exact 64 words.
-                        # Keep its exponent (zero after fault clearing) instead
-                        # of scanning a second time during every silent tail.
-                        p.ld(8, W["kind"])
-                        p.iconst(12, REVERB)
-                        p.if_(8, "NE", 12, lambda: _scan(p, L, 2), kind="i")
+                        _quiet_exponent(p, L)
                         p.iconst(12, QUIET_EXP)
 
                         def quiet_out():

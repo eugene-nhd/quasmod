@@ -219,8 +219,8 @@ wr_fx_else_20.:
       R0 = DM(0x2e1f10);
       I1 = R0;
       R8 = DM(0x2e1f04);
-      R13 = LSHIFT R8 BY 18;
-      R12 = -0x7ebc0100;
+      R13 = LSHIFT R8 BY 7;
+      R12 = 0x2dd600;
       R13 = R12 + R13;
       I3 = R13;
       R2 = 0x0;
@@ -331,8 +331,8 @@ wr_fx_fi_29.:
 .GLOBAL wr_fx_else_23.;
 wr_fx_else_23.:
       R8 = DM(0x2e1f04);
-      R13 = LSHIFT R8 BY 18;
-      R12 = -0x7ebc0100;
+      R13 = LSHIFT R8 BY 7;
+      R12 = 0x2dd600;
       R13 = R12 + R13;
       I3 = R13;
       R2 = 0x0;
@@ -356,8 +356,8 @@ wr_fx_loop_32.:
       R0 = DM(0x2e1f10);
       I1 = R0;
       R8 = DM(0x2e1f04);
-      R13 = LSHIFT R8 BY 18;
-      R12 = -0x7ebc0100;
+      R13 = LSHIFT R8 BY 7;
+      R12 = 0x2dd600;
       R13 = R12 + R13;
       I3 = R13;
       R10 = 0x20;
@@ -377,8 +377,8 @@ wr_fx_loop_34.:
       R0 = R13 + R12;
       I1 = R0;
       R8 = DM(0x2e1f04);
-      R13 = LSHIFT R8 BY 18;
-      R12 = -0x7ebc0100;
+      R13 = LSHIFT R8 BY 7;
+      R12 = 0x2dd600;
       R13 = R12 + R13;
       I3 = R13;
       R10 = 0x20;

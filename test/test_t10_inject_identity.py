@@ -210,7 +210,7 @@ def _state(seed):
             mem.put(X["sa0"] + 4 * u, (sa + rng.randrange(1, 1000)) & MASK)
             mem.put(X["sb0"] + 4 * u, sb)
         bad = rng.random() < 0.2
-        room = L.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF
+        room = P2.injection_address(u)
         for k in range(32):
             mem.put(room + 4 * k, _word(rng, bad))
         if stereo and rng.random() < 0.4 and len(used_slots) < ST.SLOTS:
@@ -278,7 +278,7 @@ def _all_stale(seed, word, at):
         sa, sb = _signature(words)
         mem.put(X["sa0"] + 4 * u, sa)
         mem.put(X["sb0"] + 4 * u, sb)
-        room = L.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF
+        room = P2.injection_address(u)
         mem.put(room + 4 * at, word)
     return mem
 

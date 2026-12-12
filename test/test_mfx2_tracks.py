@@ -93,7 +93,7 @@ def _block(mem, v):
 
 
 def _inj(mem, u):
-    return [flt(mem.get(L.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF + 4 * k)) for k in range(32)]
+    return [flt(mem.get(P2.injection_address(u) + 4 * k)) for k in range(32)]
 
 
 def _tone(f, v=0, a=0.3):
@@ -628,7 +628,7 @@ def test_an_injection_skips_a_voice_moved_away_and_a_wild_block(how):
     if how == "moved":
         T._put16(mem, P2.ROUTE16 + 2 * 1, 7)
     else:
-        mem.put(L.bufs + P2.BUF_STRIDE * 1 + P2.INJ_OFF + 4 * 9, 0x7FC00000 if how == "nan" else bits(64.0))
+        mem.put(P2.injection_address(1) + 4 * 9, 0x7FC00000 if how == "nan" else bits(64.0))
     own = _tone(1, 1, 0.01)
     for k in range(32):
         mem.put(BLK + 0x80 + 4 * k, bits(own[k]))

@@ -116,22 +116,26 @@ def test_every_other_machine_emits_t16s_code():
                                              for s in ("host", "init", "render", "trig")]
 
 
-def test_every_sharc_program_but_perc_is_t16s_file():
-    """the effects (DTIM's delay among them), the sample machines, PING, the readers: T16's bytes"""
+def test_t20_sharc_files_against_t16_and_reviewed_deltas():
+    """Require the original pins except for these six reviewed files.
+
+    The assembly test in test_t18_mdly_eqsrr independently backs out only
+    the new reader and routing work and reproduces the historical objects.
+    """
     want = _pins()["sharc_files"]
     assert "mfx2.asm" in want and "ping.asm" in want and len(want) >= 30
     d = ROOT / "csrc" / "waverider" / "sharc"
     changed = sorted(n for n, h in want.items() if hashlib.sha256((d / n).read_bytes()).hexdigest() != h)
-    # T19 changes only the routing scan and FX AMP ownership. Re-emission
-    # with the old functions must still reproduce the T16 pins (test_t18).
-    t19 = {
-        "mfx2.asm": "a75537ee9bc11f579f98c3547e778e91fc7096161b02617d0b17288e932537af",
-        "mfx2.json": "4720bff6838498f42e239ec596bd2c4490cb29cc23c81f1d0be3dbf5c2c8f05f",
-        "ping.asm": "fdb2085c2348a324ef7c16a13a36c4fc715ac68e14a48c1c162f8fe1b3381ca1",
-        "ping.json": "3c9abf0ce80f9ebee535dd3203113365e1776b264001b69379b118c382db7432",
+    t20 = {
+        "mfx2.asm": "f54093379ee1ee1e99222027fa970d0bee277d8caa436f452e2a5be0e41eca6c",
+        "mfx2.json": "24663985aa9cc0b92f2beefdd82af303992aa7581126fc469f0e4924818702aa",
+        "ping.asm": "685dc7d2410b27eb5a7d3862e5059451ccc6ed48436f58d8fa3defba8311c684",
+        "ping.json": "dc6d6d89943f3c4672ad2ed63ef4a42a211949335d06ed72d39150072d41e194",
+        "smp.asm": "48f997878b8658f5cb071e33c4428190ad3eb1795ba34f7bfd56599fa4e4501c",
+        "smp.json": "697bb985fd828cef23cc8edb5047d4491bc4682a96c7a687c9ade106c2d5b2ee",
     }
-    assert changed == sorted(t19)
-    assert {n: hashlib.sha256((d / n).read_bytes()).hexdigest() for n in t19} == t19
+    assert changed == sorted(t20)
+    assert {n: hashlib.sha256((d / n).read_bytes()).hexdigest() for n in t20} == t20
 
 
 def _logo(text: str):

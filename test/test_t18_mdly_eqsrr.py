@@ -360,6 +360,48 @@ def test_mfx2_is_t16s_but_the_eqsrr_call(monkeypatch, tmp_path):
     from dnfw.waverider import dsp
     want = json.loads((ROOT / "test" / "data" / "t17" / "t16_pins.json").read_text())["sharc_files"]["mfx2.asm"]
     assert hashlib.sha256((ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm").read_bytes()).hexdigest() != want
+    import gen_ping_asm
+    import gen_smp_asm
+    from gen_waverider_sharc import TOOLCHAIN
+    from dnfw.sampler import program as sampler
+
+    def historical(name, sw, src, asm_hash, obj_hash):
+        resolved, be, offsets = RJ.resolve(src, sw, tmp_path)
+        assert hashlib.sha256(resolved.encode()).hexdigest() == asm_hash
+        obj = {"source": f"csrc/waverider/sharc/{name}.asm", "source_sha256": asm_hash,
+               "toolchain": TOOLCHAIN, "section": "seg_pmco", "load_sw": hex(sw),
+               "object_parcels_be": be.hex(), "instruction_offsets": offsets}
+        assert hashlib.sha256((json.dumps(obj, indent=2) + "\n").encode()).hexdigest() == obj_hash
+
+    pins = json.loads((ROOT / "test/data/t17/t16_pins.json").read_text())["sharc_files"]
+    with monkeypatch.context() as undo:
+        fixture = ROOT / "test/data/t20/reader_t19.py"
+        old = vars(sampler).copy()
+        exec(compile(fixture.read_text(), str(fixture), "exec"), old)
+        undo.setattr(sampler, "render", old["render"])
+        historical("smp", dsp.SMP_SW, gen_smp_asm.build(), pins["smp.asm"], pins["smp.json"])
+
+    def t19_inj(p, L, i, ru):
+        p.lsh(13, ru, P.BUF_SHIFT)
+        p.iconst(12, L.bufs + P.INJ_OFF)
+        p.iop(13, 12, "+", 13)
+        p.seti(i, 13)
+
+    def t19_quiet(p, L):
+        p.ld(8, L.W["kind"])
+        p.iconst(12, P.REVERB)
+        p.if_(8, "NE", 12, lambda: P._scan(p, L, 2), kind="i")
+
+    monkeypatch.setattr(P, "_inj", t19_inj)
+    monkeypatch.setattr(P, "_gather_owned", lambda p, L, fn: p.loop(L.X["i"], 16, fn, fast=True))
+    monkeypatch.setattr(P, "_quiet_exponent", t19_quiet)
+    historical("ping", dsp.PING_SW, gen_ping_asm.build(),
+               "fdb2085c2348a324ef7c16a13a36c4fc715ac68e14a48c1c162f8fe1b3381ca1",
+               "3c9abf0ce80f9ebee535dd3203113365e1776b264001b69379b118c382db7432")
+    historical("mfx2", dsp.MFX2_SW, P.program(P.dsp_layout()),
+               "a75537ee9bc11f579f98c3547e778e91fc7096161b02617d0b17288e932537af",
+               "4720bff6838498f42e239ec596bd2c4490cb29cc23c81f1d0be3dbf5c2c8f05f")
+
     # Undo only the T19 envelope/dispatch functions before applying the
     # original T18 EQ negative control. Both old hashes remain mandatory.
     old = vars(P).copy()
@@ -367,11 +409,9 @@ def test_mfx2_is_t16s_but_the_eqsrr_call(monkeypatch, tmp_path):
     exec(compile(fixture.read_text(), str(fixture), "exec"), old)
     for helper in ("_effects_mask", "_effects_scan", "_fx_amp"):
         monkeypatch.setattr(P, helper, old[helper])
-    import gen_ping_asm
     ping = tmp_path / "ping.asm"
     ping.write_text(gen_ping_asm.build(), encoding="utf-8", newline="\n")
     RJ.main([str(ping), hex(dsp.PING_SW)])
-    pins = json.loads((ROOT / "test/data/t17/t16_pins.json").read_text())["sharc_files"]
     assert hashlib.sha256(ping.read_bytes()).hexdigest() == pins["ping.asm"]
     monkeypatch.setattr(P, "_eqsrr", lambda *a: None)
     monkeypatch.setitem(P.EST, P.MDLY, 15_000)

@@ -254,6 +254,7 @@ TESTS += [
     "test/test_t18_mdly_eqsrr.py",                   # 0.648-t18: MnM Delay's EQ and SRR; the delay reads every register as before
     "test/test_t18_gnd_logo.py",                     # 0.648-t18: MACHINE SEL's Monomachine logo for GND-SIN and GND-NOIS
     "test/test_t19_browser.py",                      # T19: bounded folder scans, nested edits and bank A
+    "test/test_t20_retrigger.py",                    # T20: reader phases, L1 bounds, routing, silent tails
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -430,7 +431,7 @@ EMU_ID = {n: i for i, n in EMU}
 # So that no step has less memory or fewer cores than it had before: none starts until the SHARC runner's parts are
 # done (they size themselves by the memory free); none starts with less than SIDE_MEM_GB free (a SHARC part's
 # budget); none runs while a ColdFire step that starts its own processes (SIDE_ALONE) runs (the side lane drains
-# first); and dtim-github, which starts three itself, takes the whole side lane
+# first). dtim-github starts its own workers and takes the whole side lane.
 SIDE_STEPS = frozenset({
     "fxload-route", "fxload-chain", "fxload-sampler", "fxload-load", "fxload-longchain", "fxload-xreverb", "fxload-xmix",
     "fxload-dynamix", "fxload-xdynamix", "fxload-mdly", "fxload-xmdly", "gnd-overload", "swave-exact", "swave-overload",
@@ -446,12 +447,25 @@ assert SIDE_ALONE <= set(EMU_ID.values()) and not SIDE_ALONE & SIDE_STEPS and SI
 
 
 def side_jobs() -> int:
-    """0.648-t18: the SHARC emulator steps at once (DNFW_SHARC_STEP_JOBS, 1..4; default 1, one after another)"""
+    """Limit independent SHARC checks by the CPU allowance and available RAM.
+
+    Leave a core for ColdFire and 3 GB for its working set and the host.
+    A worker may be assigned before any allocations are visible in meminfo.
+    Budget the entire initial wave, then retain the per-job runtime check.
+    Default to serial on an unset or malformed request.
+    """
     try:
         n = int(os.environ.get("DNFW_SHARC_STEP_JOBS", "1"))
     except ValueError:
         n = 1
-    return max(1, min(4, n))
+    if n <= 1:
+        return 1
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    slots = int((mem_available_gb() - 3.0) // SIDE_MEM_GB)
+    return max(1, min(8, n, cpus - 1, slots))
 
 
 def mem_available_gb() -> float:
