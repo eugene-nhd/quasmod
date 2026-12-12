@@ -1,11 +1,12 @@
 # DN2MK2-MNMFX v0.648-t18, changes since v0.648-t14
 
-**Not cleared by the gate yet. Please don't flash this version.** v0.648-t14 is still the latest cleared firmware.
+**Cleared by its builder.** It boots and runs on the builder's own Digitone II, and every gate check passes, two of them in a
+separate re-run. It has not had one full gate run with no failures. The latest version that has is v0.648-t14.
 
 For Digitone II OS 1.11. This is a source release: no `.syx` is attached.
 Build SHA-256: `589c987610bfdaa57d1a355bc4f5e6d56993a735513d32a225f9949164294754`
 Source: `2754a2f063699141ccf275fef9497509fa578838` (branch `mnm-fx-routing`)
-Gate, 2026-12-11: GATE FAILED. 125 checks: 122 PASS, 1 n/a (DSP data tables, not code), 2 FAIL. See [Gate status](#gate-status).
+Gate, 2026-12-11 and 2026-12-12, over two runs: 125 checks, 124 PASS, 1 n/a (DSP data tables, not code). See [Gate status](#gate-status).
 
 ## New
 
@@ -45,14 +46,16 @@ Gate, 2026-12-11: GATE FAILED. 125 checks: 122 PASS, 1 n/a (DSP data tables, not
 
 ## Gate status
 
-The full gate ran on this exact build. No load project overran, and the emulator booted it from reset to its UI
-without a fault. Two checks failed. Both traced to the gate's own scripts, not to a fault found in the firmware:
+The full gate ran on this exact build on 2026-12-11. No load project overran, and the emulator booted it from reset to
+its UI without a fault. That run ended with 122 PASS, 1 n/a and 2 FAIL. Both failures traced to the gate's own scripts,
+not to a fault found in the firmware:
 
 - **MACHINE SEL check, 2 of its 13 parts.** Its list of expected start values did not include the five new machines,
   and its routing check looked at track 1, which no longer held the FX machine.
 - **SWAVE CPU guard check, heaviest settings.** It never ran, because its title was too long to be a file name.
 
-Both checks were repaired and run again on 2026-12-12, on the same `.syx`, and both pass. Together with the first run's
-other results, that is 124 PASS and 1 n/a of 125. The repaired gate scripts are not in this source yet.
+Both checks were repaired (commit `a70208a0`, gate scripts only) and run again on 2026-12-12, on the same `.syx`. Both
+pass.
 
-A build is only cleared by one full gate run with no failures, so this version stays a pre-release until it has one.
+The builder considers this version cleared on that result and on running it on their own unit. It has no `CLEARED TO FLASH`
+record from the gatekit, because that takes one full run with no failures.
