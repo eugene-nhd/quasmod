@@ -369,6 +369,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
                          "GND-NOIS; stock FM Tone and Multi-Mode): no drift while the knob rests, then after every slow detent "
                          "the lock where the knob itself lands, by its own steps only, in its own slot, the sound untouched; "
                          "fast turns: with the knob's direction only; FM Tone against the stock OS's own knob (ColdFire)"),
+       ("fx-level", "T21 FX SRC LEVEL/DATA reaches the active voice frame in both directions, A..H idle (ColdFire)"),
        ("functurn", "FUNC + turn (ColdFire)"),
        ("aniz", "start-up animation, every frame"),
        ("depack", "the instrument's own depacker on every repacked section"),
@@ -4249,7 +4250,7 @@ def main() -> int:
                         "--stock", a.stock, "--snapshot", snap, "--json", playback_json]
         calibration_key = []
         if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio", "t8-dcut-frame",
-                                       "plock-detents")):
+                                       "plock-detents", "fx-level")):
             # Reproduce the calibration in each fresh work directory before looking for
             # a reusable playback. The Linux wrapper also compiles and tests its EMAC
             # correction here. Changed outputs or wrapper code invalidate the pass.
@@ -4469,6 +4470,25 @@ def main() -> int:
 
         later("plock-detents", dict(EMU)["plock-detents"], "plock detents",
               [pld_cmd, [sha], sorted(EMU_ENV.items()), calibration_key], pld_body)
+
+        import emu_fx_level as _fxlevel
+        fxlevel_json = work / "fx-level.json"
+        fxlevel_cmd = [*emulator, "-u", "scripts/emu_fx_level.py", "--build", a.build.resolve(),
+                       "--stock", a.stock.resolve(), "--snapshot", snap, "--json", fxlevel_json]
+
+        def fxlevel_body(tdir):
+            rc, out = run("fx-level", fxlevel_cmd, logs, env=EMU_ENV, trace=tdir)
+            if rc or not fxlevel_json.is_file():
+                return False, out[-1300:]
+            report = json.loads(fxlevel_json.read_text())
+            if report.get("passed") is not True or not _fxlevel.qualifies(report, sha):
+                return False, "missing or inconsistent FX LEVEL evidence " + out[-1000:]
+            rows = report["levels"]
+            endpoints = [(rows[i]["ui"], rows[i]["frame"]) for i in (0, len(rows) // 2, -1)]
+            return True, f"FX SRC LEVEL (display, voice) at start, down, up: {endpoints}. A..H inactive"
+
+        later("fx-level", dict(EMU)["fx-level"], "FX level",
+              [fxlevel_cmd, [sha], sorted(EMU_ENV.items()), calibration_key], fxlevel_body)
 
         # the setup is done: from here on, nothing may import a module of ours (cached())
         setup_mods |= repo_modules()
