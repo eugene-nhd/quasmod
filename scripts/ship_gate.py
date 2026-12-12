@@ -138,6 +138,7 @@ sys.path.insert(0, str(HERE))
 import gate_cache                                          # noqa: E402
 import gate_sections                                       # noqa: E402
 # Validators are setup inputs for every run, including --only cache keys.
+import mnm_regression                                      # noqa: E402
 import emu_t8_fx_frame                                     # noqa: E402,F401
 import t8_dcut_validation                                  # noqa: E402,F401
 import t8_stress_validation                                # noqa: E402,F401
@@ -1150,10 +1151,10 @@ def main() -> int:
                 if rc or not report.is_file():
                     return False, out[-1200:] or "Missing regression report"
                 try:
-                    from mnm_regression import BASE, verify
                     record = json.loads(report.read_text())
-                    verify(group, record["results"])
-                    ok = (record["passed"] is True and record["group"] == group and record["baseline"] == BASE
+                    mnm_regression.verify(group, record["results"])
+                    ok = (record["passed"] is True and record["group"] == group
+                          and record["baseline"] == mnm_regression.BASE
                           and record["original_chip_capture"] is False and f"T18 {group} regression: PASS" in out)
                 except (KeyError, TypeError, ValueError) as e:
                     return False, f"Invalid {group} regression report: {e}"

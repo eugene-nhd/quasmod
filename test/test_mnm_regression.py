@@ -7,6 +7,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import mnm_regression as probe
 
 
+def test_validator_is_part_of_the_gate_setup():
+    import ast
+    source = (Path(__file__).resolve().parents[1] / "scripts/ship_gate.py").read_text()
+    tree = ast.parse(source)
+    assert any(isinstance(n, ast.Import) and any(q.name=="mnm_regression" for q in n.names)
+               for n in tree.body)
+    assert not any(isinstance(n, ast.ImportFrom) and n.module=="mnm_regression"
+                   for n in ast.walk(tree))
+
+
 def valid(group):
     return {n: dict(probe_row(n)) for n in probe.GROUPS[group]}
 
