@@ -133,6 +133,10 @@ def main(argv=None) -> int:
     for name, v in res["voices"].items():
         if v["kind"] == "mnm":
             fl = floors[MMx.TYPES[MMx.NAMES.index(name)]]
+            if name == "VO-6":
+                # Preserve the original default-patch ceiling independently of
+                # the new admission reserve for the full-control sweep.
+                facts["VO-6: default patch still within the T17 budget"] = 0 < v["worst"] * 5 <= 60_000 * 4
             facts[f"{name}: worst block {v['worst']} x 1.25 within its floor {fl}"] = v["worst"] * 5 <= fl * 4 and v["worst"] > 0
         else:
             seq = v["per_block"]

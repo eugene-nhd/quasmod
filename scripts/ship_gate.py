@@ -253,6 +253,7 @@ TESTS += [
     "test/test_slice_keys.py",                       # T17 round 3: the slice keyboard (slice_keys.h) and the DSP's slice
     "test/test_t18_mdly_eqsrr.py",                   # 0.648-t18: MnM Delay's EQ and SRR; the delay reads every register as before
     "test/test_t18_gnd_logo.py",                     # 0.648-t18: MACHINE SEL's Monomachine logo for GND-SIN and GND-NOIS
+    "test/test_t19_browser.py",                      # T19: bounded folder scans, nested edits and bank A
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -3939,8 +3940,9 @@ def main() -> int:
         github_name = "Monomachine delay DSP sample-identical to GitHub v0.648 (SHARC)"
         github_json = work / "dtim-github.json"
         github_ref = ROOT / "test/v0648_reference/dtim_github_v0648.json"
-        github_cmd = [sys.executable, "-u", "scripts/verify_dtim_github.py", "--build", a.build.resolve(),
-                      "--json", github_json, "--jobs", "3"]
+        github_cmd = [a.sharc_py, "-u", "scripts/verify_dtim_github.py", "--build", a.build.resolve(),
+                      "--json", github_json, "--jobs",
+                      str(max(1, min(8, int(os.environ.get("DNFW_DTIM_JOBS", "3")))))]
 
         def github_body(tdir):
             rc, message = run("dtim-github", github_cmd, logs, env=wet_env, trace=tdir)

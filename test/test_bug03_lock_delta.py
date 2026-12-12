@@ -103,6 +103,32 @@ def test_samp_turn_edits_each_held_step(edit, start, delta, want):
     assert all(word == 65535 for word in slots[1:127])
 
 
+def test_every_bank_a_slot_on_every_step_and_cancel(edit):
+    # OFF + A001..A127, a different selection per step. Restore includes
+    # pre-existing fractional legacy words and unassigned steps.
+    slots = (ctypes.c_uint16 * 128)()
+    mask = (ctypes.c_uint8 * 128)()
+    for delta in (-127, -4, -1, 1, 4, 127):
+        edit.finish(0)
+        for i in range(128):
+            slots[i] = (i << 8) | 37
+            mask[i] = 1
+        before = tuple(slots)
+        assert edit(slots, mask, 1, 0, delta) == max(0, delta)
+        assert tuple(slots) == tuple(min(127, max(0, i + delta)) << 8 for i in range(128))
+        edit.finish(1)
+        assert tuple(slots) == before
+    for i in range(128):
+        edit.finish(0)
+        for j in range(128):
+            mask[j] = int(j == i)
+            slots[j] = 65535
+        assert edit(slots, mask, 1, i, 1) == min(127, i + 1)
+        assert slots[i] == min(127, i + 1) << 8
+        edit.finish(1)
+        assert all(word == 65535 for word in slots)
+
+
 def test_no_selection_read_only_and_other_tracks(edit):
     slots = (ctypes.c_uint16 * 128)(*([65535] * 128))
     mask = (ctypes.c_uint8 * 128)()

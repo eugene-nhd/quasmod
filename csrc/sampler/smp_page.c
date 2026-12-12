@@ -1696,6 +1696,31 @@ static int lb_list_n __attribute__((section(".data"))) = 0;
 static int lb_list_folder __attribute__((section(".data"))) = -100;
 static u32 lb_list_rev __attribute__((section(".data"))) = 0xFFFFFFFFu;
 
+/* T19. Count, cursor, preview and seven visible rows share the same sorted
+ * folder prefix. Do not walk all 128 folder records for each query.
+ * Keep this separate from lb_list so a root lookup never scans samples.
+ * No change to the bank view, picker travel or sample assignment. */
+static u8 lb_dirs[SMP_LIB_FOLDERS] __attribute__((section(".data"))) = {0};
+static int lb_dirs_n __attribute__((section(".data"))) = 0;
+static int lb_parent __attribute__((section(".data"))) = -100;
+static u32 lb_dirs_rev __attribute__((section(".data"))) = 0;
+
+static int lb_directory(void)
+{
+    const int parent = smp_fb_folder;
+    const u32 rev = smp_lib_rev;
+    if (parent != lb_parent || rev != lb_dirs_rev) {
+        int n = 0;
+        for (int f = 0; f < SMP_LIB_FOLDERS; f++)
+            if (smp_lib_folder_parent(f) == parent && lb_has(f))
+                lb_dirs[n++] = (u8)f;
+        lb_dirs_n = n;
+        lb_dirs_rev = rev;
+        lb_parent = parent;
+    }
+    return lb_dirs_n;
+}
+
 static void lb_list_make(void)
 {
     if (lb_list_folder == smp_fb_folder && lb_list_rev == smp_lib_rev)
@@ -1717,8 +1742,7 @@ int smp_fb_count(void)
     if (smp_fb_store == -1)
         return 2;                               /* v0.31: +DRIVE, PROJECT RAM */
     if (smp_fb_store == 1) {                    /* v0.40: the folders in it, then its samples */
-        for (int f = 0; f < SMP_LIB_FOLDERS; f++)
-            n += lb_has(f) && smp_lib_folder_parent(f) == smp_fb_folder;
+        n = lb_directory();
         if (smp_fb_folder == -1)
             return n;
         lb_list_make();
@@ -1746,9 +1770,10 @@ int smp_fb_item(int i, int *slot)
     if (smp_fb_store == -1)
         return i == 0 ? FB_DRIVE : i == 1 ? FB_RAM : -1;
     if (smp_fb_store == 1) {                    /* v0.40: the folders in it, then its samples */
-        for (int f = 0; f < SMP_LIB_FOLDERS; f++)
-            if (lb_has(f) && smp_lib_folder_parent(f) == smp_fb_folder && i-- == 0)
-                return f;
+        int dirs = lb_directory();
+        if (i < 0) return -1;
+        if (i < dirs) return lb_dirs[i];
+        i -= dirs;
         if (smp_fb_folder == -1)
             return -1;
         lb_list_make();
@@ -2171,14 +2196,15 @@ static void fb_sample_line(void *c, int slot, int y, int selected, int right, ch
     }
 }
 
-static void fb_list(void *c, int n, int top)
+static void fb_list(void *c, int n, int top, int marked_count)
 {
     int right = n > 7 ? 119 : 125;
     for (int r = 0; r < 6; r++) row_text(r, "");
     for (int r = 0; r < 7 && top + r < n; r++) {
         int i = top + r, y = 50 - 8*r, slot, active = i == smp_fb_cur;
         int f = smp_fb_item(i, &slot);
-        int marked = slot >= 0 ? smp_fb_marked(slot) : f != FB_BANK_OFF && smp_fb_folder_full(f);
+        int marked = slot >= 0 ? smp_fb_marked(slot) :
+                     marked_count && f != FB_BANK_OFF && smp_fb_folder_full(f);
         char nm[FB_W + 3];
         if (f == FB_BANK_OFF) {
             TEXT(c, PICKER_FONT, 8, y, 0, "%s", "A000:OFF");
@@ -2302,7 +2328,7 @@ void smp_fb_draw(void *c, int samp)
     if (fb_first > n - 7) fb_first = n > 7 ? n - 7 : 0;
     if (smp_fb_cur < fb_first) fb_first = smp_fb_cur;
     if (smp_fb_cur >= fb_first + 7) fb_first = smp_fb_cur - 6;
-    fb_list(c, n, fb_first);
+    fb_list(c, n, fb_first, marked);
 #ifdef MOD_VERSION
     if (smp_fb_store == -1 && !smp_fb_menu)
         LABEL(c, 64, 3, "%s", "MOD v" MOD_VERSION);

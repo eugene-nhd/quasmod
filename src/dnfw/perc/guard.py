@@ -113,8 +113,14 @@ SMP_MARGIN_SHIFT = 1
 # first block (steady 6,827 and 11,651). Their floor is FLOOR (60,000, more margin than measured), as VO-6's: a floor
 # below FLOOR would put two more comparisons in the floor chain of every slot from type 6 up, every machine's
 # (_machine_floor compares only the floors under FLOOR).
+# T19. VO-6 at full controls reached 96k in the T17 timed sweep. Reserve
+# the same 1.5x margin after changes and retain both settled cost samples.
+VO6_FLOOR = 144_000
+# A warm FM+DYN render, including a note and parameter change, ran under
+# 18k in the full-control sweep. Allow 20k plus the normal 50% margin.
+FM_DYN_RUNNING = 30_000
 FLOOR_MNM: dict[str, int] = {"SID 6581": 53_300, "DPRO-WAVE": 53_300, "DPRO-DDRW": 53_300, "DPRO-DENS": 53_300,
-                             "VO-6": 60_000, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400,
+                             "VO-6": VO6_FLOOR, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400,
                              "GND-SIN": 60_000, "GND-NOIS": 60_000,
                              "SWAVE-SAW": 60_000, "SWAVE-PULS": 60_000, "SWAVE-ENS": 60_000}
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000

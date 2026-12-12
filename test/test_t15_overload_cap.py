@@ -174,9 +174,11 @@ def test_the_words_have_their_places():
     """SPARE is the guard word v0.637 kept for MFX_POST, which nothing ever wrote or read; fxlast the last of the
     effects' per-block words, under the stereo machines' hot words; neither moves a word that was there"""
     assert G.SPARE == G.GUARD + 0xE8 and G.GUARD <= G.SPARE < G.END and not hasattr(G, "MFX_POST")
-    assert P2.X_NAMES[-2:] == ("fxpeak", "fxlast")
+    assert P2.X_NAMES[154:156] == ("fxpeak", "fxlast")
     L = P2.dsp_layout()
-    assert L.X["fxlast"] == L.misc + 4 * (len(P2.X_NAMES) - 1)
+    assert L.X["fxlast"] == L.misc + 4 * 155 == 0x2e1f6c
+    assert L.X["amp_kind0"] == L.X["fxlast"] + 4
+    assert L.X["amp_kind15"] == L.misc + 4 * (len(P2.X_NAMES) - 1)
     assert L.misc + 4 * len(P2.X_NAMES) <= ST.HOT_L1
 
 

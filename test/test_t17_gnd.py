@@ -101,8 +101,8 @@ def test_their_cost_and_floor():
     assert floors[22] == floors[23] == G.FLOOR == 60_000
     for worst in (35_475, 35_481):
         assert worst * 3 // 2 <= G.FLOOR and worst * 5 <= G.FLOOR * 4
-    # T16's floors, as they were
-    assert {t: v for t, v in floors.items() if t < 22} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 60000,
+    # T16's floors except the VO-6 admission reserve at full settings (T19).
+    assert {t: v for t, v in floors.items() if t < 22} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 144000,
                                                             18: 53400, 19: 53400, 20: 53400}
 
 
@@ -122,9 +122,16 @@ def test_every_sharc_program_but_perc_is_t16s_file():
     assert "mfx2.asm" in want and "ping.asm" in want and len(want) >= 30
     d = ROOT / "csrc" / "waverider" / "sharc"
     changed = sorted(n for n, h in want.items() if hashlib.sha256((d / n).read_bytes()).hexdigest() != h)
-    # 0.648-t18: mfx2.asm (and its jump list) call MNM DLY's EQ and SRR and hold its raised estimate; without those
-    # two it is still T16's file, byte for byte (test_t18_mdly_eqsrr.test_mfx2_is_t16s_but_the_eqsrr_call)
-    assert changed in ([], ["mfx2.asm", "mfx2.json"]), changed
+    # T19 changes only the routing scan and FX AMP ownership. Re-emission
+    # with the old functions must still reproduce the T16 pins (test_t18).
+    t19 = {
+        "mfx2.asm": "a75537ee9bc11f579f98c3547e778e91fc7096161b02617d0b17288e932537af",
+        "mfx2.json": "4720bff6838498f42e239ec596bd2c4490cb29cc23c81f1d0be3dbf5c2c8f05f",
+        "ping.asm": "fdb2085c2348a324ef7c16a13a36c4fc715ac68e14a48c1c162f8fe1b3381ca1",
+        "ping.json": "3c9abf0ce80f9ebee535dd3203113365e1776b264001b69379b118c382db7432",
+    }
+    assert changed == sorted(t19)
+    assert {n: hashlib.sha256((d / n).read_bytes()).hexdigest() for n in t19} == t19
 
 
 def _logo(text: str):

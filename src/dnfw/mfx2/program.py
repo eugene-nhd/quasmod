@@ -167,7 +167,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            "amp_mask", *(f"amp_sustain{v}" for v in range(16)),
            "reverb_amp", "reverb_seen",
            "fxpeak",                                # 0.648-t11: the effects' own time, held at its peak (deadline)
-           "fxlast")                                # 0.648-t15: the effects' own time in the last frame (deadline)
+           "fxlast",                                # 0.648-t15: the effects' own time in the last frame
+           *(f"amp_kind{t}" for t in range(16)))    # T19: previous FLTR selection per FX track
 
 
 class Layout:
@@ -1390,39 +1391,25 @@ def _effects_mask(p: Prog, L: Layout) -> None:
         p.if_(0, "EQ", 1, lambda: _effects_scan(p, L), kind="i")
     else:
         _effects_scan(p, L)
-    # Disconnection or a different effect returns REVERB to automatic through.
+    # T19. Keep T8's scratch offsets. A note on the *receiving FX track*
+    # selects stock ADSR until disconnection, effect change or hard stop.
+    # A note on a source or a non-FX recipient never latches a carrier.
     p.ld(0, X["reverb_amp"])
-    p.ld(1, X["reverb_seen"])
+    p.ld(1, X["reverb_seen"])                  # tracks with unchanged FLTR
     p.iop(0, 0, "AND", 1)
+    p.ld(1, X["trgm"])
+    p.iop(0, 0, "OR", 1)
+    for key in ("fxm", "inm"):
+        p.ld(1, X[key])
+        p.iop(0, 0, "AND", 1)
     p.st(X["reverb_amp"], 0)
-
-
-def _reverb_amp_track(p: Prog, L: Layout) -> None:
-    """Remember a routed REVERB FX track's own note. Before such a note it
-    passes audio automatically; afterwards stock AMP owns the envelope, even
-    when release reaches silence. R8 is the track; preserve R2 (filter type)."""
-    X = L.X
-    p.iconst(4, 1)
-    _sh(p, 4, 4, 8)
-    p.ld(0, X["inm"])
-    p.ld(1, X["fxm"])
-    p.iop(0, 0, "AND", 1)
-    p.iop(0, 0, "AND", 4)
-
-    def routed_fx():
-        p.ld(0, X["reverb_seen"])
-        p.iop(0, 0, "OR", 4)
-        p.st(X["reverb_seen"], 0)
-        p.ld(0, X["trgm"])
-        p.iop(0, 0, "AND", 4)
-        p.ld(1, X["reverb_amp"])
-        p.iop(0, 0, "OR", 1)
-        p.st(X["reverb_amp"], 0)
-    p.ifz(0, "NE", routed_fx)
 
 
 def _effects_scan(p: Prog, L: Layout) -> None:
     A, X = L.A, L.X
+    # These IDs are contiguous except for RINGMOD, which runs in the other
+    # pass. Fail generation if another machine makes the range test invalid.
+    assert OURS == tuple(k for k in range(CHORUS, LAST + 1) if k != RINGMOD)
 
     def one():
         p.ld(8, X["t"])
@@ -1433,19 +1420,33 @@ def _effects_scan(p: Prog, L: Layout) -> None:
         def voiced():
             p.iop(10, 9, "+", 9)
             PP.half(p, 2, FILTER_WORD, 10)
-            for kind in OURS:
-                p.iconst(12, kind)
+            p.ld(8, X["t"])
+            p.iconst(4, 1)
+            _sh(p, 4, 4, 8)
 
-                def mark():
-                    p.ld(8, X["t"])
-                    p.iconst(1, 1)
-                    _sh(p, 1, 1, 8)
-                    p.ld(0, X["effm"])
-                    p.iop(0, 0, "OR", 1)
-                    p.st(X["effm"], 0)
-                    if kind == REVERB:
-                        _reverb_amp_track(p, L)
-                p.if_(2, "EQ", 12, mark, kind="i")
+            def mark(key):
+                p.ld(0, X[key])
+                p.iop(0, 0, "OR", 4)
+                p.st(X[key], 0)
+
+            def routed_fx():
+                _at(p, 1, X["amp_kind0"], 8)
+                p.ldi(1, 0, 1)
+                p.sti(0, 1, 2)
+                p.if_(2, "EQ", 1, lambda: mark("reverb_seen"), kind="i")
+            p.ld(0, X["fxm"])
+            p.iop(0, 0, "AND", 4)
+            p.ifz(0, "NE", routed_fx)
+
+            def in_range():
+                p.iconst(12, RINGMOD)
+                p.if_(2, "NE", 12, lambda: mark("effm"), kind="i")
+
+            def above_stock():
+                p.iconst(12, LAST)
+                p.if_(2, "LE", 12, in_range, kind="i")
+            p.iconst(12, CHORUS)
+            p.if_(2, "GE", 12, above_stock, kind="i")
         p.if_(9, "LT", 12, voiced, kind="i")
         p.ld(8, X["t"])
         p.iconst(12, 1)
@@ -1908,24 +1909,17 @@ def _amp_hold(p: Prog, L: Layout) -> None:
 
 
 def _fx_amp(p: Prog, L: Layout) -> None:
-    """Keep automatic routed FX open, except a REVERB explicitly triggered
-    while routed. Delay and filter-delay keep their established amp behavior."""
-    p.iop(10, 9, "+", 9)
-    PP.half(p, 2, FILTER_WORD, 10)
-    p.iconst(12, REVERB)
-
-    def reverb():
-        p.ld(8, L.X["ju"])
-        _bit(p, 0, L.X["reverb_amp"], 8)
-        p.ipass(4, 0)
-        # Injection precedes the track pass: honor this block's note as well
-        # as the remembered mode, so the first attack is never overwritten.
-        p.iconst(12, 16)
-        p.iop(10, 9, "+", 12)
-        _bit(p, 0, PP.TRIG_WORD, 10)
-        p.iop(0, 0, "OR", 4)
-        p.ifz(0, "EQ", lambda: _amp_hold(p, L))
-    p.if_(2, "EQ", 12, reverb, lambda: _amp_hold(p, L), kind="i")
+    """Stock owns a triggered FX envelope, including the first attack and
+    silence after release. Automatic routes keep their open carrier."""
+    p.ld(8, L.X["ju"])
+    _bit(p, 0, L.X["reverb_amp"], 8)
+    p.ipass(4, 0)
+    # Injection precedes _voices. Check this voice's own note immediately.
+    p.iconst(12, 16)
+    p.iop(10, 9, "+", 12)
+    _bit(p, 0, PP.TRIG_WORD, 10)
+    p.iop(0, 0, "OR", 4)
+    p.ifz(0, "EQ", lambda: _amp_hold(p, L))
 
 
 def _close_fx_amps(p: Prog, L: Layout) -> None:

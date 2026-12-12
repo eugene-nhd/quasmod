@@ -360,6 +360,19 @@ def test_mfx2_is_t16s_but_the_eqsrr_call(monkeypatch, tmp_path):
     from dnfw.waverider import dsp
     want = json.loads((ROOT / "test" / "data" / "t17" / "t16_pins.json").read_text())["sharc_files"]["mfx2.asm"]
     assert hashlib.sha256((ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm").read_bytes()).hexdigest() != want
+    # Undo only the T19 envelope/dispatch functions before applying the
+    # original T18 EQ negative control. Both old hashes remain mandatory.
+    old = vars(P).copy()
+    fixture = ROOT / "test/data/t19/fx_t18.py"
+    exec(compile(fixture.read_text(), str(fixture), "exec"), old)
+    for helper in ("_effects_mask", "_effects_scan", "_fx_amp"):
+        monkeypatch.setattr(P, helper, old[helper])
+    import gen_ping_asm
+    ping = tmp_path / "ping.asm"
+    ping.write_text(gen_ping_asm.build(), encoding="utf-8", newline="\n")
+    RJ.main([str(ping), hex(dsp.PING_SW)])
+    pins = json.loads((ROOT / "test/data/t17/t16_pins.json").read_text())["sharc_files"]
+    assert hashlib.sha256(ping.read_bytes()).hexdigest() == pins["ping.asm"]
     monkeypatch.setattr(P, "_eqsrr", lambda *a: None)
     monkeypatch.setitem(P.EST, P.MDLY, 15_000)
     out = tmp_path / "mfx2.asm"
