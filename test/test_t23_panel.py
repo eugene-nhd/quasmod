@@ -59,6 +59,41 @@ def test_drive_worker_exceptions(runner):
         runner.drive_runs(lambda: 0, fail)
 
 
+@pytest.mark.parametrize("failure", [False, True])
+def test_detent_monitor_lifetime(monkeypatch, failure):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    import emu_coupled
+    import emu_plock_detents as d
+
+    class Guest:
+        watchdog = emu_coupled.Coupled.watchdog
+
+        def __init__(self, *args, **kwargs):
+            self.cycle = self
+
+    initial = set(threading.enumerate())
+    events = []
+
+    def exercise(c, spec, lock, cleanup):
+        monitors = set(threading.enumerate()) - initial
+        assert len(monitors) == 1
+        cleanup.callback(lambda: events.append(next(iter(monitors)).is_alive()))
+        if failure:
+            raise RuntimeError("guest failed")
+        return spec
+
+    monkeypatch.setattr(emu_coupled, "Coupled", Guest)
+    monkeypatch.setattr(d, "_run", exercise)
+    for _ in range(3):
+        if failure:
+            with pytest.raises(RuntimeError, match="guest failed"):
+                d.run("build", "stock", "snap", "panel", True)
+        else:
+            assert d.run("build", "stock", "snap", "panel", True) == "panel"
+        assert not (set(threading.enumerate()) - initial)
+    assert events == [True] * 3
+
+
 def test_panel_dispatch_sites():
     spec = json.loads((ROOT / "src/dnfw/mods/waverider_code.json").read_text())
     data = bytes.fromhex(spec["c_chunk"]["code"])

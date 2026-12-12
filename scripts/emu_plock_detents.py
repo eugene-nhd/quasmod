@@ -74,13 +74,28 @@ def parse(spec: str):
 
 
 def run(build, stock, snapshot, spec, lock):
-    from emu_coupled import Coupled, SENTINEL
+    import gc
+    from contextlib import ExitStack
+    from emu_coupled import Coupled
+
+    # A pool process handles many complete guests. Retire the monitor and
+    # guest callbacks even when an assertion or an emulator call fails.
+    c = Coupled(str(build), str(snapshot), str(stock), verbose=False, dsp=False)
+    try:
+        with ExitStack() as cleanup:
+            cleanup.callback(c.watchdog())
+            return _run(c, spec, lock, cleanup)
+    finally:
+        del c
+        gc.collect()
+
+
+def _run(c, spec, lock, cleanup):
+    from emu_coupled import SENTINEL
     from emulib.live_record_machine import select_machine
     (kind, what), page, enc = parse(spec)
-    c = Coupled(str(build), str(snapshot), str(stock), verbose=False, dsp=False)
     layout = (json.loads((ROOT / "src/dnfw/mods/waverider_code.json").read_text())["layout"]
               if c.sec3 != c.stock3 else {})                    # the stock OS: stock's own commit
-    c.watchdog()
     P = c.panel.panelin
     key = lambda code: divmod(code - 1, 8)                       # noqa: E731
 
@@ -165,7 +180,8 @@ def run(build, stock, snapshot, spec, lock):
             return {"track": values[43], "locks": locks(),
                     "other": [i for i in range(101) if i != 43 and values[i] != v0[i]]}
 
-        c.uc.hook_add(UC_HOOK_CODE, on_receive, begin=received, end=received)
+        hook = c.uc.hook_add(UC_HOOK_CODE, on_receive, begin=received, end=received)
+        cleanup.callback(c.uc.hook_del, hook)
         c.machine.flush()
         rep["before"] = sample()
         rep["packets"] = packets

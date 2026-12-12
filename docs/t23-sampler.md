@@ -20,4 +20,6 @@ The plock-detents step retains the existing FX, MnM, FM and filter cases. It add
 
 With controller parallelism enabled and at least two eligible workers, the two +Drive runs can overlap within their allocated slots. The tests retain distinct logs and process traces. A full-width job still holds all slots. The gate keeps the original output order and rejects failed children and unexpected memory accesses.
 
+Each detent run unregisters its queue probe and joins its watchdog on exit, including when the emulator raises an error. A monitor for a completed guest used to retain its memory and report an idle block during later cases. The warning interval for an active guest remains ten minutes.
+
 No SHARC, shared delay, effects reserve, updater, bootloader or Overbridge change is part of T23. Simulation timings cannot be converted to physical knob latency without instrument measurements.
