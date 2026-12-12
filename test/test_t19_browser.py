@@ -41,7 +41,8 @@ typedef uint32_t u32;
 enum { FB_BANK_OFF=-6, FB_DRIVE=-5, FB_RAM=-4, FB_INCOMING=-3, FB_RECORDED=-2 };
 int smp_fb_store, smp_fb_bank_view, smp_fb_folder, visits, scans;
 u32 smp_lib_rev;
-u16 lb_list[16384];
+u16 ordered[16384], offset[128];
+const u16 *smp_lib_folder_slots(int f) { return ordered + offset[f]; }
 int parent[128], count[128], named[128], folder[16384];
 int smp_lib_folder_parent(int f) { visits++; return parent[f]; }
 int smp_lib_folder_count(int f) { return count[f]; }
@@ -55,6 +56,14 @@ int smp_slot_empty(int k) { return 1; }
 """ + source + r"""
 void check(int p) {
     int i = 0, slot, f, k;
+    /* Independent fixture for the T22 per-folder spans. The actual
+       validation and index builder have their own test. */
+    int at = 0;
+    for (f=0; f<128; f++) {
+        offset[f] = at;
+        for (k=0; k<16384; k++) if (folder[k]==f) ordered[at++] = k;
+        assert(at-offset[f] == count[f]);
+    }
     smp_fb_folder = p;
     visits = scans = 0;
     int n = smp_fb_count();
@@ -68,7 +77,7 @@ void check(int p) {
     assert(smp_fb_item(n, &slot)==-1 && slot==-1);
     assert(smp_fb_item(-1, &slot)==-1 && slot==-1);
     assert(visits<=128);
-    if (p<0) assert(!scans);
+    assert(!scans);
     visits = scans = 0;
     for (k=0; k<128; k++) {
         assert(smp_fb_count()==n);

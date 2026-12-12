@@ -778,6 +778,9 @@ int smp_held_sample_step(u32 track, int base, int delta, int opening)
 static const u8 *panel_turn D = 0;
 static int play_acc D = 0;
 static u32 play_owner D = 0xffffffffu, play_at D = 0;
+static int wofs_rem D = 0;
+static u32 wofs_owner D = 0xffffffffu;
+static const u8 *wofs_kit D = 0;
 
 int sl_panel_dispatch(void *ui, const u8 *event)
 {
@@ -786,6 +789,8 @@ int sl_panel_dispatch(void *ui, const u8 *event)
     panel_turn = knob >= 1 && knob <= 8 && *(const int *)(event + 16) != 0 ? event : 0;
     if (panel_turn && knob != 2)
         play_acc = 0;
+    if (panel_turn && knob != 8)
+        wofs_rem = 0;
     int result = ((int (*)(void *, const u8 *))0x4002C55Cu)(ui, event);
     panel_turn = saved;
     return result;
@@ -798,6 +803,35 @@ int sl_first_lock_delta(void *view, unsigned int id, int scaled)
 {
     if (!panel_turn || id == 0)
         return scaled;
+    /* T22. Stock DEPTH has a time-dependent centre pause and acceleration.
+     * Plain H on FILT/F+D is WOFS. A matched turn must move an unlocked
+     * value and a held step the same distance, regardless of packet grouping.
+     * Preserve the slow three-count step, keeping the signed remainder so
+     * a reversal cancels the previous travel. Leave stock in charge of bounds
+     * and of creating a first lock even if this packet produces zero travel. */
+    if (id == 49 && *(const int *)(panel_turn + 12) == 8) {
+        extern int smp_func_held, mfx_page_shown;
+        u32 ctx = TRACK_CTX(APP());
+        u32 track = ctx ? *(u32 *)(ctx + 60) : NV;
+        u8 *kit = SAMP_KIT;
+        int filter = kit && track < NV ? kit[52 + 1163 * track + SOUND_FILTER] : -1;
+        if ((filter == 11 || filter == 14) && !mfx_page_shown && !smp_func_held && !panel_turn[20]) {
+            struct held h;
+            u32 owner = (track << 16) | ((u32)filter << 8) | (held(&h) ? h.first + 1 : 0);
+            /* Retain an incomplete step on the same control across pauses.
+             * Resetting on a timer made separated single counts disappear. */
+            if (owner != wofs_owner || kit != wofs_kit)
+                wofs_rem = 0;
+            wofs_owner = owner;
+            wofs_kit = kit;
+            int raw = wofs_rem + *(const int *)(panel_turn + 16);
+            int steps = (raw + (raw < 0 ? -1 : 1)) / 3;
+            wofs_rem = raw - 3 * steps;
+            scaled = steps * 256;
+        } else {
+            wofs_rem = 0;
+        }
+    }
     /* PLAY is four choices, not a fine continuous parameter. Interpret its
      * physical reports before the native accelerator, equally for the live
      * sound and held locks. Two counts choose one mode; a batched fast turn

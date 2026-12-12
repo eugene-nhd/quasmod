@@ -1305,6 +1305,12 @@ int smp_fb_last_store __attribute__((section(".data"))) = 0;   /* where the top'
 #define SMP_LIB_FOLDERS 128
 #define LB_CAP 16384                            /* v0.45: the library's 16,384 (lib.c) */
 static u32 lb_marks[LB_CAP / 32] __attribute__((section(".data")));
+extern u32 smp_lib_rev;
+static int lb_marks_dirty __attribute__((section(".data"))) = 1;
+static u32 lb_marks_rev __attribute__((section(".data"))) = 0;
+static int lb_total __attribute__((section(".data"))) = 0;
+static int lb_last __attribute__((section(".data"))) = -1;
+static u16 lb_per_folder[SMP_LIB_FOLDERS] __attribute__((section(".data")));
 /* A LOAD can fill link.c's bounded queue before all selected samples fit. Keep
  * those samples selected and say that another LOAD is needed, rather than silently
  * dropping them. This is a queue retry, not a promise that the pool has room. */
@@ -1338,6 +1344,7 @@ static void lb_mark(int k, int on)
 {
     if (k < 0 || k >= LB_CAP)
         return;
+    lb_marks_dirty = 1;
     u32 b = 1u << (k & 31);
     if (on)
         lb_marks[k >> 5] |= b;
@@ -1392,6 +1399,7 @@ extern int smp_fb_moving;
 void smp_fb_unmark_all(void)
 {
     fb_load_retry = 0;
+    lb_marks_dirty = 1;
     smp_fb_moving = 0;
     for (int i = 0; i < 4; i++)
         fb_marks[i] = 0;
@@ -1475,15 +1483,46 @@ int smp_fb_mark_unused(void)
     return n;
 }
 
+/* T22. Resolve a marked +Drive slot once per selection or library change.
+ * The heading and all visible folder rows share these direct counts.
+ * As before, stale marks on deleted slots do not count. */
+static void lb_count_marks(void)
+{
+    const u32 rev = smp_lib_rev;
+    if (!lb_marks_dirty && rev == lb_marks_rev)
+        return;
+    lb_total = 0;
+    lb_last = -1;
+    for (int g = 0; g < SMP_LIB_FOLDERS; g++)
+        lb_per_folder[g] = 0;
+    for (int i = 0; i < LB_CAP / 32; i++)
+        for (u32 w = lb_marks[i], b = 0; w; w >>= 1, b++)
+            if (w & 1u) {
+                int k = 32 * i + (int)b;
+                int f = smp_lib_folder_of(k);
+                if ((unsigned)f < SMP_LIB_FOLDERS) {
+                    lb_per_folder[f]++;
+                    lb_total++;
+                    lb_last = k;
+                }
+            }
+    lb_marks_rev = rev;
+    lb_marks_dirty = 0;
+}
+
 static int fb_count_marked(int *last)
 {
-    const u32 *bits = smp_fb_store == 1 ? lb_marks : fb_marks;
-    int words = smp_fb_store == 1 ? LB_CAP / 32 : 4;
+    if (smp_fb_store == 1) {
+        lb_count_marks();
+        if (last && lb_total)
+            *last = lb_last;
+        return lb_total;
+    }
     int n = 0;
-    for (int i = 0; i < words; i++) {
-        for (u32 w = bits[i], b = 0; w; w >>= 1, b++) {
+    for (int i = 0; i < 4; i++) {
+        for (u32 w = fb_marks[i], b = 0; w; w >>= 1, b++) {
             int entry = 32 * i + (int)b;
-            if ((w & 1u) && (smp_fb_store == 1 ? smp_lib_used(entry) : !smp_slot_empty(entry))) {
+            if ((w & 1u) && !smp_slot_empty(entry)) {
                 n++;
                 if (last)
                     *last = entry;
@@ -1500,21 +1539,15 @@ int smp_fb_mark_count(void) { return fb_count_marked(0); }
 static int fb_size_d(int folder, int *marked, int deep)
 {
     int n = 0, m = 0;
-    if (smp_fb_store == 1) {                    /* v0.40: the folders it covers, then lib.c's */
-        u32 in[SMP_LIB_FOLDERS / 32];
-        for (int w_ = 0; w_ < SMP_LIB_FOLDERS / 32; w_++)
-            in[w_] = 0;                     /* counts and only the marked entries (each */
-        for (int g = 0; g < SMP_LIB_FOLDERS; g++)            /* folder row asks this, each redraw) */
+    if (smp_fb_store == 1) {
+        if (marked)
+            lb_count_marks();
+        for (int g = 0; g < SMP_LIB_FOLDERS; g++)
             if (deep ? smp_lib_folder_under(g, folder) : g == folder) {
-                in[g >> 5] |= 1u << (g & 31);
                 n += smp_lib_folder_count(g);
+                if (marked)
+                    m += lb_per_folder[g];
             }
-        for (int i = 0; i < LB_CAP / 32 && marked; i++)
-            for (u32 w = lb_marks[i], b = 0; w; w >>= 1, b++)
-                if (w & 1u) {
-                    int f = smp_lib_folder_of(32 * i + (int)b);
-                    m += f >= 0 && (in[f >> 5] >> (f & 31) & 1u);
-                }
         if (marked)
             *marked = m;
         return n;
@@ -1550,17 +1583,9 @@ static void fb_mark_d(int folder, int deep)
 void smp_fb_mark_folder(int folder) { fb_mark_d(folder, 1); }   /* a folder's row: all it holds */
 void smp_fb_mark_here(void) { fb_mark_d(smp_fb_folder, 0); }     /* v0.40: SELECT ALL in a list: its samples */
 
-static int lb_any_marks(void)
-{
-    for (int i = 0; i < LB_CAP / 32; i++)
-        if (lb_marks[i])
-            return 1;
-    return 0;
-}
-
 int smp_fb_folder_full(int folder)              /* every one of its samples marked */
 {
-    if (smp_fb_store == 1 && !lb_any_marks())   /* v0.40: (each folder row asks, each redraw) */
+    if (smp_fb_store == 1 && !smp_fb_mark_count())
         return 0;
     int m, n = fb_size(folder, &m);
     return n > 0 && m == n;
@@ -1686,13 +1711,10 @@ int smp_fb_load_project(int slot, int folder)
 
 /* the browser's items where it is: N of them; item I as a folder (-> its index, or
  * FB_INCOMING / FB_RECORDED; *slot -1) or a sample (-> -1, *slot its slot) */
-/* v0.33: a +DRIVE folder's samples, listed once (Pablo: slowdowns with a large library; the
- * browser walked all 2,048 entries for its count and again for each of its six rows, every
- * redraw). Rebuilt when the folder or the library's index changes. */
-extern u32 smp_lib_rev;
-/* v0.45: 32 KB at 16,384 entries: in the mirror (lib.c's free part, + 0x3E0000) */
-#define lb_list ((u16 *)(SMP_MIRROR + 0x3E0000u))
+/* T22. lib.c owns the 32 KiB list and groups its entries during index
+ * validation. Switching folders only selects another contiguous span. */
 static int lb_list_n __attribute__((section(".data"))) = 0;
+static const u16 *lb_list __attribute__((section(".data"))) = 0;
 static int lb_list_folder __attribute__((section(".data"))) = -100;
 static u32 lb_list_rev __attribute__((section(".data"))) = 0xFFFFFFFFu;
 
@@ -1723,13 +1745,11 @@ static int lb_directory(void)
 
 static void lb_list_make(void)
 {
+    extern const u16 *smp_lib_folder_slots(int f);
     if (lb_list_folder == smp_fb_folder && lb_list_rev == smp_lib_rev)
         return;
-    extern int smp_lib_next_used(int start);
-    lb_list_n = 0;
-    for (int k = smp_lib_next_used(0); k >= 0; k = smp_lib_next_used(k + 1))
-        if (smp_lib_folder_of(k) == smp_fb_folder)
-            lb_list[lb_list_n++] = (u16)k;
+    lb_list = smp_lib_folder_slots(smp_fb_folder);
+    lb_list_n = lb_list ? smp_lib_folder_count(smp_fb_folder) : 0;
     lb_list_folder = smp_fb_folder;
     lb_list_rev = smp_lib_rev;
 }
@@ -1810,12 +1830,19 @@ void smp_fb_quick_start(int source_slot)
     smp_fb_cur = 0;
     if (entry < 0 || smp_fb_folder < 0)
         return;
-    int rows = smp_fb_count();                  /* rebuild the folder's contiguous entry list */
-    for (int i = 0; i < lb_list_n; i++)
+    int rows = smp_fb_count();
+    int lo = 0, hi = lb_list_n;
+    while (lo < hi) {
+        int i = lo + (hi - lo) / 2;
         if (lb_list[i] == entry) {
             smp_fb_cur = rows - lb_list_n + i;
             return;
         }
+        if (lb_list[i] < entry)
+            lo = i + 1;
+        else
+            hi = i;
+    }
 }
 
 /* the item that is folder F in the list it is in (to land on it coming back up): the top's,

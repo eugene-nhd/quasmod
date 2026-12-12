@@ -10,6 +10,8 @@
         .globl  sl_first_lock_hook
 sl_first_lock_hook:
         move.l  %d0, %d4
+        cmpi.l  #49, %d2               | DEPTH: plain WOFS on FILT/F+D only (checked in C)
+        beq.s   2f
         cmpi.l  #254, %d2
         beq.s   2f
         tst.l   %d0

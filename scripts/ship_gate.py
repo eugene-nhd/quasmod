@@ -255,6 +255,8 @@ TESTS += [
     "test/test_t18_gnd_logo.py",                     # 0.648-t18: MACHINE SEL's Monomachine logo for GND-SIN and GND-NOIS
     "test/test_t19_browser.py",                      # T19: bounded folder scans, nested edits and bank A
     "test/test_t20_retrigger.py",                    # T20: reader phases, L1 bounds, routing, silent tails
+    "test/test_t21_fx_level.py",                     # T21: FX SRC and native level
+    "test/test_t22_browser.py",                      # T22: full index, cold lookups, marks, WOFS
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -365,10 +367,8 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("dtim-github", "Monomachine delay DSP sample-identical to GitHub v0.648 (SHARC)"),
        ("dtim-control-audio", "DTIM from physical encoder through sequencer and rendered audio"),
        # 0.648-t18 (owner, 2026-12-11: "Ensure encoder detent accuracy when parameter locking as well")
-       ("plock-detents", "T18 encoder detents while parameter locking (MnM Delay's nine with EQF, EQG, SRR; GND-SIN, "
-                         "GND-NOIS; stock FM Tone and Multi-Mode): no drift while the knob rests, then after every slow detent "
-                         "the lock where the knob itself lands, by its own steps only, in its own slot, the sound untouched; "
-                         "fast turns: with the knob's direction only; FM Tone against the stock OS's own knob (ColdFire)"),
+       ("plock-detents", "T22 parameter locks and encoder travel on MnM Delay, GND, stock FM and Multi-Mode, "
+                         "plus matched slow and fast WOFS endpoints on FILT and F+D (ColdFire)"),
        ("fx-level", "T21 FX SRC LEVEL/DATA reaches the active voice frame in both directions, A..H idle (ColdFire)"),
        ("functurn", "FUNC + turn (ColdFire)"),
        ("aniz", "start-up animation, every frame"),
@@ -445,6 +445,25 @@ SIDE_WIDE = frozenset({"dtim-github"})
 SIDE_MEM_GB = 2.5
 assert SIDE_STEPS <= set(EMU_ID.values()) and all("SHARC" in n for i, n in EMU if i in SIDE_STEPS)
 assert SIDE_ALONE <= set(EMU_ID.values()) and not SIDE_ALONE & SIDE_STEPS and SIDE_WIDE <= SIDE_STEPS
+
+# T22. These controllers run in separate emulator processes with distinct
+# outputs, cache names and traces. Boot is the sole writer of its stock control.
+# Keep every consumer of the shared dtim-emac calibration directory serial.
+# Both processor families share the existing side-worker and memory limits.
+INDEPENDENT_CF = ("boot", "sample-picker", "drive", "depack", "samplist", "dsp-upload")
+assert set(INDEPENDENT_CF) <= set(EMU_ID.values())
+assert not (SIDE_STEPS | SIDE_ALONE).intersection(INDEPENDENT_CF)
+
+
+def parallel_steps(todo, slots, controller_jobs):
+    """Keep result order stable. Start the longer independent controller checks first."""
+    if slots < 2:
+        return [], []
+    independent = INDEPENDENT_CF if controller_jobs else ()
+    report = [sid for sid in todo if sid in SIDE_STEPS or sid in independent]
+    queue = [sid for sid in report if sid in SIDE_STEPS]
+    queue.extend(sid for sid in independent if sid in report)
+    return report, queue
 
 
 def side_jobs() -> int:
@@ -4339,11 +4358,16 @@ def main() -> int:
                     and [c.get("machine") for c in cases] == ["ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE"]
                     and all(c.get("passed") is True and len(c.get("recorded", {})) == 2
                             and len(set(c["recorded"].values())) == 2
-                            and c["recorded"]["1"] != c.get("track_samp")
-                            and set(c.get("played", {})) == {"1", "2"}
+                            and c.get("track_samp") == 5 and 5 not in c["recorded"].values()
+                            and set(c.get("played", {})) == set(c["recorded"]) == {"1", "2"}
+                            and all(c["played"][step].get("sample") == value for step, value in c["recorded"].items())
+                            and set(c.get("played_after_reload", {})) == {"1", "2"}
+                            and all(c["played_after_reload"][step].get("sample") == value
+                                    for step, value in c["recorded"].items())
                             and c.get("idle", {}).get("locks") == {} for c in cases))
             return good, ("six sample machines: SAMP turned in LIVE RECORDING locked on its step, two steps, "
-                          "each played back with its lock; outside recording no lock" if good else message[-1200:])
+                          "both played before and after lock-table reload over a third base sample, no idle lock"
+                          if good else message[-1200:])
 
         later("samp-live-lock", samp_live_name, samp_live_name, [samp_live_cmd, sorted(live_env.items())], samp_live_body)
 
@@ -4462,7 +4486,9 @@ def main() -> int:
             report = json.loads(pld_json.read_text())
             cases = report.get("cases", [])
             good = (rc == 0 and report.get("passed") is True and report.get("build_sha256") == sha
-                    and [c.get("spec") for c in cases] == list(_pld.CASES) and all(c.get("passed") is True for c in cases))
+                    and [c.get("spec") for c in cases] == list(_pld.CASES) and all(c.get("passed") is True for c in cases)
+                    and all(c.get("wofs_endpoints") == {mode: [17152, 15616, 16384] * 2 for mode in ("live", "held")}
+                            for c in cases if c["spec"] in _pld.WOFS))
             bad = [c.get("spec") for c in cases if c.get("passed") is not True]
             return good, (f"{len(cases)} knobs: each lock still while its knob rests, then where the knob lands, its own "
                           "steps only, in its slot, the sound untouched; FM Tone as on the stock OS"
@@ -4577,9 +4603,8 @@ def main() -> int:
         ran = set()
         todo = [sid for sid, _gname in EMU if sid in plan and wanted(sid)]
         side_n = side_jobs()
-        side = [sid for sid in todo if side_n > 1 and sid in SIDE_STEPS]
+        side, side_queue = parallel_steps(todo, side_n, os.environ.get("DNFW_CF_PARALLEL") == "1")
         side_done: dict[str, tuple] = {}
-        side_queue = list(side)
         side_threads: list = []
         side_cv = threading.Condition()
         side_used = [0]                         # side slots in use (dtim-github: all of them)
@@ -4628,7 +4653,7 @@ def main() -> int:
                 gate(plan[bad[0]][0], *side_done[bad[0]])
 
         if side:
-            print(f"  (the SHARC emulator steps: {len(side)}, up to {side_n} at once beside the ColdFire steps, once "
+            print(f"  (independent emulator steps: {len(side)}, up to {side_n} at once beside the serial steps, once "
                   "the SHARC runner is done)", flush=True)
             side_threads = [threading.Thread(target=side_worker, daemon=True) for _ in range(side_n)]
             for t in side_threads:
@@ -4641,7 +4666,7 @@ def main() -> int:
             side_failed()
             alone = bool(side) and sid in SIDE_ALONE
             if alone:
-                print(f"  (the SHARC emulator steps beside wait while this one runs: it starts its own processes)",
+                print(f"  (independent emulator steps wait while this one runs: it starts its own processes)",
                       flush=True)
                 side_alone(True)
             try:
@@ -4653,7 +4678,7 @@ def main() -> int:
             sharc_failed()
             side_failed()
         if side:
-            print("  (waiting for the SHARC emulator steps)", flush=True)
+            print("  (waiting for independent emulator steps)", flush=True)
             for t in side_threads:
                 t.join()
             for sid in side:

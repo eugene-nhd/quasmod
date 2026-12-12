@@ -53,10 +53,11 @@ PACES = (("slow", 1_200_000), ("fast", 120_000))
 # the gate's list: every knob T18 adds or sits beside (MnM Delay's eight and SRR), GND-SIN's and GND-NOIS's (T17,
 # their logo T18's), and a stock control (FM Tone's A..H on SRC, the Multi-Mode filter's E) the others are held to
 _MDLY = 12
+WOFS = ("fx:11:FLTR:7", "fx:14:FLTR:7")
 STOCK_SAME = tuple(f"FM Tone:SRC:{e}" for e in range(8))
 CASES = (list(STOCK_SAME) + ["fx:0:FLTR:4"]
          + [f"fx:{_MDLY}:FLTR:{e}" for e in range(8)] + [f"fx:{_MDLY}:FLTR2:0"]
-         + ["GND-SIN:SRC:7"] + [f"GND-NOIS:SRC:{e}" for e in (0, 1, 2, 7)])
+         + ["GND-SIN:SRC:7"] + [f"GND-NOIS:SRC:{e}" for e in (0, 1, 2, 7)] + list(WOFS))
 
 
 def parse(spec: str):
@@ -136,6 +137,7 @@ def run(build, stock, snapshot, spec, lock):
         press(K_TRIG1 + STEP)
     v0 = vals()
     rep["start"] = v0
+    rep["wofs_endpoints"] = []
     for pace, gap in PACES:
         for sign, count in TURNS:
             for _ in range(count):
@@ -148,6 +150,8 @@ def run(build, stock, snapshot, spec, lock):
                     row["locks"] = {str(k): w for k, w in locks().items()}
                 rep["steps"].append(row)
             c.periods(6)
+            if spec in WOFS:
+                rep["wofs_endpoints"].append(locks().get(69) if lock else vals()[69])
     if lock:
         release(K_TRIG1 + STEP)
         tap(K_RECORD)
@@ -247,9 +251,20 @@ def judge(track, lock, stock=None, spec=""):
             facts["the stock OS's runs: no fault"] = not stock[0]["faults"] and not stock[0]["halt"] and not stock[1]["faults"]
         more, wrong_way = judge_series(spec, tv, lv, [r["sign"] for r in lock["steps"]], track["start"][int(s)], st)
         facts.update(more)
+    endpoints = {}
+    if spec in WOFS:
+        # With three counts per whole step, rounded to nearest, the net
+        # cumulative counts +8, -8, 0 must give +3, -3, 0 at BOTH paces.
+        expected = [x << 8 for x in (67, 61, 64)] * 2
+        endpoints = {"live": track.get("wofs_endpoints"), "held": lock.get("wofs_endpoints")}
+        facts["WOFS selected filter, depth slot and neutral initial value"] = (
+            slots == ["69"] and track["filter"] == lock["filter"] == parse(spec)[0][1]
+            and track["start"][69] == lock["start"][69] == 64 << 8)
+        facts["WOFS settled endpoints and reversals agree at both speeds"] = (
+            endpoints["live"] == endpoints["held"] == expected)
     ok = all(facts.values())
     return ok, facts, {"slot": slots, "lock_slots": lslots, "track_values": tv, "lock_values": lv,
-                       "wrong_way": wrong_way[:12]}
+                       "wrong_way": wrong_way[:12], "wofs_endpoints": endpoints}
 
 
 def one(args):
