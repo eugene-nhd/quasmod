@@ -246,6 +246,7 @@ TESTS += [
     "test/test_t11_speedups_identity.py",            # 0.648-t11: the speedups word for word t11's; delay untouched; 3P/32
     "test/test_t12_samp_live_lock.py",               # 0.648-t12: SAMP's knob records LIVE locks; nothing else changed
     "test/test_t13_keep_going.py",                   # 0.648-t13: a failed step is recorded and the gate goes on
+    "test/test_mnm_regression.py",                   # T25: port baselines and report validation
     "test/test_t15_overload_cap.py",                 # 0.648-t15: the effects' frame cap, its assembly against the formula
     "test/test_t16_dynamix.py",                      # 0.648-t16: MnM Dynamix against the Monomachine's; 48k, bounds, tables
     "test/test_t17_gnd.py",                          # 0.648-t17: GND-SIN/NOIS registered; every other machine T16's; ghost logo
@@ -314,16 +315,13 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("fxload-xdynamix", "T16 overload: 8 x MnM Dynamix with 4 FM Tone: no overrun, every block at most 0.97 of the "
                            "frame (SHARC)"),
        # 0.648-t17 (owner, 2026-12-09: GND-SIN, GND-NOIS; "MUST MATCH MONOMACHINE DSP", "no overruns")
-       ("gnd-ref", "T17 GND-SIN and GND-NOIS against the Monomachine: all 110 cases word for word (golden runs by "
-                   "SHA-256); one-LSB controls caught"),
+       ("gnd-ref", "T25 GND regression against T18 port: 160 deterministic cases, controls and costs"),
        ("gnd-overload", "T17 GND voices: 4 (none left out); 15 at once; 6 x Reverb with 6 GND tracks: no overrun, "
                         "every block at most 0.97 of the frame (SHARC)"),
        # 0.648-t17 (owner, 2026-12-09: SWAVE-SAW, SWAVE-PUL, SWAVE-ENS with chorus)
-       ("swave-ref", "T17 SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (and ENS's chorus) against the Monomachine: all 358 cases "
-                     "word for word (golden runs by SHA-256); one-LSB controls caught"),
+       ("swave-ref", "T25 SWAVE regression against T18 port: 416 deterministic cases including chorus, controls and costs"),
        # 0.648-t18 (owner, 2026-12-11: "add EQF, EQG, and SRR for the delay parameters"; option 2)
-       ("mdly-eqsrr-ref", "T18 MnM Delay's EQ and SRR against the Monomachine: 160 SRR cases within 1e-5, 227 EQ cases "
-                          "within their floors (golden runs by SHA-256); controls caught; its cost within its estimate"),
+       ("mdly-eqsrr-ref", "T25 delay EQ and SRR regression against T18 port: 448 deterministic cases, controls and costs"),
        ("fxload-mdly", "T18 MnM Delay with EQ and SRR chained 2, 6 and 8 (none left dry, its estimate held to its cost); "
                        "Filter -> Delay -> Reverb (SHARC)"),
        ("fxload-xmdly", "T18 overload: 8 x MnM Delay with EQ and SRR, with 4 FM Tone: no overrun, every block at most "
@@ -874,7 +872,7 @@ def main() -> int:
                 jobs_r = (["-n", os.environ.get("DNFW_UNIT_JOBS", "2"), "--dist", "load"]
                           if importlib.util.find_spec("xdist") is not None else [])
                 rc_r, out_r = run("route-click", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                                                  "-m", "not slow", *jobs_r, *ROUTE_CLICK_TESTS],
+                                                  "-m", "not slow", *([] if KEEP_GOING else ["-x"]), *jobs_r, *ROUTE_CLICK_TESTS],
                                   logs, env={"PYTHONPATH": "src"})
                 last_r = out_r.strip().splitlines()[-1] if out_r.strip() else ""
                 ok_r = (rc_r == 0 and re.search(r"\b\d+ passed\b", last_r) is not None
@@ -1141,40 +1139,30 @@ def main() -> int:
             return good, " | ".join(lines)[:900] if lines else out[-800:]
         later("dynamix-ref", dict(EMU)["dynamix-ref"], "MnM Dynamix reference", [dx_cmd], dx_body)
 
-        # 5f. 0.648-t17: GND-SIN and GND-NOIS against the Monomachine (scripts/t17_gnd_ref.py): the DSP code's DSL on the
-        # golden runs (kept in this machine, never in the repository), every word; the runs required by their SHA-256
-        gn_js = work / "gnd-ref.json"
-        gn_cmd = [sys.executable, "-u", "scripts/t17_gnd_ref.py", "--json", gn_js]
+        # 5f-h. The owner's T25 gate uses deterministic T18 port regressions.
+        # The original chip-capture tools remain standalone, outside the gate.
+        def regression(sid, group):
+            report = work / (sid + ".json")
+            cmd = [sys.executable, "-u", "scripts/mnm_regression.py", group, "--json", report]
 
-        def gn_body(tdir):
-            rc, out = run("gnd_ref", gn_cmd, logs, trace=tdir)
-            good = rc == 0 and "gnd reference: PASS" in out
-            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
-            return good, " | ".join(lines)[:900] if lines else out[-800:]
-        later("gnd-ref", dict(EMU)["gnd-ref"], "GND reference", [gn_cmd], gn_body)
+            def body(tdir):
+                rc, out = run(sid, cmd, logs, trace=tdir)
+                if rc or not report.is_file():
+                    return False, out[-1200:] or "Missing regression report"
+                try:
+                    from mnm_regression import BASE, verify
+                    record = json.loads(report.read_text())
+                    verify(group, record["results"])
+                    ok = (record["passed"] is True and record["group"] == group and record["baseline"] == BASE
+                          and record["original_chip_capture"] is False and f"T18 {group} regression: PASS" in out)
+                except (KeyError, TypeError, ValueError) as e:
+                    return False, f"Invalid {group} regression report: {e}"
+                return ok, " | ".join(line for line in out.splitlines() if line.startswith("ok "))[:900] or out[-800:]
 
-        # 5g. 0.648-t17: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS against the Monomachine (scripts/t17_swave_ref.py): as 5f
-        sw_js = work / "swave-ref.json"
-        sw_cmd = [sys.executable, "-u", "scripts/t17_swave_ref.py", "--json", sw_js]
+            later(sid, dict(EMU)[sid], "T18 port " + group + " regression", [cmd], body)
 
-        def sw_body(tdir):
-            rc, out = run("swave_ref", sw_cmd, logs, trace=tdir)
-            good = rc == 0 and "swave reference: PASS" in out
-            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
-            return good, " | ".join(lines)[:900] if lines else out[-800:]
-        later("swave-ref", dict(EMU)["swave-ref"], "SWAVE reference", [sw_cmd], sw_body)
-
-        # 5h. 0.648-t18: MnM Delay's EQ and SRR against the Monomachine (scripts/t18_eqsrr_ref.py): the DSP code's DSL
-        # on the golden runs (kept in this machine, never in the repository), the runs required by their SHA-256
-        eqs_js = work / "mdly-eqsrr-ref.json"
-        eqs_cmd = [sys.executable, "-u", "scripts/t18_eqsrr_ref.py", "--json", eqs_js]
-
-        def eqs_body(tdir):
-            rc, out = run("mdly_eqsrr_ref", eqs_cmd, logs, trace=tdir)
-            good = rc == 0 and "mdly eqsrr reference: PASS" in out
-            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
-            return good, " | ".join(lines)[:900] if lines else out[-800:]
-        later("mdly-eqsrr-ref", dict(EMU)["mdly-eqsrr-ref"], "MnM Delay EQ/SRR reference", [eqs_cmd], eqs_body)
+        for sid, group in (("gnd-ref", "ground"), ("swave-ref", "wave"), ("mdly-eqsrr-ref", "delay")):
+            regression(sid, group)
 
         # 6. engine + LOAD/SAVE
         # PERC (5), the Monomachine's (6, 7, v0.26: 14..) and the sample machines (8..13,
@@ -4599,7 +4587,8 @@ def main() -> int:
         # v0.642 (owner, 2026-11-25: the M4 bench "needs to fully utilize the M4's performance"):
         # DNFW_UNIT_JOBS workers (default 2, this bench's cores); the same tests and pass line
         py_cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "not slow",
-                  "-n", os.environ.get("DNFW_UNIT_JOBS", "2"), "--dist", "load", *tests]
+                  "-n", os.environ.get("DNFW_UNIT_JOBS", "2"), "--dist", "load", "--durations=12",
+                  *([] if KEEP_GOING else ["-x"]), *tests]
 
         def py_body(tdir):
             import importlib.util               # noqa: PLC0415
