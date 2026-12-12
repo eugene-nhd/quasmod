@@ -46,12 +46,13 @@ Gate, 2026-12-11: GATE FAILED. 125 checks: 122 PASS, 1 n/a (DSP data tables, not
 ## Gate status
 
 The full gate ran on this exact build. No load project overran, and the emulator booted it from reset to its UI
-without a fault. Two checks failed. Both trace to the gate's own scripts, not to a fault found in the firmware:
+without a fault. Two checks failed. Both traced to the gate's own scripts, not to a fault found in the firmware:
 
 - **MACHINE SEL check, 2 of its 13 parts.** Its list of expected start values did not include the five new machines,
-  and its routing check looked at track 1, which no longer held the FX machine. The repaired check has not finished
-  running yet.
-- **SWAVE CPU guard check, heaviest settings.** It never ran, because its title was too long to be a file name. It
-  has since passed when run on its own with a shorter title.
+  and its routing check looked at track 1, which no longer held the FX machine.
+- **SWAVE CPU guard check, heaviest settings.** It never ran, because its title was too long to be a file name.
 
-A build is only cleared by a full gate run with no failures, so this version stays a pre-release until it has one.
+Both checks were repaired and run again on 2026-12-12, on the same `.syx`, and both pass. Together with the first run's
+other results, that is 124 PASS and 1 n/a of 125. The repaired gate scripts are not in this source yet.
+
+A build is only cleared by one full gate run with no failures, so this version stays a pre-release until it has one.
