@@ -514,14 +514,31 @@ static int locked(void *view, u32 id)
     return flag != 0;
 }
 
+/* Clip once. The canvas stores two vertical 32-bit words per column.
+ * Invert a partial or full word at a time. Keep rows 54 through 63 intact. */
 static void invert(void *c, int x0, int y0, int x1, int y1)
 {
     const int *cv = (const int *)c;
     u32 *bits = (u32 *)cv[4];
-    for (int x = x0; x <= x1; x++)
-        for (int y = y0; y <= y1; y++)
-            if (x >= 0 && y >= 0 && x < cv[1] && y < cv[2] && y <= 53)
-                bits[x * cv[3] + (y >> 5)] ^= 0x80000000u >> (y & 31);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= cv[1]) x1 = cv[1] - 1;
+    if (y1 >= cv[2]) y1 = cv[2] - 1;
+    if (y1 > 53) y1 = 53;
+    if (x0 > x1) return;
+    while (y0 <= y1) {
+        int end = y0 | 31;
+        if (end > y1) end = y1;
+        u32 mask = (0xffffffffu >> (y0 & 31)) & (0xffffffffu << (31 - (end & 31)));
+        u32 *p = bits + x0 * cv[3] + (y0 >> 5);
+        int remaining = x1 - x0;
+        for (;;) {
+            *p ^= mask;
+            if (!remaining--) break;
+            p += cv[3];
+        }
+        y0 = end + 1;
+    }
 }
 
 /* v0.48 (impbox: "no numbers show below [the knob] when moving or locking parameter values
@@ -1193,6 +1210,18 @@ int smp_list_visible(void)
 {
     u32 now = *(volatile u32 *)0x4058E8D4u;
     return smp_lst_open && lst_seen_draw == wr_draws && now - lst_seen_at < 3000u;
+}
+
+/* Called by wr_screen only after excluding menus that own the controls.
+ * Publish a byte to the timer task. The UI alone walks stock view objects. */
+volatile u8 smp_d_owner __attribute__((section(".data"))) = 0xff;
+
+int smp_list_on_screen(void)
+{
+    extern int smp_question_up(void);
+    if (lst_seen_draw == wr_draws && smp_list_view && !smp_question_up())
+        smp_d_owner = (u8)list_trk;
+    return smp_list_visible();
 }
 
 /* The OS 1.17 sample list clips the first six rows below its bank strip. */

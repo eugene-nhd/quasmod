@@ -766,6 +766,20 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "panel clock rollover keeps the encoder release debounce in the same epoch",
          bytes.fromhex("23c0466758b0"))
 
+    # T23. Execute the unmodified range check, atomic drain and queue
+    # dispatch on an additional D-only pass while sample selection owns D.
+    _need(content, 0x4011F6FE, bytes.fromhex("b0b94029eb80"), "panel divider compare")
+    _need(content, 0x4011F70E, bytes.fromhex("428247f94000189640c146fc2700"), "stock all-encoder loop")
+    _need(content, 0x4011F730, bytes.fromhex("4292226a000446c14a806746"), "stock atomic read and clear")
+    _need(content, 0x4011F77E, bytes.fromhex("4e93508f5282508a"), "stock queue call and next record")
+    _need(content, 0x4011F78C, bytes.fromhex("42b9445a0d8c4cd70c0c4fef00104e75"), "panel reset and exit")
+    edit(0x4011F704, bytes.fromhex("4ef9") + _long(csyms["smp_panel_due"]) + bytes.fromhex("4e714e71"),
+         "SAMP on SRC can drain pending encoder D on intermediate panel ticks",
+         bytes.fromhex("6500008c45f946675814"))
+    edit(0x4011F786, bytes.fromhex("4ef9") + _long(csyms["smp_panel_next"]),
+         "finish a single D turn without advancing the other encoders or resetting the panel divider",
+         bytes.fromhex("700ab082668a"))
+
     # v0.22: the RECORDER's screen -- its keys and knobs, its draw, FUNC + VOICE
     _need(content, UI_POP_SITE - 6, bytes.fromhex("48794059d214"), "the UI loop pushes its queue")
     _need(content, UI_POP_SITE + 6, bytes.fromhex("588f72292440"), "... then takes the item: moveq #41 ; movea d0,a2")
@@ -1069,6 +1083,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "smp_retries", "smp_saved", "smp_boot", "smp_save_recording", "smp_save_mark", "smp_load", "smp_lstate",
                  "rec_overlay", "rec_src", "rec_dest", "smp_ram", "rec_phase", "trim_slot",
                  "trim_n", "trim_s", "trim_e", "nm_cur", "nm_text", "slc_state", "slc_page_seen", "slc_seen_draw", "slc_letgo", "slc_open_track",
+                 "smp_panel_due", "smp_panel_next", "smp_d_owner", "smp_list_draw",
                  "smp_analyse", "smp_analysis", "smp_onsets", "smp_slice_grid", "smp_slices_set", "smp_slices_get",
                  "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_knob_seq", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
                  "jmp_on", "jmp_armed", "jmp_pending", "jmp_count", "jmp_last", "jmp_loaded", "jmp_dirty",

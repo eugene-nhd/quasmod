@@ -257,6 +257,7 @@ TESTS += [
     "test/test_t20_retrigger.py",                    # T20: reader phases, L1 bounds, routing, silent tails
     "test/test_t21_fx_level.py",                     # T21: FX SRC and native level
     "test/test_t22_browser.py",                      # T22: full index, cold lookups, marks, WOFS
+    "test/test_t23_panel.py",                        # T23: sample D reversals and scheduler failures
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -367,8 +368,8 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("dtim-github", "Monomachine delay DSP sample-identical to GitHub v0.648 (SHARC)"),
        ("dtim-control-audio", "DTIM from physical encoder through sequencer and rendered audio"),
        # 0.648-t18 (owner, 2026-12-11: "Ensure encoder detent accuracy when parameter locking as well")
-       ("plock-detents", "T22 parameter locks and encoder travel on MnM Delay, GND, stock FM and Multi-Mode, "
-                         "plus matched slow and fast WOFS endpoints on FILT and F+D (ColdFire)"),
+       ("plock-detents", "T23 parameter locks and encoder travel on MnM Delay, GND, stock FM and Multi-Mode, "
+                         "WOFS endpoints on FILT and F+D, and continuous sample D on six DT2 engines (ColdFire)"),
        ("fx-level", "T21 FX SRC LEVEL/DATA reaches the active voice frame in both directions, A..H idle (ColdFire)"),
        ("functurn", "FUNC + turn (ColdFire)"),
        ("aniz", "start-up animation, every frame"),
@@ -462,8 +463,39 @@ def parallel_steps(todo, slots, controller_jobs):
     independent = INDEPENDENT_CF if controller_jobs else ()
     report = [sid for sid in todo if sid in SIDE_STEPS or sid in independent]
     queue = [sid for sid in report if sid in SIDE_STEPS]
-    queue.extend(sid for sid in independent if sid in report)
+    cf = [sid for sid in independent if sid in report]
+    if cf:
+        # A full-width task drains all preceding workers. Avoid a second
+        # tail of long panel jobs behind it. Keep the fixed reporting order.
+        queue = cf[:3] + [s for s in queue if s not in SIDE_WIDE] + cf[3:] + [
+            s for s in queue if s in SIDE_WIDE]
     return report, queue
+
+
+def drive_runs(first, nested):
+    """Two isolated ColdFire processes. Keep the caller's trap accounting."""
+    import concurrent.futures as futures
+
+    def other():
+        ident = threading.get_ident()
+        try:
+            return nested()
+        finally:
+            trap = LOWTRAP.pop(ident, None)
+            if trap:
+                LOWTRAP.setdefault(parent, []).extend(trap)
+
+    parent = threading.get_ident()
+    with futures.ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(other)
+        primary = first()
+        return primary, future.result()
+
+
+def step_slots(sid, slots, pair):
+    if sid in SIDE_WIDE:
+        return slots
+    return 2 if pair and sid == "drive" else 1
 
 
 def side_jobs() -> int:
@@ -2177,7 +2209,17 @@ def main() -> int:
                           "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--json", njs_, "--png-dir", work / "drive_nest"]
 
                 def d_body(tdir):
-                    rc, out = run("+drive browser", d_cmd, logs, env=EMU_ENV, trace=tdir)
+                    def browser():
+                        return run("+drive browser", d_cmd, logs, env=EMU_ENV, trace=tdir)
+
+                    def folders():
+                        return run("+drive nested folders", dn_cmd, logs, env=EMU_ENV, trace=tdir)
+
+                    if pair_drive and nest and mem_available_gb() >= 2 * SIDE_MEM_GB:
+                        (rc, out), second = drive_runs(browser, folders)
+                    else:
+                        rc, out = browser()
+                        second = None
                     why, good = out[-800:], False
                     if rc == 0 and djs.exists():
                         r = json.loads(djs.read_text())
@@ -2206,7 +2248,7 @@ def main() -> int:
                         good = all(facts.values())
                         why = f"{facts} d0={d0} mem={m}"
                     if good and nest:
-                        rc, out = run("+drive nested folders", dn_cmd, logs, env=EMU_ENV, trace=tdir)
+                        rc, out = second if second is not None else folders()
                         r = json.loads(njs_.read_text()) if njs_.exists() else {}
                         good = rc == 0 and bool(r.get("ok")) and len(r.get("facts", {})) >= 24
                         why = (json.dumps({k: v for k, v in r.get("facts", {}).items() if not v})[:900]
@@ -4487,6 +4529,12 @@ def main() -> int:
             cases = report.get("cases", [])
             good = (rc == 0 and report.get("passed") is True and report.get("build_sha256") == sha
                     and [c.get("spec") for c in cases] == list(_pld.CASES) and all(c.get("passed") is True for c in cases)
+                    and all(c.get("slot") == ["43"] and c.get("packets") == [list(_pld.SAMPLE_TURNS)] * 2
+                            and c.get("track_values") == c.get("lock_values") == [x << 8 for x in _pld.SAMPLE_SLOTS]
+                            and c.get("settled") == c.get("released") == [
+                                {"track": 1280, "locks": {}, "other": []},
+                                {"track": 1024, "locks": {"43": 1280}, "other": []}]
+                            for c in cases if c["spec"] in _pld.SAMPLE_D)
                     and all(c.get("wofs_endpoints") == {mode: [17152, 15616, 16384] * 2 for mode in ("live", "held")}
                             for c in cases if c["spec"] in _pld.WOFS))
             bad = [c.get("spec") for c in cases if c.get("passed") is not True]
@@ -4604,6 +4652,7 @@ def main() -> int:
         todo = [sid for sid, _gname in EMU if sid in plan and wanted(sid)]
         side_n = side_jobs()
         side, side_queue = parallel_steps(todo, side_n, os.environ.get("DNFW_CF_PARALLEL") == "1")
+        pair_drive = "drive" in side and nest and side_n >= 2
         side_done: dict[str, tuple] = {}
         side_threads: list = []
         side_cv = threading.Condition()
@@ -4618,7 +4667,7 @@ def main() -> int:
                     while True:
                         if side_stop.is_set() or not side_queue:
                             return
-                        need = side_n if side_queue[0] in SIDE_WIDE else 1
+                        need = step_slots(side_queue[0], side_n, pair_drive)
                         if (not side_paused[0] and side_used[0] + need <= side_n
                                 and mem_available_gb() >= SIDE_MEM_GB):
                             sid = side_queue.pop(0)

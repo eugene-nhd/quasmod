@@ -316,3 +316,57 @@ smp_panel_clock_wrap:
         lea     16(%sp), %sp
         rts
         .size smp_panel_clock_wrap,.-smp_panel_clock_wrap
+
+        .text
+        .balign 2
+        .globl smp_panel_due
+        .type smp_panel_due,@function
+| Stock 1.11 panel task, after its tick/divisor compare. A reversal while D
+| already has a pending delta is discarded in the stock UART handler. On
+| sampler SRC, drain just D on intermediate ticks via the stock send body.
+| Preserve the regular all-knob pass, the push debounce and the +/-30 clamp.
+| Both entries are jumps. The panel task saves d2-d3/a2-a3 and restores
+| them at 0x4011f792. No UI work or view access occurs in the timer.
+smp_panel_due:
+        bcc.s   .Lpanel_all
+        tst.l   0x46675834
+        beq.s   .Lpanel_return
+        moveq   #15, %d0
+        cmp.b   smp_d_owner, %d0
+        bcs.s   .Lpanel_return
+        move.b  0x42431a6c, %d0
+        cmp.b   smp_d_owner, %d0
+        bne.s   .Lpanel_return
+        tst.l   smp_func_held
+        bne.s   .Lpanel_return
+        move.l  smp_held_hi, %d0
+        btst    #12, %d0
+        bne.s   .Lpanel_return
+        moveq   #4, %d2
+        lea     0x46675834, %a2
+        lea     .Lpanel_one, %a3
+        jmp     0x4011f716
+.Lpanel_one:
+        jmp     0x40001896
+.Lpanel_all:
+        lea     0x46675814, %a2
+        jmp     0x4011f70e
+.Lpanel_return:
+        jmp     0x4011f792
+        .size smp_panel_due,.-smp_panel_due
+
+        .globl smp_panel_next
+        .type smp_panel_next,@function
+| The normal pass uses queue_send directly. The one-item pass uses a tail
+| jump to the same routine. a3 survives the call and tags this pass without
+| touching the stack, the regular tick counter or any shared scratch word.
+smp_panel_next:
+        cmpa.l  #0x40001896, %a3
+        bne.s   .Lpanel_return
+        moveq   #10, %d0
+        cmp.l   %d2, %d0
+        beq.s   .Lpanel_done
+        jmp     0x4011f716
+.Lpanel_done:
+        jmp     0x4011f78c
+        .size smp_panel_next,.-smp_panel_next
