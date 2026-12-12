@@ -753,6 +753,10 @@ def main() -> int:
         beginning. Ensure that the run doesn't stop if a fail is detected"): an early check records its
         result and the run goes on, so one run shows every failure. Any failure still ends the run with
         GATE FAILED and DO NOT FLASH, and no record is written beside the build"""
+        if not ok and not KEEP_GOING:
+            # The explicit stop policy covers the opening routing checks too.
+            early_failed.append(name)
+            gate(name, False, detail)
         results[name] = ("PASS: " if ok else "FAIL: ") + detail
         print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}\n"
               + ("" if ok else "  (an early check: the run goes on, but this build cannot clear)\n"), flush=True)
@@ -4700,6 +4704,8 @@ def main() -> int:
                     res = (False, f"the step raised {type(e).__name__}: {e}")
                 with side_cv:
                     side_done[sid] = res
+                    if not res[0] and not KEEP_GOING:
+                        side_stop.set()
                     side_used[0] -= need
                     side_cv.notify_all()
 
@@ -4738,6 +4744,7 @@ def main() -> int:
                       flush=True)
                 side_alone(True)
             try:
+                side_failed()                  # one may have failed while waiting for exclusive use
                 gate(gname, *cached(cname, cmds, body))
             finally:
                 if alone:
@@ -4749,6 +4756,7 @@ def main() -> int:
             print("  (waiting for independent emulator steps)", flush=True)
             for t in side_threads:
                 t.join()
+            side_failed()                      # report the cause before any cancelled queue entry
             for sid in side:
                 gate(plan[sid][0], *side_done.get(sid, (False, "the step did not run")))
                 ran.add(sid)

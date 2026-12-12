@@ -54,6 +54,21 @@ def test_stop_at_first_still_stops():
     assert ns["failed"] == ["bad"]
 
 
+@pytest.mark.parametrize("keep", [True, False])
+def test_opening_checks_honor_stop_policy(keep):
+    ns = _gate(keep)
+    ns["early_failed"] = []
+    exec(compile(ast.Module(body=[_fn("early")], type_ignores=[]), "ship_gate.py", "exec"), ns)
+    ns["early"]("first", True, "ok")
+    if keep:
+        ns["early"]("second", False, "broken")
+    else:
+        with pytest.raises(Stop):
+            ns["early"]("second", False, "broken")
+    assert ns["early_failed"] == ["second"]
+    assert ns["results"] == {"first": "PASS: ok", "second": "FAIL: broken"}
+
+
 def test_sharc_failures_do_not_stop_the_coldfire_steps_when_keeping_going():
     calls = []
     ns = {"KEEP_GOING": True, "sharc_box": [(False, "part: broke")], "gate": lambda *a: calls.append(a)}

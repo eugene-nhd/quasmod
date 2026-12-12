@@ -374,6 +374,28 @@ def test_mfx2_is_t16s_but_the_eqsrr_call(monkeypatch, tmp_path):
         assert hashlib.sha256((json.dumps(obj, indent=2) + "\n").encode()).hexdigest() == obj_hash
 
     pins = json.loads((ROOT / "test/data/t17/t16_pins.json").read_text())["sharc_files"]
+    # Check the current emitters and their actual assembled objects before
+    # any historical substitutions. These pins are independent of the DSL.
+    historical("smp", dsp.SMP_SW, gen_smp_asm.build(),
+               "68b3b2521727e51d5578569eb3e1c1a693de053fc858be1719c7625f0a469969",
+               "4d5bab3b4092f012e8432dd1f9aa32914a5c3ccde01e5fb6831fbe8949278a01")
+    historical("mfx2", dsp.MFX2_SW, P.program(P.dsp_layout()),
+               "34042a5bf4e60c347393370ad2b7f94a14233167d4db7c1f0852ca237cf45064",
+               "5635937de3b61a15eb615ffeea44a8b09bcb2e175fc8ebd88f866d01bcc6e2ae")
+    # Only the final FX feed gain operation was added in T24. Removing this
+    # call must produce the original T20 object, including every delay opcode.
+    monkeypatch.setattr(P, "_finish_fx_feed", lambda p, L: None)
+    historical("mfx2", dsp.MFX2_SW, P.program(P.dsp_layout()),
+               "f54093379ee1ee1e99222027fa970d0bee277d8caa436f452e2a5be0e41eca6c",
+               "24663985aa9cc0b92f2beefdd82af303992aa7581126fc469f0e4924818702aa")
+    with monkeypatch.context() as undo:
+        fixture = ROOT / "test/data/t25/reader_t24.py"
+        old = vars(sampler).copy()
+        exec(compile(fixture.read_text(), str(fixture), "exec"), old)
+        undo.setattr(sampler, "render", old["render"])
+        historical("smp", dsp.SMP_SW, gen_smp_asm.build(),
+                   "48f997878b8658f5cb071e33c4428190ad3eb1795ba34f7bfd56599fa4e4501c",
+                   "697bb985fd828cef23cc8edb5047d4491bc4682a96c7a687c9ade106c2d5b2ee")
     with monkeypatch.context() as undo:
         fixture = ROOT / "test/data/t20/reader_t19.py"
         old = vars(sampler).copy()

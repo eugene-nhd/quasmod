@@ -1114,7 +1114,9 @@ def _batch_i16(p: Prog, L: Layout) -> None:
     rows across positions. Restrict this to exact binary steps from phase
     zero so all 64 positions are identical to advance(), including the end.
     The retrigger's two passes still have their own voice and fade state.
-    Keeps I2 (voice), I4 (output) and I5 (decimator)."""
+    Keeps I2 (voice), I4 (output) and I5 (decimator). Only I1 streams
+    through the scratch blocks. The caller can leave circular lengths
+    on I0 and I3, so use fixed displacements for all their reads."""
     C = L.C
     p.iconst(8, 0)
     v(p, 0, "frac")
@@ -1160,23 +1162,23 @@ def _batch_i16(p: Prog, L: Layout) -> None:
         p.iop(8, 8, "+", 12)
         p.iconst(10, L.T["poly"])
         p.iconst(12, PHASE_ROWS)
-        p.seti(3, 12)
+        p.seti(1, 12)
         p.ipass(15, 14)
 
         def copy_row():
-            p.seti(1, 10)
+            p.seti(3, 10)
             for k in range(POLY_TAPS):
-                p.ldi(0, k, 1)
-                p.stpost(3, 0)
+                p.ldi(0, k, 3)
+                p.stpost(1, 0)
             p.iop(10, 10, "+", 13)
         p.loop_r(15, None, copy_row)
         p.iconst(12, PHASE_TICKS)
-        p.seti(0, 12)
+        p.seti(1, 12)
 
         def position():
             p.iconst(12, -4)
             p.iop(12, 8, "AND", 12)
-            p.seti(1, 12)
+            p.seti(0, 12)
             p.iconst(12, 2)
             p.iop(13, 8, "AND", 12)
             p.iop(8, 8, "+", 12)
@@ -1187,26 +1189,28 @@ def _batch_i16(p: Prog, L: Layout) -> None:
                 for k in range(POLY_TAPS):
                     j = first + k
                     if not k or j % 2 == 0:
-                        p.ldpost(6, 1)
+                        p.ldi(6, j // 2, 0)
                     if j % 2:
                         p.iop(k, 6, "AND", 10)
                     else:
                         p.lsh(k, 6, 16)
                     p.float_(k, k, 12)
             p.ifz(13, "EQ", lambda: pcm(0), lambda: pcm(1))
-            p.iconst(12, PHASE_ROWS)
-            p.seti(3, 12)
+            p.iconst(13, PHASE_ROWS)
             p.ipass(15, 14)
 
             def phase():
+                p.seti(3, 13)
                 p.fconst(7, 0.0)
                 for k in range(POLY_TAPS):
-                    p.ldpost(6, 3)
+                    p.ldi(6, k, 3)
                     p.fop(6, k, "*", 6)
                     p.fop(7, 7, "+", 6)
+                p.iconst(12, 4 * POLY_TAPS)
+                p.iop(13, 13, "+", 12)
                 # Keep all six source registers live for the next phase.
                 _floor16(p, 9, 10)
-                p.stpost(0, 7)
+                p.stpost(1, 7)
             p.loop_r(15, None, phase)
         p.loop_r(11, None, position)
         p.iconst(8, 1)
@@ -1345,7 +1349,7 @@ def render(p: Prog, L: Layout) -> None:
     def sample(batch):
         if batch:
             for word in ("x", "y"):
-                p.ldpost(0, 3)
+                p.ldpost(0, 1)
                 p.st(C[word], 0)
         else:
             ordinary_pair()
@@ -1367,7 +1371,7 @@ def render(p: Prog, L: Layout) -> None:
         out(p, L, 0)
     def cached():
         p.iconst(12, PHASE_TICKS)
-        p.seti(3, 12)
+        p.seti(1, 12)                         # decimate, faded and out preserve I1
         p.loop_r(4, 32, lambda: sample(True))
     p.call("batch_i16", lambda: _batch_i16(p, L))
     p.ifz(8, "NE", cached, lambda: p.loop_r(4, 32, lambda: sample(False)))

@@ -82,6 +82,40 @@ def test_unsupported_input_never_attempts_a_batch(key,value):
     assert not p.mem.w and p.r[8] == 0
 
 
+@pytest.mark.parametrize("rate", [0.25, 0.5, 1.0, 2.0])
+def test_linear_pcm_reader_through_retrigger(monkeypatch, rate):
+    """Exercise the real render and the scalar fallback, including the second fade pass."""
+    rng = random.Random(25)
+    pcm = [rng.randint(-32768, 32767) / 32768 for _ in range(2048)]
+    fast = sl.Harness(0, [pcm], [rate], [sm.FMT_I16])
+    slow = sl.Harness(0, [pcm], [rate], [sm.FMT_I16])
+    for voice in fast, slow:
+        voice.defaults()
+    hits = []
+    original = s._batch_i16
+
+    def observe(p, layout):
+        original(p, layout)
+        if p.r[8]:
+            hits.append(tuple(p.mem.get(s.PHASE_TICKS + 4*k) for k in range(64)))
+
+    def state(voice):
+        return tuple(voice.mem.get(base + k) for base, size in
+                     ((voice.L.state, s.STATE_STRIDE), (voice.L.dec, s.DEC_STRIDE), (sl.BUF, 128))
+                     for k in range(0, size, 4))
+
+    for block in range(9):
+        with monkeypatch.context() as m:
+            m.setattr(s, "_batch_i16", observe)
+            fast.block(sm.TYPE_OF["ONESHOT"], 60.0, block in (1, 5))
+        with monkeypatch.context() as m:
+            m.setattr(s, "_batch_i16", lambda p, L: p.iconst(8, 0))
+            slow.block(sm.TYPE_OF["ONESHOT"], 60.0, block in (1, 5))
+        assert state(fast) == state(slow), block
+    assert len(hits) >= 2 and any(any(ticks) for ticks in hits)
+    assert fast.steps < slow.steps
+
+
 @pytest.mark.parametrize("kind", [0, 1])
 def test_single_owner_as_full_scan(monkeypatch,kind):
     L = fx.dsp_layout()
