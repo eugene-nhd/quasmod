@@ -1860,6 +1860,57 @@ def _sig(p: Prog) -> None:
     p.loop_r(10, 32, one, one=12, fast=True)     # 0.648-t10: the count by Rn = Rn - 1 (bit-exact)
 
 
+# After summation the voice compensation in _hop_gain can push a legal FX
+# send over the injection limit. A single word at 64 would lose the entire
+# transfer. Only that case gets a common gain on its 32 samples. Invalid
+# blocks stay invalid for inject(). Keep the original guard independent.
+_FX_FEED_WILD = 0x49000000  # 2**19, above the largest legal compensated sum
+assert 16 * 16 / (LANE_LEVEL * CHAIN_GAIN * VOL_FLOOR) < 2**19
+
+
+def _finish_fx_feed(p: Prog, L: Layout) -> None:
+    """R8 is the destination. Leave in-range transfers and nonfinite data untouched."""
+    _inj(p, L, 1, 8)
+    p.iconst(13, 0x7FFFFFFF)
+    p.iconst(2, 0)
+
+    def peak():
+        p.ldpost(0, 1, "T24 completed FX send")
+        p.iop(0, 0, "AND", 13)
+        p.iop(2, 2, "MAX", 0)
+
+    p.loop_r(10, 32, peak, one=12, fast=True)
+    p.iconst(1, INJ_LIMIT << 23)
+
+    def over():
+        p.iconst(3, _FX_FEED_WILD)
+
+        def scale():
+            # The same reciprocal refinement as _hop_gain. Leave 16 binary32
+            # steps below 64 for rounding in the reciprocal and multiplies.
+            p.iconst(12, RECIP_SEED)
+            p.iop(4, 12, "-", 2)
+            p.fconst(6, 2.0)
+            for _ in range(3):
+                p.fop(5, 2, "*", 4)
+                p.fop(5, 6, "-", 5)
+                p.fop(4, 4, "*", 5)
+            p.fconst(5, 64.0 - 2**-14)
+            p.fop(4, 4, "*", 5)
+            _inj(p, L, 1, 8)
+
+            def apply():
+                p.ldpost(0, 1)
+                p.fop(0, 0, "*", 4)
+                p.sti(-1, 1, 0)
+
+            p.loop_r(10, 32, apply, one=12, fast=True)
+
+        p.if_(2, "LT", 3, scale, kind="i")
+
+    p.if_(2, "GE", 1, over, kind="i")
+
+
 def _signatures(p: Prog, L: Layout) -> None:
     """v0.642, the end of our pass: each voice given a block next block (X injm, injv), its mono block as we
     leave it (sa, sb). A voice that renders nothing (the FX machine, MIDI, PERC before its tables) still has
@@ -1891,7 +1942,13 @@ def _signatures(p: Prog, L: Layout) -> None:
             # loop's clearing, so the clearing is last: still zero.)
             # Non-FX recipients still need the ordinary sample signature.
             _bit(p, 0, X["fxm"], 8)
-            p.ifz(0, "NE", lambda: (p.iconst(8, 0), p.iconst(9, 0)), measured)
+
+            def fx_feed():
+                _finish_fx_feed(p, L)
+                p.iconst(8, 0)
+                p.iconst(9, 0)
+
+            p.ifz(0, "NE", fx_feed, measured)
             p.ld(11, X["t"])
             _at(p, 1, X["sa0"], 11)
             p.sti(0, 1, 8)

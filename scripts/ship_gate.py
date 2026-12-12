@@ -143,6 +143,7 @@ import t8_dcut_validation                                  # noqa: E402,F401
 import t8_stress_validation                                # noqa: E402,F401
 import t8_native_clip                                      # noqa: E402,F401
 import t8_amp_validation                                   # noqa: E402,F401
+import emu_t24_fx_return                                  # noqa: E402,F401
 
 MAIN_BASE = 0x40000400
 # CODE chunks that hold only data, reached through a pointer and never jumped to.
@@ -258,6 +259,9 @@ TESTS += [
     "test/test_t21_fx_level.py",                     # T21: FX SRC and native level
     "test/test_t22_browser.py",                      # T22: full index, cold lookups, marks, WOFS
     "test/test_t23_panel.py",                        # T23: sample D reversals and scheduler failures
+    "test/test_t24_fx_sum.py",                       # T24: completed FX feeds, signal shape and invalid data
+    "test/test_t24_route_load.py",                   # T24: check delivery and playback cost together
+    "test/test_t24_native_return.py",                # T24: native last-return and provenance failures
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -2971,6 +2975,10 @@ def main() -> int:
                       "--digikit", a.digikit_sharc, "--build", a.build,
                       "--main", bdir / "section_3_MAIN_OS.bin", "--global-frame", t8_amp_globals,
                       "--json", t8_amp_json]
+        t24_out = work / "t24-fx-return.json"
+        t24_cmd = [a.sharc_py, "-u", "scripts/emu_t24_fx_return.py", "--image", a.stock, "--build", a.build,
+                   "--digikit", a.digikit_sharc, "--global-frame", t8_amp_globals, "--amp", t8_amp_json,
+                   "--controller", snap, "--json", t24_out]
 
         def t8_amp_body(tdir):
             rc, out = run("T8 reverb native global FX frame", t8_amp_globals_cmd, logs, env=ui_env, trace=tdir)
@@ -2994,10 +3002,21 @@ def main() -> int:
                     stock_sha256=hashlib.sha256(pathlib.Path(a.stock).read_bytes()).hexdigest())
             except (ValueError, TypeError, KeyError) as error:
                 return False, f"invalid reverb envelope evidence: {error}"
-            return True, "22 assembled-DSP checks on both SIMD recipient lanes: routing, gate-off, retrigger and reset"
+            rc, out = run("T24 native FX return", t24_cmd, logs, trace=tdir)
+            if rc or not t24_out.is_file():
+                return False, out[-1600:]
+            try:
+                emu_t24_fx_return.validate_report(json.loads(t24_out.read_text()),
+                    build_sha256=sha, section7_sha256=hashlib.sha256(sec7).hexdigest(),
+                    global_frame_sha256=hashlib.sha256(t8_amp_globals.read_bytes()).hexdigest(),
+                    snapshot_sha256=hashlib.sha256(t8_amp_json.with_suffix(".native-init.snap").read_bytes()).hexdigest())
+            except (ValueError, TypeError, KeyError, OSError) as error:
+                return False, f"invalid native FX return: {error}"
+            return True, ("22 assembled-DSP checks on both SIMD recipient lanes: routing, gate-off, retrigger and reset"
+                          " | XM8F: 112 transfers and six active blocks on both channels")
 
         later("t8-reverb-amp", dict(EMU)["t8-reverb-amp"], "T8 reverb AMP",
-              [t8_amp_globals_cmd, t8_amp_cmd, [sha], sorted(ui_env.items())], t8_amp_body)
+              [t8_amp_globals_cmd, t8_amp_cmd, t24_cmd, [sha], sorted(ui_env.items())], t8_amp_body)
 
         t8_stress_json = work / "t8-fx-stress.json"
         t8_globals_json = work / "t8-fx-native-globals.json"
