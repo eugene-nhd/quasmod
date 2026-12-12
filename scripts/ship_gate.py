@@ -340,7 +340,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("settle-mnmB", "T17 round 2 guard estimate: VO-6 and FM+ never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
        ("settle-mnmC", "T17 round 2 guard estimate: GND-SIN and GND-NOIS never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
        ("settle-mnmD", "T17 round 2 guard estimate: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (defaults) never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
-       ("settle-mnmDX", "T17 round 2 guard estimate: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (heaviest, top note) never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
+       ("settle-mnmDX", "T17 round 2 guard estimate: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (heaviest, top note) never cost more than the guard expected where it expected less than T17; each settles; no more left out than T17 (SHARC)"),
        ("settle-sweepA", "T17 round 2 guard estimate, knobs and note swung with no note between: SID, WAVE, DDRW, DENS never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
        ("settle-sweepB", "T17 round 2 guard estimate, knobs and note swung with no note between: VO-6 and FM+ never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
        ("settle-sweepC", "T17 round 2 guard estimate, knobs and note swung with no note between: GND-SIN and GND-NOIS never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
@@ -713,7 +713,7 @@ def main() -> int:
             except Exception as e:              # noqa: BLE001
                 import traceback                # noqa: PLC0415
                 tb = traceback.format_exc()
-                (logs / f"crash-{''.join(c if c.isalnum() else '_' for c in name)}.log").write_text(tb)
+                (logs / f"crash-{''.join(c if c.isalnum() else '_' for c in name)[:200]}.log").write_text(tb)
                 ok, detail = False, f"the step raised {type(e).__name__}: {e} | {tb.strip().splitlines()[-3:]}"
         else:
             ok, detail = body(tdir)
@@ -740,6 +740,10 @@ def main() -> int:
 
     def later(sid, gname, cname, cmds, body):
         assert EMU_ID.get(gname) == sid, (sid, gname)
+        # 0.648-t18: CNAME is the step's file name in the reuse cache (gate_cache.py: 255 bytes at most, ".json"
+        # among them). T17's SWAVE guard step (heaviest) had 256 and failed with no verdict after eight hours:
+        # checked here, in the setup, before any step runs
+        assert len(cname.encode()) <= 250, f"{sid}: its name is too long for its cache file ({len(cname.encode())})"
         plan[sid] = (gname, cname, cmds, _frozen(body))
 
     sharc = None
@@ -3185,6 +3189,21 @@ def main() -> int:
         tr_cmd = [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
                   "--mod-types", ",".join(map(str, mb_types)), "--png-dir", work / "machines" / "tracks", "--json",
                   work / "machines-tracks.json"]
+        # 0.648-t18: since T17 our types are more than the 16 tracks, so the power-on above leaves the last six out
+        # and has SWAVE-ENS, no longer the FX machine, on track 1 (ROUTE AUDIO TO's OUT box checks read track 1's
+        # page as the FX machine's: the first T18 gate run). A second power-on: the FX machine on track 1, each type
+        # the first one had no track for after it, stock's FM Tone (0) on the rest; those types' pages drawn from it,
+        # and ROUTE AUDIO TO run on it
+        mb2_rest = mb_types[16:]
+        mb2_types = [21, *mb2_rest, *([0] * (15 - len(mb2_rest)))]
+        assert 21 in mb_types and len(mb2_types) == 16 and set(mb_types) <= {*mb_types[:16], *mb2_types}
+        mb2_snap = work / "machines-boot2.snap"
+        mb2_cmd = [a.venv, "-u", "scripts/emu_machine_boot.py", "--build", bdir, "--stock", stock_sec,
+                   "--snapshot", ROOT.parent / "digikit/out/snapshots/dn2-1.11/boot400M.snap",
+                   "--types", ",".join(map(str, mb2_types)), "--out", mb2_snap, "--json", work / "machines-boot2.json"]
+        tr2_cmd = [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb2_snap, "--stock", stock_sec,
+                   "--mod-types", ",".join(map(str, [21, *mb2_rest])), "--png-dir", work / "machines" / "tracks2",
+                   "--json", work / "machines-tracks2.json"]
         MS_SHARDS = ((0, 5), (5, 9), (9, 13), (13, 17), (17, len(_cfm.LIST_NEW)))
         assert MS_SHARDS[-1][1] == len(_cfm.LIST_NEW) >= 17
         ms_cmds = [(f"MACHINE SEL {lo + 1}-{hi}",
@@ -3231,7 +3250,7 @@ def main() -> int:
         # mockup entered by his keys, a loop and a sixth target refused, the DSP's record, closed and reopened
         rt_cmd = None
         if "rt_mask" in lay:
-            rt_cmd = [a.venv, "-u", "scripts/emu_route_screen.py", "--snapshot", mb_snap, "--stock", stock_sec,
+            rt_cmd = [a.venv, "-u", "scripts/emu_route_screen.py", "--snapshot", mb2_snap, "--stock", stock_sec,
                       "--png-dir", work / "route", "--json", work / "route.json"]
         # v0.645 (owner, 2026-11-27: "Add a page indicator on the right"; then "please remove the yes: routing text as
         # it's just visible in page 2"): the FX page's two page marks, kept while a knob shows its value, TRACK
@@ -3263,9 +3282,10 @@ def main() -> int:
 
         def mb_body(tdir):
             import concurrent.futures as _cf    # noqa: PLC0415  (the standard library's, not ours)
-            rc, out = run("machines: power-on", mb_cmd, logs, env=MB_ENV, trace=tdir)
-            if rc != 0 or "machine boot: PASS" not in out:
-                return False, "power-on: " + " | ".join(ln.strip() for ln in out.splitlines()
+            for nm, cmd in (("power-on", mb_cmd), ("power-on 2", mb2_cmd)):
+                rc, out = run(f"machines: {nm}", cmd, logs, env=MB_ENV, trace=tdir)
+                if rc != 0 or "machine boot: PASS" not in out:
+                    return False, f"{nm}: " + " | ".join(ln.strip() for ln in out.splitlines()
                                                          if "FAIL" in ln)[:600] + " ... " + out[-400:]
             # (name, command, what its log must say): the longest first
             parts = [(f"machines: {n}", c, ("machine sweep: PASS", "FLTR list sweep"))
@@ -3276,6 +3296,7 @@ def main() -> int:
             if cue_cmd:
                 parts.append(("machines: the FX page's cue and page marks", cue_cmd, ("fx cue: PASS",)))
             parts.append(("machines: our tracks' pages", tr_cmd, ("machine sweep: PASS", "our machines' pages")))
+            parts.append(("machines: our tracks' pages 2", tr2_cmd, ("machine sweep: PASS", "our machines' pages")))
             if mf_cmd:
                 n0, c0 = mf_cmds[0]
                 parts.append((f"machines: {n0}", c0, ("machine sweep: PASS", "FLTR list sweep")))
@@ -3284,7 +3305,7 @@ def main() -> int:
             # DN2_SLOTS_WANT: how many could, written here); without it, `jobs` at once as before
             want_f, grant_f = os.environ.get("DN2_SLOTS_WANT"), os.environ.get("DN2_SLOTS_GRANT")
             lent = bool(want_f and grant_f)
-            print(f"  (machines: {len(parts)} parts from the one power-on, "
+            print(f"  (machines: {len(parts)} parts from the two power-ons, "
                   + (f"up to {jobs} at once as the bench lends cores)" if lent else f"{jobs} at once)"), flush=True)
 
             def one(part):
@@ -3331,7 +3352,8 @@ def main() -> int:
                     fails = [ln.strip() for ln in out_.splitlines() if ln.strip().startswith("FAIL")
                              or "Traceback" in ln or "Error" in ln]
                     bad.append(f"{name.split(': ', 1)[1]}: " + (" | ".join(fails[:6]) or out_[-300:].strip()))
-            said = (f"a power-on with types {mb_types} on the tracks, each track of ours drawn, and all "
+            said = (f"two power-ons, types {mb_types[:16]} then {mb2_types} on the tracks, each track of ours "
+                    f"drawn, and all "
                     f"{len(_cfm.LIST_NEW)} rows of MACHINE SEL's own list picked: no read below 0x40000000 "
                     "by our code, no EXCEPTION")
             if mf_cmd:
@@ -3348,11 +3370,12 @@ def main() -> int:
             if cue_cmd:
                 said += ("; 0.648-t14: stock's page dots on the FX page (1 of 2, kept while a knob shows its value) "
                          "and TRACK ROUTING (2 of 2), as stock's two-page FLTR page; no YES:ROUTING text in the bar")
-            said += f" ({len(parts)} parts at once from the one power-on)"
+            said += f" ({len(parts)} parts from the two power-ons)"
             return not bad, (said if not bad else f"{len(bad)} of {len(parts)} parts failed: " + " || ".join(bad))
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
               "every machine, MACHINE SEL's own list (ColdFire)",
-              [mb_cmd, tr_cmd, *ms_cmd, *(mf_cmd or []), rt_cmd, cue_cmd, sorted(MB_ENV.items())], mb_body)
+              [mb_cmd, mb2_cmd, tr_cmd, tr2_cmd, *ms_cmd, *(mf_cmd or []), rt_cmd, cue_cmd, sorted(MB_ENV.items())],
+              mb_body)
 
         # 6q. v0.33: the sample pages driven at random (scripts/emu_fuzz_ui.py: SAMP turns,
         # the list, the browser and its menu, page and [TRIG] keys, MACHINE SEL, the machine

@@ -57,8 +57,9 @@ LOW_END = 0x3FFFFFFF                        # below DDR: nothing of ours may rea
 VOICE_SETUP = 0x5D20
 VOICE = (6, 0)                              # [VOICE], code 49
 # v0.640 (owner, 2026-11-24: "all instruments added should have unison set to 1"): every machine picked,
-# stock's, the Machinedrum's and the FX machine's (21) included
-VOICES_START = {t: 1 for t in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21)}
+# stock's, the Machinedrum's and the FX machine's (21) included (0.648-t18: and T17's five, 22-26, missing from
+# this table: the first gate run called SWAVE-SAW's VOICES 1 wrong on a track that was at DYN before the pick)
+VOICES_START = {t: 1 for t in (*range(17), *range(18, 27))}
 # v0.645 (owner, 2026-11-27, on rc4's M4 run, where the FX machine (21) picked from its new place in the list left
 # VOICES at DYN: "i wouldnt consider that a fail. i think that has no effect"): the FX machine's VOICES is not checked
 VOICES_ANY = {21}
