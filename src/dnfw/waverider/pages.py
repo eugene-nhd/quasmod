@@ -49,7 +49,7 @@ LOAD = 0x4670C000                 # RAM above BSS, clear of every declared range
 # v0.13: the C page renderer is a CODE chunk of its own, well above the others (it outgrew
 # the room after this assembly, LOAD + 0x600 .. PING's chunk)
 C_LOAD = 0x46AC0000                # clear of the emulator harnesses' stack and scratch (0x46a00000..)
-C_SPAN = 0x35000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). MD graphics still end below the pool mirror.
+C_SPAN = 0x36000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). T27: +4 KB for TRIG MODE SLICES (T26's renderer 217,004 B left 84 B). MD graphics still end below the pool mirror.
 C_END = 0x46710000                # the platform runtime starts here
 ACTIVE_TRACK = 0x42431A6C         # byte: the UI's active track, 0..15
 KIT_POINTER = 0x800052A0          # the live kit; sound t at + 52 + 1163 t

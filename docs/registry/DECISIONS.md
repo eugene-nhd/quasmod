@@ -67,3 +67,10 @@ On December 2, 2026 the owner requested publication of the validated RC7 source 
 ## D-43 · v0.648 stable
 
 The owner promoted the gate-cleared 0.648 T2 RC7 image to v0.648 stable. The stable release uses the same firmware source, patcher ZIP and SysEx hash recorded for RC7. The patcher shows v0.648 and the instrument displays the embedded build ID `0.648-t2`. [Release record](../../FIRMWARE.md#v0648)
+
+## D-44 · 0.648-t27 SLICES trig mode (owner, 2026-12-13)
+
+The owner asked for the Digitakt II's SLICES trig mode on top of T26 ("works exactly like a digitakt 2's slice trig
+mode would work"), in an independent folder, with an updated final gate to run and an UNVALIDATED SysEx of the build.
+The SysEx is marked UNVALIDATED / PRE-GATE — DO NOT FLASH until the full gate clears that exact file (D-01, D-02).
+DSP section 7 stays T26's byte for byte. Saving the mode as SLICES is left open (O-17).

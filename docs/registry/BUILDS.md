@@ -36,3 +36,9 @@ the file itself, and the verdict from its `.gate.json` (or "pre-gate" with the o
 ## v0.647 development validation
 
 The handoff contains source, patches, tests and emulator evidence. Target sections assembled for local validation belong to the disposable bench. B-17 records the preceding v0.646 release. B-18 records the full gate result on RC2.
+
+## 0.648-t27
+
+| label | version | date | verdict | sha256 | where | what it is |
+|---|---|---|---|---|---|---|
+| B-20 | 0.648-t27 | 2026-12-13 | **pre-gate** (UNVALIDATED / PRE-GATE — DO NOT FLASH; given at the owner's request, D-44) | `4d1b76d851a799c4` | private, `DN2mod-work/v0648-t27/` | T26 plus TRIG MODE SLICES (F-73). Section 7 is T26's byte for byte. |

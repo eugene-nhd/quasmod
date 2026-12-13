@@ -133,3 +133,9 @@ YES on an occupied held slot confirms it. YES on an empty slot and FUNC+YES on a
 - **F-24, sequencer.** PAGE + TRIG toggles page loops. Held-trig locks retain per-step values. A live knob overdub preserves previously recorded steps.
 - **F-11, Monomachine delay.** DTIM bends repeats when the delay time changes, including when a sweep reverses direction. Standalone Delay and both Flt+Dly variants use the corrected timing.
 - **Samples.** Marking a file advances to the next entry. Hold encoder A to continue marking files. FUNC + YES opens the SAMPLES manager. The ordinary sampler SRC encoders use a finer response.
+
+## 0.648-t27 candidate
+
+| label | feature | status | since | code | checks | notes |
+|---|---|---|---|---|---|---|
+| F-73 | TRIG MODE SLICES on SLICE and GRID tracks, as the Digitakt II's: [TRIG 1..16] play slice page x 16 + k at the track's pitch, keys past the last slice play nothing, PAGE steps 16 slices and wraps, slice keys blue (49) and PAGE 33/10/2, LIVE RECORDING stores an explicit SLCE lock on the recorder's step (overdub replaces it, other locks stay). Other tracks read TRACKS. | IN (pre-gate) | 0.648-t27 | `csrc/sampler/slice_mode.c`, `csrc/sampler/slice_mode.S`, `src/dnfw/waverider/coldfire.py` (block 0.648-t27) | `slicemode` G-79, `slicekeys`, `live-record`, `kbrec` | `docs/t27-slices.md`; the mode is not saved as SLICES (O-17) |
