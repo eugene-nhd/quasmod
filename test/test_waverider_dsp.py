@@ -113,12 +113,12 @@ def test_the_eight_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     # the sample machines (8..13) and the Monomachine's (6, 7, 14..) borrow PERC's engine
     # slot; nothing reads past slot 7
     assert dsp.SMP_ENGINE_SLOT == 5
-    assert all(lookup[1 + t] == 5 for t in (*dsp.SMP_TYPES, *dsp.MNM_TYPES))
+    assert all(lookup[1 + t] == 5 for t in (*dsp.SMP_TYPES, *dsp.MNM_TYPES, *dsp.FASCIA_TYPES))
     # v0.640: the FX machine on PERC's slot too, where nothing renders it (dnfw.mfx.fxmachine)
     from dnfw.mfx import fxmachine as FXM
     assert lookup[1 + FXM.FX_TYPE] == 5
     assert all(v in (0, k) for k, v in enumerate(lookup[1:])
-               if k not in dsp.SMP_TYPES and k not in dsp.MNM_TYPES and k != FXM.FX_TYPE) and max(lookup) <= 7
+               if k not in dsp.SMP_TYPES and k not in dsp.MNM_TYPES and k != FXM.FX_TYPE and k not in dsp.FASCIA_TYPES) and max(lookup) <= 7
     assert bootstream.read_span(built, dsp.sw_to_load(dsp.LOOKUP_SITE_SW), 6) == dsp.objects()["lookup_ptr"]
     # v0.632: the stock filter map stays stock; its base pointer (sw 0x1c2c37) moves to a 16-entry
     # copy, stock's value for every type but the Monomachine effects' (6..10), which read 0 (no filter)

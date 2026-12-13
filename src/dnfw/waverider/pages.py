@@ -58,7 +58,8 @@ NEW_TYPE, CLONE = 5, 1
 from ..mnm import machines as _mnm_types
 from ..sampler import machines as _smp
 from ..mfx import fxmachine as _fxm             # noqa: E402
-TYPES_LAST = max(13, *_mnm_types.TYPES, _fxm.FX_TYPE)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
+from ..fascia import machines as _fsc     # v0.45: FASCIA, type 18 (kind 14)
+TYPES_LAST = max(13, *_mnm_types.TYPES, _fxm.FX_TYPE, _fsc.TYPE)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
                                   # SLICE, had been left out here: its track got WaveTone's pages;
                                   # v0.26: the Monomachine's from 14 on)
 GET_SHORT_NAME = 0x400372DA
@@ -364,6 +365,15 @@ SMP_SUBTITLES = tuple(n.capitalize() for n in _smp.NAMES)
 SMP_REC_IDS = tuple(r for r, _sh, _lo in _smp.REC_PAGE)            # every sample machine's page 2
 
 
+def fsc_named() -> dict[int, tuple[str, str]]:
+    """v0.45: record -> (long, short) on a FASCIA track: its 24 controls (dnfw.fascia.machines),
+    and every other record its sound has on our pages' slots named "-" (WaveTone's it leaves
+    unused, FM Tone's on slots 50..64 it does not use), so wr_lfo_mask leaves them out"""
+    out = {_fsc.SLOTS[c][0]: (_fsc.LONG_NAMES[c], c) for c in _fsc.CONTROLS}
+    out.update({r: (UNUSED_LONG, UNUSED_SHORT) for r in _fsc.UNUSED_RECORDS})
+    return out
+
+
 def smp_named(name: str) -> dict[int, tuple[str, str]]:
     """record -> (long, short) on a sample machine's track"""
     out = {r: (lo, sh) for r, sh, lo in _smp.PAGES.get(name, _smp.PAGES["ONESHOT"]) if r}
@@ -432,15 +442,17 @@ def c_header() -> str:
     # by kind (is_wr: the type - 4), from 1: PERC, the sample machines at SMP_FIRST_KIND..,
     # the Monomachine's at MNM_KINDS
     # (a sample machine's kind is its type - 4: 4..9)
+    fsc = fsc_named()
+    order = sorted(set(order) | set(fsc))
     by_kind = {1: wr, **{_smp.TYPE_OF[n] - 4: m for n, m in zip(_smp.NAMES, smp)},
-               **{kd: m for kd, m in zip(MNM_KINDS, mnm)}}
+               **{kd: m for kd, m in zip(MNM_KINDS, mnm)}, _fsc.KIND: fsc}
     # v0.635: FLEX's kind 13 (type 17) is no machine now: its row names nothing (LOAD makes such
     # a track a ONESHOT, so no track has it); every other kind 1..n is a machine's
     retired = _smp.RETIRED_TYPE - 4
     if retired in by_kind:
         raise ValueError(f"kind {retired} is a machine's again")
     by_kind[retired] = {}
-    for kd in [3, 10, 11, 12, 14, 15, 16]:
+    for kd in [3, 10, 11, 12, 15, 16]:
         by_kind.setdefault(kd, {})  # ep/va: MnM machines removed, their types load as ONESHOT
     # v0.640: the FX machine's kind has no controls: its SYN page is drawn by page.c (fx_page_draw), and
     # every record is "-" for it (wr_lfo_mask leaves those out of the LFO's destinations)
@@ -461,7 +473,8 @@ def c_header() -> str:
             f"#define WR_KINDS {len(kinds)}\n#define WR_FX_KIND {_fxm.FX_TYPE - 4}\n"
             f"static const char *const wr_named_long[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 0) for m in kinds)}}};\n"
             f"static const char *const wr_named_short[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 1) for m in kinds)}}};\n"
-            + perc_c_header() + smp_c_header() + mnm_c_header())
+            + perc_c_header() + smp_c_header() + mnm_c_header() + _fsc.c_header()
+            + f"#define WR_NAMED_LO {min(order)}\n#define WR_NAMED_HI {max(order)}\n")
 
 
 def smp_c_header() -> str:
@@ -653,6 +666,9 @@ def source(page_draw: int) -> str:
                               f"    .long {TAG}" for k, entries in enumerate(SMP_PAGES))
     smp_page_data += ("\nsmp_rec_descriptor:\n    .long smp_rec_title, smp_rec_subtitle\n"
                       f"    .long {', '.join(str(e) for e in SMP_REC_IDS)}\n    .long {TAG}")
+    fsc_page_data = "\n".join(f"    .long fsc_title_{k}, fsc_subtitle_{k}\n"
+                              f"    .long {', '.join(str(_fsc.SLOTS[c][0]) for c in page)}\n"
+                              f"    .long {TAG}" for k, page in enumerate(_fsc.PAGES.values()))
     return f"""
 | -- the active track's machine, as ours: d0 = its type - 4 for types 5..{TYPES_LAST}: 1 PERC,
 | 4..9 the sample machines (8..13), 2, 3 and 10.. the Monomachine's (6, 7, 14..), else 0;
@@ -688,7 +704,12 @@ wr_count:
     bne.s   3f
     moveq   #{len(PAGES)},%d0
     rts
-3:  moveq   #2,%d1                         | d0 = kind - 1: 1, 2 and 9.. the Monomachine's
+3:  moveq   #{_fsc.KIND - 1},%d1                        | v0.45: FASCIA: its three pages
+    cmp.l   %d1,%d0
+    bne.s   11f
+    moveq   #{len(_fsc.PAGES)},%d0
+    rts
+11: moveq   #2,%d1                         | d0 = kind - 1: 1, 2 and 9.. the Monomachine's
     cmp.l   %d1,%d0
     bls.s   4f
     moveq   #8,%d1
@@ -731,7 +752,18 @@ wr_page:
 | test (MNM_KINDS), as wr_label's; v0.59 took "9.. -> 2.." by arithmetic, which FLEX's kind 13
 | between VO-6 (12) and FM+ (14..16) broke. (v0.635: kind 13, type 17, is no machine now:
 | the stored-sound LOAD makes it a ONESHOT; were it met here, it reads the stock empty page)
-5:
+5:  moveq   #{_fsc.KIND - 1},%d1                        | v0.45: FASCIA: its descriptor n
+    cmp.l   %d1,%d0
+    bne.w   12f
+    move.l  %sp@(16),%d0
+    moveq   #{len(_fsc.PAGES)},%d1
+    cmp.l   %d1,%d0
+    bcc.w   6b
+    moveq   #44,%d1
+    mulu.w  %d1,%d0
+    addi.l  #fsc_descriptors,%d0
+    bra.w   2f
+12:
 {mnm_page_pick}
     moveq   #3,%d1
     cmp.l   %d1,%d0
@@ -863,12 +895,16 @@ mnm_descriptors:
 {mnm_page_data}
 smp_descriptors:
 {smp_page_data}
+fsc_descriptors:
+{fsc_page_data}
 {_rep("subtitle", SUBTITLE)}
 {chr(10).join(_rep(f"mnm_title_{k}", t) for k, t in enumerate(MNM_TITLES))}
 {chr(10).join(_rep(f"mnm_subtitle_{k}", t) for k, t in enumerate(MNM_SUBTITLES))}
 {chr(10).join(_rep(f"smp_title_{k}", t) for k, t in enumerate(SMP_TITLES))}
 {chr(10).join(_rep(f"smp_subtitle_{k}", t) for k, t in enumerate(SMP_SUBTITLES))}
 {_rep("smp_rec_title", "REC")}
+{chr(10).join(_rep(f"fsc_title_{k}", t) for k, t in enumerate(_fsc.PAGE_TITLES))}
+{chr(10).join(_rep(f"fsc_subtitle_{k}", t) for k, t in enumerate(_fsc.PAGE_SUBTITLES))}
 {_rep("smp_rec_subtitle", "Recorder")}
 {chr(10).join(_rep(f"title_{k}", t) for k, t in enumerate(TITLES))}
 {strings}
