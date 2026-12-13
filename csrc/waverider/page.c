@@ -639,9 +639,12 @@ void wr_page_draw(void *view, void *canvas)
     wr_names();
     if (kind == WR_FX_KIND) {                   /* v0.640: the FX machine's page (md_page.c) */
         extern int fx_page_draw(void *view, void *canvas);
-        if (!fx_page_draw(view, canvas))
+        /* The FX page already draws LEV. Stock's left meter would cover
+         * the track, octave and FX > THRU labels. Keep it on fallback only. */
+        if (!fx_page_draw(view, canvas)) {
             TEXT(canvas, FONT, 64, 30, CENTRED, "FX: ROUTE TRACKS IN (SETUP)");
-        ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
+            ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
+        }
         return;
     }
     if (kind == 1) {                            /* v0.20: the Machinedrum's own screen */

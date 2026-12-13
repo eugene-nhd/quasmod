@@ -33,8 +33,22 @@ def trace():
     levels = [100, 100, 100, 98, 96, 94, 92, 94, 94, 96, 98, 100, 102]
     return dict(image="sample", faults=[], halt=None, descriptor=[0] * 8 + [10], extra_page_empty=True,
                 inert=list(range(8)), events=[[9, d] for d in FX["DELTAS"]],
+                oled=[[FX["FX_BADGE"], n] for n in (40, 36, 40)],
                 levels=[dict(ui=x << 8, frame=(x << 8) - 4, voice=0, track=1, type=21, slots="unchanged")
                         for x in levels])
+
+
+def test_rejects_obscured_thru_or_stale_meter():
+    report = trace()
+    # T25 captured at the same level with track 1 feeding FX track 2.
+    report["oled"][0][0] = "326a979863bc7d0fcdeea0a083d432b8af17b3627d979f2db95c92e4c4480696"
+    assert not FX["qualifies"](report, "sample")
+    report = trace()
+    report["oled"][1][1] = 40
+    assert not FX["qualifies"](report, "sample")
+    report = trace()
+    del report["oled"]
+    assert not FX["qualifies"](report, "sample")
 
 
 def test_requires_image_and_trajectory():

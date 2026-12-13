@@ -13,6 +13,15 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "src")]
 
 TRACK = 1  # Idle voices can map to track 0.
 DELTAS = (-8,) * 6 + (8,) * 6
+# T26. The reviewed TRK:02 / FX / >FX / FX>THRU crop, in OLED coordinates.
+# Exclude the varying title, tempo, transpose display, level bar and routes.
+FX_BADGE = "708b2000cb897f50496522f79debc16f1b349c1137ed9242e3775dc989c87b62"
+
+
+def fx_oled(lit):
+    badge = bytes((x, y) in lit for y in range(32, 63) for x in range(47))
+    meter = sum((x, y) in lit for y in range(17, 30) for x in range(37, 41))
+    return [hashlib.sha256(badge).hexdigest(), meter]
 
 
 def qualifies(report, image_sha):
@@ -25,6 +34,9 @@ def qualifies(report, image_sha):
         return False
     rows = report.get("levels", [])
     if len(rows) != len(DELTAS) + 1:
+        return False
+    endpoints = (rows[0], rows[len(DELTAS) // 2], rows[-1])
+    if report.get("oled") != [[FX_BADGE, 4 * (13 * r["ui"] // 32512)] for r in endpoints]:
         return False
     if any(not (0 <= v <= 32512) for r in rows for v in (r["ui"], r["frame"])):
         return False
@@ -113,7 +125,14 @@ def measure(a):
     report = dict(image=hashlib.sha256(a.build.read_bytes()).hexdigest(), main=hashlib.sha256(c.sec3).hexdigest(),
                   descriptor=list(struct.unpack(">9I", c.read(page + 8, 36))),
                   extra_page_empty=(page != EMPTY_PAGE and other == EMPTY_PAGE and c.read(other + 8, 36) == bytes(36)),
-                  inert=[], levels=[])
+                  inert=[], levels=[], oled=[])
+
+    def capture(name):
+        panel.screen(name)
+        pixels = panel.panel.lit(bytes(panel.capture.frames[-1]))
+        report["oled"].append(fx_oled(pixels))
+
+    capture("fx_track_02")
     address = c.long(KIT) + 52 + STRIDE * TRACK + 20
 
     def slots():
@@ -158,7 +177,8 @@ def measure(a):
         c.periods(10 if at_end else 2)
         sample(settle=at_end)
         if at_end:
-            panel.screen(f"fx_level_{k}")
+            capture(f"fx_level_{k}")
+    print("FX badge and LEV pixels at start, down, up", report["oled"], flush=True)
     report.update(events=events, faults=c.faults(), halt=c.halt)
     report["passed"] = qualifies(report, report["image"])
     return report
