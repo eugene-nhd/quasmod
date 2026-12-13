@@ -141,7 +141,7 @@ def test_rows_5_to_12_of_the_name_table(applied):
     # v0.26: 6, 7 (and 14..) the Monomachine's machines (RESONATOR's and CZ's until v0.25)
     # v0.634: PERC is MACHINEDRUM (owner)
     assert CF.MACHINE_NAMES[5] == ("Machinedrum", "MD") and CF.MACHINE_NAMES[13] == ("Slice", "SLC")
-    assert CF.MACHINE_NAMES[6] == ("SID 6581", "SID") and CF.MACHINE_NAMES[7] == ("DPRO Wave", "DPW")
+    assert CF.MACHINE_NAMES[6] == ("SID 6581", "SID") and 7 not in CF.MACHINE_NAMES   # ep/va: only SID kept
     for row in CF.NEW_TYPES:
         # v0.635: FLEX's type 17 is no machine: its row is ONESHOT's, the same two strings
         lo, sh = (n.encode() + b"\0" for n in CF.MACHINE_NAMES[CF.ROW_OF[row]])

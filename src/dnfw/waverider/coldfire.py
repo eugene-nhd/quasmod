@@ -64,7 +64,7 @@ MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  _fxm.FX_TYPE: (_fxm.LONG_NAME, _fxm.SHORT_NAME)}                       # v0.640: FX
 # v0.635: FLEX's type 17 is no machine (dnfw.sampler.machines.RETIRED_TYPE): LOAD makes it a
 # ONESHOT, so no sound in RAM has it; its row in the type tables is ONESHOT's (the same names)
-ROW_OF = {t: t for t in MACHINE_NAMES} | {_smpm.RETIRED_TYPE: _smpm.RETIRED_AS}
+ROW_OF = {t: t for t in MACHINE_NAMES} | {_smpm.RETIRED_TYPE: _smpm.RETIRED_AS} | {t: 8 for t in [7, 14, 15, 16, 18, 19, 20]}  # ep/va: MnM machines removed, their types load as ONESHOT
 if set(ROW_OF) != set(NEW_TYPES):
     raise ImportError(f"machine types {sorted(set(NEW_TYPES) - set(ROW_OF))} have no machine")
 # RESONATOR (2026-10-18): the shims, the name table, the attribute rows and the list

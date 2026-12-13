@@ -440,6 +440,8 @@ def c_header() -> str:
     if retired in by_kind:
         raise ValueError(f"kind {retired} is a machine's again")
     by_kind[retired] = {}
+    for kd in [3, 10, 11, 12, 14, 15, 16]:
+        by_kind.setdefault(kd, {})  # ep/va: MnM machines removed, their types load as ONESHOT
     # v0.640: the FX machine's kind has no controls: its SYN page is drawn by page.c (fx_page_draw), and
     # every record is "-" for it (wr_lfo_mask leaves those out of the LFO's destinations)
     if _fxm.FX_TYPE - 4 in by_kind:

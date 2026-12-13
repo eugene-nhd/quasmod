@@ -20,9 +20,7 @@ from . import ddrw, dens, fm, gnd, sid, swave, vo6, wave
 from ..md import core as K
 from ..perc.dsl import Prog
 
-MODULES = (sid, wave, ddrw, dens, vo6, fm.Stat, fm.Par, fm.Dyn,   # their types: TYPES below (6, 7, 14..16, 18..20,
-           gnd.Sin, gnd.Nois,                                     # T17: 22, 23;
-           swave.Saw, swave.Puls, swave.Ens)                      # 24, 25, 26)
+MODULES = (sid,)
 F_TOP = 0x5800
 
 
@@ -180,7 +178,7 @@ DEFAULTS = {M.NAME: M.DEFAULTS for M in MODULES}
 # RESONATOR's former types, then the ones after the sample machines (8..13). One table for
 # the ColdFire (dnfw.waverider.coldfire, pages), the DSP's lookup (dnfw.waverider.dsp) and
 # PERC's voice (dnfw.perc.program).
-TYPE_SLOTS = (6, 7, 14, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26)   # v0.59: FM+ after FLEX's 17; T17: GND, SWAVE after FX's 21
+TYPE_SLOTS = (6,)   # v0.59: FM+ after FLEX's 17; T17: GND, SWAVE after FX's 21
 TYPES = TYPE_SLOTS[:len(MACHINES)]
 # MACHINE SEL's names (long, short), as the DN2 lists its own
 LIST_NAMES = {"SID 6581": ("SID 6581", "SID"), "DPRO-WAVE": ("DPRO Wave", "DPW"),

@@ -387,7 +387,7 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
     # (perc/cold.py: the FX machine's slots, three instructions more; every type below it, T16's)
     upper = [c for c in classes if c[0] > CO.FX_TYPE]
     classes = [c for c in classes if c[0] <= CO.FX_TYPE]
-    assert not upper or classes[-1] == (CO.FX_TYPE, (0, 0))
+    assert not upper or classes[-1][1] == (0, 0)  # ep/va: MnM machines removed, their types load as ONESHOT
 
     def emit_class(lo, hi, cls=None):
         cls = classes if cls is None else cls
