@@ -74,3 +74,9 @@ The owner asked for the Digitakt II's SLICES trig mode on top of T26 ("works exa
 mode would work"), in an independent folder, with an updated final gate to run and an UNVALIDATED SysEx of the build.
 The SysEx is marked UNVALIDATED / PRE-GATE — DO NOT FLASH until the full gate clears that exact file (D-01, D-02).
 DSP section 7 stays T26's byte for byte. Saving the mode as SLICES is left open (O-17).
+
+## D-45 · 0.648-t28, 2026-12-13
+
+The owner requested a fix for the same-track SLICES conflict. Carry each key's slice with its
+own OS 1.11 note and recorder messages. Preserve voice allocation and the DSP. See
+[the event path](../t28-slice-ownership.md). Only a fresh full run may clear this build.

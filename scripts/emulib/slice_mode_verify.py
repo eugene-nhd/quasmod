@@ -62,6 +62,12 @@ REQUIRED = (
     "no SLCE lock on a step no key reached (step 6 keeps its own)",
     "playback: every step with a trig sounds, twice",
     "playback: each note-on frame carries its step's slice",
+    "overlap: unlocked sequencer first, slice key second",
+    "overlap: slice key first, unlocked sequencer second",
+    "overlap: a dropped key leaves no slice for the next trig or key",
+    "overlap: reversed manual dispatch and repeated unison voice",
+    "overlap: sequenced, locked, other-track and release events rejected",
+    "overlap: same audio frame and unchanged sound",
     "no processor faults, no halt",
 )
 # (slices 17 and 32: no sound's own SLCE can equal both, so with the voice hook gone both must fail)

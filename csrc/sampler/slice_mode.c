@@ -15,18 +15,11 @@
  *                          10 other pages with slices, 2 the rest. The first write wins (stock's
  *                          own LED rule), so stock's running light and recording marks stay on top.
  *
- * How a key reaches the sound: stock's key path plays the track's note as a KEYBOARD note (the
- * slice argument is set to -1, as every other caller passes). slm_play queues {track, slice,
- * FRAMES}; the voice start in the audio ISR (0x40026c3e, after stock's own lock applier) takes
- * the oldest fresh entry of its track and locks that voice's SLCE exactly as a sequencer p-lock
- * does (the locked bit, the target and the smoother: 0x400db092's own writes). A note that
- * carries the sequencer's locks never takes an entry, so playing over recorded slice trigs keeps
- * theirs. The recorder (0x40045188, at its common step call 0x40045394) takes the oldest fresh
- * entry of its track and stores it with stock's own step-lock call.
- *
- * Each function runs only from its key, PAGE, menu, LED or voice site. Of the UI loop only the
- * LED pass calls in, and only while SLICES is the mode on a slice track (24 LED writes and a
- * slice count from RAM); the voice hook returns at once unless an entry is queued. No +Drive read.
+ * T28: the key's own slice travels through stock's note argument, not a pending track
+ * queue. OS 1.11 passes the full word to the voice (note+100) and its signed low byte
+ * to the live recorder (argument 10). A sequenced note, even with no locks, has no key
+ * tag. Every unison voice can read the same immutable value. Nothing expires, and a
+ * key that starts no voice leaves no pending state. No work added to the UI loop.
  */
 #include "wr_gen.h"
 #include "slice_select.h"
@@ -35,7 +28,6 @@ typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define FRAMES (*(volatile u32 *)0x4058E8D4u)               /* audio frames, 1,500 a second */
 #define KIT (*(volatile u32 *)0x800052A0u)
 #define ACTIVE_TRACK (*(volatile u8 *)0x42431A6Cu)
 #define SOUND(t) (KIT + 52u + 1163u * (u32)(t))
@@ -53,39 +45,26 @@ typedef unsigned char u8;
 #define LED_SET ((void (*)(u32, u32, u32, u32))0x4002C318u) /* (leds, id, mode, colour): the first write wins */
 #define TRIG_LED ((u32 (*)(int))0x4002C42Eu)
 #define PAGE_LED ((u32 (*)(int))0x4002C45Eu)
-#define RECORDER (*(volatile u32 *)0x446478C8u)
-#define LIVE_ON ((u32 (*)(u32))0x40055DECu)                 /* live recording on (low byte) */
 #define STEP_LOCK ((u32 (*)(u32, u32, u32, u32))0x4004F8FEu) /* (ptrack, step, slot, value << 8): LOCK_SET's own */
 #define VOICE_VALUE ((void (*)(u32, u32, u32))0x400DB072u)  /* (index, value, values): target and smoother */
 #define VOICE_VALUES 0x80003AF0u
 #define VOICE_LOCKED 0x4664B26Cu                            /* 16 bytes a voice: a bit a locked slot */
 #define VOICE_TRACK(v) (*(volatile u32 *)(0x80005308u + 4u * (v)))
-#define NOTE_LOCKS 84u                                      /* the note's sequencer locks (0x40026c24) */
+#define NOTE_EVENT 4u
+#define NOTE_TRACK 16u
+#define NOTE_SOURCE 20u
+#define NOTE_LOCKS 84u
+#define NOTE_SLICE 100u
+#define KEY_SLICE 0xD34C0000u       /* private upper half, then track and stock slice byte */
 
 extern const u8 *smp_slices(int k, int *n);
 
-/* The queue: parallel arrays (an 8-byte stride would index with a scale of 8, a 68020 mode the
- * ColdFire lacks). Entry k: FRAMES when its key was pressed, its track, SLCE's raw value
- * (slice_select.h), and whether a voice and the recorder have yet to take it. */
-#define SLM_Q 8
-#define SLM_FRESH 300u                                      /* 0.2 s */
-/* all volatile: the key's writes stay in order against the audio ISR that reads them */
-volatile u32 slm_q_at[SLM_Q] __attribute__((section(".data"), aligned(4))) = {0};
-volatile u8 slm_q_track[SLM_Q] __attribute__((section(".data"))) = {0};
-volatile u8 slm_q_raw[SLM_Q] __attribute__((section(".data"))) = {0};
-volatile u8 slm_q_voice[SLM_Q] __attribute__((section(".data"))) = {0};
-volatile u8 slm_q_rec[SLM_Q] __attribute__((section(".data"))) = {0};
-u8 slm_live __attribute__((section(".data"))) = 0;          /* the voice hook calls in only while set */
-u8 slm_recq __attribute__((section(".data"))) = 0;          /* the recorder hook likewise */
 u32 slm_menu_n __attribute__((section(".data"))) = 4;       /* TRIG MODE's entries this time */
 u32 slm_plays __attribute__((section(".data"))) = 0;        /* counters, for the gate */
 u32 slm_voiced __attribute__((section(".data"))) = 0;
 u32 slm_recorded __attribute__((section(".data"))) = 0;
 u32 slm_last_voice __attribute__((section(".data"))) = 0;   /* voice << 16 | raw of the last lock */
 u32 slm_last_rec __attribute__((section(".data"))) = 0;     /* step << 16 | track << 8 | raw */
-static u32 cur_note __attribute__((section(".data"))) = 0;  /* the note whose first voice took an entry */
-static u32 cur_at __attribute__((section(".data"))) = 0;
-static u32 cur_raw __attribute__((section(".data"))) = 0;
 
 static int slice_track(u32 t)
 {
@@ -147,114 +126,49 @@ u32 slm_key(u32 key, u32 owner, u32 t)
     return s <= n ? (u32)s : 0u;
 }
 
-/* the note's play (0x40057ea0) with our slice: queue it for the voice and the recorder */
-void slm_play(u32 t, int slice)
+/* Only SLICES passes a positive last argument. Keep the stock low byte (1..64).
+ * Ordinary keyboard notes keep -1. Nothing is written to a sound or a pattern here. */
+u32 slm_play(u32 t, int slice)
 {
+    if (slice < 1 || slice > slm_count(t))
+        return 0xFFFFFFFFu;
     slm_plays++;
-    if (t > 15 || slice < 1 || slice > slm_count(t))
-        return;
-    u32 now = FRAMES, age = 0;
-    int pick = 0;
-    for (int k = 0; k < SLM_Q; k++) {                       /* a free entry, else the oldest */
-        if (!slm_q_voice[k] && !slm_q_rec[k]) {
-            pick = k;
-            break;
-        }
-        if (now - slm_q_at[k] >= age) {
-            age = now - slm_q_at[k];
-            pick = k;
-        }
-    }
-    slm_q_voice[pick] = 0;                                  /* first: the ISR skips it meanwhile */
-    slm_q_rec[pick] = 0;
-    slm_q_track[pick] = (u8)t;
-    slm_q_raw[pick] = (u8)smp_slice_raw(slice);
-    slm_q_at[pick] = now;
-    u32 rec = RECORDER;
-    if (rec && (LIVE_ON(rec) & 0xFFu)) {
-        slm_q_rec[pick] = 1;
-        slm_recq = 1;
-    }
-    slm_q_voice[pick] = 1;                                  /* last: the ISR sees a whole entry */
-    slm_live = 1;
+    return KEY_SLICE | (t << 8) | (u32)slice;
 }
 
-/* the oldest fresh entry of track T a voice (REC 0) or the recorder (REC 1) has yet to take; -1 */
-static int oldest(u32 t, int rec, u32 now)
-{
-    int best = -1;
-    for (int k = 0; k < SLM_Q; k++) {
-        if (!(rec ? slm_q_rec[k] : slm_q_voice[k]) || slm_q_track[k] != t || now - slm_q_at[k] > SLM_FRESH)
-            continue;
-        if (best < 0 || now - slm_q_at[k] > now - slm_q_at[best])
-            best = k;
-    }
-    return best;
-}
-
-/* a voice starts (the audio ISR, 0x40026c3e): V the voice, NOTE stock's note record */
+/* 0x40026c3e, immediately after the stock lock applier. A sequencer note is source
+ * 1, a live key is source 2. Reject mismatched tracks and pre-existing locks too.
+ * The hook does not consume the tag or cache a pointer across voice allocations. */
 void slm_voice(u32 v, u32 note)
 {
-    u32 now = FRAMES;
-    int raw = -1;
-    if (note && note == cur_note && now == cur_at) {
-        raw = (int)cur_raw;                                 /* the same note's next voice (unison) */
-    } else {
-        cur_note = 0;
-        u32 t = v < 32 ? VOICE_TRACK(v) : 99u;
-        if (t < 16 && note && !*(volatile u32 *)(note + NOTE_LOCKS)) {
-            int e = oldest(t, 0, now);
-            if (e >= 0) {
-                slm_q_voice[e] = 0;
-                raw = slm_q_raw[e];
-                cur_note = note;
-                cur_at = now;
-                cur_raw = (u32)raw;
-            }
-        }
-    }
-    if (raw >= 0 && v < 32) {
-        u32 slot = (u32)RECORD(SMP_SLICE_ID)[1];
-        volatile u32 *bits = (volatile u32 *)(VOICE_LOCKED + 16u * v);
-        bits[slot >> 5] |= 1u << (slot & 31u);
-        VOICE_VALUE(101u * v + 17u + slot, (u32)raw << 8, VOICE_VALUES);
-        slm_voiced++;
-        slm_last_voice = v << 16 | (u32)raw;
-    }
-    u8 live = cur_note != 0;
-    for (int k = 0; k < SLM_Q; k++) {
-        if (!slm_q_voice[k])
-            continue;
-        if (now - slm_q_at[k] > SLM_FRESH)
-            slm_q_voice[k] = 0;
-        else
-            live = 1;
-    }
-    slm_live = live;
+    if (!note || v >= 32)
+        return;
+    u32 tag = *(const u32 *)(note + NOTE_SLICE);
+    u32 slice = tag & 255u;
+    u32 t = *(const u32 *)(note + NOTE_TRACK);
+    if (t > 15 || (tag & 0xFFFFFF00u) != (KEY_SLICE | (t << 8)) || !slice || slice > SLM_MAX
+        || *(const u32 *)(note + NOTE_SOURCE) != 2 || *(const u32 *)(note + NOTE_EVENT) != 1
+        || *(const u32 *)(note + NOTE_LOCKS) || VOICE_TRACK(v) != t || !slice_track(t))
+        return;
+    u32 raw = (u32)smp_slice_raw((int)slice);
+    u32 slot = (u32)RECORD(SMP_SLICE_ID)[1];
+    volatile u32 *bits = (volatile u32 *)(VOICE_LOCKED + 16u * v);
+    bits[slot >> 5] |= 1u << (slot & 31u);
+    VOICE_VALUE(101u * v + 17u + slot, raw << 8, VOICE_VALUES);
+    slm_voiced++;
+    slm_last_voice = v << 16 | raw;
 }
 
-/* the live recorder stored a note on STEP of PTRACK (0x40045394): its slice, as a lock */
-void slm_rec(u32 ptrack, u32 step, u32 t)
+/* 0x40045394: use the exact recorded event and step. Stock forwards byte 21 of
+ * this event as the signed tenth argument. -1 is an ordinary key, never a lock. */
+void slm_rec(u32 ptrack, u32 step, u32 t, int slice)
 {
-    u32 now = FRAMES;
-    int e = oldest(t, 1, now);
-    if (e >= 0) {
-        u32 raw = slm_q_raw[e];
-        slm_q_rec[e] = 0;
-        STEP_LOCK(ptrack, step, (u32)RECORD(SMP_SLICE_ID)[1], raw << 8);
-        slm_recorded++;
-        slm_last_rec = step << 16 | t << 8 | raw;
-    }
-    u8 left = 0;
-    for (int k = 0; k < SLM_Q; k++) {
-        if (!slm_q_rec[k])
-            continue;
-        if (now - slm_q_at[k] > SLM_FRESH)
-            slm_q_rec[k] = 0;
-        else
-            left = 1;
-    }
-    slm_recq = left;
+    if (slice < 1 || slice > SLM_MAX || !slice_track(t))
+        return;
+    u32 raw = (u32)smp_slice_raw(slice);
+    STEP_LOCK(ptrack, step, (u32)RECORD(SMP_SLICE_ID)[1], raw << 8);
+    slm_recorded++;
+    slm_last_rec = step << 16 | t << 8 | raw;
 }
 
 /* [PAGE] (0x40058a86): the next 16 slices, wrapping */

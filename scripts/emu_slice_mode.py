@@ -18,6 +18,9 @@ ColdFire sends) on track 4 of the gate snapshot, made a GRID and then a SLICE ma
   that key's SLCE lock (the last one on a step wins); SLEN's lock and the sound's SLCE stay. Played back, every
   note-on frame carries its step's slice.
 
+T28 also dispatches a key and an unlocked step on the same track in both orders, with the frame counter
+frozen. It inspects the guest's actual parameter writes on a held key's voice, including dropped keys.
+
 Writes --json: {"ok", "facts", "main_sha256", ...}."""
 from __future__ import annotations
 
@@ -356,8 +359,86 @@ class Run:
         f["back on the SLICE track: SLICES"] = self.mode() == 1024
 
         self.record()
+        if not self.control:
+            self.ownership()
         f["no processor faults, no halt"] = not c.faults() and not c.halt
         return f
+
+    def ownership(self):
+        """Exercise both dispatch orders in one frozen audio frame, after the real playback test.
+        Keep the actual key held to bind a real voice. Reuse a scratch note between calls, as
+        stock reuses its voice-start records. Inspect the actual ColdFire parameter-writer ABI.
+        This deliberately includes the no-lock-pointer case, even on OS builds that allocate
+        an empty lock table for an ordinary step. No manual edit of an existing step or sound.
+        """
+        from emu_coupled import STACK_TOP
+        from unicorn import UC_HOOK_CODE
+        c, f = self.c, self.facts
+        h0 = len(self.hits)
+        self.edge(TRIG + 2, True)
+        self.advance(6)
+        live = [h for h in self.hits[h0:] if h["track"] == TRACK]
+        if not live or any(h["slce"] != raw(3) << 8 for h in live):
+            raise AssertionError(f"no live slice 3 for the overlap test: {live}")
+        v = live[0]["voice"]
+        if c.long(0x80005308 + 4 * v) != TRACK:
+            raise AssertionError("overlap probe has no live track owner")
+        note = STACK_TOP - 0x100  # between the synthetic guest call's SP and the top of its scratch stack
+        initial = c.read(note, 216)
+        frame = c.long(0x4058E8D4)
+        writes, calls = [], []
+        def value(uc, ad, sz, user):
+            sp = uc.reg_read(c.K.UC_M68K_REG_A7)
+            writes.append(struct.unpack(">3I", c.read(sp + 4, 12)))
+        handle = c.uc.hook_add(UC_HOOK_CODE, value, begin=0x400DB072, end=0x400DB072)
+
+        def key(s):
+            return self.call(self.lay["slm_play"], TRACK, s)
+
+        def deliver(kind, tag, want, *, origin=2, track=TRACK, locks=0, event=1):
+            record = [0] * 27
+            record[1], record[4], record[5], record[21], record[25] = event, track, origin, locks, tag
+            addr = note + (108 if origin == 1 else 0)
+            c.poke(addr, struct.pack(">27I", *record))
+            n, before = len(writes), self.counter("slm_voiced")
+            self.call(self.lay["slm_voice"], v, addr)
+            expected = [] if want is None else [(101 * v + 17 + SLCE, raw(want) << 8, 0x80003AF0)]
+            seen = writes[n:]
+            ok = seen == expected and self.counter("slm_voiced") - before == len(expected)
+            calls.append(dict(order=kind, expected=expected, actual=seen, ok=ok))
+            return ok
+
+        try:
+            ordinary = 0xFFFFFFFF
+            a = key(12)
+            seq = deliver("unlocked first", ordinary, None, origin=1)
+            hand = deliver("key second", a, 12)
+            f["overlap: unlocked sequencer first, slice key second"] = seq and hand
+            b = key(7)
+            hand = deliver("key first", b, 7)
+            seq = deliver("unlocked second", ordinary, None, origin=1)
+            f["overlap: slice key first, unlocked sequencer second"] = hand and seq
+            key(4)  # no voice allocated, even briefly
+            seq = deliver("no voice then unlocked", ordinary, None, origin=1)
+            normal = deliver("no voice then keyboard", ordinary, None)
+            f["overlap: a dropped key leaves no slice for the next trig or key"] = seq and normal
+            a, b = key(5), key(14)
+            f["overlap: reversed manual dispatch and repeated unison voice"] = all([
+                deliver("second key", b, 14), deliver("first key", a, 5),
+                deliver("unison second key", b, 14)])
+            f["overlap: sequenced, locked, other-track and release events rejected"] = all([
+                deliver("source even with copied tag", a, None, origin=1),
+                deliver("prior lock table", a, None, locks=note),
+                deliver("other track", a, None, track=TRACK + 1),
+                deliver("mismatched tag", a ^ 0x100, None),
+                deliver("release", a, None, event=2)])
+            f["overlap: same audio frame and unchanged sound"] = (
+                c.long(0x4058E8D4) == frame and self.word(self.sound + 20 + 2 * SLCE) == self.base_slce)
+        finally:
+            c.uc.hook_del(handle)
+            c.poke(note, initial)
+            self.overlap = dict(frame=frame, voice=v, checks=calls)
+            self.edge(TRIG + 2, False)
 
     def record(self):
         c, f = self.c, self.facts
@@ -493,6 +574,7 @@ def one(args, control=None):
         finally:
             out["facts"] = r.facts
             out["menu_modes"] = getattr(r, "menu_modes", None)
+            out["overlap"] = getattr(r, "overlap", None)
             out["record"] = getattr(r, "record_facts", None)
             out["screens"] = r.screens
             out["faults"] = [str(x) for x in r.c.faults()]

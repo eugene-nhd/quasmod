@@ -398,7 +398,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("slice-length-dsp", "SLICE length and note wrapping through rendered sample output (SHARC)"),
        ("slice-length-panel", "slice count on manual and sequenced note-on frames (ColdFire)"),
        # 0.648-t27 (owner, 2026-12-13: the Digitakt II's SLICES trig mode)
-       ("slicemode", "T27 TRIG MODE SLICES: menu, keys, PAGE, lights, live-recorded SLCE locks played back (ColdFire)"),
+       ("slicemode", "T28 TRIG MODE SLICES: menu, keys, PAGE, lights, live-recorded locks, same-frame overlap (ColdFire)"),
        ("digitakt-src-turns", "Digitakt SRC encoder response and REPITCH parameters (ColdFire)"),
        ("samplerdisplay", "Digitakt machine SRC pages and stereo slice editor (ColdFire)"),
        ("sample-ui", "sample transpose badge and file preview actions (ColdFire)"),
@@ -4510,7 +4510,7 @@ def main() -> int:
                 return False, f"SLICES evidence: {exc}"
             return True, f"{n} facts on this image; the voice and recorder controls both caught"
 
-        later("slicemode", slicemode_name, "T27 SLICES trig mode",
+        later("slicemode", slicemode_name, "T28 SLICES trig mode",
               [slicemode_cmd, calibration_key, sorted(live_env.items())], slicemode_body)
 
         control_audio_name = "DTIM from physical encoder through sequencer and rendered audio"

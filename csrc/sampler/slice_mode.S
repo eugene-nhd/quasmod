@@ -59,7 +59,7 @@ slm_key_hook:
 
 | The KeyboardView's play 0x40057ea0, entered here (was: link.w %fp,#-68 ; moveq #127,%d0): its
 | arguments are view, key, track, note, velocity, d3, d4, slice. Stock's other callers pass -1 as
-| the slice; a slice from slm_key is queued (slm_play) and the note goes on as a keyboard note.
+| the slice. T28 returns the event's tagged slice in d0, preserving its low byte for recording.
         .globl  slm_play_hook
 slm_play_hook:
         move.l  32(%sp), %d0
@@ -68,7 +68,6 @@ slm_play_hook:
         move.l  16(%sp), -(%sp)
         jsr     slm_play
         addq.l  #8, %sp
-        moveq   #-1, %d0
         move.l  %d0, 32(%sp)
 1:      link.w  %fp, #-68
         moveq   #127, %d0
@@ -79,17 +78,20 @@ slm_play_hook:
         .globl  slm_voice_hook
 slm_voice_hook:
         clr.l   0x4058E550
-        tst.b   slm_live
-        beq.s   1f
         lea     -16(%sp), %sp
         movem.l %d0-%d1/%a0-%a1, (%sp)
+| Stock dereferenced this note at 0x40026c24. Skip the ordinary -1 argument.
+        movea.l -36(%fp), %a0
+        moveq   #-1, %d0
+        cmp.l   100(%a0), %d0
+        beq.s   2f
         move.l  -36(%fp), -(%sp)
         move.l  %d2, -(%sp)
         jsr     slm_voice
         addq.l  #8, %sp
-        movem.l (%sp), %d0-%d1/%a0-%a1
+2:      movem.l (%sp), %d0-%d1/%a0-%a1
         lea     16(%sp), %sp
-1:      rts
+        rts
 
 | [PAGE], mode 1024, at 0x40058a86 (stock set page 1 again); a bra.w to 0x40058750, stock's
 | common exit, follows the jsr. a2 the view.
@@ -121,7 +123,7 @@ slm_led_hook:
 
 | The live recorder 0x40045188 at 0x40045394, its call for the step both its paths reach (new
 | trig and merge into one): jsr 0x4004f9d2(ptrack, step, arg) with d3 the ptrack, d2 the step, d4
-| the track. Stock's call, then a queued slice, as that step's SLCE lock. d0, d1, a0, a1 are
+| the track. Stock's call, then the event's slice from 44(fp) on that same step. d0, d1, a0, a1 are
 | free after (0x4004539a calls on).
         .globl  slm_rec_hook
 slm_rec_hook:
@@ -130,11 +132,12 @@ slm_rec_hook:
         move.l  12(%sp), -(%sp)
         jsr     0x4004F9D2
         lea     12(%sp), %sp
-        tst.b   slm_recq
-        beq.s   1f
+        move.l  44(%fp), %d0
+        ble.s   1f
+        move.l  %d0, -(%sp)
         move.l  %d4, -(%sp)
         move.l  %d2, -(%sp)
         move.l  %d3, -(%sp)
         jsr     slm_rec
-        lea     12(%sp), %sp
+        lea     16(%sp), %sp
 1:      rts

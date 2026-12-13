@@ -22,7 +22,7 @@ def passing():
 
 
 def test_a_full_pass_is_accepted():
-    assert verify_report(passing(), IMG, MAIN) == len(REQUIRED) >= 59
+    assert verify_report(passing(), IMG, MAIN) == len(REQUIRED) >= 65
 
 
 def test_required_facts_are_distinct_and_cover_every_part():
@@ -94,3 +94,21 @@ def test_build_carries_every_slices_symbol_and_site():
             assert new[:2] in (b"\x4e\xb9", b"\x4e\xf9")
             target = int.from_bytes(new[2:6], "big")
             assert lay["c_text_end"] > target >= min(lay[n] for n in cpage.SLM_ENTRIES), hex(va)
+
+
+def test_overlap_facts_are_mandatory():
+    names = [k for k in REQUIRED if k.startswith("overlap:")]
+    assert len(names) >= 6
+    for name in names:
+        r = passing()
+        del r["facts"][name]
+        with pytest.raises(ValueError, match="facts missing"):
+            verify_report(r, IMG, MAIN)
+        r["facts"][name] = False
+        with pytest.raises(ValueError, match="facts failed"):
+            verify_report(r, IMG, MAIN)
+
+
+def test_no_shared_pending_slice_in_the_compiled_layout():
+    lay = json.loads((ROOT / "src/dnfw/mods/waverider_code.json").read_text())["layout"]
+    assert not any(k.startswith("slm_q_") or k in ("slm_live", "slm_recq") for k in lay)

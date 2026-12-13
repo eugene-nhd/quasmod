@@ -85,7 +85,7 @@ ROUTE_ENTRIES = ["rt_undo_ctor", "rt_clear_call", "rt_restore_call", "rt_menu_fi
 SLM_ENTRIES = ["slm_get_hook", "slm_set_hook", "slm_menu_copy", "slm_menu_end_hook", "slm_key_hook", "slm_play_hook",
                "slm_voice_hook", "slm_page_hook", "slm_led_hook", "slm_rec_hook", "slm_count", "slm_mode",
                "slm_key", "slm_play", "slm_voice", "slm_rec", "slm_page", "slm_leds",
-               "slm_q_at", "slm_q_track", "slm_q_raw", "slm_q_voice", "slm_q_rec", "slm_live", "slm_recq", "slm_menu_n", "slm_plays", "slm_voiced", "slm_recorded",
+               "slm_menu_n", "slm_plays", "slm_voiced", "slm_recorded",
                "slm_last_voice", "slm_last_rec"]
 LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + DCUT_READ_ENTRIES + ROUTE_ENTRIES + SLM_ENTRIES
 

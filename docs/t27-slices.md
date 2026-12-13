@@ -1,3 +1,5 @@
+> Historical T27 design. T28 supersedes the queue and race described below. See [T28 slice ownership](t28-slice-ownership.md).
+
 # 0.648-t27 · TRIG MODE SLICES (F-73)
 
 Owner's request, 2026-12-13: implement the SLICES trig mode of the supplied changelog on top of T26, so that it works

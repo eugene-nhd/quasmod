@@ -42,3 +42,9 @@ The handoff contains source, patches, tests and emulator evidence. Target sectio
 | label | version | date | verdict | sha256 | where | what it is |
 |---|---|---|---|---|---|---|
 | B-20 | 0.648-t27 | 2026-12-13 | **pre-gate** (UNVALIDATED / PRE-GATE — DO NOT FLASH; given at the owner's request, D-44) | `4d1b76d851a799c4` | private, `DN2mod-work/v0648-t27/` | T26 plus TRIG MODE SLICES (F-73). Section 7 is T26's byte for byte. |
+
+## 0.648-t28
+
+| label | version | date | verdict | sha256 | where | what it is |
+|---|---|---|---|---|---|---|
+| B-21 | 0.648-t28 | 2026-12-13 | **UNVALIDATED / PRE-GATE — DO NOT FLASH** | 97aa5e383f7e2545 | private, DN2mod-work/v0648-t28/ | T27 with event-specific slice playback and recording (D-45). DSP unchanged. |
