@@ -737,7 +737,13 @@ wr_page:
     moveq   #9,%d1
     cmp.l   %d1,%d0
     bcs.w   4f                             | 3..8: a sample machine
-    bra.w   6b                             | any kind added later: the stock empty page
+    moveq   #{_fxm.FX_TYPE - NEW_TYPE},%d1 | FX has no A..H parameters but does own LEVEL
+    cmp.l   %d1,%d0
+    bne.w   6b                             | any kind added later: the stock empty page
+    tst.l   %sp@(16)                       | only SRC page zero exists
+    bne.w   6b
+    move.l  #fx_descriptor,%d0
+    bra.w   2f
 7:  move.l  %sp@(16),%d1                   | the Monomachine machine (d0 its index): its one page
     bne.w   6b
     moveq   #44,%d1
@@ -861,6 +867,12 @@ mnm_descriptors:
 {mnm_page_data}
 smp_descriptors:
 {smp_page_data}
+fx_descriptor:
+    .long fx_title, fx_subtitle
+    .long 0, 0, 0, 0, 0, 0, 0, 0
+    .long {TRACK_LEVEL_ID}
+{_rep("fx_title", _fxm.LONG_NAME)}
+{_rep("fx_subtitle", "THRU")}
 {_rep("subtitle", SUBTITLE)}
 {chr(10).join(_rep(f"mnm_title_{k}", t) for k, t in enumerate(MNM_TITLES))}
 {chr(10).join(_rep(f"mnm_subtitle_{k}", t) for k, t in enumerate(MNM_SUBTITLES))}

@@ -1,5 +1,20 @@
 [
  {
+  "version": "0.648-t26",
+  "name": "MNMFX",
+  "sha256": "d8bbcde8f4b983793381cbd332eacdef0387fb21fcb325c6430402a261bc8e2e",
+  "zip": "dnfw-v0.648-t26.zip",
+  "inputs": [
+   "dn2",
+   "dt2",
+   "md",
+   "mnm"
+  ],
+  "zip_sha256": "963b2b350ba8c827fbaf981a0cfbe6a7f873f171ee88e4d5027d2bfa3f6616cb",
+  "file": "DN2mod_v0.648-t26_MNMFX_OS1.11.syx",
+  "test": true
+ },
+ {
   "version": "0.648",
   "name": "MNM-FX-ROUTING",
   "sha256": "f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9",

@@ -5120,7 +5120,7 @@ def _route_pre(init, sound, machines, n=9):
             return ptr, [[m2.word(st, ptr[v] + 4 * k) or 0 for k in range(BLOCK)] for v in range(16)]
 
         def inj(read):
-            return [[read(L2.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF + 4 * k) for k in range(BLOCK)] for u in range(16)]
+            return [[read(P2.injection_address(u) + 4 * k) for k in range(BLOCK)] for u in range(16)]
 
         def words(read):
             return {k: read(X[k]) for k in ("injm", "ninj", "nstale", *(f"injv{u}" for u in TGTS),

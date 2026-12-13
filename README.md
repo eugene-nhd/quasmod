@@ -1,5 +1,9 @@
 # DN2MK2-MNMFX: Monomachine FX and routing for Digitone II
 
+**[v0.648-t26 test build](docs/CHANGELOG-0.648-t26.md)** · [Build locally](patcher/) · [Hardware checks](FIRMWARE.md#v0648-t26)
+
+T26 fixes the overlapping FX meter and includes receiver envelopes, sample browser and lock improvements, and the T18 instruments and effects. It passed the full emulator gate. Physical checks remain open, including dry returns under heavy FX loads.
+
 This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. Its latest release is **[DN2MK2-MNMFX v0.648-t14](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648-t14)** on the `mnm-fx-routing` branch ([changes since v0.648-t6](docs/CHANGELOG-0.648-t14.md)). The previous stable release, **v0.648**, is described below. It shares the upstream history through v0.63.
 
 - **Six Monomachine effects** in the track FLTR slot include Chorus, Flanger, Phaser, Ring Mod, Reverb and Flt+Dly. FX TRIG restarts the modulation sweep or chokes the reverb tail.

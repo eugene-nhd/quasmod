@@ -338,7 +338,7 @@ def run(init, sound, machines, name, blocks, timed, counts):
         blk["in_pass"] = True
         lanes_in.append([[R.f32_of(m2.word(st, P2.LANES + 256 * v + 4 * k) or 0) for k in range(64)]
                          for v in range(VOICES)])
-        inj_seen.append([[R.f32_of(m2.word(st, L.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF + 4 * k) or 0)
+        inj_seen.append([[R.f32_of(m2.word(st, P2.injection_address(u) + 4 * k) or 0)
                           for k in range(BLOCK)] for u in range(VOICES)])
 
     @quiet
@@ -436,6 +436,10 @@ def run(init, sound, machines, name, blocks, timed, counts):
                          "ours_end": ((w["ours_end"] - base()) & 0xFFFFFFFF) if timed else None,
                          "effects": ((w["mfx_rel"]) & 0xFFFFFFFF) if timed else None,
                          "marks": dict(marks)})
+            if name == "XM8F":
+                # The per-block costs above are frozen before these host reads.
+                rows[-1].update({k: m2.word(r.state, L.X[k]) or 0
+                                 for k in ("injm", "ninj", "nblown")})
             state = r
     finally:
         for mod in patched:
@@ -474,6 +478,8 @@ def loads(rows) -> dict:
     return {"peak_load": round(max(ends) / P, 3) if ends else None,
             "mean_load": round(sum(ends) / len(ends) / P, 3) if ends else None,
             "overruns": sum(1 for e in ends if e > P),
+            "initial_voice_skips": sk[0] if sk else None,
+            "initial_mfx_skips": ms[0] if ms else None,
             "voices_left_out": (sk[-1] - sk[0]) & 0xFFFFFFFF if sk else None,
             "tracks_left_dry": (ms[-1] - ms[0]) & 0xFFFFFFFF if ms else None,
             "peak_effects_cycles": max((r["effects"] or 0) for r in rows[2:]) if rows[2:] else None,
@@ -681,6 +687,57 @@ def effect_residual(st, t, taps=8, *, include_tail_after=None) -> dict:
             "worst_blocks": sorted(per, key=lambda x: -x[1])[:5]}
 
 
+def xm8f_transfers(passage):
+    """Publication mask now, consumption counter and INJ at the next block."""
+    def peak(samples, length):
+        if len(samples) != length or not all(map(math.isfinite, samples)):
+            raise ValueError("incomplete or nonfinite XM8F samples")
+        return max(map(abs, samples))
+
+    result = []
+    for b, row in enumerate(passage["rows"]):
+        result.append(dict(queued=row["injm"], accepted=row["ninj"], resets=row["nblown"],
+                           source=peak(passage["lanes_in"][b][0], 64),
+                           inputs=[peak(passage["inj"][b][i], 32) for i in _LONG_FX]))
+    return result
+
+
+def check_xm8f_transfers(config, blocks):
+    """The timing fixture checks delivery. Native caller tests cover audible returns."""
+    def count(x):
+        return type(x) is int and 0 <= x <= 0xFFFFFFFF
+
+    def peak(x):
+        return type(x) in (int, float) and math.isfinite(x) and x >= 0
+
+    checks = {}
+    for mode in ("timed", "untimed"):
+        trace = config.get("transfers", {}).get(mode, [])
+        title = "XM8F " + mode
+        if len(trace) != blocks or blocks < 3:
+            checks[title + " complete transfer history"] = False
+            continue
+        valid, lost, missing = True, [], []
+        for b, row in enumerate(trace):
+            if (not all(count(row.get(k)) for k in ("queued", "accepted", "resets"))
+                    or row["queued"] != (0xff0 if b else 0) or row["resets"] != 0
+                    or not peak(row.get("source")) or len(row.get("inputs", [])) != 8
+                    or not all(peak(x) for x in row["inputs"])):
+                valid = False
+                break
+            if b:
+                previous = trace[b - 1]
+                n = (row["accepted"] - previous["accepted"]) & 0xffffffff
+                if n != (8 if previous["queued"] else 0):
+                    lost.append((b, n))
+            if b >= 2 and (max(row["inputs"]) >= 64.0 or row["source"] <= 1e-9 or row["inputs"][0] <= 1e-9):
+                missing.append(b)
+        checks[title + " expected route mask, finite words and no resets"] = valid
+        checks[f"{title} all {8*(blocks-2)} transfers consumed, first discrepancies {lost[:4]}"] = valid and not lost
+        checks[f"{title} first sender active and every INJ within range {missing[:4]}"] = valid and not missing
+    return checks
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--image", type=pathlib.Path, required=True)
@@ -721,6 +778,8 @@ def main(argv=None) -> int:
                      "routing": routing_check(st, routes(ROUTE_ON) if callable(routes) else routes),
                      "wall_s": st["wall_s"] + tm["wall_s"],
                      "ddr_pages_written": st["ddr_pages_written"], "ddr_pcs": st["ddr_pcs"], "mfx2_code": st["mfx2_code"], "track_blocks": st["track_blocks"], "per_block": tm["rows"]}
+                if name == "XM8F":
+                    c["transfers"] = {"timed": xm8f_transfers(tm), "untimed": xm8f_transfers(st)}
                 if name == "C1o":
                     c["open_filter_residual"] = residual_open(st)
                     c["exact_filter"] = exact_mfilt(st)
@@ -783,6 +842,8 @@ def main(argv=None) -> int:
     if not a.check:
         return 0
     facts = check(report["configs"])
+    if "XM8F" in a.only.split(","):
+        facts.update(check_xm8f_transfers(report["configs"].get("XM8F", {}), a.blocks))
     for k, v in facts.items():
         print(f"  {'ok  ' if v else 'FAIL'}  {k}")
     ok = all(facts.values())
@@ -812,6 +873,13 @@ def check(cfgs: dict) -> dict:
           f"({len(c.get('ddr_pages_written', {}))} pages{', outside: ' + ' '.join(out[:4]) if out else ''})"] = not out
         if name in LIGHT:
             f[f"{name}: no voice left out, no effect left dry"] = c["voices_left_out"] == 0 and c["tracks_left_dry"] == 0
+        if name == "XM8F":
+            # The overload ceiling alone allowed six bypasses in 48 blocks.
+            # Check both playback counters and the timed vs untimed comparison.
+            f["XM8F: no skipped voice or dry effect during playback"] = (
+                c["voices_left_out"] == 0 and c["tracks_left_dry"] == 0)
+            f["XM8F: no differing lane block under the clock"] = (
+                c.get("artifact", {}).get("blocks") == 0)
         if name in LONG:                         # 0.648-t11: once the chain is up, every effect runs every block
             rows = c.get("per_block", [])
             late = (rows[-1]["mfx_skips"] - rows[SETTLE]["mfx_skips"]) if len(rows) > SETTLE else None

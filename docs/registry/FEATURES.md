@@ -133,3 +133,8 @@ YES on an occupied held slot confirms it. YES on an empty slot and FUNC+YES on a
 - **F-24, sequencer.** PAGE + TRIG toggles page loops. Held-trig locks retain per-step values. A live knob overdub preserves previously recorded steps.
 - **F-11, Monomachine delay.** DTIM bends repeats when the delay time changes, including when a sweep reverses direction. Standalone Delay and both Flt+Dly variants use the corrected timing.
 - **Samples.** Marking a file advances to the next entry. Hold encoder A to continue marking files. FUNC + YES opens the SAMPLES manager. The ordinary sampler SRC encoders use a finer response.
+
+## 0.648-t26 test build
+
+- **FX SRC.** One LEV bar follows the LEVEL encoder. The FX track number, page marker and THRU badge remain visible while turning it. A placed FX note shapes the routed input with the receiving track's AMP envelope.
+- **Sample selection.** Folder indexing and the extra encoder D scan improve response on DT2 machines. [Changes and remaining hardware checks](../../FIRMWARE.md#v0648-t26)

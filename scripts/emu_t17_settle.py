@@ -19,6 +19,8 @@ there costing up to 96k a block with this passage's tail); the passage ran. A bl
 estimate where round 2 expects the same (not settled, or settled with the machine's floor the cap) is listed, with how
 far over, as T17's: not this change's (VO-6 at 127: up to 28k over the 60k floor T17 assumes; T17 as first delivered,
 4, 8 and 15 such voices noted together every 8 blocks: no overrun, peak 0.864..0.909 of the frame).
+T19 checks VO-6 against its larger bound and reconstructs FM+DYN's live state from the previous ping.
+No omissions are allowed in the group B sweep.
 """
 from __future__ import annotations
 
@@ -33,6 +35,8 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "src")]
 import emu_voice_costs as V                         # noqa: E402
 from dnfw.mnm import machines as MMx                # noqa: E402
 from dnfw.perc import program as PP                 # noqa: E402
+from dnfw.perc import live as PL, machines as M     # noqa: E402
+from dnfw.md import core as K, voice as MDV         # noqa: E402
 
 E, G, m2, dsp, R, FR, SM = V.E, V.G, V.m2, V.dsp, V.R, V.FR, V.SM
 SWEEP_EVERY, SWEEP_NOTE = 5, 16
@@ -58,6 +62,14 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     blocks = a.blocks or (61 if a.sweep else 41)
     tracks = V.group_tracks(a.group)
+    layout = PL.layout()
+    dyn = MMx.NAMES.index("FM+DYN")
+
+    def live_dyn(w, t):
+        base = layout.md.state + 1024 * t
+        return (w(layout.state + 128*t + 4*M.V["on"]) == 1
+                and all(w(base + 4*K.VW[k]) == MDV.N + dyn for k in ("mach", "want"))
+                and w(base + 4*K.VW["chg"]) == 0)
     rows: list = []
     orig = R.fixups
 
@@ -69,7 +81,8 @@ def main(argv=None) -> int:
             if prev:
                 prev(r)
             w = lambda x: m2.word(r.state, x) or 0          # noqa: E731
-            rows.append({t: (w(G.COST_PERC + 4 * t), w(settle_word(t, PP.SET_CAND))) for t in tracks})
+            rows.append({t: (w(G.COST_PERC + 4 * t), w(settle_word(t, PP.SET_CAND)),
+                             k == dyn and live_dyn(w, t)) for t, (_, k) in tracks.items()})
         hooks[dsp.PING_SW] = at_ping
         return orig(hooks)
     R.fixups = fixups                                      # emu_voice_costs.install wraps it (its own record first)
@@ -120,8 +133,9 @@ def main(argv=None) -> int:
             n += 1
             last = c[N - 1] + (c[N - 1] >> 1)
             on = cand[N] >= PP.SETTLE_AFTER
-            exp = max(last, min(F, c[N - 2] + (c[N - 2] >> 1))) if on else max(last, F)
-            t17 = max(last, F)
+            floor = G.FM_DYN_RUNNING if timed[N-1][t][2] else F
+            exp = max(last, min(F, c[N - 2] + (c[N - 2] >> 1))) if on else max(last, floor)
+            t17 = max(last, 60_000 if name == "VO-6" else F)
             if on:
                 settled += 1
                 worst = max(worst, c[N] / max(c[N - 1], c[N - 2], 1))
@@ -130,7 +144,7 @@ def main(argv=None) -> int:
             least = exp - c[N] if least is None else min(least, exp - c[N])
             if c[N] > exp:
                 row = {"voice": name, "block": N, "cost": c[N], "expected": exp, "t17": t17, "settled": on}
-                (res["under"] if exp < t17 else res["as_t17"]).append(row)
+                (res["under"] if exp < t17 or name in ("VO-6", "FM+DYN") else res["as_t17"]).append(row)
         share = settled / n if n else 0.0
         least_share = min(least_share, share)
         res["voices"][name] = {"settled": settled, "of": n, "least_margin": least, "costs": c, "cand": cand,
@@ -154,7 +168,7 @@ def main(argv=None) -> int:
               ((least_settled >= 1) if a.sweep else (least_share >= MIN_SETTLED),
                f"every voice settled in at least one block (least {least_settled})" if a.sweep else
                f"every voice settled in at least {MIN_SETTLED:.0%} of its blocks (least {least_share:.0%})"),
-              (left is not None and left <= was, f"no more voices left out than T17 ({left}; T17 {was})")]
+              (left == 0, f"zero voices left out ({left}; T17 {was})")]
     res["checks"] = {msg: ok for ok, msg in checks}
     res["ok"] = all(ok for ok, _ in checks)
     a.json.write_text(json.dumps(res, indent=1))

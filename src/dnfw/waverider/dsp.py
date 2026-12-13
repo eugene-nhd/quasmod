@@ -383,9 +383,17 @@ def spans() -> list[tuple[str, int, bytes]]:
     end), so the region is written end to end and every code object is followed by
     at least 64 bytes of zeros (a zero word is a NOP)."""
     obj = objects()
+    from ..mfx2 import program as M2
+    from ..sampler import program as SP
+    if not (REGION[0] <= M2.INJ_BASE and M2.injection_address(15) + 32 * 4 <= STATE_DM
+            and 1 << M2.INJ_SHIFT == 32 * 4):
+        raise DspError("routed blocks overlap stock data or the PERC save area")
+    if not (SMP_DEC_DM + 16 * SP.DEC_STRIDE <= SP.RELATCH
+            and SP.RELATCH + 16 * SP.RELATCH_WORDS * 4 <= SP.PHASE_ROWS
+            and SP.PHASE_END <= PING_CODE_DM):
+        raise DspError("sample phase storage overlaps voice or shared-tail storage")
     if _smp_types.STEREO:
         from ..sampler import stereo as ST
-        from ..mfx2 import program as M2
         # T8: only unused, boot-zeroed padding may hold the hot stereo saves.
         # PING_T_DM is still RING MOD scratch despite its historical name.
         misc_end = MFX2_MISC_DM + 4 * len(M2.X_NAMES)
@@ -393,7 +401,7 @@ def spans() -> list[tuple[str, int, bytes]]:
                 and misc_end <= ST.HOT_L1 < ST.HOT_L1 + ST.HOT_BYTES <= MFX_SCRATCH_DM):
             raise DspError("stereo hot L1 state overlaps shared-tail code, MFX2 words or RING MOD scratch")
     raw = [
-        ("free since v0.11 (Waverider's reader and osc 2; zeros)", REGION[0], b""),
+        ("routed blocks: 16 tracks x 32 samples (zeros)", REGION[0], b""),
         ("state: save area, PERC scratch, idle_load's counters (zeros)", STATE_DM, bytes(STATE_BYTES)),
         ("PERC state: 16 voices x 128 bytes (zeros)", PERC_STATE_DM, bytes(16 * PERC_STATE_STRIDE)),
         ("idle_load.asm (wr_idle)", IDLE_DM, obj["idle_load"]),

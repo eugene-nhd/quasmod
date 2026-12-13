@@ -170,33 +170,63 @@ def run_case(build, stock, snapshot, name, outdir, layout_path=None):
     check(not guest(LIVE_RECORDING, recorder) & 255, f"{name}: STOP left LIVE RECORDING on")
     after = samp_locks()
     check(after == recorded, f"{name}: locks after STOP {after} != recorded {recorded}")
+    # T22. Leaving SAMP on the second recorded value would hide a missing
+    # playback lock on step 2. Use D to select a third base with recording off.
+    row["idle_before_reselection"] = machine.word(sound) >> 8
+    for _ in range(32):
+        current = machine.word(sound) >> 8
+        if current == 5:
+            break
+        turn(-1 if current > 5 else 1)
+    periods(12)
     track_samp = machine.word(sound)
-    check(track_samp != recorded[0], f"{name}: step 1's lock equals the track's SAMP: no proof")
+    check(track_samp == 5 << 8 and all(v >> 8 != 5 for v in recorded.values()),
+          f"{name}: base sample must differ from both locks")
+    check(samp_locks() == after, f"{name}: idle reselection altered the recorded locks")
     row["recorded"] = {str(s + 1): v >> 8 for s, v in recorded.items()}
     row["track_samp"] = track_samp >> 8
 
-    # 3. playback, no input: each step's voice gets that step's locked sample
-    tap(20)
-    sent = {}
-    for period in range(1500):
-        periods(1)
-        s = step()
-        if s not in recorded or s in sent:
-            continue
-        for voice, owner in enumerate(struct.unpack('>16I', c.read(SLOT_TRACK, 64))):
-            if owner != TRACK:
+    # 3. Playback twice, including a round trip through the instrument's
+    # lock-record codec. This uses emulated RAM only. It performs no file I/O.
+    def playback():
+        tap(20)
+        sent = {}
+        for period in range(1500):
+            periods(1)
+            s = step()
+            if s not in recorded or s in sent:
                 continue
-            value = machine.word(VOICE_VALUES + 2 * (17 + 101 * voice + SAMP))
-            if value == recorded[s]:
-                sent[s] = {"voice": voice, "period": period, "sample": value >> 8}
+            for voice, owner in enumerate(struct.unpack('>16I', c.read(SLOT_TRACK, 64))):
+                if owner != TRACK:
+                    continue
+                value = machine.word(VOICE_VALUES + 2 * (17 + 101 * voice + SAMP))
+                if value == recorded[s]:
+                    sent[s] = {"voice": voice, "period": period, "sample": value >> 8}
+                    break
+            if len(sent) == len(recorded):
                 break
-        if len(sent) == len(recorded):
-            break
-    tap(21)
-    check(set(sent) == set(recorded), f"{name}: playback did not send each step its lock: {recorded} {sent}")
-    check(samp_locks() == after, f"{name}: playback changed the locks")
+        tap(21)
+        check(set(sent) == set(recorded), f"{name}: playback did not send each step its lock: {recorded} {sent}")
+        check(samp_locks() == after, f"{name}: playback changed the locks")
+        check(machine.word(sound) == track_samp, f"{name}: playback changed base SAMP")
+        return {str(s + 1): v for s, v in sent.items()}
+
+    row["played"] = playback()
+    from emu_slides import LOAD, SAVE, REC, RECS, TABLE_BYTES
+    from emu_slides_paths import Paths
+    before_map = Paths.maps(c.read(table, TABLE_BYTES))
+    stored, loaded = machine.alloc(REC * RECS), machine.alloc(TABLE_BYTES)
+    guest(SAVE, stored, table)
+    guest(LOAD, loaded, stored)
+    restored = c.read(loaded, TABLE_BYTES)
+    check(Paths.maps(restored) == before_map and (SAMP, TRACK) in before_map,
+          f"{name}: saved lock records did not round trip")
+    # Replay the independently reconstructed records and slot index. The
+    # first playback remains a separate check on the original live table.
+    c.poke(table, restored)
+    check(samp_locks() == after, f"{name}: reloaded SAMP lock mismatch")
+    row["played_after_reload"] = playback()
     check(not c.faults() and not c.halt, f"{name}: CPU fault {c.faults()[:3]} {c.halt}")
-    row["played"] = {str(s + 1): v for s, v in sent.items()}
     row["passed"] = True
     return row
 

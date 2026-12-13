@@ -5,8 +5,9 @@ One row a build, newest first. **cleared** means the full gate printed CLEARED T
 sha256 is shortened to 16 characters; the full one is beside each file (`SHA256SUMS` or its `.gate.json`).
 Paths on the Mac are under `~/Desktop/sharq/`. Builds before v0.63 are in `FIRMWARE.md` and on the `builds` branch.
 
-| label | version | date | verdict | sha256 | on the Mac | what it is |
+| label | version | date | verdict | sha256 | build | what it is |
 |---|---|---|---|---|---|---|
+| B-20 | [v0.648-t26 (test)](../CHANGELOG-0.648-t26.md) | 2026-12-13 | **cleared in emulation** | `d8bbcde8f4b98379` | `DN2mod_v0.648-t26_MNMFX_OS1.11.syx` | FX SRC display, routed envelopes, browser and sample-lock response |
 | B-19 | **v0.648 stable** (0.648 T2 RC7) | 2026-12-02 | **cleared** | `f00ae5e8585a05d0` | `DN2mod-v0648t2-rc7.syx` | slice editor and playback, sample browser, live locks and Monomachine DTIM |
 | B-18 | v0.647 | 2026-11-30 | **cleared** (rc2) | `45da2611c63c1ee2` | private M4 recovery run, `cleared/DN2mod-v0647-rc2.syx` | stereo import, audition and routing, sample lock editing, Flt+Dly and load diagnostics |
 | B-17 | v0.646 | 2026-11-28 | **cleared** (rc3) | `7b9f0297cc40bec5` | `DN2mod-v0646/1-build/DN2mod-v0646.syx` | DSP OVERLOAD only for voices that play; sample voices drop out less |
