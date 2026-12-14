@@ -3177,6 +3177,11 @@ def main() -> int:
                 gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
                 gs += [f"mem:{snd0 + 20 + 2 * amp_at[r]:#x}:2" for r in FSp.AMP_RECORDS]
             gs += ["release:2", "wait:40", "png:after"]
+            # MACHINE SEL opened on the VA (FUNC + SYN: it keeps SYN's release): its UP moves in its list (the snapshot's has
+            # no VA: the cursor is on its last row), and DOWN on
+            # the page again, SYN let go, loads nothing
+            gs += ["func-src", "wait:20", "png:ms0", "tap:11", "wait:10", "png:ms1", "no", "wait:20", "tap:14", "wait:10"]
+            gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
             gjs, gsf = work / "va.json", work / "va.steps"
             gsf.write_text(",".join(gs))
             g_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
@@ -3221,7 +3226,8 @@ def main() -> int:
                     longs = [cstr(x) for x in long_p]
                     masks = [c["d0"] for c in r["direct_calls"] if int(str(c["fn"]), 0) == lay["wr_lfo_mask"]]
                     each = len(FSg.CONTROLS) + len(FSp.AMP_RECORDS)
-                    tail = [int(m[k], 16) for k in keys[-(each * len(psets) + len(FSg.CONTROLS)):]]
+                    after_ms = [int(m[k], 16) for k in keys[-len(FSg.CONTROLS):]]
+                    tail = [int(m[k], 16) for k in keys[-(each * len(psets) + 2 * len(FSg.CONTROLS)):-len(FSg.CONTROLS)]]
                     cleared = tail[:len(FSg.CONTROLS)]
                     sounds = [tail[len(FSg.CONTROLS) + each * n:][:each] for n in range(len(psets))]
                     meant = [[FSp.words(k)[c] for c in FSg.CONTROLS] + [x << 8 for x in FSp.PRESETS[k][2]] for k in psets]
@@ -3244,6 +3250,8 @@ def main() -> int:
                         and all((x != 0) == (c not in FSg.NO_LFO) for c, x in zip(FSg.CONTROLS, masks[:len(named)])),
                         "... the unused records left out": all(x == 0 for x in masks[len(named):]),
                         "TRK + CLEAR: every control back at its machine's defaults, not stock's": cleared == want,
+                        "MACHINE SEL on the VA: UP moves in its list, and no sound is loaded there or after it":
+                        after_ms == meant[-1][:len(FSg.CONTROLS)] and not (shots["ms0"] == shots["ms1"]).all(),
                         "SYN + DOWN / UP: every factory sound, 40 controls and the AMP's envelope": sounds == meant,
                         "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees"),
                     }

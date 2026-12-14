@@ -1728,6 +1728,25 @@ int smp_question_up(void)
     return smp_modal_views(0);
 }
 
+/* ep/va: the SYN page is up: a view of class 0x401d49a0 is in the screen's list (measured: the FLTR, AMP and FX
+ * pages have their own class in its place; MACHINE SEL and the settings replace the whole list) */
+#define SYN_PAGE_VTABLE 0x401D49A0u
+static int va_syn_page_up(void)
+{
+    extern void *wr_screen_obj;
+    u32 s = (u32)wr_screen_obj;
+    if (!ram_ok(s))
+        return 0;
+    u32 node = *(volatile u32 *)(s + 28);
+    for (int n = 0; n < 32 && ram_ok(node) && node != s + 20; n++) {
+        u32 v = *(volatile u32 *)(node + 8);
+        if (ram_ok(v) && *(volatile u32 *)v == SYN_PAGE_VTABLE)
+            return 1;
+        node = *(volatile u32 *)node;
+    }
+    return 0;
+}
+
 /* v0.30: the keys held now (codes 0..63), every key item seen here: TRIG + YES (stock's
  * sound preview) opened GRID's lock menu (a user's report); a YES with another key held is
  * stock's */
@@ -1965,9 +1984,16 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         extern void rt_stop_key(u32 code, int down);
         rt_stop_key(code, down && !(flags & F_REPEAT));
     }
-    if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && (code == K_UP || code == K_DOWN)
-        && (smp_held_lo >> K_SRC & 1) && !smp_func_held && !rec_overlay && !smp_fb_open && !smp_lst_open
-        && !smp_question_up() && va_preset_step(code == K_DOWN ? 1 : -1)) {
+    /* ep/va: SYN held and then nothing but UP and DOWN. smp_held_lo is not enough: MACHINE SEL (FUNC + SYN) keeps SYN's
+     * release, and its own DOWN then stepped the sounds (the gate's sweep could not leave the VA) */
+    static int va_syn __attribute__((section(".data"))) = 0;
+    if (it[0] == IT_KEY && code == K_SRC && !(flags & F_REPEAT))
+        va_syn = down && !smp_func_held;
+    else if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && code != K_UP && code != K_DOWN)
+        va_syn = 0;
+    if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && (code == K_UP || code == K_DOWN) && va_syn
+        && !smp_func_held && !rec_overlay && !smp_fb_open && !smp_lst_open && !smp_question_up() && va_syn_page_up()
+        && va_preset_step(code == K_DOWN ? 1 : -1)) {
         eaten |= 1u << code;
         it[0] = IT_DROP;
         return (u32)it;
