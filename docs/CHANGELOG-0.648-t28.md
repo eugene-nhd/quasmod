@@ -22,9 +22,9 @@ This release adds SLICES mode for GRID and SLICE tracks and fixes a conflict bet
 - Stock voice allocation still applies. A held key can take priority over a sequenced note of the same pitch. SLICES does not add polyphony.
 - The controller changes leave the DSP, Monomachine DTIM behavior, FX envelopes, routing and Bank A mapping unchanged. No new work runs on every UI loop.
 
-## Has a build with the expanded DSP uploader run on real hardware?
+## Did T28 boot and play normally on a real Digitone II?
 
-**Yes.** The owner confirms that a T16-or-later build was flashed to a real Digitone II and that it booted and played normally. T26's unpacked DSP program is 1,074,228 bytes, exceeding the stock 1 MiB buffer by 25,652 bytes. T28 keeps the same DSP image and the expanded 2 MiB uploader. The hardware report does not identify the exact build tested.
+**Yes. The owner flashed T28 on a real Digitone II and confirmed that it booted and played normally.** T26's unpacked DSP program is 1,074,228 bytes, exceeding the stock 1 MiB buffer by 25,652 bytes. T28 keeps the same DSP image and the expanded 2 MiB uploader.
 
 ## Verification and limits
 

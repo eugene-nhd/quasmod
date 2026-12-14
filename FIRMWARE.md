@@ -114,7 +114,7 @@ Every flash, every version:
 
 [SysEx](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json) · [Full changes since T26](docs/CHANGELOG-0.648-t28.md) · [Build locally](patcher/)
 
-**Did the expanded uploader work on hardware?** Yes. The owner reports that a T16-or-later build booted and played normally on a real Digitone II. The exact build was not recorded. T26 and T28 use the same 1,074,228-byte unpacked DSP program and the expanded 2 MiB upload buffer.
+**T28 hardware confirmation.** The owner flashed T28 on a real Digitone II and confirmed that it booted and played normally. T26 and T28 use the same 1,074,228-byte unpacked DSP program and the expanded 2 MiB upload buffer.
 
 **Checks on the unit.** Try SLICES on GRID and SLICE while an unlocked sequencer trig plays on the same track. Check the page lights, overdub a SLCE lock and reload the project. The mode reopens in TRACKS and recorded locks persist. Heavy FX loads still need listening checks for dry or silent returns.
 
