@@ -25,6 +25,8 @@ Writes --json: {"ok", "facts", "main_sha256", ...}."""
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 import hashlib
 import json
 from pathlib import Path
@@ -359,13 +361,11 @@ class Run:
         f["back on the SLICE track: SLICES"] = self.mode() == 1024
 
         self.record()
-        if not self.control:
-            self.ownership()
         f["no processor faults, no halt"] = not c.faults() and not c.halt
         return f
 
     def ownership(self):
-        """Exercise both dispatch orders in one frozen audio frame, after the real playback test.
+        """Exercise both dispatch orders in one frozen audio frame on a dedicated snapshot.
         Keep the actual key held to bind a real voice. Reuse a scratch note between calls, as
         stock reuses its voice-start records. Inspect the actual ColdFire parameter-writer ABI.
         This deliberately includes the no-lock-pointer case, even on OS builds that allocate
@@ -562,13 +562,52 @@ class Run:
 MIN_FACTS = len(REQUIRED)
 
 
-def one(args, control=None):
+def overlap_probe(args, machine):
+    """Do not borrow a held voice from the panel run after transport stop.
+    Start from the pinned snapshot for each machine and bind the actual note-on.
+    """
+    r = Run(args)
+    c = r.c
+    r.p.settle(3_000_000)
+    r.select_track(TRACK)
+    r.tap(3)
+    select_machine(c, r.lay, TRACK, machine)
+    r.tap(2)
+    if machine == "SLICE":
+        r.set_value(SAMP, 4)
+        r.set_slices(20)
+    else:
+        r.set_value(GRID, 96)
+    r.set_value(SLCE, 4)
+    r.base_slce = r.word(r.sound + 20 + 2 * SLCE)
+    r.call(0x40049098, r.settings(), 1024)
+    if r.mode() != 1024 or r.base_slce != 4 << 8:
+        raise AssertionError(f"{machine} overlap fixture did not start in SLICES")
+    r.ownership()
+    if c.faults() or c.halt:
+        raise AssertionError(f"{machine} overlap guest fault: {c.faults()}, {c.halt}")
+    return dict(machine=machine, main_sha256=hashlib.sha256(c.sec3).hexdigest(),
+                facts=r.facts, trace=r.overlap)
+
+
+def one(args, control=None, probes=None):
     out = {"ok": False, "facts": {}}
     try:
         r = Run(args, control)
         out["main_sha256"] = hashlib.sha256(r.c.sec3).hexdigest()
         try:
             r.run()
+            if control is None:
+                out["post_stop"] = dict(mode=r.mode(), page=r.page(), slices=r.call(r.lay["slm_count"], TRACK),
+                                        track=r.c.read(UI_TRACK, 1)[0])
+                r.overlap = {name: job.result() for name, job in probes.items()}
+                if set(r.overlap) != {"GRID", "SLICE"} or any(
+                        data["machine"] != name or data["main_sha256"] != out["main_sha256"]
+                        for name, data in r.overlap.items()):
+                    raise AssertionError("two matching overlap guests required")
+                for fact in REQUIRED:
+                    if fact.startswith("overlap:"):
+                        r.facts[fact] = all(p["facts"].get(fact) is True for p in r.overlap.values())
         except Enough:
             out["stopped_after_control_facts"] = True
         finally:
@@ -601,16 +640,23 @@ def main():
     image = read_image(args.build)
     report = {"image_sha256": hashlib.sha256(image).hexdigest(),
               "main_sha256_image": hashlib.sha256(load(image).container.find(3).unpack()).hexdigest()}
-    report.update(one(args))
+    # Independent snapshots only. The panel sequence itself stays serial. Each negative
+    # control and overlap trial starts with unmodified process state and a separate guest.
+    with ProcessPoolExecutor(max_workers=3, mp_context=get_context("spawn")) as pool:
+        controls_run = {name: pool.submit(one, args, name) for name in args.control}
+        overlap = {name: pool.submit(overlap_probe, args, name) for name in ("GRID", "SLICE")}
+        report.update(one(args, probes=overlap))
     for k, v in report["facts"].items():
         print(("PASS " if v is True else "FAIL " if v is False else "     ") + k + ("" if isinstance(v, bool) else f": {v}"))
     if report.get("error"):
         print(report["error"])
     controls = {}
     for name in args.control:
-        got = one(args, name)
+        got = controls_run[name].result()
         facts = got.get("facts", {})
-        caught = all(facts.get(k) is False for k in CAUGHT[name])
+        caught = (not got.get("error") and not got.get("faults") and not got.get("halt")
+                  and got.get("main_sha256") == report["main_sha256_image"]
+                  and all(facts.get(k) is False for k in CAUGHT[name]))
         controls[name] = {"caught": caught, "must_fail": list(CAUGHT[name]),
                           "failed": [k for k, v in facts.items() if v is False], "error": got.get("error")}
         print(f"control {name}: {'caught' if caught else 'NOT CAUGHT'} ({len(controls[name]['failed'])} facts failed)",
