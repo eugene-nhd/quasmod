@@ -34,3 +34,23 @@ def test_the_silent_waves_are_silent_but_for_the_ladders_noise():
     v = {**VM.DEFAULTS, "WAV1": VM.CHOICES["WAV1"].index("OFF")}
     a, _ = B.play(lambda b: v, {0: 48}, 12)
     assert max(map(abs, a)) < 2e-3
+
+
+def test_the_packed_loops_are_their_bodies_and_a_wrong_one_is_refused():
+    import copy
+    from dnfw.va import kernel as K
+    good = P.kernels()                           # (each is held to its body as it loads)
+    assert good["ladder"]["length"] < 100 and good["halfband"]["length"] < 36
+    for name, f in P.BODIES.items():
+        bad = copy.deepcopy(good[name])
+        comp = next(c for c, _m in bad["code"] if len(c) == 1 and len(c[0][2]) == 2 and len(set(c[0][2])) == 2)
+        comp[0][2][0] = comp[0][2][1]            # an operation reads another register
+        with pytest.raises(AssertionError):
+            K.check(f(), bad)
+
+
+def test_each_slot_has_its_own_tolerances():
+    v = {**VM.DEFAULTS, "RES": 100}
+    a, _ = B.play(lambda b: v, {0: 40}, 6, t=3)
+    b, _ = B.play(lambda b: v, {0: 40}, 6, t=4)
+    assert a != b and max(map(abs, a)) < 2.0

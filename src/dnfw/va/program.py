@@ -15,15 +15,27 @@ A block: 32 samples at 48 kHz, rendered at 96 kHz (64) in L1 scratch and halved 
 halfband (its odd taps are zero but the centre). Knobs, envelope and cutoff move once a block; the oscillator's
 step and the ladder's g are ramped across it. The slot's state lives in L2 and is copied to L1 for the block.
 
+Two voices at a time (2026-12-13): each slot's own part (`prep`: knobs, envelope, oscillator) leaves its samples and
+state in a lane of the pair's scratch; when both lanes are full, or no slot is left, `pair` runs the ladder and the
+halfband on both at once (SIMD, loops packed by dnfw.va.kernel) and `finish` hands each slot its block. A lane's
+sound does not depend on the other's.
+
+The ladder's signals are held as z = x / sqrt(77), so the prototype's tanh, x (945 + x2 (105 + x2)) / (945 + x2
+(420 + 15 x2)), is exactly (sqrt(77) / 15) (z + z (z2 + c) / ((z2 + d1) z2 + d0)): 13 operations.
+
 Two approximations against the prototype: the saw's curve is q + b q (1 - q) (its exponential within 5e-4), and
-1/x is a bit-trick seed with Newton steps (two in the ladder's tanh: 2e-4 relative).
+1/x is the chip's RECIPS seed with a Newton step in the ladder (2e-5 relative) and a bit-trick seed with three in prep.
 """
 from __future__ import annotations
 
+import functools
+import json
 import math
+import pathlib
 
 from ..perc import program as PP
-from ..perc.dsl import Prog, Mem, bits, f32
+from ..perc.dsl import Prog, Mem, bits, f32, imm
+from . import kernel as K
 from . import machines as VM
 
 TYPE = VM.TYPE
@@ -36,7 +48,10 @@ NOTE_OFFSET = 2                                  # header word 2 + 2t: the trig'
                                                  # the note cell is a block late)
 MAGIC = 0x5641_0001                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLOOR = 30_000                                   # the guard's least expected cost (set from the measured worst)
+FLUSH = 10_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it
+FLOOR = 20_000                                   # the least the guard expects of a voice: its own part (2,750 measured)
+                                                 # and the flush it may bring, with room: the emulator's clock counts
+                                                 # no stall for a result read by the next instruction
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
@@ -53,23 +68,33 @@ E5 = math.exp(-5.0)
 LOG2E = math.log2(math.e)
 
 # the slot's words (L2, and the head of the L1 scratch while it plays), then the halfband's history
-STATE = ("magic", "p", "last", "s0", "s1", "s2", "s3", "t0", "t1", "t2", "t3", "fb", "s3p", "hx", "hy", "dx", "dy",
-         "g", "dt", "ev", "stage", "ea", "ev0", "note", "seed", "b", "m0", "m1", "m2", "m3", "doff")
+OWN = ("magic", "p", "last", "g", "dt", "ev", "stage", "ea", "ev0", "note", "b", "doff")     # prep's
+KS = ("s0", "s1", "s2", "s3", "t0", "t1", "t2", "t3", "fb", "hx", "hy", "dx", "dy", "seed")  # the ladder loop's
+STATE = OWN + KS + ("m0", "m1", "m2", "m3")
 NS = len(STATE)
 STRIDE = 512
 assert 4 * (NS + HIST) <= STRIDE
-WORDS = STATE + ("t", "k146", "sbase", "trig", "wav", "off", "ndt", "ddt", "idt", "dg", "k", "outk", "lvl", "lfc",
-                 "tmp", "f", "res", "shp", "inc", "idle")
+WORDS = STATE + ("t", "k146", "sbase", "trig", "wav", "off", "ndt", "ddt", "idt", "G", "dG", "k", "outk", "lvl", "lfc",
+                 "f", "res", "shp", "n", "lane0", "lane1")
 W = {n: k for k, n in enumerate(WORDS)}
 assert len(WORDS) <= 64                          # DM(k, I3), k 0..63: one short instruction
-SCRATCH_BYTES = 4 * (64 + HIST + NB)
+# a lane's words for the ladder loop, each a pair (PEx's, PEy's) at DM(2 k - 32, I3)
+LW = KS + ("m0", "m1", "m2", "m3", "G", "dG", "lvl", "k", "outk", "hr", "dr", "lca", "lcc", "thn")
+LOFF = {n: 2 * k - 32 for k, n in enumerate(LW)}
+assert len(LW) <= 32
+PAIR_AT = 4 * 64                                 # the scratch: the words above, the pairs, the buffer, the registers
+BUF_AT = PAIR_AT + 8 * len(LW)
+SAVE_AT = BUF_AT + 8 * (HIST + NB)
+SCRATCH_BYTES = SAVE_AT + 8 * 16
 
 
 class Layout:
     def __init__(self, state: int, scratch: int, cost: int, order_i: int):
         self.state, self.scratch, self.cost, self.order_i = state, scratch, cost, order_i
         self.t = scratch + 4 * W["t"]
-        self.buf = scratch + 4 * 64              # HIST old samples, then the block's NB
+        self.pairs, self.buf = scratch + PAIR_AT, scratch + BUF_AT   # the buffer: HIST old samples, then NB, in pairs
+        self.n = scratch + 4 * W["n"]            # how many lanes wait
+        assert scratch % 8 == 0
 
     def slot(self, t: int) -> int:
         return self.state + STRIDE * t
@@ -287,7 +312,7 @@ def controls(p: Prog) -> None:
     p.ifz(9, "NE", pulse, second)
     st(p, "off", 4)
     knob(p, 4, "LEV1")
-    kmul(p, 4, 0.005)
+    kmul(p, 4, 0.005 / AL)
     st(p, "lvl", 4)
     # the ladder's envelope, then its cutoff
     choice(p, 8, "SHP")
@@ -340,19 +365,25 @@ def controls(p: Prog) -> None:
     ld(p, 6, "res")
     p.fop(5, 5, "*", 6)
     kmul(p, 5, 4.15 / 127.0)
-    st(p, "k", 5)
+    p.fpass(4, 5)
+    kmul(p, 4, 0.5)
+    st(p, "k", 4)                                # (fb is the sum of two outputs)
     kmul(p, 5, 0.35)
     kadd(p, 5, 1.0)
+    kmul(p, 5, AL)
     st(p, "outk", 5)
     exp2(p)
     p.fconst(12, 1.0)
     p.fop(2, 12, "-", 0)                         # g
     ld(p, 3, "g")
     p.fconst(12, 0.0)
-    p.if_(3, "EQ", 12, lambda: (p.fpass(3, 2), st(p, "g", 3)))
+    p.if_(3, "EQ", 12, lambda: p.fpass(3, 2))
+    st(p, "g", 2)                                # where this block's ramp ends
     p.fop(2, 2, "-", 3)
-    kmul(p, 2, 1.0 / NB)
-    st(p, "dg", 2)
+    kmul(p, 2, 1.0 / (15 * NB))
+    st(p, "dG", 2)
+    kmul(p, 3, 1.0 / 15)
+    st(p, "G", 3)
 
 
 def _rate(p: Prog, c: str, lo: float, hi: float) -> None:
@@ -435,15 +466,41 @@ def envelope(p: Prog) -> None:
 
 
 # -- the audio --------------------------------------------------------------------------------
-def to_buf(p: Prog, L: Layout, i: int, words: int) -> None:
-    p.iconst(0, L.buf + 4 * words)
-    p.seti(i, 0)
+# the steps, in words (PERC saved M0..M4; ping.asm restores them). Never a number in a step, DM(I4, 2): selas writes
+# that as DM(2, I4), which does not move the pointer (kernel.text refuses it, test_waverider_dsp holds va.asm to it)
+# Decode these with the author's selache (2b26d3b + PR 3, DNFW_SELMAP): 56db7f34b's selmap reads the 16-bit
+# DM(Ii, M0..M3) as a 32-bit load and puts "mrf+" in some paired computes. M4 for the common step keeps most clear of it
+STEPS = {"M0": 80, "M1": -76, "M4": 2, "M3": 4}
+
+
+def lane_at(p: Prog, d: int, base: int) -> None:
+    """Rd = BASE + the waiting lane's word of a pair. D in R8..R15; clobbers R0"""
+    ld(p, 0, "n")
+    p.lsh(0, 0, 2)
+    p.iconst(d, base)
+    p.iop(d, d, "+", 0)
+
+
+def stpair(p: Prog, i: int, s: int) -> None:
+    """DM(Ii, M4) = Rs: store, then on to the lane's next pair"""
+    p.e(f"DM(I{i}, M4) = R{s};")
+    if p.run:
+        p.mem.put(p.i[i], p.r[s])
+        p.i[i] += 8
+
+
+def ldpair(p: Prog, d: int, i: int) -> None:
+    p.e(f"R{d} = DM(I{i}, M4);")
+    if p.run:
+        p.r[d] = p.mem.get(p.i[i])
+        p.i[i] += 8
 
 
 def oscillator(p: Prog, L: Layout, pulse: bool) -> None:
-    """vasynth.osc for SAW or PULS, NB samples to the buffer: two phases, the second OFF ahead, each wrap a
+    """vasynth.osc for SAW or PULS, NB samples to the waiting lane: two phases, the second OFF ahead, each wrap a
     polyBLEP (two samples, so the output is a sample late, as the prototype's)"""
-    to_buf(p, L, 4, HIST)
+    lane_at(p, 12, L.buf + 8 * HIST)
+    p.seti(4, 12)
     ld(p, 0, "p")
     ld(p, 1, "off")
     p.fop(1, 1, "+", 0)
@@ -482,7 +539,7 @@ def oscillator(p: Prog, L: Layout, pulse: bool) -> None:
             p.if_(ph, "GE", 6, wrap)
         edge(0, pulse)
         edge(1, False)
-        p.stpost(4, 4)
+        stpair(p, 4, 4)
         if pulse:
             p.fop(4, 10, "-", 6)
             p.if_(1, "GE", 0, lambda: p.fop(4, 10, "+", 6))
@@ -500,168 +557,189 @@ def oscillator(p: Prog, L: Layout, pulse: bool) -> None:
 
 
 def silence(p: Prog, L: Layout) -> None:
-    to_buf(p, L, 4, HIST)
+    lane_at(p, 12, L.buf + 8 * HIST)
+    p.seti(4, 12)
     p.fconst(0, 0.0)
-    p.loop_r(15, NB, lambda: p.stpost(4, 0))
+    p.loop_r(15, NB, lambda: stpair(p, 4, 0))
     st(p, "last", 0)
 
 
-def tanh_c(p: Prog) -> None:
-    """the constants tanh keeps in registers: F3 945, F4 -T, F5 2, R6 the reciprocal's seed, F7 T"""
-    p.fconst(3, 945.0)
-    p.fconst(4, -TANH_T)
-    p.fconst(5, 2.0)
-    p.iconst(6, RSEED)
-    p.fconst(7, TANH_T)
+AL = math.sqrt(77.0)                             # the ladder's signals are x / AL
+TANH = {"T": TANH_T / AL, "d1": 28.0 / 77.0, "d0": 63.0 / 5929.0, "c": 882.0 / 5929.0, "two": 2.0}
 
 
-def tanh(p: Prog) -> None:
-    """F8 = tanh F8 (vasynth.dsp.tanh: x (945 + x2 (105 + x2)) / (945 + x2 (420 + 15 x2)), held to +-T).
-    Clobbers F9..F14."""
-    p.fop(8, 8, "MIN", 7)
-    p.fop(8, 8, "MAX", 4)
-    p.fop(9, 8, "*", 8)
-    p.fconst(12, 105.0)
-    p.fop(10, 9, "+", 12)
-    p.fop(10, 10, "*", 9)
-    p.fop(10, 10, "+", 3)
-    p.fop(10, 10, "*", 8)
-    p.fconst(12, 15.0)
-    p.fop(11, 9, "*", 12)
-    p.fconst(12, 420.0)
-    p.fop(11, 11, "+", 12)
-    p.fop(11, 11, "*", 9)
-    p.fop(11, 11, "+", 3)
-    p.iop(13, 6, "-", 11)
-    for _ in range(2):
-        p.fop(14, 11, "*", 13)
-        p.fop(14, 5, "-", 14)
-        p.fop(13, 13, "*", 14)
-    p.fop(8, 10, "*", 13)
+def tanh(b: K.Body, z: int) -> int:
+    """15 / AL times the prototype's tanh of AL z"""
+    z = b.clip(z, b.const("T"))
+    q = b.mul(z, z)
+    d = b.add(b.mul(b.add(q, b.const("d1")), q), b.const("d0"))
+    r = b.recips(d)
+    n = b.mul(b.mul(z, b.add(q, b.const("c"))), r)
+    return b.add(b.mul(n, b.sub(b.const("two"), b.mul(d, r))), z)
 
 
-def ladder(p: Prog, L: Layout) -> None:
-    """AC coupling, the level, vasynth.ladder.Ladder.step and the DC block, the buffer in place"""
-    to_buf(p, L, 4, HIST)
-    tanh_c(p)
+def ladder() -> K.Body:
+    """AC coupling, the level, vasynth.ladder.Ladder.step and the DC block: a sample of the buffer in place.
+    G is g / 15 (tanh's 15); fb the last two outputs' sum, k half the prototype's"""
+    b = K.Body("ladder")
 
-    def highpass(x, y, r):
-        """F8 = F8 - x + r y (vasynth.voice's two one-pole high passes)"""
-        ld(p, 9, x)
-        ld(p, 10, y)
-        st(p, x, 8)
-        p.fconst(12, r)
-        p.fop(10, 10, "*", 12)
-        p.fop(8, 8, "-", 9)
-        p.fop(8, 8, "+", 10)
-        st(p, y, 8)
-
-    def one():
-        ld(p, 0, "g")
-        ld(p, 9, "dg")
-        p.fop(0, 0, "+", 9)
-        st(p, "g", 0)
-        p.ldi(8, 0, 4)
-        highpass("hx", "hy", HP_R)
-        ld(p, 9, "lvl")
-        p.fop(8, 8, "*", 9)
-        ld(p, 9, "k")
-        ld(p, 10, "fb")
-        p.fop(9, 9, "*", 10)
-        p.fop(8, 8, "-", 9)
-        ld(p, 13, "seed")
-        lcg(p)
-        st(p, "seed", 13)
-        p.iconst(12, 0)
-        p.float_(9, 13, 12)
-        p.fconst(12, THN)
-        p.fop(9, 9, "*", 12)
-        p.fop(8, 8, "+", 9)
-        tanh(p)
-        for i in range(4):
-            p.fpass(1, 8)
-            ld(p, 9, f"t{i}")
-            ld(p, 8, f"s{i}")
-            p.fop(1, 1, "-", 9)
-            ld(p, 10, f"m{i}")
-            p.fop(1, 1, "*", 0)
-            p.fop(1, 1, "*", 10)
-            p.fop(8, 8, "+", 1)
-            st(p, f"s{i}", 8)
-            if i == 3:
-                p.fpass(2, 8)
-            tanh(p)
-            st(p, f"t{i}", 8)
-        ld(p, 9, "s3p")
-        p.fop(9, 9, "+", 2)
-        st(p, "s3p", 2)
-        p.fconst(12, 0.5)
-        p.fop(9, 9, "*", 12)
-        st(p, "fb", 9)
-        ld(p, 9, "outk")
-        p.fop(8, 2, "*", 9)
-        highpass("dx", "dy", DC_R)
-        p.stpost(4, 8)
-    p.loop_r(15, NB, one)
+    def w(n):
+        return b.ld("w", n)
+    g = b.add(w("G"), w("dG"))
+    b.st("w", "G", g)
+    x = b.ld("x", 0)
+    hy = b.add(b.sub(x, w("hx")), b.mul(w("hr"), w("hy")))
+    b.st("w", "hx", x)
+    b.st("w", "hy", hy)
+    sd = b.iadd(b.imul(w("seed"), w("lca")), w("lcc"))
+    b.st("w", "seed", sd)
+    u = b.add(b.sub(b.mul(hy, w("lvl")), b.mul(w("k"), w("fb"))), b.mul(b.float(sd), w("thn")))
+    y = tanh(b, u)
+    for i in range(4):
+        gm = b.mul(g, w(f"m{i}"))
+        old = w(f"s{i}")
+        s = b.add(old, b.mul(b.sub(y, w(f"t{i}")), gm))
+        b.st("w", f"s{i}", s)
+        y = tanh(b, s)
+        b.st("w", f"t{i}", y)
+    b.st("w", "fb", b.add(s, old))
+    o = b.mul(s, w("outk"))
+    dy = b.add(b.sub(o, w("dx")), b.mul(w("dr"), w("dy")))
+    b.st("w", "dx", o)
+    b.st("w", "dy", dy)
+    b.st("x", ("post", "M4", STEPS["M4"]), dy)
+    return b
 
 
-def decimate(p: Prog, L: Layout) -> None:
-    """96 -> 48 kHz into the track's buffer: output m's newest sample is the block's 2m"""
-    ld(p, 9, "t")
+HB_PINNED = 8
+
+
+def halfband() -> K.Body:
+    """96 -> 48 kHz, one output into the buffer's start: C at the centre tap's sample, moved on two samples a pass;
+    F steps between the four far taps on each side (M0, M1). The first HB_PINNED coefficients stay in registers"""
+    b = K.Body("halfband")
+    lo = {21 - 2 * k: b.ld("f", 4 + 4 * k) for k in range(3)}      # a tap's distance from the centre: its sample
+    lo[23] = b.ld("f", ("post", "M0", STEPS["M0"]))
+    hi = {19 + 2 * k: b.ld("f", 4 + 4 * k) for k in range(3)}
+    hi[17] = b.ld("f", ("post", "M1", STEPS["M1"]))
+    acc = None
+    for j in range(12):
+        d = 23 - 2 * j
+        a, c = (lo[d], hi[d]) if d > 15 else (b.ld("c", -2 * d), b.ld("c", 2 * d))
+        h = b.const(f"h{j}") if j < HB_PINNED else b.ld("h", 2 * (j - HB_PINNED))
+        t = b.mul(b.add(a, c), h)
+        acc = t if acc is None else b.add(acc, t)
+    t = b.mul(b.ld("c", ("post", "M3", STEPS["M3"])), b.ld("h", 2 * (12 - HB_PINNED)))
+    b.st("o", ("post", "M4", STEPS["M4"]), b.add(acc, t))
+    return b
+
+
+BODIES = {"ladder": ladder, "halfband": halfband}
+
+
+@functools.lru_cache(None)
+def kernels() -> dict:
+    """the committed packings (scripts/gen_va_kernels.py), each held to its body"""
+    got = json.loads((pathlib.Path(__file__).parent / "kernels.json").read_text(encoding="utf-8"))
+    for n, f in BODIES.items():
+        K.check(f(), got[n])
+    return got
+
+
+def packed_loop(p: Prog, name: str, n: int, ptr: dict[str, int], consts: dict[str, float], off=None) -> None:
+    """N passes of kernel NAME on both lanes (run mode: on PEx's). PTR: the I registers its pointers are in"""
+    body, pk = BODIES[name](), kernels()[name]
+    for c, r in pk["pins"].items():
+        v = bits(f32(consts[c]))
+        p.iconst(r, v, f"{c}, {consts[c]!r}")
+        p.e(f"S{r} = {imm(v)};")
+    count = ({*range(16)} - {r for comp, mv in pk["code"] for r in [d for _k, d, _a in comp] + ([mv[1]] if mv else [])}
+             - {*pk["pins"].values()})
+    cnt = max(count)
+    p.iconst(cnt, n)
+    p.e(f"S{cnt} = {n:#x};")
+    p.e("BIT SET MODE1 0x200000;", "both PEs")
+    p.e("NOP;")
+    p.e("NOP;")
+    if p.run:
+        K.run(body, n, p.mem, {q: p.i[i] for q, i in ptr.items()}, {c: bits(f32(v)) for c, v in consts.items()}, off)
+        p.steps += n * (len(pk["code"]) + 2)
+    else:
+        top = p.label(name)
+        p.place(top)
+        for ln in K.text(body, pk, {q: f"I{i}" for q, i in ptr.items()}, off or {}):
+            p.e(ln)
+        p.e(f"R{cnt} = R{cnt} - 1;")
+        p.jump("NE", top)
+    p.e("BIT CLR MODE1 0x200000;")
+    p.e("NOP;")
+    p.e("NOP;")
+
+
+def _simd_regs(p: Prog, L: Layout, save: bool) -> None:
+    """S0..S15 as stock had them: a pair's store or load moves Rk and Sk"""
+    p.iconst(0, L.scratch + SAVE_AT)
+    p.seti(3, 0)
+    p.e("BIT SET MODE1 0x200000;")
+    p.e("NOP;")
+    p.e("NOP;")
+    for k in range(16):
+        p.e(f"DM({2 * k}, I3) = R{k};" if save else f"R{k} = DM({2 * k}, I3);")
+    p.e("BIT CLR MODE1 0x200000;")
+    p.e("NOP;")
+    p.e("NOP;")
+
+
+def pair(p: Prog, L: Layout) -> None:
+    """both lanes' ladder, then their halfband, each lane's BLOCK outputs left at the buffer's start"""
+    _simd_regs(p, L, True)
+    p.iconst(0, L.pairs + 4 * 32)
+    p.seti(3, 0, "I3: the lanes' words")
+    for n, v in (("hr", bits(f32(HP_R))), ("dr", bits(f32(DC_R))), ("lca", LCG_A), ("lcc", LCG_C), ("thn", bits(f32(THN / AL)))):
+        p.iconst(0, v)
+        p.sti(LOFF[n], 3, 0)
+        p.sti(LOFF[n] + 1, 3, 0)
+    p.iconst(0, L.buf + 8 * HIST)
+    p.seti(4, 0)
+    packed_loop(p, "ladder", NB, {"w": 3, "x": 4}, TANH, LOFF)
+    p.iconst(0, L.pairs + 8 * LW.index("G"))
+    p.seti(3, 0, "the far coefficients, over words the ladder has done with")
+    for j in range(HB_PINNED, 13):
+        p.fconst(0, HB[j] * OUT)
+        p.sti(2 * (j - HB_PINNED), 3, 0)
+        p.sti(2 * (j - HB_PINNED) + 1, 3, 0)
+    p.iconst(0, L.buf + 8 * 23)
+    p.seti(4, 0, "the centre tap")
+    p.iconst(0, L.buf)
+    p.seti(1, 0, "the far taps")
+    p.seti(2, 0, "the outputs")
+    packed_loop(p, "halfband", BLOCK, {"c": 4, "f": 1, "o": 2, "h": 3}, {f"h{j}": HB[j] * OUT for j in range(HB_PINNED)})
+    _simd_regs(p, L, False)
+
+
+def track_buffer(p: Prog, i: int) -> None:
+    """Ii = slot R9's track buffer. Clobbers R0, R11, R12, I1"""
     p.lsh(12, 9, 2)
     p.iconst(11, PP.BUFFERS)
     p.iop(12, 11, "+", 12)
     p.seti(1, 12)
     p.ldi(0, 0, 1)
-    p.seti(4, 0, "the track's buffer")
-    to_buf(p, L, 0, HIST)
-    p.iconst(8, L.buf + 4 * HIST)
-
-    def one():
-        p.ldi(0, -23, 0)
-        p.fconst(12, HB[12] * OUT)
-        p.fop(0, 0, "*", 12)
-        for j in range(12):
-            p.ldi(1, -2 * j, 0)
-            p.ldi(2, -(46 - 2 * j), 0)
-            p.fop(1, 1, "+", 2)
-            p.fconst(12, HB[j] * OUT)
-            p.fop(1, 1, "*", 12)
-            p.fop(0, 0, "+", 1)
-        p.iconst(12, 8)
-        p.iop(8, 8, "+", 12)
-        p.seti(0, 8)
-        p.stpost(4, 0)
-    p.loop_r(15, BLOCK, one)
+    p.seti(i, 0)
 
 
 def zero_out(p: Prog) -> None:
-    """the track's buffer silent"""
-    ld(p, 9, "t")
-    p.lsh(12, 9, 2)
-    p.iconst(11, PP.BUFFERS)
-    p.iop(12, 11, "+", 12)
-    p.seti(1, 12)
-    p.ldi(0, 0, 1)
-    p.seti(4, 0)
+    """slot R9's track buffer silent"""
+    track_buffer(p, 4)
     p.fconst(1, 0.0)
     p.loop_r(15, BLOCK, lambda: p.stpost(4, 1))
 
 
-def copy(p: Prog, src: int, dst: int, n: int) -> None:
-    """N words from *I(src) to *I(dst), both moved on. Clobbers R0, R15."""
-    p.loop_r(15, n, lambda: (p.ldpost(0, src), p.stpost(dst, 0)))
-
-
-def voice(p: Prog, L: Layout) -> None:
-    """slot C['t']'s block"""
+def prep(p: Prog, L: Layout) -> None:
+    """slot C['t']'s own part of the block: its samples and state left in the waiting lane, unless it rests"""
     p.iconst(0, L.scratch)
     p.seti(3, 0, "I3: the block's words")
     p.ld(9, L.t)
-    p.lsh(12, 9, 9)
-    assert STRIDE == 512
-    p.iconst(11, L.state)
-    p.iop(12, 11, "+", 12)
+    slot_state(p, 12, L, 0)
     p.st(L.scratch + 4 * W["sbase"], 12)
     PP.t146(p, 10, 9)
     p.st(L.scratch + 4 * W["k146"], 10)
@@ -683,30 +761,35 @@ def voice(p: Prog, L: Layout) -> None:
     p.ifz(2, "NE", lambda: zero_out(p), lambda: _play(p, L))
 
 
+def slot_state(p: Prog, d: int, L: Layout, word: int) -> None:
+    """Rd = slot R9's state from WORD on (D in R8..R15 but 11). Clobbers R11"""
+    assert STRIDE == 512
+    p.lsh(d, 9, 9)
+    p.iconst(11, L.state + 4 * word)
+    p.iop(d, 11, "+", d)
+
+
 def _play(p: Prog, L: Layout) -> None:
     # I2 and I4 step through memory: never I0, I3 or I5, whose buffer lengths are stock's
-    def ends(state_reg, scratch_reg, words):
-        ld(p, 0, "sbase")
-        if words:
-            p.iconst(12, 4 * NS)
-            p.iop(0, 12, "+", 0)
-            p.iconst(1, L.buf + words[0])
-        else:
-            p.iconst(1, L.scratch)
-        p.seti(state_reg, 0)
-        p.seti(scratch_reg, 1)
-    ends(2, 4, None)
-    copy(p, 2, 4, NS)
-    ends(2, 4, (0,))
-    copy(p, 2, 4, HIST)
+    ld(p, 0, "sbase")
+    p.seti(2, 0)
+    for k in range(NS):                          # the state, then the halfband's history into the lane
+        p.ldpost(0, 2)
+        p.sti(k, 3, 0)
+    lane_at(p, 12, L.buf)
+    p.seti(4, 12)
+    for _ in range(HIST):
+        p.ldpost(0, 2)
+        stpair(p, 4, 0)
     ld(p, 0, "magic")
     p.iconst(12, MAGIC)
 
     def fresh():
         init(p)
-        to_buf(p, L, 4, 0)
+        lane_at(p, 12, L.buf)
+        p.seti(4, 12)
         p.fconst(1, 0.0)
-        p.loop_r(15, HIST, lambda: p.stpost(4, 1))
+        p.loop_r(15, HIST, lambda: stpair(p, 4, 1))
     p.if_(0, "NE", 12, fresh, kind="i")
     ld(p, 0, "trig")
     p.ifz(0, "NE", lambda: note_on(p))
@@ -716,21 +799,73 @@ def _play(p: Prog, L: Layout) -> None:
           lambda: (p.iconst(12, 1), p.if_(8, "EQ", 12, lambda: oscillator(p, L, True), lambda: silence(p, L), kind="i")))
     ld(p, 0, "ndt")
     st(p, "dt", 0)
-    ladder(p, L)
-    decimate(p, L)
-    # a state gone non-finite or past 2^20 (its bits above 0x49800000) starts again, silent this block
+    ld(p, 0, "sbase")
+    p.seti(2, 0)
+    for n in OWN:
+        ld(p, 0, n)
+        p.stpost(2, 0)
+    lane_at(p, 12, L.pairs)
+    p.seti(4, 12)
+    for n in LW[:LW.index("hr")]:
+        ld(p, 0, n)
+        stpair(p, 4, 0)
+    # the lane's slot, and one more lane waits
+    ld(p, 9, "t")
+    lane_at(p, 12, L.scratch + 4 * W["lane0"])
+    p.seti(1, 12)
+    p.sti(0, 1, 9)
+    ld(p, 8, "n")
+    p.inc(8)
+    st(p, "n", 8)
+
+
+def finish(p: Prog, L: Layout, lane: int) -> None:
+    """LANE's slot: its ladder's state, its halfband's history and its track's 32 samples"""
+    p.ld(9, L.scratch + 4 * W[f"lane{lane}"])
+    slot_state(p, 12, L, len(OWN))
+    p.seti(2, 12)
+    p.iconst(0, L.pairs + 4 * lane)
+    p.seti(4, 0)
     p.iconst(1, 0x7FFFFFFF)
     p.iconst(2, 0)
-    for n in ("s0", "s1", "s2", "s3", "hy", "dy", "p", "last"):
-        ld(p, 0, n)
-        p.iop(0, 0, "AND", 1)
-        p.iop(2, 2, "MAX", 0)
+    for n in STATE[len(OWN):]:
+        ldpair(p, 0, 4)
+        p.stpost(2, 0)
+        if n in KS and n != "seed":
+            p.iop(0, 0, "AND", 1)
+            p.iop(2, 2, "MAX", 0)
+    p.iconst(0, L.buf + 8 * NB + 4 * lane)
+    p.seti(4, 0)
+    for _ in range(HIST):
+        ldpair(p, 0, 4)
+        p.stpost(2, 0)
+    p.iconst(0, L.buf + 4 * lane)
+    p.seti(4, 0)
+    track_buffer(p, 2)
+    for _ in range(BLOCK):
+        ldpair(p, 0, 4)
+        p.stpost(2, 0)
+
+    # a state gone non-finite or past 2^20 (its bits above 0x49800000) starts again, silent this block
+    def again():
+        slot_state(p, 12, L, 0)
+        p.seti(1, 12)
+        p.iconst(0, 0)
+        p.sti(W["magic"], 1, 0)
+        zero_out(p)
     p.iconst(12, 0x49800000)
-    p.if_(2, "GE", 12, lambda: (p.iconst(0, 0), st(p, "magic", 0), zero_out(p)), kind="i")
-    ends(4, 2, None)
-    copy(p, 2, 4, NS)
-    ends(4, 2, (4 * NB,))
-    copy(p, 2, 4, HIST)
+    p.if_(2, "GE", 12, again, kind="i")
+
+
+def flush(p: Prog, L: Layout) -> None:
+    """the waiting lanes' ladders (an empty second lane runs along, on what the last voice there left)"""
+    pair(p, L)
+    finish(p, L, 0)
+    p.ld(8, L.n)
+    p.iconst(12, 2)
+    p.if_(8, "GE", 12, lambda: finish(p, L, 1), kind="i")
+    p.iconst(0, 0)
+    p.st(L.n, 0)
 
 
 def off(p: Prog, L: Layout) -> None:
@@ -766,7 +901,10 @@ def program(L: Layout, next_sw: int, prefix: str = "va") -> str:
     p.raw("wr_va.:")
     p.iconst(0, 0)
     p.st(L.order_i, 0)
-    top, nxt, other = p.label("slot"), p.label("next"), p.label("other")
+    p.st(L.n, 0)
+    for m, v in STEPS.items():
+        p.e(f"{m} = {v};")
+    top, nxt, other, full = p.label("slot"), p.label("next"), p.label("other"), p.label("full")
     p.place(top)
     PP.order_slot(p, L.order_i)
     p.st(L.t, 9)
@@ -774,9 +912,12 @@ def program(L: Layout, next_sw: int, prefix: str = "va") -> str:
     p.iconst(12, TYPE)
     p.e("COMP(R2, R12);")
     p.jump("NE", other)
-    G.around(p, L.t, L.cost, PP.BUFFERS, lambda: voice(p, L), rests=PP.MNM_SCRATCH + PP.RESTS_OFF,
+    G.around(p, L.t, L.cost, PP.BUFFERS, lambda: prep(p, L), rests=PP.MNM_SCRATCH + PP.RESTS_OFF,
              rest_blocks=PP.MNM_QUIET_BLOCKS, strikes=PP.MNM_SCRATCH + PP.STRIKES_OFF, steal_at=PP.STEAL_STRIKES,
              limit=G.LIMIT_PERC, floor=FLOOR)
+    p.ld(8, L.n)
+    p.iconst(12, 2)
+    p.if_(8, "GE", 12, lambda: p.jump("", full), kind="i")
     p.jump("", nxt)
     p.place(other)
     off(p, L)
@@ -788,6 +929,13 @@ def program(L: Layout, next_sw: int, prefix: str = "va") -> str:
     p.iconst(12, 16)
     p.e("COMP(R0, R12);")
     p.jump("LT", top)
+    p.place(full)                                # two lanes wait, or no slot is left: one copy of the loops
+    p.ld(8, L.n)
+    p.ifz(8, "NE", lambda: flush(p, L))
+    p.ld(0, L.order_i)
+    p.iconst(12, 16)
+    p.e("COMP(R0, R12);")
+    p.jump("LT", nxt)
     G.end_mark(p)
     p.e(f"JUMP {next_sw:#x};", "ping.asm's wr_ping, the shared tail")
     p.emit_subs()
@@ -801,5 +949,8 @@ def run_voice(L: Layout, read, t: int, mem: Mem | None = None):
     mem = mem or Mem(read)
     mem.put(L.t, t)
     p = Prog("run", mem=mem)
-    voice(p, L)
+    mem.put(L.n, 0)
+    prep(p, L)
+    if mem.get(L.n):
+        flush(p, L)
     return p, mem

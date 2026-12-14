@@ -145,7 +145,8 @@ def main(argv=None) -> int:
             fl = floors[MMx.TYPES[MMx.NAMES.index(name)]]
             facts[f"{name}: worst block {v['worst']} x 1.25 within its floor {fl}"] = v["worst"] * 5 <= fl * 4 and v["worst"] > 0
         elif v["kind"] == "va":
-            facts[f"{name}: worst block {v['worst']} x 1.25 within its floor {VAP.FLOOR}"] = 0 < v["worst"] * 5 <= VAP.FLOOR * 4
+            facts[f"{name}: worst block {v['worst']} and a pair's {VAP.FLUSH}, x 1.25, within its floor {VAP.FLOOR}"] = (
+                v["worst"] > 0 and (v["worst"] + VAP.FLUSH) * 5 <= VAP.FLOOR * 4)
         else:
             seq = v["per_block"]
             retrig = [b for b in range(len(seq)) if b % NOTE == 1 and b > 1]

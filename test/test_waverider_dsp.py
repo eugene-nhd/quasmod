@@ -397,10 +397,36 @@ def test_smp_hands_on_to_the_va_and_writes_only_saved_registers():
 
 
 def test_the_va_hands_on_to_ping_and_writes_only_saved_registers():
-    _hands_on("va", dsp.PING_SW, subs=True)
+    _hands_on("va", dsp.PING_SW, subs=True, pairs=True)
+    # two voices at once: PEYEN on only between a BIT SET and its BIT CLR, two NOPs after each, no way in or out of
+    # the stretch but its own loop; PEy's registers all stored before the first is written and loaded after the last
+    lines = _code_lines("va")
+    import re
+    on, spans = None, []
+    for k, ln in enumerate(lines):
+        if "MODE1" in ln:
+            assert ln == ("BIT SET MODE1 0x200000;" if on is None else "BIT CLR MODE1 0x200000;")
+            assert lines[k + 1:k + 3] == ["NOP;", "NOP;"]
+            if on is None:
+                on = k
+            else:
+                spans.append((on, k))
+                on = None
+    assert on is None and len(spans) == 4                    # save, ladder, halfband, restore
+    for a, b in spans:
+        jumps = [ln for ln in lines[a:b] if re.search(r"JUMP|CALL|RTS", ln)]
+        assert len(jumps) <= 1 and all(ln.startswith("IF NE JUMP") for ln in jumps)
+    (a0, b0), *_mid, (a3, b3) = spans
+    assert lines[a0 + 3:b0] == [f"DM({2 * k}, I3) = R{k};" for k in range(16)]
+    assert lines[a3 + 3:b3] == [f"R{k} = DM({2 * k}, I3);" for k in range(16)]
+    # selas takes a step by a number, DM(I4, 2), for DM(2, I4): only an M register steps a pointer
+    assert not [ln for ln in lines if re.search(r"DM\(I\d+, *-?\d", ln)]
+    seconds = [k for k, ln in enumerate(lines) if re.search(r"\bS\d+\b", ln)]
+    assert b0 < min(seconds) and max(seconds) < a3 and not any(
+        ln.startswith(("JUMP", "IF")) and "NE" not in ln for ln in lines[a0:b3])
 
 
-def _hands_on(name, to, subs=False):
+def _hands_on(name, to, subs=False, pairs=False):
     """the program jumps to the next and writes only the registers PERC saved"""
     # v0.13: PERC -> the sample machines -> (v0.26) PING, whose tail restores what PERC saved
     lines = _code_lines(name)
@@ -412,7 +438,9 @@ def _hands_on(name, to, subs=False):
             # v0.18: I0 (the DT2 decimator's coefficients), I3 (its interpolator's row) and I5
             # (its state): saved by PERC; used only pre-modified, DM(k, In), which no circular
             # buffer (L) touches
-            assert f"{m.group(1)}{m.group(2)}" in ("I0", "I1", "I2", "I3", "I4", "I5", "I12"), ln
+            assert f"{m.group(1)}{m.group(2)}" in ("I0", "I1", "I2", "I3", "I4", "I5", "I12", *(("M0", "M1", "M3", "M4") if pairs else ())), ln
+        if pairs and "MODE1" in ln:
+            continue
         assert not re.search(r"\b(R1[6-9]|R[2-9]\d|F1[6-9]|USTAT|MODE1|MODE2|LCNTR)\b", ln), ln
         assert not re.search(r"DM\(I[035], M", ln), ln
     if not subs:

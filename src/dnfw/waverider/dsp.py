@@ -233,13 +233,14 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # ep/va: the VA synth (type 18, dnfw.va.program, va.asm), a program of its own as De-Pattern's FASCIA was
 # (54e78434): smp.asm's tail jumps to it, it jumps on to the shared tail at PING_SW. Its code in the room the
 # Monomachine machines left at the end of PERC's span; its 16 slots' state in the free L2 below the Machinedrum's
-# (where FASCIA's voices 0..7 were); the block's scratch in L1 after P-I's, to REGION's end (ping.asm's zeros)
+# (where FASCIA's voices 0..7 were); the block's scratch in L1, P-I's and on to REGION's end (ping.asm's zeros)
 VA_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN       # 0x200dc000
 VA_L2_SPAN = 0xA000                            # to mfx2e.asm, 0x200e6000
 VA_SW = 0xB80000 + (VA_L2_LOAD - 0x20000000) // 2
 VA_STATE_L2 = 0x20098400                       # 16 x 512 bytes, then the guard's cost words and the loop's index
 VA_STATE_BYTES = 0x2080
-VA_SCRATCH_DM = PI_SCRATCH_DM + PI_SCRATCH_BYTES   # 0x2e6c00
+VA_SCRATCH_DM = PI_SCRATCH_DM                  # 0x2e6400: the P-I machines' (they and the VA write and read it within
+                                               # their own program's pass over the slots) and on to REGION's end
 MFX2E_L2_LOAD = VA_L2_LOAD + VA_L2_SPAN        # 0x200e6000
 MFX2E_L2_SPAN = 0x1000
 MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
