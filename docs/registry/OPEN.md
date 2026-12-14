@@ -51,3 +51,9 @@ BUG-04 exercises O-01 with late audio frames, skipped voices and high-load contr
 | O-16 · Note on stopped pattern clear | A receiver that had played before routing retained a partly open envelope after a real note-off. Changing to a synth at clear produced about the same peak as a deliberate note. Returning the temporary carrier to idle removed this signal in the assembled SHARC control. The ColdFire clear gesture emitted no new note when paused or stopped. | Verify the original hardware case and distinguish a new note from a wet tail or a discontinuity during routing changes. |
 
 O-15 is closed by owner decision D-41. The sample picker exposes bank A only.
+
+## 0.648-t27
+
+| label | what | known so far | next step |
+|---|---|---|---|
+| O-17 | **TRIG MODE SLICES is not saved as SLICES.** A project saved with the trig mode on SLICES reloads in TRACKS. | Stock stores the trig mode in one byte; SLICES is 1024, whose low byte is 0. The recorded SLCE locks are ordinary locks and are saved. The independent T27 slice race was fixed in T28 (D-45). | Owner's call whether SLICES should survive a reload (a flag of our own beside the stored byte); on the unit: the keys' feel, the LED colours and the OLED (F-73). |

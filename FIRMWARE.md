@@ -36,6 +36,7 @@ Every flash, every version:
 
 | version | date | adds | download | gated |
 |---|---|---|---|---|
+| [v0.648-t28 (test)](#v0648-t28) | 2026-12-14 | SLICES mode, live SLCE recording and simultaneous key and sequencer playback | [Handover](handover/) | yes |
 | [v0.648-t26 (test)](#v0648-t26) | 2026-12-13 | FX SRC meter and envelope, sample scrolling, per-step locks and routed audio | [Fork patcher](patcher/) | yes |
 | **v0.648 (stable)** | 2026-12-02 | Slice editing and length, sample browser, held-trig locks, live automation and Monomachine DTIM | [Fork patcher](patcher/) | yes |
 | v0.647 | 2026-11-30 | Stereo pool playback and audition, sample lock editing, delay controls and DSP overload diagnostics | Historical RC2 baseline | yes |
@@ -106,6 +107,16 @@ Every flash, every version:
 | v0.1 | 2026-10-06 | Waverider: a wavetable machine in MACHINE SEL | none (superseded) | before the gate |
 
 ---
+
+## v0.648-t28
+
+**Test build for Digitone II OS 1.11.** The emulator gate passed on December 14, 2026. The browser patcher reproduced the exact cleared image. The DSP is unchanged from T26.
+
+[SysEx](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json) · [Full changes since T26](docs/CHANGELOG-0.648-t28.md) · [Build locally](patcher/)
+
+**Did the expanded uploader work on hardware?** Yes. The owner reports that a T16-or-later build booted and played normally on a real Digitone II. The exact build was not recorded. T26 and T28 use the same 1,074,228-byte unpacked DSP program and the expanded 2 MiB upload buffer.
+
+**Checks on the unit.** Try SLICES on GRID and SLICE while an unlocked sequencer trig plays on the same track. Check the page lights, overdub a SLCE lock and reload the project. The mode reopens in TRACKS and recorded locks persist. Heavy FX loads still need listening checks for dry or silent returns.
 
 ## v0.648-t26
 

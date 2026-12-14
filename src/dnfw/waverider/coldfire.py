@@ -805,6 +805,87 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "a trig key's notes in KEYBOARD mode: on a SLICE track (SLCE NOTE) slice k, else stock's",
          KEYNOTES_STOCK)
 
+    # 0.648-t27 (owner, 2026-12-13): TRIG MODE SLICES, as the Digitakt II's (csrc/sampler/slice_mode.c, .S).
+    # Stock OS 1.11 carries a fifth trig mode, 1024, that no menu offers ("SLICES" at 0x4021731a); on a
+    # SLICE or GRID track it is offered and made to play, page, light and record slices. Off those
+    # tracks it reads as TRACKS. Stored modes are unchanged (stock saves the low byte: SLICES saves as TRACKS).
+    def _jsr(sym: str) -> bytes:
+        return bytes.fromhex("4eb9") + _long(csyms[sym])
+
+    for va, want, why in (
+            (0x401E2A08, "00000000000000010000000200000003", "TRIG MODE's stock list: TRACKS and the three others"),
+            (0x4021731A, "534c4943455300", "stock's own name of mode 1024"),
+            (0x400739DE, "25420080", "the menu builder stores the items' end"),
+            (0x400739E6, "4e95487800104879401e2a08", "... allocates, then copies 16 bytes of the stock list"),
+            (0x40073A06, "4fef00104282", "... pops the copy's arguments; the entry counter from 0"),
+            (0x40073A32, "48780064", "... the loop's body allocates an item"),
+            (0x40073B74, "5282588f6000feb0", "... the next entry, back to the loop's test"),
+            (0x40073B7C, "4a8b670a", "... the loop's exit frees the list"),
+            (0x40049086, "4e90588f", "the trig mode getter asks for its object"),
+            (0x40049090, "60024280245f4e75", "... and returns it"),
+            (0x40049098, "2f0a70032f02246f000c", "the trig mode setter: the bound 3, the object"),
+            (0x400490A8, "65362052", "... refuses a mode past the bound"),
+            (0x400490C8, "21420118", "... stores the mode at 280"),
+            (0x400582F8, "0c8000000400", "the trig key handler's mode 1024 case"),
+            (0x400583C6, "e98849f30801", "... slice = page x 16 + key + 1, in a4"),
+            (0x400583D4, "6004387cffff78ff", "... goes on to play"),
+            (0x4005859E, "420178ff1d41ff8f", "... its refusal: no note"),
+            (0x40058490, "4ebafa0e", "... plays through 0x40057ea0, the slice its last argument"),
+            (0x40057EA6, "48d73cfc246e0008", "the KeyboardView's play saves its registers"),
+            # T28: stock copies the keyboard slice to the note and the live recorder.
+            (0x40057EC0, "2f2e0024", "KeyboardView forwards its eighth argument"),
+            (0x40057706, "2f0c4878ffff", "keyboard event gets the slice after the preset argument"),
+            (0x40121C40, "222e00282f022d41fffc", "the slice is the event word at +60"),
+            (0x40137D76, "27400014276a000c0004201227400010", "note source, kind and track"),
+            (0x40137DCE, "276a003c0064", "the live event carries its own slice into note+100"),
+            (0x40121E16, "1d6e002bffd5", "recorder message byte 21 holds this slice"),
+            (0x4002D400, "732a0015", "recorder reads that signed byte"),
+            (0x4002D40E, "2d41ffbc", "recorder saves the signed slice"),
+            (0x4002D430, "2f2effbc", "recorder pushes slice as argument ten"),
+            (0x4002D44A, "4eb940045188", "recorder calls the stock placement function"),
+            (0x40045188, "4e56ffb4", "recorder establishes its argument frame"),
+            (0x40026C20, "206effdc202800546714", "voice start dereferences this note and checks its locks"),
+            (0x40026C34, "4eb9400db0924fef000c", "the voice start applies the note's locks"),
+            (0x40026C44, "52876000fdb2", "... then the next voice"),
+            (0x40058A7C, "0c80000004006600fccc", "[PAGE]'s mode 1024 case"),
+            (0x40058A90, "400490e62f2a0094", "... stock's page reset, left behind the branch"),
+            (0x40058750, "2f022f0a4eb94011c674", "[PAGE]'s common exit"),
+            (0x400590C6, "7202b284677e", "the trig LEDs: mode 2's own"),
+            (0x400590D4, "266a00942a0b", "... PRESET POOL's (mode 3)"),
+            (0x4005920A, "48794059cda4", "... the LEDs' common end"),
+            (0x4004538C, "2f2e00242f022f03", "the live recorder pushes ptrack, step and its argument"),
+            (0x4004539A, "4eb94018aa20", "... and goes on")):
+        _need(content, va, bytes.fromhex(want), why)
+    nop = bytes.fromhex("4e71")
+    for va, stock_hex, new, what in (
+            (0x400739E2, "48780010", bytes.fromhex("48780014"),
+             "TRIG MODE's list: room for a fifth entry (20 bytes, was 16)"),
+            (0x40073A00, "4eb940134490", _jsr("slm_menu_copy"),
+             "TRIG MODE's list: stock's four, then SLICES on a SLICE or GRID track"),
+            (0x40073A2A, "7004b0826700014c", _jsr("slm_menu_end_hook") + nop,
+             "TRIG MODE's menu: as many entries as its list holds"),
+            (0x4004908A, "204020280118", _jsr("slm_get_hook"),
+             "the trig mode getter: SLICES (1024) reads as TRACKS off SLICE and GRID tracks"),
+            (0x400490A2, "242f0010b082", _jsr("slm_set_hook"),
+             "the trig mode setter accepts SLICES (1024) besides 0..3"),
+            (0x400583CC, "7001b08c6d0001cc", _jsr("slm_key_hook") + nop,
+             "SLICES: a trig key plays its slice of the shown page; a key past the last slice nothing"),
+            (0x40057EA0, "4e56ffbc707f", bytes.fromhex("4ef9") + _long(csyms["slm_play_hook"]),
+             "the KeyboardView's play: carry the slice on this key's event"),
+            (0x40026C3E, "42b94058e550", _jsr("slm_voice_hook"),
+             "the audio ISR's voice start: only a tagged key locks its own voice's SLCE"),
+            (0x40058A86, "2f2a00944e932f004eb9",
+             _jsr("slm_page_hook") + bytes.fromhex("6000") + ((0x40058750 - 0x40058A8E) & 0xFFFF).to_bytes(2, "big"),
+             "SLICES: [PAGE] shows the next 16 slices, wrapping"),
+            (0x400590CC, "7003b08466000138", _jsr("slm_led_hook") + nop,
+             "SLICES: the slices' keys blue (49), PAGE lit as grid recording's pages"),
+            (0x40045394, "4eb94004f9d2", _jsr("slm_rec_hook"),
+             "live recording: a SLICES key's trig gets its SLCE lock (a new trig, or merged into one)")):
+        edit(va, new, what, bytes.fromhex(stock_hex))
+    from . import cpage as _cpage_t27
+    for name in _cpage_t27.SLM_ENTRIES:
+        layout[name] = csyms[name]
+
     # v0.48 (owner): KEYBOARD mode survives grid recording. Stock keeps KEYBOARD's state when
     # RECORD turns grid recording on and gives it back only when a held RECORD is let go; a
     # second press turned grid recording off and left KEYBOARD off (seen in the emulator).

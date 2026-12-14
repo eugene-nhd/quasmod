@@ -6,6 +6,7 @@ Supply your own Digitone II OS 1.11, Digitakt II OS 1.17, Machinedrum UW OS 1.63
 
 | Version | Build code | Cleared firmware SHA-256 |
 | --- | --- | --- |
+| [0.648-t28 (test)](../docs/CHANGELOG-0.648-t28.md) | `dnfw-v0.648-t28.zip` | `97aa5e383f7e25459e36ad5873bf1b896a5ed396207c808f5d864eb00e8401f2` |
 | [0.648-t26 (test)](../docs/CHANGELOG-0.648-t26.md) | `dnfw-v0.648-t26.zip` | `d8bbcde8f4b983793381cbd332eacdef0387fb21fcb325c6430402a261bc8e2e` |
 | **0.648 (latest stable)** | `dnfw-v0.648-t2.zip` | `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9` |
 | 0.646 | `dnfw-v0.646.zip` | `7b9f0297cc40bec531df6cf256ef45fbc4355024ffb64e285283ad52485ee0d2` |
@@ -14,7 +15,7 @@ Stable 0.648 promotes the exact RC7 image that cleared the full M4 gate on Decem
 
 ## Build in your browser
 
-For T26, select **v0.648-t26 MNMFX (TEST)** under **Test builds**. The default remains v0.648. The Pyodide 0.27.7 worker reproduced the cleared T26 image. See [test results and limitations](../docs/CHANGELOG-0.648-t26.md#verification-and-limits) before use.
+For T28, select **v0.648-t28 MNMFX (TEST)** under **Test builds**. The default remains v0.648. The Pyodide 0.27.7 worker reproduced the cleared T28 image byte-for-byte. See [test results and limitations](../docs/CHANGELOG-0.648-t28.md#verification-and-limits) before use.
 
 From the repository root, serve a temporary copy of the patcher on your computer. The page, worker and version list share one address so the version picker reads this fork’s manifest.
 

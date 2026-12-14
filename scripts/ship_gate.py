@@ -264,6 +264,7 @@ TESTS += [
     "test/test_t24_fx_sum.py",                       # T24: completed FX feeds, signal shape and invalid data
     "test/test_t24_route_load.py",                   # T24: check delivery and playback cost together
     "test/test_t24_native_return.py",                # T24: native last-return and provenance failures
+    "test/test_t27_slicemode.py",                    # 0.648-t27: SLICES's judge, its gate step, symbols and patch sites
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -396,6 +397,8 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("grid-dsp", "GRID slice selection, playback boundaries and sample output (SHARC)"),
        ("slice-length-dsp", "SLICE length and note wrapping through rendered sample output (SHARC)"),
        ("slice-length-panel", "slice count on manual and sequenced note-on frames (ColdFire)"),
+       # 0.648-t27 (owner, 2026-12-13: the Digitakt II's SLICES trig mode)
+       ("slicemode", "T28 TRIG MODE SLICES: menu, keys, PAGE, lights, live-recorded locks, same-frame overlap (ColdFire)"),
        ("digitakt-src-turns", "Digitakt SRC encoder response and REPITCH parameters (ColdFire)"),
        ("samplerdisplay", "Digitakt machine SRC pages and stereo slice editor (ColdFire)"),
        ("sample-ui", "sample transpose badge and file preview actions (ColdFire)"),
@@ -4323,7 +4326,7 @@ def main() -> int:
                         "--stock", a.stock, "--snapshot", snap, "--json", playback_json]
         calibration_key = []
         if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio", "t8-dcut-frame",
-                                       "plock-detents", "fx-level")):
+                                       "plock-detents", "fx-level", "slicemode")):
             # Reproduce the calibration in each fresh work directory before looking for
             # a reusable playback. The Linux wrapper also compiles and tests its EMAC
             # correction here. Changed outputs or wrapper code invalidate the pass.
@@ -4482,6 +4485,33 @@ def main() -> int:
 
         later("slice-length-panel", slice_panel_name, slice_panel_name,
               [slice_panel_cmd, calibration_key, sorted(live_env.items())], slice_panel_body)
+
+        # 0.648-t27 (owner, 2026-12-13: "works exactly like a digitakt 2's slice trig mode"): TRIG MODE SLICES on a
+        # GRID and a SLICE track through the panel, the audio ISR's note-on frames and the sequencer: the menu's fifth
+        # entry, each key's slice, keys past the last slice silent, PAGE in sixteens with its wrap, a held key, the
+        # lights slm_leds writes, an FM track left as TRACKS, and LIVE RECORDING (new trigs early and late, overdub
+        # over locked trigs, two keys in a step, the next loop's overdub) storing SLCE locks that play back. Two
+        # negative controls (the voice and the recorder hooks made a bare rts) must each be caught.
+        from emulib.slice_mode_verify import verify_report as verify_slicemode
+        slicemode_name = dict(EMU)["slicemode"]
+        slicemode_json = work / "slicemode.json"
+        slicemode_cmd = [*emulator, "-u", "scripts/emu_slice_mode.py", "--build", a.build.resolve(),
+                         "--stock", a.stock.resolve(), "--snapshot", snap,
+                         "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--json", slicemode_json,
+                         "--control", "voice", "--control", "rec"]
+
+        def slicemode_body(tdir):
+            rc, message = run("slicemode", slicemode_cmd, logs, env=live_env, trace=tdir)
+            if rc or not slicemode_json.is_file():
+                return False, message[-2000:]
+            try:
+                n = verify_slicemode(json.loads(slicemode_json.read_text()), sha, hashlib.sha256(sec3).hexdigest())
+            except (KeyError, TypeError, ValueError) as exc:
+                return False, f"SLICES evidence: {exc}"
+            return True, f"{n} facts on this image; the voice and recorder controls both caught"
+
+        later("slicemode", slicemode_name, "T28 SLICES trig mode",
+              [slicemode_cmd, calibration_key, sorted(live_env.items())], slicemode_body)
 
         control_audio_name = "DTIM from physical encoder through sequencer and rendered audio"
         control_audio_json = work / "dtim-control-audio.json"

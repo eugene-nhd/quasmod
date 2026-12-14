@@ -1,5 +1,20 @@
 [
  {
+  "version": "0.648-t28",
+  "name": "MNMFX",
+  "sha256": "97aa5e383f7e25459e36ad5873bf1b896a5ed396207c808f5d864eb00e8401f2",
+  "zip": "dnfw-v0.648-t28.zip",
+  "inputs": [
+   "dn2",
+   "dt2",
+   "md",
+   "mnm"
+  ],
+  "zip_sha256": "15dc5113d18db0ef133648ef7d367ffd6d724de29e46d3425440cbb6afa2e692",
+  "file": "DN2mod_v0.648-t28_MNMFX_OS1.11.syx",
+  "test": true
+ },
+ {
   "version": "0.648-t26",
   "name": "MNMFX",
   "sha256": "d8bbcde8f4b983793381cbd332eacdef0387fb21fcb325c6430402a261bc8e2e",

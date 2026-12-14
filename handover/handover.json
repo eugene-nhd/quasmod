@@ -1,6 +1,7 @@
 {
- "version": "0.648-t14",
- "file": "DN2mod_v0.648-t14_MNMFX_OS1.11.syx",
- "source_commit": "2b9d9e5522dbcc836439ee59a4c0b68454e3a2dc",
- "test": false
+ "version": "0.648-t28",
+ "file": "DN2mod_v0.648-t28_MNMFX_OS1.11.syx",
+ "gate": "DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json",
+ "source_commit": "e997022dd00635f0d1290454602b925baad7f5be",
+ "test": true
 }
