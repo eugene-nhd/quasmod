@@ -3195,9 +3195,6 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
     } else if ((cmd >= 16 && cmd <= 23) || cmd == 26 || cmd == 30 || cmd == 31) {   /* v0.31 (link 5): the +Drive's library (lib.c); v0.40 30, 31 */
         extern u32 smp_lib_rx(u32 cmd, const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
         r = smp_lib_rx(cmd, rq, n, rp, r, &rp[3]);
-    } else if (cmd == 32 || cmd == 33) {        /* TEST BUILD ONLY: the ready-line test (linetest.c) */
-        extern u32 smp_line_rx(u32 cmd, const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
-        r = smp_line_rx(cmd, rq, n, rp, r, &rp[3]);
     } else if (cmd == 28) {                     /* v0.39: ERASE MOD DATA, "ERASE" -> started at the */
         static const u8 word[5] = {'E', 'R', 'A', 'S', 'E'};     /* next UI pass (erase.c); the */
         int ok = n >= 8;                        /* page asks twice first */
