@@ -31,6 +31,7 @@ LINK_SOURCES = [SOURCE.parents[1] / "sampler" / "link.c", SOURCE.parents[1] / "s
                 SOURCE.parents[1] / "sampler" / "lib.c",
                 SOURCE.parents[1] / "sampler" / "pools.c",          # v0.38: per-project pools
                 SOURCE.parents[1] / "sampler" / "erase.c",          # v0.39: ERASE MOD DATA
+                SOURCE.parents[1] / "sampler" / "linetest.c",       # TEST BUILD ONLY: the ready-line test
                 # (v0.64: rectrig.c, FLEX's recorder trigs and buffers, gone: docs/flex-removal.md)
                 SOURCE.parents[1] / "sampler" / "tune.c",           # v0.61: microtuning
                 SOURCE.parents[1] / "jump" / "jump.c", SOURCE.parents[1] / "jump" / "hooks.S",   # DIRECT JUMP
@@ -55,7 +56,8 @@ LINK_ENTRIES = ["smp_rx_hook", "smp_panel_clock_wrap", "smp_load_type", "kb_rec_
                  # v0.40: folders inside folders (lib.c, smp_page.c)
                  "smp_lib_fpar", "smp_fb_titletext", "smp_fb_delete",
                  "smp_slot_fmt",          # stereo stage 1: a slot's format (the gate's stereo step)
-                 "smp_lst_lock", "smp_knob_code"]   # v0.637: the trig-held SAMP list (gate trigsamp)
+                 "smp_lst_lock", "smp_knob_code",
+                 "smp_line_rx"]   # v0.637: the trig-held SAMP list (gate trigsamp)
 # parameter slides (csrc/slides, dnfw.slides): the hooks and the state the checks read
 SLIDE_ENTRIES = ["sl_first_lock_hook", "sl_panel_dispatch", "sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks"]
@@ -101,7 +103,7 @@ def compile_page(header: str, *, base: int) -> tuple[bytes, dict[str, int], int]
                      "RX_MAGIC", "TX_MAGIC", "POS_MAGIC", "POS_NONE", "POS_ONE", "META_PTR", "META_PTR_MAGIC", "META_MAGIC", "META_FOLDERS",
                      "META_FOLDER_BYTES", "META_SLOT_BYTES", "META_NAME_BYTES", "META_BYTES", "LIBID_OFFSET"):      # v0.16; v0.25 POS
             defines[name] = hex(getattr(SM, name)) + "u"
-        for name in ("REC_FIRST", "REC_SLOTS", "REC_SLOT_SHIFT", "CMD_SEND", "CMD_VERIFY", "CMD_PROBE", "CMD_PREVIEW", "CMD_SCAN",
+        for name in ("REC_FIRST", "REC_SLOTS", "REC_SLOT_SHIFT", "CMD_SEND", "CMD_VERIFY", "CMD_PROBE", "CMD_PREVIEW", "CMD_SCAN", "CMD_LINE",
                      "RX_WORDS", "TX_WORDS", "CMD_WORDS",
                      "RETIRED_TYPE", "RETIRED_AS"):    # v0.635: FLEX's old type, LOADed as a ONESHOT (hooks.S)
             defines[name] = int(getattr(SM, name))
