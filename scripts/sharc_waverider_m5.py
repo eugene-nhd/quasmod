@@ -1422,13 +1422,14 @@ def step_stress(init, sound, machines) -> dict:
     K standing for what a DN2 cycle costs an instruction (memory stalls: the unit's load is
     several times its instruction count; K = 3 here, past what v0.27..v0.31 were measured
     at). Scenario A (depaffect's): sixteen PERC voices, EFM-SD, a new note on the next voice
-    each block (dynamic allocation). B: four Monomachine voices (VO-6, DDRW, DENS, SID) and
+    each block (dynamic allocation). B: two SID and two VA voices (ep/va) and
     four PERC. Each block must end, our voices done by 0.8 P (the guard checks before each
     voice; one voice may run past LIMIT by its own cost), the newest note heard, voices
     left out (and counted) when time is short, nothing non-finite."""
     from dnfw.perc import guard as G
     from dnfw.mnm import machines as MMx
     K, P = 3, 666_667
+    VA_K = int(os.environ.get("DNFW_VA_K", "9"))     # ep/va: scenario V
     sites = set(_after_emuclk("perc")) | set(_after_emuclk("smp")) | set(_after_emuclk("va"))
     efm = PM.NAMES.index("EFM-SD")
     td = PM.NAMES.index("TRX-BD")
@@ -1443,14 +1444,14 @@ def step_stress(init, sound, machines) -> dict:
     # 26,923 DDR accesses in the runner; the unit's 416,000 cycles give S = 0.898)
     MEM_SCALE = float(os.environ.get("DNFW_MEM_SCALE", "0.9"))
 
-    def scenario(name, blocks, frame_of, memory_clock=False):
-        b_now = {"b": 0}
+    def scenario(name, blocks, frame_of, memory_clock=False, va_k=0):
+        b_now = {"b": 0, "va": None}
         ends = []
 
         def cycles(r):
             n = getattr(r, "steps_n", 0)
-            if not memory_clock:
-                return K * n
+            if not memory_clock:            # (ep/va: VA_K more an instruction from the VA's entry on)
+                return K * n + (va_k * (n - b_now["va"]) if va_k and b_now["va"] is not None else 0)
             return int(n + MEM_SCALE * (4 * counts["L2"] + 10 * counts["DDR"]))
 
         def clock(r):
@@ -1467,14 +1468,14 @@ def step_stress(init, sound, machines) -> dict:
             m2.poke(r.state, G.MARK0, base & 0xFFFFFFFF)
             m2.poke(r.state, G.MARK, (base + cycles(r)) & 0xFFFFFFFF)
 
-        def at_end(r):
-            pass
-        hooks = {dsp.PERC_SW: at_perc, m3.DISPATCH: at_dispatch}
+        def at_va(r):
+            b_now["va"] = getattr(r, "steps_n", 0)
+        hooks = {dsp.PERC_SW: at_perc, m3.DISPATCH: at_dispatch, **({dsp.VA_SW: at_va} if va_k else {})}
         hooks.update({s: clock for s in sites})
         got = {"limit": [], "end": [], "skips": []}
 
         def fb(b):
-            b_now["b"] = b
+            b_now.update(b=b, va=None)
             return frame_of(b)
         rr = run_blocks(init, fb, blocks, extra_hooks=hooks)
         st = rr.get("state")
@@ -1493,14 +1494,21 @@ def step_stress(init, sound, machines) -> dict:
         f.trigger(b % 16)
         return f.to_bytes()
     ra, sa, ea, la = scenario("A", 20, a_frame)
-    names = ("VO-6", "DPRO-DDRW", "DPRO-DENS", "SID 6581")
+    # ep/va: this branch has SID and the VA where t18 had VO-6, DDRW and DENS (7b787f50): B, two of each; D, in turn
+    from dnfw.va import bench as VAB, machines as VAM      # noqa: PLC0415
+    sidk = MMx.NAMES.index("SID 6581")
+
+    def va_words(r=None):
+        """the VA's parameter words: a pulse with the filter working, or every knob at random"""
+        ws = VAB.words(WAV1=2, PW1=30, FRQ=70, RES=110, DEP=40) if r is None else {
+            c: r.randrange(128) << 8 for c in VAB.words()}
+        return {VAM.SLOTS[c][1]: w for c, w in ws.items()}
 
     def b_frame(b):
-        f = base_frame(sound, machines, overrides=perc_words(td), trigger=False,
-                       others={**{t: MMx.TYPES[MMx.NAMES.index(n)] for t, n in zip(range(4), names)},
-                               **{t: 5 for t in range(4, 8)}})
-        for t, n in zip(range(4), names):
-            for slot, w in mnm_words(MMx.NAMES.index(n)).items():
+        f = base_frame(sound, machines, t0=MMx.TYPES[sidk], trigger=False,
+                       others={1: VAM.TYPE, 2: MMx.TYPES[sidk], 3: VAM.TYPE, **{t: 5 for t in range(4, 8)}})
+        for t in range(4):
+            for slot, w in (va_words() if t % 2 else mnm_words(sidk)).items():
                 f.param(t, slot, w)
         for t in range(4, 8):
             for slot, w in perc_words(td).items():
@@ -1531,17 +1539,29 @@ def step_stress(init, sound, machines) -> dict:
         f.trigger(b % 16)
         return f.to_bytes()
     rc, sc, ec, lc = scenario("C", 20, c_frame)
-    mn = [MMx.NAMES.index("VO-6"), MMx.NAMES.index("DPRO-DENS")]
 
     def d_frame(b):
-        f = base_frame(sound, machines, t0=MMx.TYPES[mn[0]], trigger=False,
-                       others={t: MMx.TYPES[mn[t % 2]] for t in range(1, 16)})
+        f = base_frame(sound, machines, t0=MMx.TYPES[sidk], trigger=False,
+                       others={t: VAM.TYPE if t % 2 else MMx.TYPES[sidk] for t in range(1, 16)})
         for t in range(16):
-            for slot, w in mnm_words(mn[t % 2], [rnd.randrange(128) for _ in range(8)]).items():
+            for slot, w in (va_words(rnd) if t % 2 else
+                            mnm_words(sidk, [rnd.randrange(128) for _ in range(8)])).items():
                 f.param(t, slot, w)
         f.trigger(b % 16)
         return f.to_bytes()
     rd, sd, ed, ld = scenario("D", 20, d_frame)
+
+    # ep/va: V, sixteen VA voices, a new note every block, every knob at random every block, on the K clock with the
+    # VA's code dearer still (time runs short: the unit's stalls are not known); W, the same on the memory clock
+    def v_frame(b):
+        f = base_frame(sound, machines, t0=VAM.TYPE, trigger=False, others={t: VAM.TYPE for t in range(1, 16)})
+        for t in range(16):
+            for slot, w in va_words(rnd).items():
+                f.param(t, slot, w)
+        f.trigger(b % 16)
+        return f.to_bytes()
+    rv, sv, ev, lv = scenario("V", 20, v_frame, va_k=VA_K)
+    rw, sw, ew, lw = scenario("W", 20, v_frame, memory_clock=True)
 
     def e_frame(b):
         f = base_frame(sound, machines, overrides=perc_words(td), trigger=False, others={t: 5 for t in range(1, 16)})
@@ -1613,12 +1633,20 @@ def step_stress(init, sound, machines) -> dict:
               "memory_clock_scale": MEM_SCALE})
     n.update({"G": {"skips": sg, "our_end_over_P": eg and round(eg / P, 3), "oneshot_same_as_alone": g_same,
                     "oneshot_blocks_heard": g_heard}})
+    va_fin = {k: rr["ok"] and all(math.isfinite(x) and abs(x) < 8.0 for blk in rr["buffers"] for t in range(16)
+                                  for x in blk[t]) for k, rr in (("V", rv), ("W", rw))}
+    va_exact = {k: rr["ok"] and sum(v["mismatches"] for blk in rr.get("va", []) for v in blk.values())
+                for k, rr in (("V", rv), ("W", rw))}
+    va_rendered = {k: rr["ok"] and sum(len(blk) for blk in rr.get("va", [])) for k, rr in (("V", rv), ("W", rw))}
+    n["VA"] = {"skips": {"V": sv, "W": sw}, "our_end_over_P": {"V": ev and round(ev / P, 3), "W": ew and round(ew / P, 3)},
+               "finite_below_8": va_fin, "words_off_the_model": va_exact, "voice_blocks_compared": va_rendered}
+    print("     ep/va:", n["VA"], flush=True)
     fin_f = rf["ok"] and all(math.isfinite(x) for blk in rf["buffers"] for t in range(16) for x in blk[t])
     checks = {
         "every block of both returns": ra["ok"] and rb["ok"],
         "our voices done by 0.8 of the frame in both (the guard's limit holds under load)":
             ea is not None and eb is not None and ea <= 0.8 * P and eb <= 0.8 * P,
-        "v0.33, the worst cases: every block of C (16 P-I, all controls and track effects moving), D (16 VO-6/DENS, "
+        "v0.33, the worst cases: every block of C (16 P-I, all controls and track effects moving), D (8 SID and 8 VA, "
         "all controls moving) and E (a retrigger every block beside 15 voices) returns":
             rc["ok"] and rd["ok"] and re_["ok"],
         "v0.33: in each, our voices done by 0.8 of the frame (the guard leaves voices out instead)":
@@ -1631,6 +1659,12 @@ def step_stress(init, sound, machines) -> dict:
         "v0.49: G (12 P-I voices and a SID beside an ONESHOT on track 15, the memory clock): every block "
         "returns, voices are left out (PERC's), and the ONESHOT's output is, block for block, its output alone "
         "(G0): never left out": rg["ok"] and rg0["ok"] and bool(sg) and g_same and g_heard >= 10,
+        "ep/va: V and W (16 VA voices, every knob at random, a new note every block; the K clock and the memory "
+        "clock): every block returns, our voices done by 0.8 of the frame, every buffer finite and below 8.0":
+            all(va_fin.values()) and all(x is not None and x <= 0.8 * P for x in (ev, ew)),
+        "ep/va: in V, with time short, voices are left out and counted": bool(sv),
+        "ep/va: in W every voice is rendered, its output and state the model's, bit for bit":
+            va_rendered["W"] == 320 and va_exact["W"] == 0 and sw == 0,
         "with time short, voices are left out and counted (A)": bool(sa),
         "A: the newest note is heard in most blocks (newest first)": n["newest_heard_A"] >= 0.8,
         "nothing non-finite": fin,
