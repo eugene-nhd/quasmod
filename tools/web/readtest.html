@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>+Drive reading speed</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.5 system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.4rem;margin:0 0 .5rem}
+button,select{font:inherit;padding:.4rem .8rem;max-width:100%}
+#verdict{font-size:1.15rem;font-weight:600;margin:1rem 0}
+#log{white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace;border:1px solid #8886;border-radius:6px;padding:.8rem;min-height:8rem}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}
+</style></head><body>
+<h1>+Drive reading speed</h1>
+<p>Works only with the test firmware, which shows version 0.648-t928. Use Chrome, and close Transfer and Overbridge.
+Open a project that uses samples: a minute or more in all, so there is something to read. Wait until they have loaded.
+Run the first test with the sequencer stopped, then start a pattern and run the second. It only reads: nothing is written
+to the +Drive.</p>
+<div class="row"><label>To <select id="out"></select></label><label>From <select id="inp"></select></label></div>
+<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="copy" disabled>Copy the report</button></div>
+<div id="verdict" aria-live="polite"></div>
+<div id="log"></div>
+<script id="core">
+/* kept free of the page so scripts/emu_readtest.py can run it under node */
+const LT = (() => {
+  const HEADER = [0xF0, 0x00, 0x20, 0x3C, 0x7D, 0x01];
+  const HELLO = 1, STATUS = 3, DIR = 10, TIME = 32;
+  const KB = 1024, BLOCK = 64 * KB, SLOTS = 128, US = 132, LINK = 4.43, LINK_NOW = 0.744;
+
+  function pack7(d) {
+    const out = [];
+    for (let i = 0; i < d.length; i += 7) {
+      const g = d.slice(i, i + 7); let h = 0;
+      g.forEach((b, k) => { if (b & 0x80) h |= 1 << (6 - k); });
+      out.push(h, ...g.map(b => b & 0x7F));
+    }
+    return out;
+  }
+  function unpack7(d) {
+    const out = []; let i = 0;
+    while (i < d.length) { const h = d[i++]; for (let k = 1; k < 8 && i < d.length; k++) out.push(d[i++] | ((h << k) & 0x80)); }
+    return out;
+  }
+  const request = (seq, cmd, payload = []) => [...HEADER, ...pack7([seq >> 8 & 255, seq & 255, cmd, ...payload]), 0xF7];
+  function parse(sx) {
+    sx = Array.from(sx);
+    if (sx.length < 8 || HEADER.some((b, k) => sx[k] !== b) || sx[sx.length - 1] !== 0xF7) return null;
+    const m = unpack7(sx.slice(HEADER.length, -1));
+    return m.length < 4 ? null : { seq: m[0] << 8 | m[1], cmd: m[2], status: m[3], payload: m.slice(4) };
+  }
+  const u32 = (p, k) => (p[k] << 24 | p[k + 1] << 16 | p[k + 2] << 8 | p[k + 3]) >>> 0;
+  const b32 = v => [v >>> 24 & 255, v >>> 16 & 255, v >>> 8 & 255, v & 255];
+  class Stop extends Error {}
+
+  /* call(cmd, payload) -> Promise<{status, payload}>; log(text) -> {verdict, detail}. o: playing, most (blocks), rnd() */
+  async function run(call, log, o = {}) {
+    const { playing = false, most = 256, rnd = Math.random } = o;
+    const ask = async (cmd, payload, why) => {
+      const r = await call(cmd, payload);
+      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware running?`);
+      return r.payload;
+    };
+    async function read(at, bytes, count) {
+      const p = await ask(TIME, [...b32(at), ...b32(bytes), count], "the firmware refused to read (is something loading, or a preview playing?)");
+      if (p.length < 20) throw new Stop("a short answer");
+      if (u32(p, 0) !== (count << 16 >>> 0)) throw new Stop(`the +Drive refused a read at ${at}`);
+      return { ticks: u32(p, 4), slowest: u32(p, 8), sum: u32(p, 12), change: u32(p, 16) };
+    }
+    const speed = (bytes, ticks) => bytes / (ticks / US);                  /* bytes a us = MB/s */
+    let out;
+    try {
+      await ask(HELLO, []);
+      const st = await ask(STATUS, []);
+      if (![0, 4].includes(u32(st, 4))) throw new Stop("samples are still loading: wait, then run again");
+      const blocks = new Set(); let slots = 0, held = 0;
+      for (let k = 0; k < SLOTS; k += 5) {
+        const p = await ask(DIR, [k]);
+        for (let j = 0; j < 5 && k + j < SLOTS; j++) {
+          const off = u32(p, 4 + 16 * j), bytes = 2 * u32(p, 8 + 16 * j);
+          if (!bytes) continue;
+          slots++; held += bytes;
+          for (let a = Math.ceil(off / BLOCK) * BLOCK; a + BLOCK <= off + bytes; a += BLOCK) blocks.add(a);
+        }
+      }
+      const at = [...blocks].sort((a, b) => a - b).slice(0, most);
+      log(`${slots} samples, at least ${(held / 1048576).toFixed(1)} MB; timing ${at.length} whole blocks of 64 KB from them`);
+      if (at.length < 8) throw new Stop("too little to measure: load some longer samples (a minute or more in all) and run again");
+      const order = at.map(a => a);
+      for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(rnd() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+
+      const result = {}, sums = new Map(); const differ = new Set(); let change = 0;
+      for (const [name, list, bytes] of [["64 KB at a time, in order", at, BLOCK], ["64 KB at a time, jumping about", order, BLOCK],
+                                         ["16 KB at a time, in order", at, 16 * KB], ["4 KB at a time, in order", at.slice(0, 64), 4 * KB]]) {
+        let ticks = 0, slowest = 0;
+        for (const a of list) {
+          let sum = 0;
+          for (let o = 0; o < BLOCK; o += 8 * bytes) {
+            const r = await read(a + o, bytes, Math.min(8, (BLOCK - o) / bytes));
+            ticks += r.ticks; slowest = Math.max(slowest, r.slowest); sum = (sum + r.sum) >>> 0;
+            if (list === at && bytes === BLOCK) change += r.change;
+          }
+          if (!sums.has(a)) sums.set(a, sum); else if (sums.get(a) !== sum) differ.add(a);
+        }
+        result[name] = speed(list.length * BLOCK, ticks);
+        log(`  ${name.padEnd(31)} ${result[name].toFixed(2).padStart(6)} MB/s, slowest request ${(slowest / US / 1000).toFixed(2)} ms`);
+      }
+      const varied = Math.round(100 * change / (at.length * BLOCK / 4));
+      log(`  ${varied}% of the words differ from the one before; blocks that read differently a second time: ${differ.size}`);
+      const r = result["64 KB at a time, in order"], both = l => 1 / (1 / r + 1 / l);
+      log(`  reading and sending in turn would give ${both(LINK_NOW).toFixed(2)} MB/s over today's link, ${both(LINK).toFixed(2)} over the fast one (worked out, before checking and waiting)`);
+      if (differ.size) out = ["READS DIFFER", `${differ.size} of ${at.length} blocks did not read the same twice.`];
+      else if (varied < 5) out = ["NOT REAL DATA", "The blocks are mostly blank, so the speed may be too good: load real recordings and run again."];
+      else out = ["MEASURED", `The +Drive reads ${r.toFixed(1)} MB/s${playing ? " while a pattern plays" : ""}.`];
+    } catch (e) {
+      out = ["STOPPED", e.message + "."];
+    }
+    log(`${out[0]}: ${out[1]}`);
+    return { verdict: out[0], detail: out[1] };
+  }
+  return { request, parse, run };
+})();
+</script>
+<script>
+const $ = id => document.getElementById(id);
+let midi, seq = 0x700, waiting;
+function log(t) { $("log").textContent += t + "\n"; }
+function fill() {
+  for (const [id, ports] of [["out", midi.outputs], ["inp", midi.inputs]]) {
+    const keep = $(id).value; $(id).textContent = "";
+    for (const p of ports.values()) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; $(id).append(o); }
+    const o = [...$(id).options]; const w = o.find(x => x.value === keep) || o.find(x => /digitone/i.test(x.textContent)); if (w) $(id).value = w.value;
+  }
+  $("run").disabled = $("play").disabled = !$("out").value || !$("inp").value;
+}
+$("ports").onclick = async () => {
+  try {
+    if (!navigator.requestMIDIAccess) throw new Error("This browser can't talk to USB MIDI. Use Chrome.");
+    if (!midi) { midi = await navigator.requestMIDIAccess({ sysex: true }); midi.onstatechange = fill; }
+    fill();
+    $("verdict").textContent = $("run").disabled ? "No MIDI ports found. Check the cable and that USB CONFIG is USB MIDI." : "";
+  } catch (e) { $("verdict").textContent = e.message; }
+};
+async function go(playing) {
+  const out = midi.outputs.get($("out").value), inp = midi.inputs.get($("inp").value);
+  $("log").textContent = ""; $("verdict").textContent = playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = true;
+  log(`+Drive reading speed${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
+  inp.onmidimessage = e => { const r = LT.parse(e.data); if (r && waiting && r.seq === waiting.seq && r.cmd === (waiting.cmd | 0x80)) { const w = waiting; waiting = null; clearTimeout(w.t); w.ok(r); } };
+  const call = (cmd, payload) => new Promise((ok, no) => {
+    seq = seq + 1 & 0xFFFF;
+    waiting = { seq, cmd, ok, t: setTimeout(() => { waiting = null; no(new Error("no answer from the instrument")); }, 2000) };
+    out.send(LT.request(seq, cmd, payload));
+  });
+  const r = await LT.run(call, log, { playing });
+  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("copy").disabled = false;
+}
+$("run").onclick = () => go(false);
+$("play").onclick = () => go(true);
+$("copy").onclick = async () => { await navigator.clipboard.writeText($("log").textContent); $("copy").textContent = "Copied"; };
+</script>
+</body></html>

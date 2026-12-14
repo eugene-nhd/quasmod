@@ -3195,6 +3195,9 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
     } else if ((cmd >= 16 && cmd <= 23) || cmd == 26 || cmd == 30 || cmd == 31) {   /* v0.31 (link 5): the +Drive's library (lib.c); v0.40 30, 31 */
         extern u32 smp_lib_rx(u32 cmd, const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
         r = smp_lib_rx(cmd, rq, n, rp, r, &rp[3]);
+    } else if (cmd == 32) {                     /* TEST BUILD ONLY: the +Drive's reading speed (readtest.c) */
+        extern u32 smp_read_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st, u32 *buf, u32 uploading);
+        r = smp_read_rx(rq, n, rp, r, &rp[3], (u32 *)STAGE(2), up_bytes);
     } else if (cmd == 28) {                     /* v0.39: ERASE MOD DATA, "ERASE" -> started at the */
         static const u8 word[5] = {'E', 'R', 'A', 'S', 'E'};     /* next UI pass (erase.c); the */
         int ok = n >= 8;                        /* page asks twice first */
