@@ -57,3 +57,10 @@ O-15 is closed by owner decision D-41. The sample picker exposes bank A only.
 | label | what | known so far | next step |
 |---|---|---|---|
 | O-17 | **TRIG MODE SLICES is not saved as SLICES.** A project saved with the trig mode on SLICES reloads in TRACKS. | Stock stores the trig mode in one byte; SLICES is 1024, whose low byte is 0. The recorded SLCE locks are ordinary locks and are saved. The independent T27 slice race was fixed in T28 (D-45). | Owner's call whether SLICES should survive a reload (a flag of our own beside the stored byte); on the unit: the keys' feel, the LED colours and the OLED (F-73). |
+
+## 0.648-t29
+
+| label | what | known so far | next step |
+|---|---|---|---|
+| O-18 | Long recording latency on the physical DN2 | The ColdFire and DSP use checked TDM. T29 shortens the first preview and opens the long editor during the scan. No verified alternative bus. | After clearance, time the owner's 40-second +Drive recording and check moving and looped cursors on the unit. |
+| O-19 | Wall time for T29's full gate | T28 took about 12 h 40 min. T29 uses resource limits and independent workers. | Compare the first fresh successful T29 elapsed.json with T28. |

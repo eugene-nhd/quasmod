@@ -136,6 +136,7 @@ from dnfw.waverider import dsp                             # noqa: E402
 
 sys.path.insert(0, str(HERE))
 import gate_cache                                          # noqa: E402
+import gate_parallel                                       # noqa: E402
 import gate_sections                                       # noqa: E402
 # Validators are setup inputs for every run, including --only cache keys.
 import mnm_regression                                      # noqa: E402
@@ -265,6 +266,8 @@ TESTS += [
     "test/test_t24_route_load.py",                   # T24: check delivery and playback cost together
     "test/test_t24_native_return.py",                # T24: native last-return and provenance failures
     "test/test_t27_slicemode.py",                    # 0.648-t27: SLICES's judge, its gate step, symbols and patch sites
+    "test/test_t29_sampler.py",
+    "test/test_t29_gate.py",
 ]
 # 0.648-t13 (owner, 2026-12-07: "You'll add it as part of the final gate in the very beginning of the run"):
 # the routed-track click fix's tests, the gate's first step (route-click), before preflight
@@ -502,6 +505,14 @@ def step_slots(sid, slots, pair):
     if sid in SIDE_WIDE:
         return slots
     return 2 if pair and sid == "drive" else 1
+
+
+def stereo_runs(run_one):
+    """Three separate emulations. Join all outputs before running the comparison.
+    Using drive_runs twice propagates LOWTRAP from both auxiliary threads."""
+    stereo, pair = drive_runs(lambda: run_one(0),
+                              lambda: drive_runs(lambda: run_one(1), lambda: run_one(2)))
+    return stereo, *pair
 
 
 def side_jobs() -> int:
@@ -774,7 +785,7 @@ def main() -> int:
         files the step's verdict reads (v0.28, the SHARC runner's: gate_sharc.py), else
         all of this script's own inputs."""
         key = [gate_cache.norm_cmd(c, work) for c in cmds]
-        rec = gate_cache.lookup(ROOT, name, key, work)
+        rec = None if os.environ.get("DNFW_FRESH_GATE") == "1" else gate_cache.lookup(ROOT, name, key, work)
         if rec:
             reused[name] = rec["date"]
             print(f"  (reused: the pass of {rec['date']}, build {rec['build'][:12]}; its "
@@ -867,6 +878,7 @@ def main() -> int:
         # the run"): the routed-track click fix's tests before anything else, so a failure shows in minutes.
         # Never reused. A subprocess, as the unit step's: nothing of ours is imported here. The unit step
         # later runs its own list (TESTS) unchanged
+        route_ok = False
         if wanted("route-click"):
             import importlib.util               # noqa: PLC0415
             missing_r = [t for t in ROUTE_CLICK_TESTS if not (ROOT / t).is_file()]
@@ -882,6 +894,7 @@ def main() -> int:
                 ok_r = (rc_r == 0 and re.search(r"\b\d+ passed\b", last_r) is not None
                         and re.search(r"\b(failed|error|errors|skipped|deselected)\b", last_r) is None)
                 early(ROUTE_CLICK_NAME, ok_r, last_r if ok_r else (out_r.strip()[-1200:] or f"rc {rc_r}"))
+                route_ok = ok_r
 
         # 1. preflight
         if wanted("preflight"):
@@ -3863,7 +3876,7 @@ def main() -> int:
         # editor's track picks its slice (another track's, or SLCE fixed: nothing); NO keeps it all
         if "slc_live_sends" in lay:
             sf_syms = work / "slicefine_syms.json"
-            sf_syms.write_text(json.dumps({k: v for k, v in lay.items() if k.startswith(("smp_", "slc_", "wr_"))}))
+            sf_syms.write_text(json.dumps({k: v for k, v in lay.items() if k.startswith(("smp_", "slc_", "slm_", "wr_"))}))
             sf_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
                       "--snapshot", snap, "--steps", f"link16:{sf_syms}:slicefine", "--png-dir", work / "slicefine"]
 
@@ -3876,6 +3889,9 @@ def main() -> int:
                 facts = r.get("facts", {})
                 required = {
                     "RC4 active read: hardware loading screen and persistent editor footer",
+                    "T29 SLICES: same pitch, two accepted locks, table unchanged",
+                    "T29 OLED: moving voice cursor, stale, idle and foreign voice controls",
+                    "T29 long stereo: edit before the complete overview",
                     "RC4 FUNC + D snaps only the loop point to a source PCM zero crossing",
                     "RC4 real intervals: empty to whole, packed right halves, delete leftward and append into a gap",
                     "RC4 encoder D changes only the selected loop point; the actual DSP table and reopened slot match",
@@ -3940,8 +3956,13 @@ def main() -> int:
                   sr_js["stereo"], sr_js["L"], sr_js["R"]]
 
         def sr_body(tdir):
-            for pl, cmd in zip(("stereo", "L", "R"), sr_cmds):
-                rc, out = run(f"FR-02 stroute {pl}", cmd, logs, env=EMU_ENV, trace=tdir)
+            pools = ("stereo", "L", "R")
+
+            def one(i):
+                return run(f"FR-02 stroute {pools[i]}", sr_cmds[i], logs, env=EMU_ENV, trace=tdir)
+
+            trials = stereo_runs(one) if pair_stereo else (one(i) for i in range(3))
+            for pl, (rc, out) in zip(pools, trials):
                 if rc != 0 or not sr_js[pl].exists():
                     return False, "FR-02: " + out[-900:]
             rc, out = run("FR-02 stroute compare", sr_cmp, logs, env=EMU_ENV, trace=tdir)
@@ -4322,7 +4343,10 @@ def main() -> int:
         calibration = work / "dtim-emac"
         wrapper = "scripts/emulib/run_emac_checked.sh"
         emulator = ["bash", wrapper, "--results", calibration, a.venv]
-        playback_cmd = [*emulator, "-u", "scripts/emu_dtim_lock_playback.py", "--build", a.build,
+        def isolated_emulator(step):
+            return ["bash", wrapper, "--results", work / (step + "-checked-emac"), a.venv]
+
+        playback_cmd = [*isolated_emulator("dtimplay"), "-u", "scripts/emu_dtim_lock_playback.py", "--build", a.build,
                         "--stock", a.stock, "--snapshot", snap, "--json", playback_json]
         calibration_key = []
         if any(wanted(sid) for sid in ("dtimplay", "live-record", "slice-length-panel", "dtim-control-audio", "t8-dcut-frame",
@@ -4344,7 +4368,7 @@ def main() -> int:
                 calibration_key = [sha, f"calibration failed: {e}"]
 
         t8_frame_json = work / "t8-dcut-frame.json"
-        t8_frame_cmd = [*emulator, "-u", "scripts/emu_t8_dcut_frames.py", "--build", a.build,
+        t8_frame_cmd = [*isolated_emulator("dcut-frame"), "-u", "scripts/emu_t8_dcut_frames.py", "--build", a.build,
                         "--stock", a.stock, "--snapshot", snap, "--json", t8_frame_json]
 
         def t8_frame_body(tdir):
@@ -4372,7 +4396,7 @@ def main() -> int:
 
         from emulib.live_record_machine import verify_report as verify_live_report
         live_report = work / "live-record.json"
-        live_cmd = [*emulator, "-u", "scripts/emu_live_record.py", "--build", a.build.resolve(),
+        live_cmd = [*isolated_emulator("live"), "-u", "scripts/emu_live_record.py", "--build", a.build.resolve(),
                     "--stock", a.stock.resolve(), "--snapshot", snap, "--json", live_report,
                     "--jobs", os.environ.get("DNFW_LIVE_RECORD_JOBS", "1")]
         live_name = "live recording of notes and parameter locks across machines (ColdFire)"
@@ -4455,7 +4479,7 @@ def main() -> int:
 
         slice_panel_name = "slice count on manual and sequenced note-on frames (ColdFire)"
         slice_panel_json = work / "slice-length-panel.json"
-        slice_panel_cmd = [*emulator, "-u", "scripts/verify_slice_length_panel.py",
+        slice_panel_cmd = [*isolated_emulator("slice-panel"), "-u", "scripts/verify_slice_length_panel.py",
                            "--build", bdir, "--stock", a.stock.resolve(), "--snapshot", snap,
                            "--layout", ROOT / "src/dnfw/mods/waverider_code.json",
                            "--machine", "SLICE", "--machine", "GRID", "--json", slice_panel_json]
@@ -4495,7 +4519,7 @@ def main() -> int:
         from emulib.slice_mode_verify import verify_report as verify_slicemode
         slicemode_name = dict(EMU)["slicemode"]
         slicemode_json = work / "slicemode.json"
-        slicemode_cmd = [*emulator, "-u", "scripts/emu_slice_mode.py", "--build", a.build.resolve(),
+        slicemode_cmd = [*isolated_emulator("slicemode"), "-u", "scripts/emu_slice_mode.py", "--build", a.build.resolve(),
                          "--stock", a.stock.resolve(), "--snapshot", snap,
                          "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--json", slicemode_json,
                          "--control", "voice", "--control", "rec"]
@@ -4559,7 +4583,7 @@ def main() -> int:
         # steps; DNFW_PLOCK_DETENT_JOBS cases at once (default 4)
         import emu_plock_detents as _pld        # noqa: PLC0415  (the setup's: its case list)
         pld_json = work / "plock-detents.json"
-        pld_cmd = [*emulator, "-u", "scripts/emu_plock_detents.py", "--build", a.build.resolve(),
+        pld_cmd = [*isolated_emulator("plock"), "-u", "scripts/emu_plock_detents.py", "--build", a.build.resolve(),
                    "--stock", a.stock.resolve(), "--snapshot", snap, "--json", pld_json,
                    "--jobs", os.environ.get("DNFW_PLOCK_DETENT_JOBS", "4")]
 
@@ -4589,7 +4613,7 @@ def main() -> int:
 
         import emu_fx_level as _fxlevel
         fxlevel_json = work / "fx-level.json"
-        fxlevel_cmd = [*emulator, "-u", "scripts/emu_fx_level.py", "--build", a.build.resolve(),
+        fxlevel_cmd = [*isolated_emulator("fx-level"), "-u", "scripts/emu_fx_level.py", "--build", a.build.resolve(),
                        "--stock", a.stock.resolve(), "--snapshot", snap, "--json", fxlevel_json]
 
         def fxlevel_body(tdir):
@@ -4615,6 +4639,14 @@ def main() -> int:
         # out/safety/waverider.syx is one test's own); module fixtures and lru_caches are built
         # in each worker. Before the SHARC runner starts, so they have both cores)
         tests = [t for t in TESTS if (ROOT / t).exists()]
+        if wanted("unit"):
+            missing = [t for t in TESTS if t not in tests]
+            if missing:
+                gate("unit inputs", False, f"missing test files: {missing}")
+            tests = gate_parallel.unit_files(tests, ROUTE_CLICK_TESTS, route_ok)
+            if route_ok:
+                print(f"  (same-run routing coverage: {len(set(TESTS) & set(ROUTE_CLICK_TESTS))} "
+                      "test files already passed in the opening step)", flush=True)
         # v0.642 (owner, 2026-11-25: the M4 bench "needs to fully utilize the M4's performance"):
         # DNFW_UNIT_JOBS workers (default 2, this bench's cores); the same tests and pass line
         py_cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "not slow",
@@ -4695,11 +4727,21 @@ def main() -> int:
         todo = [sid for sid, _gname in EMU if sid in plan and wanted(sid)]
         side_n = side_jobs()
         side, side_queue = parallel_steps(todo, side_n, os.environ.get("DNFW_CF_PARALLEL") == "1")
+        weighted = os.environ.get("DNFW_PARALLEL_GATE") == "1" and os.environ.get("DNFW_CF_PARALLEL") == "1"
+        if weighted:
+            side_n, budget = gate_parallel.capacity(
+                len(os.sched_getaffinity(0)), mem_available_gb(), int(os.environ.get("DNFW_SHARC_STEP_JOBS", "1")))
+            side, side_queue, weights = gate_parallel.plan(todo, SIDE_STEPS, side_n, budget)
+        pair_stereo = weighted and "stroute" in side
         pair_drive = "drive" in side and nest and side_n >= 2
         side_done: dict[str, tuple] = {}
         side_threads: list = []
         side_cv = threading.Condition()
         side_used = [0]                         # side slots in use (dtim-github: all of them)
+        ram_used = [0.]
+        if not weighted:
+            budget = float("inf")
+            weights = {sid: (step_slots(sid, side_n, pair_drive), SIDE_MEM_GB) for sid in side}
         side_paused = [False]                   # a SIDE_ALONE ColdFire step runs: no side step starts
 
         def side_worker():
@@ -4710,14 +4752,21 @@ def main() -> int:
                     while True:
                         if side_stop.is_set() or not side_queue:
                             return
-                        need = step_slots(side_queue[0], side_n, pair_drive)
-                        if (not side_paused[0] and side_used[0] + need <= side_n
-                                and mem_available_gb() >= SIDE_MEM_GB):
-                            sid = side_queue.pop(0)
+                        free = mem_available_gb()
+                        index = gate_parallel.fitting(side_queue, weights, side_n - side_used[0],
+                                                      min(budget - ram_used[0], free)) if weighted else 0
+                        if index is not None:
+                            need, ram = weights[side_queue[index]]
+                        if (index is not None and not side_paused[0] and side_used[0] + need <= side_n
+                                and free >= SIDE_MEM_GB):
+                            sid = side_queue.pop(index)
                             side_used[0] += need
+                            ram_used[0] += ram
                             break
                         side_cv.wait(5)
                 _g, cname, cmds, body = plan[sid]
+                started = time.monotonic()
+                print(f"[WORK] {sid} start {need} {int(time.time())}", flush=True)
                 try:
                     res = cached(cname, cmds, body)
                 except Exception as e:          # noqa: BLE001  (a step that raises fails alone: never a pass)
@@ -4727,6 +4776,8 @@ def main() -> int:
                     if not res[0] and not KEEP_GOING:
                         side_stop.set()
                     side_used[0] -= need
+                    ram_used[0] -= ram
+                    print(f"[WORK] {sid} {'done' if res[0] else 'failed'} {time.monotonic()-started:.1f}", flush=True)
                     side_cv.notify_all()
 
         def side_alone(on):
@@ -4758,7 +4809,7 @@ def main() -> int:
             gname, cname, cmds, body = plan[sid]
             sharc_failed()
             side_failed()
-            alone = bool(side) and sid in SIDE_ALONE
+            alone = bool(side) and (sid in SIDE_ALONE or (weighted and sid in SIDE_WIDE))
             if alone:
                 print(f"  (independent emulator steps wait while this one runs: it starts its own processes)",
                       flush=True)
@@ -4779,6 +4830,7 @@ def main() -> int:
             side_failed()                      # report the cause before any cancelled queue entry
             for sid in side:
                 gate(plan[sid][0], *side_done.get(sid, (False, "the step did not run")))
+                print(f"[WORK] {sid} recorded 0", flush=True)
                 ran.add(sid)
 
         if sharc is not None:

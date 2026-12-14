@@ -139,3 +139,10 @@ YES on an occupied held slot confirms it. YES on an empty slot and FUNC+YES on a
 | label | feature | status | since | code | checks | notes |
 |---|---|---|---|---|---|---|
 | F-73 | TRIG MODE SLICES on SLICE and GRID tracks, as the Digitakt II's: [TRIG 1..16] play slice page x 16 + k at the track's pitch, keys past the last slice play nothing, PAGE steps 16 slices and wraps, slice keys blue (49) and PAGE 33/10/2, LIVE RECORDING stores an explicit SLCE lock on the recorder's step (overdub replaces it, other locks stay). Other tracks read TRACKS. | IN (pre-gate) | 0.648-t27 | `csrc/sampler/slice_mode.c`, `csrc/sampler/slice_mode.S`, `src/dnfw/waverider/coldfire.py` (block 0.648-t27) | `slicemode` G-79, `slicekeys`, `live-record`, `kbrec` | `docs/t27-slices.md` and T28 `docs/t28-slice-ownership.md`. The mode is not saved as SLICES (O-17) |
+
+## 0.648-t29 candidate
+
+| label | feature | status | since | code | checks | notes |
+|---|---|---|---|---|---|---|
+| F-74 | Voice playhead in EDIT SLICE POINTS and accepted SLICES key selection | pre-gate | t29 | sampler/slice.c, link.c, slice_view.h | G-80 | Current viewport, no other-track fallback |
+| F-75 | +Drive audition priority and background editing of long recordings | pre-gate | t29 | sampler/link.c, rec.c, slice_scan.h | G-80 | Preserve project and DSP checksums |

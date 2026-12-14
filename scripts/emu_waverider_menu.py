@@ -1298,6 +1298,45 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 lf["a slot with no identity is no sample's"] = slot_of(k2) == -1
                 machine.write(lid, was)
                 lf["its identity on the +Drive's pool image"] = d[SM.LIBID_OFFSET + 4 * s2:SM.LIBID_OFFSET + 4 * s2 + 4] == was != bytes(4)
+                # T29: while a project transfer is in flight, request a long
+                # audition, interrupt it, then audition a different short take.
+                # Measure committed bytes, not the emulator's wall clock.
+                block = 65536
+                take = bytes(rng.randrange(256) for _ in range(block*2 + 4096))
+                large = send("T29 LONG", 0, take)
+                assert large, "cannot seed long +Drive recording"
+                before_load, start_walk = long("smp_lp_done"), long("smp_walk")
+                def pump_until(condition, limit=2400):
+                    for _ in range(limit):
+                        period()
+                        call("smp_boot")
+                        if condition():
+                            return True
+                    return False
+                dsp.pop("previews", None)
+                call("smp_lib_load", large[0])
+                assert pump_until(lambda: long("smp_lp_done") > before_load and long("smp_lstate") == 2)
+                call("smp_lib_preview", large[0])
+                assert returned_d0() == 0
+                def playing():
+                    return [p for p in dsp.get("previews", []) if p[0] == 0xffff and p[2]]
+                assert pump_until(playing), "no early audition"
+                first = playing()[-1][1]
+                lf["preview after one verified project chunk"] = (
+                    long("smp_walk") - start_walk == block and dsp_at(base+first, block) == take[:block]
+                    and long("smp_lstate") not in (0,4))
+                call("smp_lib_preview_stop")
+                call("smp_lib_preview", k3)
+                assert returned_d0() == 0 and pump_until(lambda: len(playing()) == 2)
+                lf["replacement plays only the new take"] = dsp_at(base+playing()[-1][1], len(d3)) == d3
+                call("smp_lib_preview_stop")
+                assert pump_until(lambda: long("smp_lstate") == 4 and long("smp_walk") - start_walk >= len(take))
+                project_slot = slot_of(large[0])
+                assert project_slot >= 0
+                dest = struct.unpack_from("<I", machine.read(SM.MIRROR + 8 + project_slot*16, 4))[0]
+                lf["resumed transfer verified on both sides"] = (
+                    long("smp_walk") - start_walk == len(take) and
+                    img_at(dest,len(take)) == dsp_at(dest,len(take)) == take and len(playing()) == 2)
                 lid_ok = all(lf.values())
             out["lib_identity"] = lf
         out["lib_identity_ok"] = lid_ok

@@ -48,3 +48,9 @@ The handoff contains source, patches, tests and emulator evidence. Target sectio
 | label | version | date | verdict | sha256 | where | what it is |
 |---|---|---|---|---|---|---|
 | B-21 | 0.648-t28 | 2026-12-13 | **UNVALIDATED / PRE-GATE — DO NOT FLASH** | 97aa5e383f7e2545 | private, DN2mod-work/v0648-t28/ | T27 with event-specific slice playback and recording (D-45). DSP unchanged. |
+
+## 0.648-t29
+
+| label | version | date | verdict | sha256 | where | what it is |
+|---|---|---|---|---|---|---|
+| B-22 | 0.648-t29 | 2026-12-14 | **UNVALIDATED / PRE-GATE — DO NOT FLASH** | 20e6e838e093ddce | private, DN2mod-work/v0648-t29/ | F-74 and F-75 on T28. Only section 3 differs from B-21. |
