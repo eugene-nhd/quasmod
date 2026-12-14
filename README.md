@@ -2,7 +2,7 @@
 
 **[v0.648-t28 test build](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648-t28)** · [SysEx](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json) · [Build locally](patcher/) · [Hardware checks](FIRMWARE.md#v0648-t28)
 
-T28 adds **SLICES** mode for GRID and SLICE tracks. Play slices with TRIG 1–16, move between pages with PAGE and record SLCE locks live. An unlocked sequencer trig on the same track can no longer take the slice intended for a manual key. [Full changes since T26 and verification results](docs/CHANGELOG-0.648-t28.md)
+T28 adds **SLICES** mode for GRID and SLICE tracks. Play slices with TRIG 1–16, move between pages with PAGE and record SLCE locks live. An unlocked sequencer trig on the same track can no longer take the slice intended for a manual key. [Full changes since T14 and verification results](docs/CHANGELOG-0.648-t28.md)
 
 This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. T28 passed the full emulator gate. The stable build remains **v0.648**. Earlier changes are documented for [T26](docs/CHANGELOG-0.648-t26.md) and [T14](docs/CHANGELOG-0.648-t14.md).
 

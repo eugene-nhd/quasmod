@@ -112,7 +112,7 @@ Every flash, every version:
 
 **Test build for Digitone II OS 1.11.** The emulator gate passed on December 14, 2026. The browser patcher reproduced the exact cleared image. The DSP is unchanged from T26.
 
-[SysEx](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json) · [Full changes since T26](docs/CHANGELOG-0.648-t28.md) · [Build locally](patcher/)
+[SysEx](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json) · [Full changes since T14](docs/CHANGELOG-0.648-t28.md) · [Build locally](patcher/)
 
 **T28 hardware confirmation.** The owner flashed T28 on a real Digitone II and confirmed that it booted and played normally. T26 and T28 use the same 1,074,228-byte unpacked DSP program and the expanded 2 MiB upload buffer.
 
