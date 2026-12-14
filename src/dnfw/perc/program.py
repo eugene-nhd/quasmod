@@ -32,6 +32,7 @@ MACHINE_TYPE = 5
 # voice: type -> index in dnfw.mnm.machines.MACHINES
 from ..mnm import machines as _mnm_types   # noqa: E402
 MNM_TYPES = {t: k for k, t in enumerate(_mnm_types.TYPES)}   # 6, 7 (CZ's and RESONATOR's until v0.25), 14..
+from ..va.machines import TYPE as VA_TYPE  # noqa: E402  (ep/va: its own program, dnfw.va.program)
 MNM_LEVEL = 0.25                         # a Monomachine machine's full scale on a DN2 track
 # v0.27: each machine's own (owner: MNM-1 was quiet). 0.25 put SID's default sound at a peak
 # of 0.046 on its track's buffer, DPRO Wave's 0.022, DDRW's 0.26, DENS's 0.13, VO-6's 0.015,
@@ -373,7 +374,7 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
     # I2 points to that slot's key, and the remaining tables are word offsets from it.
     # A binary search of the machine type changes the unrolled per-slot comparison
     # chain into at most four comparisons, including stock and unknown machine types.
-    owned = {typ: 0 for typ in (MACHINE_TYPE, *SMx.TYPES)}
+    owned = {typ: 0 for typ in (MACHINE_TYPE, *SMx.TYPES, VA_TYPE)}   # ep/va: the VA's slots: their order and rests
     owned.update({typ: MNM_COST[MNM.NAMES[k]] for typ, k in MNM_TYPES.items()})
     starts = sorted({0, *owned, *(typ + 1 for typ in owned)})
     classes = []
@@ -1031,7 +1032,7 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     from ..waverider import dsp as DSPx
     G.perc_limit(p, [SMx2.TYPE_OF[n] for n in SMx2.ENGINED], DSPx.SMP_STATE_DM, DSPx.SMP_STATE_STRIDE,
                  SV["on"], TRIG_WORD, lambda p, d, k: half(p, d, 148, k),   # v0.49: the samples' time first
-                 perc_types=(MACHINE_TYPE, *MNM_TYPES), rests=L.md.mnm.scratch + RESTS_OFF,   # v0.646: and which
+                 perc_types=(MACHINE_TYPE, *MNM_TYPES, VA_TYPE), rests=L.md.mnm.scratch + RESTS_OFF,   # v0.646: and which
                  quiet_blocks=MNM_QUIET_BLOCKS)                                              # voices are playing
     p.ld(0, L.md.mnm.scratch + SETTLE_FRAMES_OFF)   # T17 round 2: one frame more (the settle stamps' clock)
     p.iconst(12, 1)

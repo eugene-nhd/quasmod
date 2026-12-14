@@ -254,12 +254,18 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
     assert len(eqs) == 1
     _w, at, payload = eqs[0]
     code = dsp.objects()["mfx2e"]
-    assert at == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN and len(payload) == dsp.MFX2E_L2_SPAN
+    assert at == dsp.VA_L2_LOAD + dsp.VA_L2_SPAN and len(payload) == dsp.MFX2E_L2_SPAN
     assert payload[:len(code)] == code and not any(payload[len(code):]) and len(payload) - len(code) >= 64
     assert at + len(payload) <= dsp.L2_NOCACHE - 0x10000
     assert bootstream.read_span(built, at, len(payload)) == payload
     assert dsp.l2_sw_to_load(dsp.MFX2E_SW) == dsp.MFX2E_L2_LOAD
-    spans = [x for x in spans if x[1] != dsp.MFX2E_L2_LOAD]
+    # ep/va: va.asm (the VA synth) between PERC's span and it
+    (_w, at, payload), = [x for x in spans if x[1] == dsp.VA_L2_LOAD]
+    code = dsp.objects()["va"]
+    assert at == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN and len(payload) == dsp.VA_L2_SPAN
+    assert payload[:len(code)] == code and not any(payload[len(code):]) and len(payload) - len(code) >= 64
+    assert bootstream.read_span(built, at, len(payload)) == payload and dsp.l2_sw_to_load(dsp.VA_SW) == at
+    spans = [x for x in spans if x[1] not in (dsp.MFX2E_L2_LOAD, dsp.VA_L2_LOAD)]
     data = spans[2:]                             # v0.32: the voices' state, zeros, below the code
     spans = spans[:2]
     assert [(at, len(pl)) for _, at, pl in spans] == [(dsp.PERC_L2_LOAD, dsp.PERC_L2_SPAN),
@@ -386,10 +392,19 @@ def _code_lines(name):
     return [ln for ln in lines if ln and not ln.startswith(".") and not ln.endswith(":")]
 
 
-def test_smp_hands_on_to_ping_and_writes_only_saved_registers():
+def test_smp_hands_on_to_the_va_and_writes_only_saved_registers():
+    _hands_on("smp", dsp.VA_SW)
+
+
+def test_the_va_hands_on_to_ping_and_writes_only_saved_registers():
+    _hands_on("va", dsp.PING_SW, subs=True)
+
+
+def _hands_on(name, to, subs=False):
+    """the program jumps to the next and writes only the registers PERC saved"""
     # v0.13: PERC -> the sample machines -> (v0.26) PING, whose tail restores what PERC saved
-    lines = _code_lines("smp")
-    assert f"JUMP {dsp.PING_SW:#x};" in lines
+    lines = _code_lines(name)
+    assert f"JUMP {to:#x};" in lines
     import re
     for ln in lines:
         m = re.match(r"(I|M|L|B)(\d+) =", ln)
@@ -400,7 +415,8 @@ def test_smp_hands_on_to_ping_and_writes_only_saved_registers():
             assert f"{m.group(1)}{m.group(2)}" in ("I0", "I1", "I2", "I3", "I4", "I5", "I12"), ln
         assert not re.search(r"\b(R1[6-9]|R[2-9]\d|F1[6-9]|USTAT|MODE1|MODE2|LCNTR)\b", ln), ln
         assert not re.search(r"DM\(I[035], M", ln), ln
-    assert not any(re.search(r"\bCALL\b|\bDO\b|\bRTS\b", ln) for ln in lines)
+    if not subs:
+        assert not any(re.search(r"\bCALL\b|\bDO\b|\bRTS\b", ln) for ln in lines)
 
 
 def test_perc_saves_what_ping_restores_and_hands_on_to_resonator():

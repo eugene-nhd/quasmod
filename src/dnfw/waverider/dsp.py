@@ -75,7 +75,7 @@ STATE_DM, STATE_BYTES = 0x2DDE00, 0x380      # save area, PERC's scratch, idle_l
 # 0x200fa000..0x200fdfff; the I-cache (enabled by the startup, docs/waverider-dsp-silence.md)
 # serves it. Its voices' state and scratch stay in L1, its tables in DDR.
 PERC_L2_LOAD = 0x200C0000
-PERC_L2_SPAN = 0x26000                       # 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
+PERC_L2_SPAN = 0x1C000                       # ep/va: 112 KB (12 Monomachine machines out: 106 KB used); was 0x26000, 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
 # 0.648-t17: it ends at 0x200e6000, inside 0x200e4000..0x200ea000, where the sample machines' code ran on units
 # v0.59..v0.73, and below _check_l2's ceiling (64 KB under the non-cacheable window)
 PERC_SW = 0xB80000 + (PERC_L2_LOAD - 0x20000000) // 2       # 0xbe0000
@@ -230,7 +230,17 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # 0.648-t18: mfx2e.asm (wr_m2e_eqs, MNM DLY's EQ and SRR: dnfw.mfx2.program.eqs_program), a leaf subroutine of
 # mfx2.asm's (whose span had 1,182 bytes left), right after PERC's span: in 0x200e4000..0x200ea000, where the sample
 # machines' code ran on units v0.59..v0.73, below _check_l2's ceiling
-MFX2E_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN   # 0x200e6000
+# ep/va: the VA synth (type 18, dnfw.va.program, va.asm), a program of its own as De-Pattern's FASCIA was
+# (54e78434): smp.asm's tail jumps to it, it jumps on to the shared tail at PING_SW. Its code in the room the
+# Monomachine machines left at the end of PERC's span; its 16 slots' state in the free L2 below the Machinedrum's
+# (where FASCIA's voices 0..7 were); the block's scratch in L1 after P-I's, to REGION's end (ping.asm's zeros)
+VA_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN       # 0x200dc000
+VA_L2_SPAN = 0xA000                            # to mfx2e.asm, 0x200e6000
+VA_SW = 0xB80000 + (VA_L2_LOAD - 0x20000000) // 2
+VA_STATE_L2 = 0x20098400                       # 16 x 512 bytes, then the guard's cost words and the loop's index
+VA_STATE_BYTES = 0x2080
+VA_SCRATCH_DM = PI_SCRATCH_DM + PI_SCRATCH_BYTES   # 0x2e6c00
+MFX2E_L2_LOAD = VA_L2_LOAD + VA_L2_SPAN        # 0x200e6000
 MFX2E_L2_SPAN = 0x1000
 MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
@@ -278,8 +288,8 @@ SMP_TYPES = _smp_types.TYPES                 # ONESHOT WERP STRETCH REPITCH GRID
 ENGINES = {5: "PERC", 8: "ONESHOT", 12: "GRID"}   # types with an engine of ours
 MNM_TYPES = _mnm_types.TYPES                 # v0.26: the Monomachine machines (PERC's voice, so PERC's slot)
 # ep/va: the VA synth (type 18) borrows PERC's engine slot too, so the stock code takes the one
-# proven path (a zero lookup word is FM Tone's engine, on the VA's records). Until its own program is
-# chained in, nothing of ours renders it: as t18's FX machine, no PERC or MnM machine has its type
+# proven path (a zero lookup word is FM Tone's engine, on the VA's records); its own program, va.asm,
+# chained after smp.asm, renders it
 VA_TYPES = (_va_types.TYPE,)
 
 # v0.632, the Monomachine effects in the filter slot (dnfw.mfx, docs/mfx.md): the frame's filter
@@ -362,7 +372,7 @@ def objects() -> dict[str, bytes]:
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "fmap_ptr", "ping",
                          "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock",
-                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock", "mfx2e")}
+                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock", "mfx2e", "va")}
 
 
 def pvmix_object() -> bytes:
@@ -556,6 +566,7 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
                                  ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
                                  ("mfx2.asm (wr_m2_entry), in L2 (v0.636)", "mfx2", MFX2_L2_LOAD, MFX2_L2_SPAN),
                                  ("mfx2z.asm (wr_m2_zero), in L2 (v0.642)", "mfx2z", MFX2Z_L2_LOAD, MFX2Z_L2_SPAN),
+                                 ("va.asm (wr_va), in L2 (ep/va)", "va", VA_L2_LOAD, VA_L2_SPAN),
                                  ("mfx2e.asm (wr_m2e_eqs), in L2 (0.648-t18)", "mfx2e", MFX2E_L2_LOAD, MFX2E_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
@@ -569,6 +580,7 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         if span - len(code) < 64:
             raise DspError(f"{name}.asm ({len(code)} bytes) leaves fewer than 64 bytes of its L2 span")
         out.append((what, at, code + bytes(span - len(code))))
+    out.append(("the VA synth's 16 slots, in L2 (zeros; ep/va)", VA_STATE_L2, bytes(VA_STATE_BYTES)))
     # v0.32: the voices' working state (zeros)
     out.append(("Machinedrum voices: 16 slots x 1 KB, in L2 (zeros; v0.32)", MD_STATE_L2,
                 bytes(16 * _md_core().MD_STRIDE)))

@@ -73,6 +73,7 @@ from dnfw.sampler import live as SL                             # noqa: E402
 from dnfw.sampler import machines as SM                         # noqa: E402
 from dnfw.sampler import program as SP                          # noqa: E402
 from dnfw.sampler import stereo as ST                           # noqa: E402
+from dnfw.va import program as VAP                              # noqa: E402
 
 
 def s32w(x: int) -> int:
@@ -96,6 +97,7 @@ TUN1 = 25                       # WaveTone's Osc1 Tune (Milestone 6)
 TUN1_ZERO = 0x4000              # the frame word for 0 semitones: the sound's own (probe, 2026-09-30)
 FRAME_COPY = 0x25C48C           # where sw 0x1c2712 copies the frame image
 PERC_L = PL.layout()            # where the build puts PERC (dnfw.waverider.dsp)
+VA_L = VAP.layout()             # ep/va: the VA synth
 SMP_L = SL.layout()             # and the sample machines (v0.13)
 SMP_RENDERED = tuple(SM.TYPE_OF[n] for n in SM.ENGINED)
 
@@ -350,6 +352,24 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                      if m["rsl"] >= 0 else [])}
                               for t, m in tap.get("smp_model", {}).items()}
 
+        def at_va(r):
+            # ep/va: the VA's entry, the sample machines' tail: its model (dnfw.va.program) on the DSP's memory
+            if "va_model" in tap:
+                return
+            tap["va_model"] = {}
+            for t in range(16):
+                if frame_word(r.state, FR.header_offset(FR.MACHINE, t)) == VAP.TYPE:
+                    p, mem = VAP.run_voice(VA_L, lambda a, st=r.state: m2.word(st, a) or 0, t)
+                    buf = m2.word(r.state, PP.BUFFERS + 4 * t) or 0
+                    tap["va_model"][t] = {"steps": p.steps, "out": [mem.get(buf + 4 * k) for k in range(BLOCK)],
+                                          "state": [mem.get(VA_L.slot(t) + 4 * k) for k in range(VAP.NS + VAP.HIST)]}
+
+        def at_after_va(r):
+            if "va_dsp" not in tap:
+                tap["va_dsp"] = {t: {"out": [m2.word(r.state, tap["bufs"][t] + 4 * k) or 0 for k in range(BLOCK)],
+                                     "state": [m2.word(r.state, VA_L.slot(t) + 4 * k) or 0
+                                               for k in range(VAP.NS + VAP.HIST)]} for t in tap.get("va_model", {})}
+
         def at_resume(r):
             tap["machine"] = [m2.floats(r.state, tap["bufs"][t], BLOCK) for t in range(16)]
 
@@ -371,7 +391,7 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
             out["setup"].append(("none-arm", b, None))
 
         hooks = {m3.DISPATCH: at_dispatch, dsp.PERC_SW: at_loop, dsp.SMP_SW: at_after_perc,
-                 dsp.PING_SW: at_after_smp,
+                 dsp.VA_SW: lambda r: (at_after_smp(r), at_va(r)), dsp.PING_SW: at_after_va,
                  LOOP_RESUME: at_resume,
                  m3.AMP_STAGE: amp, AMP_RETURN: amp_ret, SETUP_GUARD: guard,
                  SETUP_TABLE_READ: table_read, SETUP_NONE: none_arm}
@@ -413,6 +433,11 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                "out": [V.bits_f32(x) for x in got.get(t, {}).get("out", [])],
                                "rout": [V.bits_f32(x) for x in got.get(t, {}).get("state", [])[SP.STATE_STRIDE // 4:]],
                                "model_steps": model[t]["steps"]} for t in model})
+        model, got = tap.get("va_model", {}), tap.get("va_dsp", {})
+        out.setdefault("va", []).append(
+            {t: {"mismatches": sum(x != y for k in ("out", "state") for x, y in zip(model[t][k], got[t][k]))
+                 if t in got else BLOCK, "out": [V.bits_f32(x) for x in got[t]["out"]] if t in got else [],
+                 "model_steps": model[t]["steps"]} for t in model})
         instr += res[2]
         state = r
     return {**out, "ok": True, "blocks": blocks, "instructions": instr, "wall_s": round(wall, 1),
@@ -477,8 +502,10 @@ def perc_links_ok() -> bool:
     perc = (SHARC / "perc.asm").read_text(encoding="utf-8")
     return (f"JUMP {dsp.PERC_SW:#x};" in count
             and re.findall(r"JUMP (0x[0-9a-f]+);\s*// smp.asm's wr_smp", perc) == [f"{dsp.SMP_SW:#x}"]
+            and re.findall(r"JUMP (0x[0-9a-f]+);\s*// va.asm's wr_va",
+                           (SHARC / "smp.asm").read_text(encoding="utf-8")) == [f"{dsp.VA_SW:#x}"]   # ep/va between
             and re.findall(r"JUMP (0x[0-9a-f]+);\s*// ping.asm's wr_ping",
-                           (SHARC / "smp.asm").read_text(encoding="utf-8")) == [f"{dsp.PING_SW:#x}"])
+                           (SHARC / "va.asm").read_text(encoding="utf-8")) == [f"{dsp.PING_SW:#x}"])
 
 
 def no_gran_link() -> bool:
@@ -499,7 +526,7 @@ def gran_links_ok() -> bool:
             and [int(x, 16) for x in back.findall(g)] == [nxt])
 
 
-DECODE_BLOCKS = (("perc", dsp.PERC_SW), ("smp", dsp.SMP_SW), ("block_count", dsp.COUNT_SW),
+DECODE_BLOCKS = (("perc", dsp.PERC_SW), ("smp", dsp.SMP_SW), ("va", dsp.VA_SW), ("block_count", dsp.COUNT_SW),
                  ("stereo", ST.CODE_SW), ("pvmix", dsp.PVMIX_SW), ("ping", dsp.PING_SW))
 STATUS_REG_FIELD = {"astat": 0x76, "astatx": 0x76, "astaty": 0x77}
 
@@ -1396,7 +1423,7 @@ def step_stress(init, sound, machines) -> dict:
     from dnfw.perc import guard as G
     from dnfw.mnm import machines as MMx
     K, P = 3, 666_667
-    sites = set(_after_emuclk("perc")) | set(_after_emuclk("smp"))
+    sites = set(_after_emuclk("perc")) | set(_after_emuclk("smp")) | set(_after_emuclk("va"))
     efm = PM.NAMES.index("EFM-SD")
     td = PM.NAMES.index("TRX-BD")
     res = {}
@@ -1620,7 +1647,7 @@ def step_chords(init, sound, machines, need=4, cold=None) -> dict:
     from dnfw.perc import guard as G
     from dnfw.mnm import machines as MMx
     P = 666_667
-    sites = set(_after_emuclk("perc")) | set(_after_emuclk("smp"))
+    sites = set(_after_emuclk("perc")) | set(_after_emuclk("smp")) | set(_after_emuclk("va"))
     counts, undo_counts = _count_memory()
     S = float(os.environ.get("DNFW_MEM_SCALE", "0.9"))
     notes = (0x3C00, 0x4000, 0x4300, 0x4800)      # C, E, G, C
@@ -2477,9 +2504,9 @@ def step_smp(init, sound, machines, blocks) -> dict:
     runs["empty_slot"] = rb(init, frames(ONE, smp_words({SM.SAMP_REC: 90})), blocks)
     runs["silent"] = rb(init, frames(ONE, smp_words(), trig=()), blocks)
     # ep/va: the VA synth (type 18) on track 1 beside ONESHOT on track 0, both triggered, its 40
-    # controls at their defaults (and the zero ones at mid): silent until its own program is chained in
+    # controls at their defaults: its own program (va.asm) against its model, word for word
     from dnfw.va import machines as FSx        # noqa: PLC0415
-    fsw = {FSx.SLOTS[c][1]: FSx.default_words()[c] or 0x4000 for c in FSx.CONTROLS}
+    fsw = {FSx.SLOTS[c][1]: FSx.default_words()[c] for c in FSx.CONTROLS}
     runs["va"] = rb(init, frames(ONE, smp_words(), others={1: FSx.TYPE}, other_words={1: fsw}), blocks)
 
     # v0.33: an entry that does not lie in the pool (half-written, stale, garbage) plays as
@@ -2649,10 +2676,11 @@ def step_smp(init, sound, machines, blocks) -> dict:
             and smp_series(runs["stereo"], 0) != smp_series(runs["stereo_r"], 0),
         "SAMP 0 (OFF), an empty slot and no trigger are silent":
             all(s and all(x == 0.0 for x in s) for s in (off, empty, silent)),
-        "ep/va: a VA voice (type 18, triggered, its controls set) is silence every block, its "
-        "buffer zeroed (no program yet), while ONESHOT beside it sounds":
-            runs["va"]["ok"] and len(runs["va"]["buffers"]) > 0
-            and all(x == 0.0 for blk in runs["va"]["buffers"] for x in blk[1])
+        "ep/va: a VA voice (type 18, triggered, its defaults): va.asm's buffer and state are its model's, bit for "
+        "bit, every block; it sounds, below 4.0, and ONESHOT beside it does too":
+            runs["va"]["ok"] and len(runs["va"]["va"]) == blocks
+            and all(1 in blk and blk[1]["mismatches"] == 0 for blk in runs["va"]["va"])
+            and 0.05 < max((abs(x) for blk in runs["va"]["va"] for x in blk[1]["out"]), default=0) < 4.0
             and V.peak(smp_series(runs["va"], 0)) > 0.05,
         "a second note restarts the sample": bool(rt) and rt[:BLOCK * RETRIG] == one[:BLOCK * RETRIG]
             and rt[BLOCK * RETRIG:] != one[BLOCK * RETRIG:],
