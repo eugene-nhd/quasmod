@@ -2,7 +2,7 @@
 //
 // Stock DN2 1.11 has the link-port driver but nothing that calls it (../../notes/DRIVE-LINK.md). This is
 // the missing part: lp0_start opens LP0 and arms one transfer; lp0_done runs when a transfer is complete,
-// files the page and arms the next. TEST BUILDS ONLY. Assembled by scripts/lp0_rx.py ({NAME} = its constants,
+// files the page and arms the next. NOT IN ANY BUILD. Assembled by scripts/lp0_rx.py ({NAME} = its constants,
 // @label = an absolute address it resolves).
 //
 // One transfer is 0x401 words: a tag, then 1,024 words. Tag = a page number in first..limit-1 (unsigned):
@@ -12,51 +12,8 @@
 
 .SECTION/PM seg_pmco;
 
-// lp0_cmd: from our block code (a plain JUMP), R12 = the return address - 1. Starts the link once, for the test's
-// pages only; refuses outside a task (IMASKP, the test FreeRTOS's port itself makes). Scratch registers the
-// stock code round us may hold in I4, I13 and M4 are put back (R0..R15, I4, I12 and M4: PERC's own save too).
-.GLOBAL lp0_cmd.;
-lp0_cmd.:
-      DM({SAVE}) = R12;
-      R2 = I4;
-      DM({SAVE}+0x4) = R2;
-      R2 = M4;
-      DM({SAVE}+0x8) = R2;
-      R2 = I13;
-      DM({SAVE}+0xc) = R2;
-      R0 = DM({STARTED});
-      R0 = PASS R0;
-      IF NE JUMP @cmd_out;
-      R0 = IMASKP;
-      R0 = PASS R0;
-      IF NE JUMP @cmd_isr;
-      R2 = 1;
-      DM({STARTED}) = R2;
-      R2 = {POOL};
-      DM({BASE}) = R2;
-      R2 = {FIRST_PAGE};
-      DM({FIRST}) = R2;
-      R2 = {LIMIT_PAGE};
-      DM({LIMIT}) = R2;
-      CJUMP @lp0_start (DB);
-      DM(I7, M7) = R2;
-      DM(I7, M7) = @cmd_out-1;
-@cmd_out:
-      R2 = DM({SAVE}+0xc);
-      I13 = R2;
-      R2 = DM({SAVE}+0x8);
-      M4 = R2;
-      R2 = DM({SAVE}+0x4);
-      I4 = R2;
-      R12 = DM({SAVE});
-      I12 = R12;
-      JUMP (M14, I12);
-@cmd_isr:
-      R2 = 0x100;
-      DM({ERROR}) = R2;
-      JUMP @cmd_out;
-
-@lp0_start:
+.GLOBAL lp0_start.;
+lp0_start.:
       MODIFY(I7, -4) (NW);
       R0 = 0;
       DM({HANDLE}) = R0;
@@ -129,8 +86,6 @@ lp0_cmd.:
       MODIFY(I7, -2) (NW);
       R2 = I5;
       DM(-2, I6) = R2;
-      R2 = EMUCLK;
-      DM({T0}) = R2;
       R0 = 4;                           // "buffer processed"
       COMP(R8, R0);
       IF NE JUMP @other;
@@ -166,12 +121,6 @@ lp0_cmd.:
       DM(I7, M7) = R2;
       DM(I7, M7) = @done_out-1;
 @done_out:
-      R2 = EMUCLK;                      // the longest this took, in core cycles
-      R1 = DM({T0});
-      R2 = R2 - R1;
-      R1 = DM({CYCLES});
-      R2 = MAX(R2, R1);
-      DM({CYCLES}) = R2;
       I12 = DM(M7, I6);
       I5 = DM(-2, I6);
       JUMP (M14, I12) (DB);
@@ -191,5 +140,5 @@ lp0_cmd.:
       NOP;
       NOP;
       NOP;
-.lp0_cmd..end:
-      .type lp0_cmd.,STT_FUNC;
+.lp0_start..end:
+      .type lp0_start.,STT_FUNC;
