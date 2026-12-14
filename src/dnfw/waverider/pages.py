@@ -49,7 +49,7 @@ LOAD = 0x4670C000                 # RAM above BSS, clear of every declared range
 # v0.13: the C page renderer is a CODE chunk of its own, well above the others (it outgrew
 # the room after this assembly, LOAD + 0x600 .. PING's chunk)
 C_LOAD = 0x46AC0000                # clear of the emulator harnesses' stack and scratch (0x46a00000..)
-C_SPAN = 0x35000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). MD graphics still end below the pool mirror.
+C_SPAN = 0x36000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). ep/va: +4 KB for the factory sounds (218,896 B). MD graphics still end below the pool mirror.
 C_END = 0x46710000                # the platform runtime starts here
 ACTIVE_TRACK = 0x42431A6C         # byte: the UI's active track, 0..15
 KIT_POINTER = 0x800052A0          # the live kit; sound t at + 52 + 1163 t
@@ -59,6 +59,7 @@ from ..mnm import machines as _mnm_types
 from ..sampler import machines as _smp
 from ..mfx import fxmachine as _fxm             # noqa: E402
 from ..va import machines as _va         # ep/va: the VA synth, type 18 (kind 14)
+from ..va import presets as _va_presets
 TYPES_LAST = max(13, *_mnm_types.TYPES, _fxm.FX_TYPE, _va.TYPE)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
                                   # SLICE, had been left out here: its track got WaveTone's pages;
                                   # v0.26: the Monomachine's from 14 on)
@@ -491,7 +492,7 @@ def c_header() -> str:
             f"#define WR_KINDS {len(kinds)}\n#define WR_FX_KIND {_fxm.FX_TYPE - 4}\n"
             f"static const char *const wr_named_long[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 0) for m in kinds)}}};\n"
             f"static const char *const wr_named_short[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 1) for m in kinds)}}};\n"
-            + perc_c_header() + smp_c_header() + mnm_c_header() + _va.c_header() + MACH_C
+            + perc_c_header() + smp_c_header() + mnm_c_header() + _va.c_header() + _va_presets.c_header() + MACH_C
             + f"#define WR_NAMED_LO {min(order)}\n#define WR_NAMED_HI {max(order)}\n")
 
 

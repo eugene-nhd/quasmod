@@ -1,9 +1,8 @@
 """The VA's DSP program (run mode) beside the prototype: both play the same notes and knobs.
 
 `Dsp` runs dnfw.va.program on a memory holding what the DSP would (the frame's words, the trig, the buffers).
-`prototype` is synth-model's own oscillator, ladder and envelope (vasynth.osc, .ladder, .env, .dsp) wired as
-vasynth.voice wires them, cut to what the sound test has, with the slot's tolerances and start phase taken from
-the program's state: what is left between the two is arithmetic."""
+`prototype` is synth-model's own voice (vasynth.voice.render), with the slot's tolerances, start phases and noise taken
+from the program's state: what is left between the two is arithmetic."""
 from __future__ import annotations
 
 import math
@@ -41,18 +40,19 @@ class Dsp:
         cur = self.frame.get(a & ~3, 0)
         self.frame[a & ~3] = (cur & 0xFFFF) | (v & 0xFFFF) << 16 if a & 2 else (cur & 0xFFFF0000) | v & 0xFFFF
 
-    def block(self, t: int, words: dict[str, int], note: float, trig: bool) -> list[float]:
+    def block(self, t: int, words: dict[str, int], note: float, trig: bool, off: bool = False) -> list[float]:
         for c, w in words.items():
             self.half(168 + 2 * VM.SLOTS[c][1] + 146 * t, w)
         self.half(148 + 2 * t, VM.TYPE)
         self.half(P.NOTE_OFFSET + 2 * t, int(round(note * 256)))
         self.frame[PP.TRIG_WORD] = 1 << (16 + t) if trig else 0
+        self.frame[PP.TRIG_WORD + 4] = 1 << t if off else 0
         p, _ = P.run_voice(self.L, self._read, t, self.mem)
         self.steps = p.steps
         return [flt(self.mem.get(BUF0 + 128 * t + 4 * k)) for k in range(P.BLOCK)]
 
     def state(self, t: int, name: str, raw: bool = False):
-        w = self.mem.get(self.L.slot(t) + 4 * P.W[name])
+        w = self.mem.get(self.L.slot(t) + 4 * P.SW[name])
         return w if raw else flt(w)
 
 
@@ -68,76 +68,81 @@ def words(**kw) -> dict[str, int]:
 
 
 def tolerances(t: int = 0) -> dict[str, float]:
-    """slot T's own tolerances and start phase, as the program's init draws them"""
+    """slot T's own tolerances and start phases, as the program's init draws them"""
     d = Dsp()
     p = P.Prog("run", mem=d.mem)
-    p.iconst(0, d.L.scratch)
-    p.seti(3, 0)
-    p.mem.put(d.L.t, t)
+    p.iconst(9, t)
+    p.iconst(0, d.L.slot(t))
+    p.seti(1, 0)
     P.init(p)
-    return {n: flt(p.mem.get(d.L.scratch + 4 * P.W[n])) for n in ("b", "m0", "m1", "m2", "m3", "doff", "p")} | {
-        "seed": p.mem.get(d.L.scratch + 4 * P.W["seed"])}
+    return {n: d.state(t, n, raw=n == "seed") for n in ("cv1", "cv2", "m0", "m1", "m2", "m3", "do1", "do2", "p1", "p2",
+                                                       "lfo1", "lfo2", "seed")}
 
 
-def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bool = True):
-    """PANEL: block -> {control: prototype value}; NOTES: block -> note. EXACT: the prototype's own saw curve
-    (the exponential) instead of the program's q + b q (1 - q)."""
-    from vasynth import dsp as VD, env as VE, ladder as VL, osc as VO, voice as VV
+def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bool = True, off: dict[int, bool] | None = None):
+    """vasynth.voice.render itself, the DSP port's way. PANEL: block -> {control: prototype value}; NOTES: block -> note;
+    OFF: the blocks with a note off (none: a note is held until the next one ends it). EXACT: the prototype's own saw
+    curve (the exponential) instead of the program's q + b q (1 - q). Its AMP is left out, and drift's numbers are 0"""
+    from vasynth import dsp as VD, osc as VO, voice as VV
     import numpy as np
     tol = tolerances(t)
-    rng = np.random.default_rng(0)
-    o, lad, env = VO.Osc(rng), VL.Ladder(rng, VD.tanh), VE.LadderEnv()
-    o.p = o.fp = tol["p"]
-    o.duty_off = tol["doff"]
-    if exact:
-        o.c = 2.0 * tol["b"]
-        o.ec = 1.0 / (1.0 - math.exp(-o.c))
-    else:
-        o._csaw = lambda q: 2.0 * (q + tol["b"] * q * (1.0 - q)) - 1.0
-    lad.m0, lad.m1, lad.m2, lad.m3 = (tol[f"m{k}"] for k in range(4))
-    lcg = VD.Lcg(0)
-    lcg.s = tol["seed"]
-    note, dt, gp = 48.0, 0.0, None
-    hx = hy = dx = dy = 0.0
-    out = np.zeros(blocks * P.NB)
-    for b in range(blocks):
-        v = panel(b)
-        if b in notes:
-            note = notes[b]
-            env.trigger()
-        f = VV.mtof((note if v["TRK1"] else 48.0) + v["TUN1"] + v["FIN1"] / 64.0) + 8.0 * (v["DET1"] / 127.0) ** 2
-        nd = min(f / P.FS, 0.45)
-        dt = dt or nd
-        dd = (nd - dt) / P.NB
-        o.set_shape(v["WAV1"], v["PW1"] / 64.0, f)
-        e = env.advance(P.BDT, VV.ktime(v["ATK"], 0.0005, 10.0), VV.ktime(v["DEC"], 0.002, 10.0), v["SHP"])
-        fc = min(22000.0, max(8.0, 2.0 ** (math.log2(20.0) + v["FRQ"] / 127.0 * math.log2(1000.0)
-                                           + v["FTRK"] / 32.0 * (note - 48.0) / 12.0 + v["DEP"] / 8.0 * e)))
-        g, k = VL.coeffs(fc, v["RES"] / 127.0, P.FS)
-        gp = g if gp is None else gp
-        dg = (g - gp) / P.NB
-        white = lcg.block(P.NB)
-        for i in range(P.NB):
-            dt += dd
-            gp += dg
-            s = o.step(dt, 0, None, 1.0)
-            hy = s - hx + P.HP_R * hy
-            hx = s
-            y = lad.step(hy * v["LEV1"] * 0.005, gp, k, white[i] * 3e-4)
-            dy = y - dx + P.DC_R * dy
-            dx = y
-            out[b * P.NB + i] = dy
-        dt, gp = nd, g
-    h = np.convolve(out, VD.HB_TAPS)[:len(out)]
-    return h[::2]
+    unit = [tol["p1"], (2 * tol["cv1"] - 0.08) / 0.17, tol["do1"] / 0.02 + 0.5,
+            tol["p2"], (2 * tol["cv2"] - 0.08) / 0.17, tol["do2"] / 0.02 + 0.5,
+            *((tol[f"m{k}"] - 1.0) / 0.03 + 0.5 for k in range(4)), tol["lfo1"], tol["lfo2"]]
+
+    class Rng:
+        def __init__(self, *_a):
+            self.k = iter(unit)
+
+        def random(self):
+            return next(self.k)
+
+        def standard_normal(self, n=None):
+            return 0.0 if n is None else np.zeros(n)
+
+    class Open:
+        stage = 0
+
+        def __init__(self, *_a): pass
+        def gate(self, _on): pass
+        def advance(self, _dt): return 1.0
+
+    class Lcg(VD.Lcg):
+        def __init__(self, _seed):
+            self.s = tol["seed"]
+
+    at = sorted(notes)
+    ends = sorted(off or ())
+    bdt = P.BDT
+    ns = []
+    for k, b in enumerate(at):
+        end = next((e for e in ends if e > b), None)
+        nxt = at[k + 1] if k + 1 < len(at) else blocks + 8
+        stop = end if end is not None and end < nxt else nxt + 0.5
+        ns.append(VV.Note((b - 0.25) * bdt if b else 0.0, (stop - b) * bdt, notes[b], slide=panel(b)["SLI"] > 0))
+    ramps = {}
+    first = panel(0)
+    for c in first:
+        pts = [(b * bdt, panel(b)[c]) for b in range(blocks)]
+        if any(v != pts[0][1] for _x, v in pts):
+            ramps[c] = pts
+    keep = (VV.np.random.default_rng, VV.AmpEnv, VD.Lcg, VD.decimate2, VO.Osc._csaw)
+    try:
+        VV.np.random.default_rng, VV.AmpEnv, VD.Lcg = Rng, Open, Lcg
+        VD.decimate2 = lambda x: np.convolve(x, VD.HB_TAPS)[:len(x)][::2]
+        if not exact:
+            VO.Osc._csaw = lambda o, q: 2.0 * (q + 0.5 * o.c * q * (1.0 - q)) - 1.0
+        return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True)
+    finally:
+        VV.np.random.default_rng, VV.AmpEnv, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
 
 
-def play(panel, notes: dict[int, float], blocks: int, t: int = 0):
+def play(panel, notes: dict[int, float], blocks: int, t: int = 0, off=()):
     """-> (the program's samples, the most steps a block took)"""
     d, out, most = Dsp(), [], 0
     note = 48.0
     for b in range(blocks):
         note = notes.get(b, note)
-        out += d.block(t, words(**panel(b)), note, b in notes)
+        out += d.block(t, words(**panel(b)), note, b in notes, b in off)
         most = max(most, d.steps)
     return out, most

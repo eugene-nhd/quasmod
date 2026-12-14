@@ -51,13 +51,22 @@ def group_tracks(group: str) -> dict:
         return {4 + i: ("mnm", k) for i, k in enumerate(range(10, 13))}
     if group == "mnmDX":                                                    # 0.648-t17: the same, heaviest, top note
         return {4 + i: ("mnmx", k) for i, k in enumerate(range(10, 13))}
-    if group.startswith("va"):                                              # ep/va: N VA voices: saw, pulse, saw, pulse ..
-        return {t: ("va", t & 1) for t in range(1, 1 + int(group[2:]))}
+    if group.startswith("va"):                                              # ep/va: N VA voices of a panel of VA_PANELS
+        return {t: ("va", group.rstrip("0123456789")) for t in range(1, 1 + int(group.lstrip("vapx")))}
     if group == "smpA":
         return {4 + i: ("smp", n) for i, n in enumerate(SMP_NAMES[:3])}
     if group == "smpB":
         return {4 + i: ("smp", n) for i, n in enumerate(SMP_NAMES[3:])}
     raise SystemExit(f"unknown group {group}")
+
+
+VA_PANELS = {                                           # one oscillator; a usual full sound; every part at its dearest
+    "va": dict(PW1=30, RES=100, DEP=40, SHP=3, FRQ=90),
+    "vap": dict(PW1=30, RES=100, DEP=40, SHP=3, FRQ=70, WAV2="PULS", LEV2=100, FIN2=8, SUB1="1OCT", DRFT=30, PWM2=30),
+    "vax": dict(WAV1="PULS", WAV2="SAW", PW2=30, LEV2=100, SUB1="2PUL", SUB2="2PUL", PWM1=60, PWM2=60, SMD="METAL",
+                AM1=1, AM2=1, NLEV=80, NCOL=-30, NFAD=20, NSH=127, OVR=40, RES=100, FRQ=90, DEP=40, SHP=3, DRFT=64, BND=30,
+                SLI=60, DET1=20, DET2=40, TUN2=19),
+}
 
 
 def install(tracks: dict, rec: list) -> None:
@@ -69,7 +78,7 @@ def install(tracks: dict, rec: list) -> None:
                 f.header(FR.MACHINE, t, E.MIDI)
             for t, (kind, k) in tracks.items():
                 if kind == "va":
-                    ws = VAB.words(WAV1=2 * k, PW1=30, RES=100, DEP=40, SHP=3, FRQ=90)
+                    ws = VAB.words(**VA_PANELS[k])
                     f.header(FR.MACHINE, t, VAP.TYPE)
                     f.header(FR.NOTE, t, (36 + 5 * t) << 8)
                     for c, w in ws.items():
@@ -133,7 +142,7 @@ def main(argv=None) -> int:
     res = {"group": a.group, "note_every": NOTE, "blocks": a.blocks, "voices": {}}
     for t, (kind, k) in sorted(tracks.items()) + [(0, ("smp", "ONESHOT"))]:
         key = "va" if kind == "va" else "perc" if kind in ("mnm", "mnmx") else "smp"
-        name = MMx.NAMES[k] if kind in ("mnm", "mnmx") else f"VA {('SAW', 'PULS')[k]} {t}" if kind == "va" else k
+        name = MMx.NAMES[k] if kind in ("mnm", "mnmx") else f"{k} {t}" if kind == "va" else k
         seq = [row[key][t] for row in timed]
         res["voices"][name] = {"slot": t, "kind": "mnm" if kind == "mnmx" else kind, "worst": max(seq),
                                "per_block": seq}

@@ -412,7 +412,7 @@ def test_the_va_hands_on_to_ping_and_writes_only_saved_registers():
             else:
                 spans.append((on, k))
                 on = None
-    assert on is None and len(spans) == 4                    # save, ladder, halfband, restore
+    assert on is None and len(spans) == 7                    # save, mix (2), ladder (2), halfband, restore
     for a, b in spans:
         jumps = [ln for ln in lines[a:b] if re.search(r"JUMP|CALL|RTS", ln)]
         assert len(jumps) <= 1 and all(ln.startswith("IF NE JUMP") for ln in jumps)
@@ -422,8 +422,17 @@ def test_the_va_hands_on_to_ping_and_writes_only_saved_registers():
     # selas takes a step by a number, DM(I4, 2), for DM(2, I4): only an M register steps a pointer
     assert not [ln for ln in lines if re.search(r"DM\(I\d+, *-?\d", ln)]
     seconds = [k for k, ln in enumerate(lines) if re.search(r"\bS\d+\b", ln)]
-    assert b0 < min(seconds) and max(seconds) < a3 and not any(
-        ln.startswith(("JUMP", "IF")) and "NE" not in ln for ln in lines[a0:b3])
+    assert b0 < min(seconds) and max(seconds) < a3
+    # the branches between (which mix, which ladder) stay between the store and the load
+    raw = (SHARC / "va.asm").read_text().splitlines()
+    peyen = [k for k, ln in enumerate(raw) if "MODE1" in ln]
+    spans = list(zip(peyen[::2], peyen[1::2]))
+    spots = {ln.strip()[:-1]: k for k, ln in enumerate(raw) if ln.strip().endswith(".:")}
+    for k in range(spans[0][1], spans[-1][0]):
+        if "JUMP" in raw[k] and not any(a < k < b for a, b in spans):
+            to = spots[re.search(r"-> (\S+)", raw[k])[1]]
+            assert k < to < spans[-1][0] and not any(a < to < b for a, b in spans)
+
 
 
 def _hands_on(name, to, subs=False, pairs=False):

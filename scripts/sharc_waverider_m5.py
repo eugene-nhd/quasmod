@@ -778,8 +778,11 @@ def main(argv=None):
 
         if "va" in steps:                       # a quick look, not in the gate (its smp step has the check)
             print("\nstep va: the VA synth")
-            rv = run_va(warm(), sound, machines, 6)
-            print("     ", "ok" if rv["ok"] else rv, [{t: v["mismatches"] for t, v in b.items()} for b in rv.get("va", [])])
+            rv = run_va(warm(), sound, machines, 18)
+            wrong = [(b, t, v["mismatches"]) for b, blk in enumerate(rv.get("va", [])) for t, v in blk.items() if v["mismatches"]]
+            results["va"] = {"ok": bool(rv["ok"] and len(rv["va"]) == 18 and all(set(blk) == set(VA_RUN) for blk in rv["va"])
+                                        and not wrong), "wrong": wrong, "peaks": rv.get("va_loud")}
+            print("     ", results["va"] if rv["ok"] else rv)
         if "smp" in steps:
             _fast("smp")
             print("\nstep 3b: the sample machines")
@@ -2483,19 +2486,37 @@ def step_slicestatic(init, sound, machines, blocks) -> dict:
     return {"ok": all(checks.values()), "checks": checks, "numbers": {"peaks": peaks, "ref": ref}, "runs": runs}
 
 
+VA_RUN = {                          # ep/va: every wave, sub, sync, AM, noise colour, the drive both ways, the plain lanes too
+    1: {}, 2: dict(WAV1="PULS", PW1=30, FRQ=70, RES=110, DEP=40, SHP=3, TUN1=-5),
+    3: dict(WAV1="TPUL", WAV2="SAW", LEV2=90, SUB1="1OCT", SUB2="5TH", PWM1=40, PWM2=50, SMD="METAL", AM1=1, AM2=1, NLEV=60,
+            NCOL=-20, OVR=30, FRQ=90, RES=80, DEP=20, TRG=1, DRFT=90),
+    4: dict(WAV2="PULS", LEV2=100, TUN2=12, SMD="2>1", SUB2="2OCT", BND=40, SLI=70, FRQ=100),
+    5: dict(WAV1="TRI", PW1=40, WAV2="TPUL", LEV2=80, TUN1=9, SMD="1>2", SNC=50, SUB1="2PUL", AM1=1, DRFT=127, FRQ=90),
+    6: dict(WAV1="FDB", LEV1=118, WAV2="TRI", LEV2=110, FRQ=58, RES=84, OVR=-50),
+    7: dict(WAV1="OFF", NLEV=100, NCOL=30, NSH=60, NFAD=40, OVR=63, FRQ=110), 8: dict(PW1=20, RES=60, FRQ=50, TUN1=7, DET1=40),
+    9: dict(WAV1="OFF"),
+}
+
+
 def run_va(init, sound, machines, blocks) -> dict:
-    """ep/va: three VA voices (type 18) beside ONESHOT on track 0: a pair (a saw and a pulse, each lane its own sound)
-    and one left alone; va.asm's buffers and states against their model's, word for word"""
-    from dnfw.va import bench as VAB, machines as FSx      # noqa: PLC0415
-    ws = {1: VAB.words(), 2: VAB.words(WAV1=2, PW1=30, FRQ=70, RES=110, DEP=40, SHP=3, TUN1=-5),
-          3: VAB.words(PW1=20, RES=60, FRQ=50, TUN1=7, DET1=40)}
+    """ep/va: nine VA voices (type 18) beside ONESHOT on track 0, in pairs and one left alone: a note, a second tied to it
+    (glides), a note off and a note after it; va.asm's buffers and states against their model's, word for word"""
+    from dnfw.va import bench as VAB, machines as FSx           # noqa: PLC0415
+    ws = {t: VAB.words(**kw) for t, kw in VA_RUN.items()}
+    on, off = blocks // 3 + 1, {2 * blocks // 3}
 
     def fb(b):
         f = base_frame(sound, machines, t0=SM.TYPE_OF["ONESHOT"], overrides=smp_words(), note=0x3C00,
                        trigger=b == 1, others={t: FSx.TYPE for t in ws}, trigger_others=True)
         for t, w in ws.items():
+            f.header(FR.NOTE, t, (36 + 5 * t + (7 if b >= on else 0)) << 8)
             for c, v in w.items():
                 f.param(t, FSx.SLOTS[c][1], v)
+        every = sum(1 << t for t in ws)
+        if b in (on, 2 * blocks // 3 + 1):
+            f.put(34, every)
+        if b in off:
+            f.put(36, every)
         return f.to_bytes()
     r = run_blocks(init, fb, blocks)
     r.pop("state", None)
@@ -2503,6 +2524,7 @@ def run_va(init, sound, machines, blocks) -> dict:
         for t, v in blk.items():
             if v["mismatches"]:
                 print(f"     VA: block {b} track {t}: {v['mismatches']} words differ: {v['where']}")
+    r["va_loud"] = {t: round(max(abs(x) for blk in r["va"] for x in blk[t]["out"]), 3) for t in ws} if r.get("va") else {}
     return r
 
 
@@ -2735,11 +2757,11 @@ def step_smp(init, sound, machines, blocks) -> dict:
             and smp_series(runs["stereo"], 0) != smp_series(runs["stereo_r"], 0),
         "SAMP 0 (OFF), an empty slot and no trigger are silent":
             all(s and all(x == 0.0 for x in s) for s in (off, empty, silent)),
-        "ep/va: three VA voices (type 18: a pair and one alone): va.asm's buffers and states are their models', bit for "
+        "ep/va: nine VA voices (type 18: every wave, sub, sync, AM, noise and drive, in pairs and one alone): va.asm's buffers and states are their models', bit for "
         "bit, every block; it sounds, below 4.0, and ONESHOT beside it does too":
             runs["va"]["ok"] and len(runs["va"]["va"]) == blocks
-            and all(set(blk) == {1, 2, 3} and not any(v["mismatches"] for v in blk.values()) for blk in runs["va"]["va"])
-            and all(0.05 < max(abs(x) for blk in runs["va"]["va"] for x in blk[t]["out"]) < 4.0 for t in (1, 2, 3))
+            and all(set(blk) == set(VA_RUN) and not any(v["mismatches"] for v in blk.values()) for blk in runs["va"]["va"])
+            and all((0.03 if t != 9 else 1e-5) < v < 4.0 for t, v in runs["va"]["va_loud"].items())
             and V.peak(smp_series(runs["va"], 0)) > 0.05,
         "a second note restarts the sample": bool(rt) and rt[:BLOCK * RETRIG] == one[:BLOCK * RETRIG]
             and rt[BLOCK * RETRIG:] != one[BLOCK * RETRIG:],

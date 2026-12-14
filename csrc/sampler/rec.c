@@ -635,8 +635,10 @@ int smp_turn_samp(int track, int value)
 
 /* RIFT (De-Pattern, 50c80151): a machine's own defaults (its wr_mach_t) written into TRACK's sound:
  * MACHINE SEL's commit, below, and TRK + CLEAR's. The choices as written, not stepped to a detent. */
+static u8 va_at[16] __attribute__((section(".data"))) = {0};    /* ep/va: each track's factory sound (below) */
 static void fsc_write_defaults(const wr_mach_t *M, u32 track)
 {
+    va_at[track] = 0;
     extern int fsc_q_off;
     u32 owner = UI_OWNER();
     fsc_q_off = 1;
@@ -655,6 +657,41 @@ void fsc_cleared(u32 track)
     const wr_mach_t *M = track < 16 && KIT ? wr_mach_type(SOUND_TYPE(track)) : 0;
     if (M)
         fsc_write_defaults(M, track);
+}
+
+/* ep/va: [SYN] held and [UP] / [DOWN] on a VA track: its next or last factory sound (dnfw.va.presets;
+ * the first is the starting sound), its name over the page. 1: the key was ours. Not while a trig is
+ * held (the writes would be its p-locks). Stock gives SYN + an arrow nothing. */
+static int va_preset_step(int dir)
+{
+    extern void slc_note(const char *m);
+    extern u32 smp_held_lo, smp_held_hi;
+    u32 track = UI_TRACK_NOW;
+    const wr_mach_t *M = track < 16 && KIT ? wr_mach_type(SOUND_TYPE(track)) : 0;
+    u32 owner = UI_OWNER();
+    if (!M || !owner || (smp_held_lo >> 25) || (smp_held_hi & 0x1FFu))
+        return 0;
+    int k = va_at[track] + dir;
+    k = k < 0 ? VA_PRESETS - 1 : k >= VA_PRESETS ? 0 : k;
+    va_at[track] = (u8)k;
+    const u8 *v = va_preset[k];
+    extern int fsc_q_off;
+    fsc_q_off = 1;
+    for (int j = 0; j < VA_N + VA_AMPS; j++) {
+        u32 id = j < VA_N ? M->rid[j] : va_amp_rid[j - VA_N];
+        u32 ps = PARAM_SET(owner, id, track);
+        if (ps)
+            SET_VALUE(ps, id, (u32)v[j] << 8, track, 0, 0, 1);
+    }
+    u32 ps = PARAM_SET(owner, VA_AMP_MODE_ID, track);
+    if (ps)
+        SET_VALUE(ps, VA_AMP_MODE_ID, VA_AMP_MODE, track, 0, 0, 1);
+    fsc_q_off = 0;
+    VOICES_SET(owner + VOICE_ALLOC, track, (u32)v[VA_N + VA_AMPS]);
+    smp_voices_set++;
+    slc_note(va_preset_name[k]);
+    smp_overlay_dirty = 1;
+    return 1;
 }
 
 /* v0.30: MACHINE SEL's commit (its call at 0x4005bba0): from one sample machine to another
@@ -1927,6 +1964,13 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
     if (it[0] == IT_KEY && code < 64) {         /* v0.642: STOP twice, the hard stop (route.c) */
         extern void rt_stop_key(u32 code, int down);
         rt_stop_key(code, down && !(flags & F_REPEAT));
+    }
+    if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && (code == K_UP || code == K_DOWN)
+        && (smp_held_lo >> K_SRC & 1) && !smp_func_held && !rec_overlay && !smp_fb_open && !smp_lst_open
+        && !smp_question_up() && va_preset_step(code == K_DOWN ? 1 : -1)) {
+        eaten |= 1u << code;
+        it[0] = IT_DROP;
+        return (u32)it;
     }
     if (it[0] == IT_KEY && smp_question_up()) {
         extern int slc_stock_asked;             /* v0.30: a stock question's keys; its */

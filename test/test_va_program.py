@@ -1,6 +1,7 @@
-"""ep/va: the VA's DSP program (dnfw.va.program, run as its model) beside the prototype's own oscillator, ladder
-and envelope. The assembled code is held to the model bit for bit by the SHARC runner (its smp step)."""
+"""ep/va: the VA's DSP program (dnfw.va.program, run as its model) beside the prototype's whole voice
+(vasynth.voice.render). The assembled code is held to the model bit for bit by the SHARC runner (its smp step)."""
 import pathlib
+import random
 import sys
 
 import pytest
@@ -11,29 +12,95 @@ if not SYNTH.is_dir():
     pytest.skip("the prototype (synth-model) is not here", allow_module_level=True)
 sys.path.insert(0, str(SYNTH))
 
-from dnfw.va import bench as B, machines as VM, program as P      # noqa: E402
+from dnfw.va import bench as B, machines as VM, presets as PS, program as P      # noqa: E402
 
-CASES = {"saw": ({}, {0: 48}, -50), "saw, second saw": (dict(PW1=30), {0: 60}, -50),
-         "pulse": (dict(WAV1=2, PW1=30), {0: 55}, -50), "muted pulse": (dict(WAV1=2, PW1=-64), {0: 48}, -38),
-         "pluck": (dict(FRQ=50, RES=90, DEP=40, DEC=50, FTRK=32), {0: 36, 25: 48}, -50),
-         "self-oscillation": (dict(FRQ=80, RES=127, LEV1=10), {0: 36}, -42)}
+START = 96                                       # (the prototype's AMP opens over the first block)
+FIRST = {0: 48}
+CASES = {
+    "saw": ({}, FIRST, -50), "saw, second saw": (dict(PW1=30), {0: 60}, -50),
+    "pulse": (dict(WAV1="PULS", PW1=30), {0: 55}, -50), "muted pulse": (dict(WAV1="PULS", PW1=-64), FIRST, -38),
+    "tpul": (dict(WAV1="TPUL", PW1=-10), FIRST, -50), "triangle": (dict(WAV1="TRI", PW1=40), {0: 60}, -60),
+    "two": (dict(WAV2="PULS", LEV2=100, TUN2=7, FIN2=5), FIRST, -50),
+    **{f"sub {k}": (dict(SUB1=k), {0: 60}, -48) for k in VM.CHOICES["SUB1"][1:]},
+    "pwm": (dict(WAV1="PULS", PWM1=80, SPD1=80), FIRST, -50),
+    "osc 2 synced": (dict(SMD="2>1", TUN2=7, LEV1=0, LEV2=100), FIRST, -65),
+    "osc 1 synced": (dict(SMD="1>2", TUN1=9), FIRST, -65),
+    "soft sync": (dict(SMD="2>1", TUN2=7, SNC=60, LEV2=100, WAV2="PULS"), FIRST, -50),
+    "metal and AM": (dict(WAV1="PULS", LEV2=80, TUN2=19, FIN2=23, AM1="ON", SMD="METAL", SNC=90, FRQ=112, RES=20), {0: 60}, -55),
+    "AM of the second": (dict(AM2=1, TUN2=7, LEV1=0, LEV2=100), FIRST, -50),
+    "noise": (dict(WAV1="OFF", NLEV=100), FIRST, -90), "dark noise": (dict(WAV1="OFF", NLEV=100, NCOL=-40), FIRST, -90),
+    "bright noise, held": (dict(WAV1="OFF", NLEV=100, NCOL=30, NSH=60), FIRST, -90),
+    "noise fading in": (dict(WAV1="OFF", NLEV=100, NFAD=-50), FIRST, -90),
+    "drive after": (dict(OVR=40, FRQ=80), {0: 40}, -55), "drive before": (dict(OVR=-50, FRQ=80, RES=60), {0: 40}, -55),
+    "feedback": (dict(WAV1="FDB", LEV1=118, WAV2="TRI", LEV2=110, FRQ=58, RES=84), {0: 36}, -60),
+    "bend": (dict(BND=40, SLI=60), FIRST, -55), "slide": (dict(SLI=50), {0: 48, 20: 60}, -50),
+    "retrigger": (dict(TRG=1, SUB1="1OCT"), {0: 48, 17: 55}, -50),
+    "pluck": (dict(FRQ=50, RES=90, DEP=40, DEC=50, FTRK=32), {0: 36, 25: 48}, -50),
+    "self-oscillation": (dict(FRQ=80, RES=127, LEV1=10), {0: 36}, -42),
+    "all of it": (dict(WAV1="TPUL", WAV2="SAW", LEV2=90, SUB1="1OCT", SUB2="5TH", PWM1=40, PWM2=50, SMD="METAL", AM1=1, AM2=1,
+                       NLEV=60, NCOL=-20, OVR=30, FRQ=90, RES=80, DEP=20), {0: 45}, -50)}
+
+
+def panel(**knobs):
+    return {**VM.DEFAULTS, "DRFT": 0, **{c: VM.CHOICES[c].index(x) if isinstance(x, str) else x for c, x in knobs.items()}}
+
+
+def apart(a, r):
+    a, r = np.array(a)[START:], r[START:]
+    return 10 * np.log10(np.mean((a - r) ** 2) / np.mean(r ** 2))
 
 
 @pytest.mark.parametrize("name", CASES)
 def test_the_program_sounds_as_the_prototype(name):
     knobs, notes, most = CASES[name]
-    v = {**VM.DEFAULTS, **knobs}
+    v = panel(**knobs)
+    a, _steps = B.play(lambda b: v, notes, 50)
+    assert apart(a, B.prototype(lambda b: v, notes, 50, exact=False)) < most and max(map(abs, a)) < 2.0
+
+
+@pytest.mark.parametrize("k", range(len(PS.PRESETS)), ids=PS.NAMES)
+def test_each_factory_sound_is_the_prototypes(k):
+    v = {**PS.panel(k), "DRFT": 0}
+    notes = {0: 43, 25: 48}
     a, steps = B.play(lambda b: v, notes, 50)
-    r = B.prototype(lambda b: v, notes, 50, exact=False)
-    db = 10 * np.log10(np.mean((np.array(a) - r) ** 2) / np.mean(r ** 2))
-    assert db < most and max(map(abs, a)) < 2.0
-    assert steps < P.FLOOR
+    db = apart(a, B.prototype(lambda b: v, notes, 50, exact=False))
+    assert db < (-30 if PS.NAMES[k] == "SELF OSC" else -45) and 0.02 < max(map(abs, a)) < 2.0 and steps < P.FLOOR
+    assert all(VM.value(c, w) == x for (c, w), x in zip(PS.words(k).items(), PS.panel(k).values()))
+
+
+def test_a_note_let_go_is_not_one_to_slide_from():
+    v = panel(SLI=100)
+    tied, _ = B.play(lambda b: v, {0: 36, 20: 60}, 30)
+    loose, _ = B.play(lambda b: v, {0: 36, 20: 60}, 30, off={10})
+    r = B.prototype(lambda b: v, {0: 36, 20: 60}, 30, exact=False, off={10})
+    assert apart(loose, r) < -38 and apart(tied, r) > -10
 
 
 def test_the_silent_waves_are_silent_but_for_the_ladders_noise():
-    v = {**VM.DEFAULTS, "WAV1": VM.CHOICES["WAV1"].index("OFF")}
+    v = panel(WAV1="OFF")
     a, _ = B.play(lambda b: v, {0: 48}, 12)
     assert max(map(abs, a)) < 2e-3
+
+
+def test_drift_moves_the_pitch_by_cents():
+    d = B.Dsp()
+    w = B.words(DRFT=127)
+    at = []
+    for b in range(200):
+        d.block(0, w, 60, b == 0)
+        at.append(d.state(0, "dt1") * P.FS)
+    cents = 1200 * np.log2(np.array(at) / (440 * 2 ** (-9 / 12)))
+    assert 0.5 < np.ptp(cents) < 60 and abs(cents).max() < 60
+
+
+def test_random_sounds_stay_finite_and_in_level():
+    for s in range(12):
+        r = random.Random(s)
+        v = {c: r.randrange(len(VM.CHOICES[c])) if c in VM.CHOICES else r.choice(
+            (-64, 0, 63, r.randint(-64, 63)) if c in VM.BIPOLAR else (0, 127, r.randint(0, 127))) for c in VM.DEFAULTS}
+        a, steps = B.play(lambda b: v, {0: r.randint(0, 127), 12: r.randint(0, 127)}, 24, off={8} if s & 1 else ())
+        assert np.isfinite(a).all() and max(map(abs, a)) < 4.0, (s, v)
+        assert steps < P.FLOOR, s
 
 
 def test_the_packed_loops_are_their_bodies_and_a_wrong_one_is_refused():

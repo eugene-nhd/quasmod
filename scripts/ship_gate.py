@@ -3166,6 +3166,17 @@ def main() -> int:
             gs += ["wait:4", "press:16", "wait:4", "press:17", "wait:4", "tap:20", "wait:10", "release:17",
                    "wait:4", "release:16", "wait:30", "png:cleared"]
             gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
+            # [SYN] held, [DOWN] through every factory sound and round to the first, then [UP] to the last (rec.c
+            # va_preset_step): each one's 40 words, its AMP envelope
+            from dnfw.va import presets as FSp            # noqa: PLC0415
+            amp_at = {62: 81, 64: 83, 65: 84, 66: 85}    # AMP ATK DEC SUS REL: record -> slot
+            psets = [*range(1, len(FSp.PRESETS)), 0, len(FSp.PRESETS) - 1]
+            gs += ["press:2", "wait:30"]
+            for n, k in enumerate(psets):
+                gs += [f"tap:{14 if n < len(psets) - 1 else 11}", "wait:10", f"png:s{k}"]
+                gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
+                gs += [f"mem:{snd0 + 20 + 2 * amp_at[r]:#x}:2" for r in FSp.AMP_RECORDS]
+            gs += ["release:2", "wait:40", "png:after"]
             gjs, gsf = work / "va.json", work / "va.steps"
             gsf.write_text(",".join(gs))
             g_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
@@ -3209,7 +3220,11 @@ def main() -> int:
                     shorts = [cstr(x) for x in short_p]
                     longs = [cstr(x) for x in long_p]
                     masks = [c["d0"] for c in r["direct_calls"] if int(str(c["fn"]), 0) == lay["wr_lfo_mask"]]
-                    cleared = [int(m[k], 16) for k in keys[-len(FSg.CONTROLS):]]
+                    each = len(FSg.CONTROLS) + len(FSp.AMP_RECORDS)
+                    tail = [int(m[k], 16) for k in keys[-(each * len(psets) + len(FSg.CONTROLS)):]]
+                    cleared = tail[:len(FSg.CONTROLS)]
+                    sounds = [tail[len(FSg.CONTROLS) + each * n:][:each] for n in range(len(psets))]
+                    meant = [[FSp.words(k)[c] for c in FSg.CONTROLS] + [x << 8 for x in FSp.PRESETS[k][2]] for k in psets]
                     facts = {
                         "MACHINE SEL's commit to the VA: track 1 is the VA": types[0] == FSg.TYPE,
                         "its 40 controls at their DEFAULTS": words == want,
@@ -3229,6 +3244,7 @@ def main() -> int:
                         and all((x != 0) == (c not in FSg.NO_LFO) for c, x in zip(FSg.CONTROLS, masks[:len(named)])),
                         "... the unused records left out": all(x == 0 for x in masks[len(named):]),
                         "TRK + CLEAR: every control back at its machine's defaults, not stock's": cleared == want,
+                        "SYN + DOWN / UP: every factory sound, 40 controls and the AMP's envelope": sounds == meant,
                         "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees"),
                     }
                     good = all(facts.values())
