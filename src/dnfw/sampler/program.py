@@ -18,11 +18,6 @@ from ..perc import machines as PM
 from ..perc import program as PP
 from ..perc.dsl import Prog, s32
 from . import machines as SM
-from ..fascia import machines as _FSC
-
-# v0.45: FASCIA's voices are silence until its own program is chained in (program() below)
-FASCIA_TYPES = (_FSC.TYPE,)
-FASCIA_MUTE = True
 
 V = dict(on=0, mach=1, pos=2, frac=3, lo=4, hi=5, loop=6, mode=7, base=8, frames=9, rate=10,
          last=11, low=12, fmt=13,
@@ -350,13 +345,6 @@ def silence(p: Prog, L: Layout) -> None:
         p.iconst(6, 0)
         p.loop_r(1, 32, lambda: p.stpost(4, 6))   # v0.649: the count in R1 (free here), not an L2 word
     p.ifz(0, "EQ", zeros)
-
-
-def zero_block(p: Prog, L: Layout) -> None:
-    """v0.45: the slot's buffer, 32 zeros, unconditionally (FASCIA's voices until its program)"""
-    buffer(p, L)
-    p.iconst(6, 0)
-    p.loop(L.C["count"], 32, lambda: p.stpost(4, 6))
 
 
 def buffer(p: Prog, L: Layout) -> None:

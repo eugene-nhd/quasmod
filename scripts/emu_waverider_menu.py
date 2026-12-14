@@ -32,7 +32,7 @@ Steps (comma-separated): `func-src` (open MACHINE SEL), `up`, `down`, `left`,
 `right`, `yes`, `no`, `png:NAME`, `wait:MILLIONS`, `turn:ENC:DELTA` (push and
 turn -- what moves a value here, parameters included), `spin:ENC:DELTA` (a
 plain turn: shows the value, moves nothing in this emulator, stock included),
-`tap:CODE`, `press:CODE` / `release:CODE` (hold a key: TRIG 1-16 are 25-40 and
+`tap:CODE[:MILLIONS]`, `press:CODE` / `release:CODE` (hold a key: TRIG 1-16 are 25-40 and
 play the track), `sync:T` (the track's mirror through `0x4002549c`), `sync`
 (every track through the kit-load sync `0x40025af4`), `frame:NAME` (the ISR, and
 the frame it built, with the mirror and the sixteen sounds beside it),
@@ -2389,8 +2389,11 @@ def main() -> int:
             key = ((int(code) - 1) // 8, (int(code) - 1) % 8)
             (panel.hold if kind == "press" else panel.let_go)(key, 2_000_000)
         elif step.startswith("tap:"):
-            code = int(step[4:])
-            panel.tap(((code - 1) // 8, (code - 1) % 8))
+            # tap:CODE[:MILLIONS]: how long the key is down (a snapshot whose clock runs fast takes the
+            # usual 2 M as a hold: SYN shows its values, DOWN repeats)
+            code, _, dwell = step[4:].partition(":")
+            key = ((int(code) - 1) // 8, (int(code) - 1) % 8)
+            panel.tap(key, dwell=int(float(dwell) * 1_000_000)) if dwell else panel.tap(key)
         elif step.startswith("blocks:"):
             # every instruction address executed while the machine runs MILLIONS
             # (after an optional encoder turn, so the page redraws): two of these,

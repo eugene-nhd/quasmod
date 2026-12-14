@@ -271,17 +271,16 @@ LOOKUP16_DM = 0x2DEE04                       # 16 words; 0x2dee00 is the [-1] gu
 from ..mnm import machines as _mnm_types    # noqa: E402
 from ..sampler import machines as _smp_types
 from ..mfx import fxmachine as _fxm           # noqa: E402
-from ..fascia import machines as _fsc_types  # noqa: E402
-MACHINE_TYPES = max(16, max(_mnm_types.TYPES) + 1, max(_smp_types.TYPES) + 1, _fxm.FX_TYPE + 1, _fsc_types.TYPE + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
+from ..va import machines as _va_types  # noqa: E402
+MACHINE_TYPES = max(16, max(_mnm_types.TYPES) + 1, max(_smp_types.TYPES) + 1, _fxm.FX_TYPE + 1, _va_types.TYPE + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
 SMP_ENGINE_SLOT = 5                          # the engine slot the sample machines borrow
 SMP_TYPES = _smp_types.TYPES                 # ONESHOT WERP STRETCH REPITCH GRID SLICE (v0.19); v0.44..v0.634 BOUNCE/FLEX (17)
 ENGINES = {5: "PERC", 8: "ONESHOT", 12: "GRID"}   # types with an engine of ours
 MNM_TYPES = _mnm_types.TYPES                 # v0.26: the Monomachine machines (PERC's voice, so PERC's slot)
-# v0.45: FASCIA (type 18) borrows PERC's engine slot too, so the stock code takes the one proven
-# path; until its own program is chained in (fascia.asm), smp.asm writes its voices silence
-# (dnfw.sampler.program FASCIA_MUTE). Before this its lookup word was the span's zero padding:
-# FM Tone's engine, on FASCIA's records
-FASCIA_TYPES = (_fsc_types.TYPE,)
+# ep/va: the VA synth (type 18) borrows PERC's engine slot too, so the stock code takes the one
+# proven path (a zero lookup word is FM Tone's engine, on the VA's records). Until its own program is
+# chained in, nothing of ours renders it: as t18's FX machine, no PERC or MnM machine has its type
+VA_TYPES = (_va_types.TYPE,)
 
 # v0.632, the Monomachine effects in the filter slot (dnfw.mfx, docs/mfx.md): the frame's filter
 # type indexes a stock map to the DSP's filter number unmasked (sw 0x1c2c43, after `I5 = 0x25d728`
@@ -333,7 +332,7 @@ def lookup16() -> bytes:
     the frame's own type word; one whose machine has no renderer yet stays silent on that
     slot. Any other type reads 0 (FM Tone), as stock answers 5-7."""
     table = [t if t < 5 or t in ENGINES and t < 8 else
-             SMP_ENGINE_SLOT if t in SMP_TYPES or t in MNM_TYPES or t == _fxm.FX_TYPE or t in FASCIA_TYPES else 0
+             SMP_ENGINE_SLOT if t in SMP_TYPES or t in MNM_TYPES or t == _fxm.FX_TYPE or t in VA_TYPES else 0
              for t in range(MACHINE_TYPES)]   # v0.640: FX on PERC's slot, which renders nothing for it
     return struct.pack(f"<{1 + MACHINE_TYPES}I", 0, *table)
 

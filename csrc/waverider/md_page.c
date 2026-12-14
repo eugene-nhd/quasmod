@@ -818,7 +818,7 @@ static const msel_logo_t *msel_logo_of(void *view)
         case 6: return &msel_logos[MSEL_L_SID];                     /* SID 6581 */
         case 7: case 14: case 15: return &msel_logos[MSEL_L_DIGIPRO];   /* DPRO WAVE, DDRW, DENS */
         case 16: return &msel_logos[MSEL_L_VO];                     /* VO-6 */
-        case 18: case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];   /* FM+ STAT, PAR, DYN */
+        case 19: case 20: return &msel_logos[MSEL_L_FMPLUS];        /* FM+ PAR, DYN (ep/va: 18, STAT's, is the VA: stock's picture) */
         case 21: return &msel_logos[MSEL_L_FX];                      /* v0.645: FX, its own (v0.640: the M) */
         case 22: case 23: return &msel_logos[MSEL_L_MNM];            /* 0.648-t18: GND SIN, NOIS, the Monomachine's */
         case 24: case 25: case 26: return &msel_logos[MSEL_L_SWAVE];    /* T17: SWAVE SAW, PULS, ENS */

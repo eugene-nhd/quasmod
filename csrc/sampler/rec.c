@@ -633,6 +633,30 @@ int smp_turn_samp(int track, int value)
     return set_samp(track, value, 1);
 }
 
+/* RIFT (De-Pattern, 50c80151): a machine's own defaults (its wr_mach_t) written into TRACK's sound:
+ * MACHINE SEL's commit, below, and TRK + CLEAR's. The choices as written, not stepped to a detent. */
+static void fsc_write_defaults(const wr_mach_t *M, u32 track)
+{
+    extern int fsc_q_off;
+    u32 owner = UI_OWNER();
+    fsc_q_off = 1;
+    for (int j = 0; owner && j < M->n; j++) {
+        u32 ps = PARAM_SET(owner, M->rid[j], track);
+        if (ps)
+            SET_VALUE(ps, M->rid[j], (u32)M->def[j], track, 0, 0, 1);
+    }
+    fsc_q_off = 0;
+}
+
+/* RIFT v0.4: TRK + CLEAR has re-initialised TRACK's sound from stock's record defaults (hooks.S
+ * fsc_clear_hook): a VA track gets its machine's own instead */
+void fsc_cleared(u32 track)
+{
+    const wr_mach_t *M = track < 16 && KIT ? wr_mach_type(SOUND_TYPE(track)) : 0;
+    if (M)
+        fsc_write_defaults(M, track);
+}
+
 /* v0.30: MACHINE SEL's commit (its call at 0x4005bba0): from one sample machine to another
  * the sample stays (the owner: switching between DT2 machines lost it; the commit resets the
  * sound to the new machine's defaults, SAMP to OFF). Anything else is stock's. */
@@ -690,19 +714,11 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
             smp_voices_set++;
         }
     }
-    /* v0.45: FASCIA starts as its model's DEFAULTS (dnfw.fascia.machines), not at the records'
-     * own defaults (WaveTone's and FM Tone's, for other machines' controls) */
-    if (track < 16 && KIT && (int)type == FSC_TYPE && SOUND_TYPE(track) == FSC_TYPE && was != FSC_TYPE) {
-        extern int fsc_q_off;                   /* the choices written as they are, not a detent */
-        u32 owner = UI_OWNER();
-        fsc_q_off = 1;
-        for (int j = 0; owner && j < FSC_N; j++) {
-            u32 ps = PARAM_SET(owner, fsc_rid[j], track);
-            if (ps)
-                SET_VALUE(ps, fsc_rid[j], (u32)fsc_default[j], track, 0, 0, 1);
-        }
-        fsc_q_off = 0;
-    }
+    /* v0.45: a machine with a wr_mach_t starts at its own DEFAULTS (ep/va: dnfw.va.machines), not at the
+     * records' own (WaveTone's and FM Tone's, for other machines' controls) */
+    const wr_mach_t *M = track < 16 ? wr_mach_type((int)type) : 0;
+    if (M && KIT && SOUND_TYPE(track) == M->type && was != M->type)
+        fsc_write_defaults(M, track);
     return r;
 }
 

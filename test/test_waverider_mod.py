@@ -129,7 +129,7 @@ def test_the_list_offers_our_machines_then_the_sample_machines_before_midi(appli
     # v0.640: the FX machine (21, silent, its own trigs and p-locks) after the Monomachine's; v0.645 (owner):
     # after Swarmer instead, a section of its own before Machinedrum's
     from dnfw.mfx.fxmachine import FX_TYPE
-    from dnfw.fascia import machines as FM
+    from dnfw.va import machines as FM
     assert types == [0, 2, 1, 3, FX_TYPE, 5, *MM.TYPES, *([18] if FM.LISTED else []), 8, 9, 10, 11, 13, 12, 4]
     n = 4 * len(types)
     assert at(main, CF.LIST_ALLOC, 4) == bytes.fromhex("4878") + n.to_bytes(2, "big")   # v0.19: 14 longs

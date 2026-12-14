@@ -94,8 +94,8 @@ static int wr_active(void)
 #define STOCK_MASK ((u32 (*)(u32))0x400DC30Eu)
 u32 wr_lfo_mask(u32 rec)
 {
-    /* v0.45: from WR_NAMED_LO: FASCIA's sound also has FM Tone's records on slots 50..64,
-     * named "-" where it leaves them unused (dnfw.waverider.pages fsc_named) */
+    /* v0.45: from WR_NAMED_LO: a VA sound also has FM Tone's records on slots 50..64
+     * (dnfw.waverider.pages va_named) */
     if (rec >= WR_NAMED_LO && rec <= WR_NAMED_HI && wr_active()) {
         const char *sh = NAME_SHORT(rec);
         if (sh && sh[0] == '-' && sh[1] == 0)
@@ -630,7 +630,8 @@ void wr_page_draw(void *view, void *canvas)
     int mi = mnm_index(kind);                   /* v0.26: a Monomachine machine's: one page */
     int mnm = mi >= 0;
     int smp = SMP_IDX(kind) >= 0;   /* a sample machine's */
-    if (page < 0 || page >= (smp ? 2 : mnm ? 1 : kind == FSC_KIND ? FSC_PAGES : WR_PAGES))
+    const wr_mach_t *fm = wr_mach_kind(kind);   /* v0.45: FASCIA; ep/va: the VA synth */
+    if (page < 0 || page >= (smp ? 2 : mnm ? 1 : fm ? fm->pages : WR_PAGES))
         page = 0;
     if (kind == 1) {                            /* PERC: the names TYPE has now */
         u8 flag;
@@ -659,11 +660,9 @@ void wr_page_draw(void *view, void *canvas)
             PAGE_DOTS(view, canvas, n, page, 7);
         return;
     }
-    if (kind == FSC_KIND) {                     /* v0.45: FASCIA, the DT2/Elektron grid (smp_page.c) */
-        extern void fsc_page_draw(void *view, void *canvas, int page);
-        if (page >= FSC_PAGES)
-            page = 0;
-        fsc_page_draw(view, canvas, page);
+    if (fm) {                                   /* v0.45: FASCIA, the DT2/Elektron grid (smp_page.c); ep/va: the VA */
+        extern void fsc_page_draw(void *view, void *canvas, int page, int kind);
+        fsc_page_draw(view, canvas, page, kind);
         ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
         int n = PAGE_COUNT(view);
         if (n > 1)

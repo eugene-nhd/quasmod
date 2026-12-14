@@ -149,32 +149,32 @@ static int mnm_quant(int mi, int slot, int old, int value)
     return mnm_rep(j, n, c) << 8;
 }
 
-/* v0.45: FASCIA's choices (TYPA, TYPB 6; BODA 9; BODB 10; XMOD 5: dnfw.fascia.machines), four
+/* v0.45: the choices of a machine with a wr_mach_t (FASCIA's; ep/va: the VA synth's, dnfw.va.machines), four
  * detents a choice, every one of them (the owner: the v0.26 feel; mnm_quant gives a list of
  * more than eight one detent each). The knob is the value over its record's span x 127,
  * rounded (0..127 records: the value), the choice (knob x n) >> 7, the model's choice(); a
  * choice is written as the middle of its knob range; a jump lands in the choice it reaches. */
 #define FSC_DETENTS 4
 
-static int fsc_j(int slot)                      /* the control on SLOT, or -1 */
+static int fsc_j(const wr_mach_t *M, int slot)                      /* the control on SLOT, or -1 */
 {
-    for (int j = 0; j < FSC_N; j++)
-        if (fsc_slot[j] == slot)
+    for (int j = 0; j < M->n; j++)
+        if (M->slot[j] == slot)
             return j;
     return -1;
 }
 
-static int fsc_kn(int j, int c)                 /* coarse value -> knob 0..127 */
+static int fsc_kn(const wr_mach_t *M, int j, int c)                 /* coarse value -> knob 0..127 */
 {
-    int top = fsc_top[j];
-    c -= fsc_lo[j];
+    int top = M->top[j];
+    c -= M->lo[j];
     c = c < 0 ? 0 : c > top ? top : c;
     return top == 127 ? c : (c * 254 + top) / (2 * top);
 }
 
-static int fsc_rep(int j, int o)                /* the coarse value in the middle of choice O */
+static int fsc_rep(const wr_mach_t *M, int j, int o)                /* the coarse value in the middle of choice O */
 {
-    int n = fsc_choices[j], a = -1, b = -1;
+    int n = M->choices[j], a = -1, b = -1;
     for (int k = 0; k < 128; k++)
         if (((k * n) >> 7) == o) {
             if (a < 0)
@@ -183,11 +183,11 @@ static int fsc_rep(int j, int o)                /* the coarse value in the middl
         }
     if (a < 0)
         a = b = 0;
-    int k = (a + b) / 2, top = fsc_top[j];
+    int k = (a + b) / 2, top = M->top[j];
     if (top == 127)
-        return fsc_lo[j] + k;
+        return M->lo[j] + k;
     int best = 0, bd = 1000;                    /* the value whose knob is nearest k (as */
-    for (int v = 0; v <= top; v++) {            /* dnfw.fascia.machines word_of) */
+    for (int v = 0; v <= top; v++) {            /* dnfw.va.machines rep_word) */
         int d = (v * 254 + top) / (2 * top) - k;
         d = d < 0 ? -d : d;
         if (d < bd) {
@@ -195,22 +195,30 @@ static int fsc_rep(int j, int o)                /* the coarse value in the middl
             best = v;
         }
     }
-    return fsc_lo[j] + best;
+    return M->lo[j] + best;
 }
 
 int fsc_q_off __attribute__((section(".data"))) = 0;   /* MACHINE SEL's defaults (rec.c): as written */
 
-static int fsc_quant(int slot, int old, int value)
+extern u32 smp_knob_at;
+#define KNOB_FRESH 150u                         /* 100 ms: the turn this write comes from */
+static int fsc_quant(const wr_mach_t *M, int slot, int old, int value)
 {
-    int j = fsc_j(slot);
-    if (fsc_q_off || j < 0 || !fsc_choices[j])
-        return value;                           /* not FASCIA's, or a knob */
-    int n = fsc_choices[j];
+    int j = fsc_j(M, slot);
+    if (fsc_q_off || j < 0)
+        return value;                           /* not the machine's */
+    if (!M->choices[j]) {                       /* a knob: inside the machine's range (the VA's tunes: */
+        int lo = M->lo[j], hi = lo + M->top[j], c = (value >> 8) & 0xFF;    /* -24..+24 of the record's -60..+60) */
+        return c < lo ? lo << 8 : c > hi ? hi << 8 : value;
+    }
+    int n = M->choices[j];
     int oc = old >> 8, nc = (value >> 8) & 0xFF, d = nc - oc;
     if (nc == oc)
         return value;
-    int c;
-    if (d >= -8 && d <= 8) {
+    int c, step = d >= -8 && d <= 8;
+    if (M->top[j] <= 8 && *(volatile u32 *)0x4058E8D4u - smp_knob_at > KNOB_FRESH)
+        step = 0;                               /* a short record's every move is this small: only the knob's */
+    if (step) {                                 /* own is a detent, a MIDI CC's lands where it says */
         static int f_acc __attribute__((section(".data"))) = 0;
         static u32 f_at __attribute__((section(".data"))) = 0;
         static int f_slot __attribute__((section(".data"))) = -1;
@@ -225,12 +233,12 @@ static int fsc_quant(int slot, int old, int value)
         if (f_acc > -need && f_acc < need)
             return old;                         /* not yet: the choice stays */
         f_acc = 0;
-        c = ((fsc_kn(j, oc) * n) >> 7) + dir;
+        c = ((fsc_kn(M, j, oc) * n) >> 7) + dir;
     } else
-        c = (fsc_kn(j, nc) * n) >> 7;           /* a jump: the choice it lands in */
+        c = (fsc_kn(M, j, nc) * n) >> 7;           /* a jump: the choice it lands in */
     if (c < 0) c = 0;
     if (c > n - 1) c = n - 1;
-    return fsc_rep(j, c) << 8;
+    return fsc_rep(M, j, c) << 8;
 }
 
 /* v0.32: FUNC + turn on our machines' controls (a tester's list, v0.30; the owner: a
@@ -250,14 +258,13 @@ static int fsc_quant(int slot, int old, int value)
 extern int smp_func_held;
 extern int smp_knob_d;
 extern u32 smp_knob_at;
-#define KNOB_FRESH 150u                         /* 100 ms: the turn this write comes from */
 /* v0.640 (owner, 2026-11-24: "holding func and turning an encoder should snap to 25, 50, 75, 100. Kind
  * of just how it does it for everything else"): what was NONE (it did not move) goes to the next
  * quarter of the control's range the way the knob turned (QUARTER); a control of two to nine values to
  * its next value. And on an effect's FLTR pages (the track's filter one of ours) every control does,
  * stock's jumps or not; FUNC + A there, which stock turns into the envelope's DELAY (record 44, unused
  * by the effects: the owner's "unused value"), turns A itself (DEL_TO_A) */
-enum { F_OFF, F_KEEP, F_CHOICE, F_NONE, F_TUNE, F_QUARTER, F_DEL_TO_A, F_DTIM };
+enum { F_OFF, F_KEEP, F_CHOICE, F_NONE, F_TUNE, F_QUARTER, F_DEL_TO_A, F_DTIM, F_OCT };
 #define OWN_REC_FIRST 238u                      /* our records (dnfw.perc / dnfw.sampler machines) */
 #define OWN_REC_LAST 260u
 #define SOUND_FILTER 0xDF                       /* the sound's filter type byte (page.c mfx_active) */
@@ -404,9 +411,12 @@ static int func_kind(u8 *s, int slot, u32 id)
     /* v0.33: only our machines' own controls, records 238..260 (PERC's, the Monomachine's
      * and the sample machines' pages); LFO, filter, amp and FX keep stock's FUNC jumps (the
      * owner and a tester: LFO DEPTH and SPEED snapped to nothing on our tracks in v0.32) */
-    if (ty == FSC_TYPE) {                       /* v0.45: FASCIA's 24 (some on FM Tone's records): */
-        int j = fsc_j(slot);                    /* a choice steps, a knob stays put */
-        return j < 0 || fsc_rid[j] != id ? F_OFF : fsc_choices[j] ? F_CHOICE : F_NONE;
+    const wr_mach_t *M = wr_mach_type(ty);
+    if (M) {                                    /* v0.45, ep/va: the VA's 40 (some on FM Tone's records): */
+        int j = fsc_j(M, slot);                 /* a choice steps, a tune goes by octaves, a knob by quarters */
+        if (j < 0 || M->rid[j] != id)
+            return F_OFF;
+        return M->choices[j] ? F_CHOICE : M->bipolar[j] && M->top[j] < 127 ? F_OCT : F_NONE;
     }
     if (id < OWN_REC_FIRST || id > OWN_REC_LAST)
         return F_OFF;
@@ -464,6 +474,10 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
             : travel(s, *a, MFX_A, smp_knob_d));
         return old0;
     }
+    if (fk == F_OCT) {                          /* RIFT v0.3: a tune by octaves, kept in the machine's range */
+        const wr_mach_t *M = wr_mach_type((signed char)s[SOUND_TYPE]);
+        return fsc_quant(M, slot, old0, old0 + (smp_knob_d > 0 ? 12 << 8 : -(12 << 8)));
+    }
     if (fk == F_TUNE)
         return mnm_tune_step(old0, smp_knob_d > 0 ? 1 : -1);
     if (fk == F_CHOICE) {                       /* one choice a click, the knob's way: a */
@@ -476,8 +490,8 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
         value = (oc0 + fq_click) << 8;
     } else
         fq_click = 0;
-    if ((signed char)s[SOUND_TYPE] == FSC_TYPE)             /* v0.45: FASCIA */
-        return fsc_quant(slot, *(volatile u16 *)(s + SOUND_VALUES + 2 * slot), value);
+    if (wr_mach_type((signed char)s[SOUND_TYPE]))           /* v0.45: FASCIA; ep/va: the VA synth */
+        return fsc_quant(wr_mach_type((signed char)s[SOUND_TYPE]), slot, *(volatile u16 *)(s + SOUND_VALUES + 2 * slot), value);
     int mi = mnm_index((signed char)s[SOUND_TYPE] - 4);     /* v0.27: is_wr's kind */
     if (mi >= 0)
         return mnm_quant(mi, slot, *(volatile u16 *)(s + SOUND_VALUES + 2 * slot), value);
@@ -670,16 +684,21 @@ static void f_mtune(int v, char *buf)
         put_num(buf, k);
 }
 
-/* v0.45: FASCIA's values in the header (and its page with SYN held): a knob 0..127, the
- * bipolar four (TUNE, GEOM, SKIN, SHIFT) -64..+63, a choice its option's name. One formatter
- * a control: the stock formatter is handed the value only. */
-static void fsc_text(int j, int v, char *buf)
+/* v0.45: the values in the header (and the page's with SYN held) of a machine with a wr_mach_t
+ * (ep/va: the VA synth): a knob 0..127, a bipolar one -64..+63 (a tune its semitones), a choice its
+ * option's name. One formatter a control: the stock formatter is handed the value only. */
+static void fsc_text(const wr_mach_t *M, int j, int v, char *buf)
 {
-    int k = fsc_kn(j, (v >> 8) & 0xFF), n = fsc_choices[j];
+    int n = M->choices[j], k = fsc_kn(M, j, (v >> 8) & 0xFF);
     if (n) {
         int o = (k * n) >> 7;
-        put(buf, fsc_choice_name[fsc_choice_at[j] + (o > n - 1 ? n - 1 : o)], 7);
-    } else if (fsc_bipolar[j]) {
+        put(buf, M->choice_name[M->choice_at[j] + (o > n - 1 ? n - 1 : o)], 7);
+    } else if (M->bipolar[j]) {
+        if (M->top[j] < 127) {                  /* a tune: the value itself, 0 at 64 */
+            int lo = M->lo[j], hi = lo + M->top[j];
+            k = (v >> 8) & 0xFF;
+            k = k < lo ? lo : k > hi ? hi : k;
+        }
         if (k == 64)
             put(buf, "0", 2);
         else {
@@ -689,15 +708,21 @@ static void fsc_text(int j, int v, char *buf)
     } else
         put_num(buf, k);
 }
-#define FSC_F(j) static void fsc_f##j(int v, char *b) { fsc_text(j, v, b); }
-FSC_F(0) FSC_F(1) FSC_F(2) FSC_F(3) FSC_F(4) FSC_F(5) FSC_F(6) FSC_F(7)
-FSC_F(8) FSC_F(9) FSC_F(10) FSC_F(11) FSC_F(12) FSC_F(13) FSC_F(14) FSC_F(15)
-FSC_F(16) FSC_F(17) FSC_F(18) FSC_F(19) FSC_F(20) FSC_F(21) FSC_F(22) FSC_F(23)
-static void (*const fsc_fns[])(int, char *) = {
-    fsc_f0, fsc_f1, fsc_f2, fsc_f3, fsc_f4, fsc_f5, fsc_f6, fsc_f7, fsc_f8, fsc_f9, fsc_f10, fsc_f11,
-    fsc_f12, fsc_f13, fsc_f14, fsc_f15, fsc_f16, fsc_f17, fsc_f18, fsc_f19, fsc_f20, fsc_f21, fsc_f22, fsc_f23};
-_Static_assert(sizeof fsc_fns / sizeof fsc_fns[0] == FSC_N, "one formatter a FASCIA control");
-static void *fsc_stock_fmt[FSC_N] __attribute__((section(".data")));
+#define VA_F(j) static void va_f##j(int v, char *b) { fsc_text(&wr_mach_va, j, v, b); }
+VA_F(0) VA_F(1) VA_F(2) VA_F(3) VA_F(4) VA_F(5) VA_F(6) VA_F(7)
+VA_F(8) VA_F(9) VA_F(10) VA_F(11) VA_F(12) VA_F(13) VA_F(14) VA_F(15)
+VA_F(16) VA_F(17) VA_F(18) VA_F(19) VA_F(20) VA_F(21) VA_F(22) VA_F(23)
+VA_F(24) VA_F(25) VA_F(26) VA_F(27) VA_F(28) VA_F(29) VA_F(30) VA_F(31)
+VA_F(32) VA_F(33) VA_F(34) VA_F(35) VA_F(36) VA_F(37) VA_F(38) VA_F(39)
+static void (*const va_fns[])(int, char *) = {
+va_f0, va_f1, va_f2, va_f3, va_f4, va_f5, va_f6, va_f7,
+va_f8, va_f9, va_f10, va_f11, va_f12, va_f13, va_f14, va_f15,
+va_f16, va_f17, va_f18, va_f19, va_f20, va_f21, va_f22, va_f23,
+va_f24, va_f25, va_f26, va_f27, va_f28, va_f29, va_f30, va_f31,
+va_f32, va_f33, va_f34, va_f35, va_f36, va_f37, va_f38, va_f39,
+};
+_Static_assert(sizeof va_fns / sizeof va_fns[0] == VA_N, "one formatter a VA control");
+static void *va_stock_fmt[VA_N] __attribute__((section(".data")));
 
 /* the records whose text is ours on a sample machine's track; 239, SLCE's and LEN's
  * records only on GRID's (ONESHOT's STRT, LOOP and CFAD are the same records) */
@@ -718,12 +743,12 @@ void smp_formats(int kind)
     if (!fmt_saved) {
         for (int k = 0; k < NFMT; k++)
             stock_fmt[k] = RECORD_FMT(fmt_ids[k]);
-        for (int j = 0; j < FSC_N; j++)         /* v0.45: FASCIA's, before anything is swapped */
-            fsc_stock_fmt[j] = RECORD_FMT(fsc_rid[j]);
+        for (int j = 0; j < VA_N; j++)         /* v0.45: the VA's, before anything is swapped */
+            va_stock_fmt[j] = RECORD_FMT(va_rid[j]);
         fmt_saved = 1;
     }
-    for (int j = 0; j < FSC_N; j++)             /* v0.45: stock's back first (the sample */
-        RECORD_FMT(fsc_rid[j]) = fsc_stock_fmt[j];   /* machines' share five of the records) */
+    for (int j = 0; j < VA_N; j++)             /* v0.45: stock's back first (the sample */
+        RECORD_FMT(va_rid[j]) = va_stock_fmt[j];   /* machines' share five of the records) */
     int smp = SMP_IDX(kind) >= 0;   /* (v0.26: 10.. the Monomachine's) */
     for (int k = 0; k < NFMT; k++) {
         void *f = stock_fmt[k];
@@ -740,9 +765,9 @@ void smp_formats(int kind)
         RECORD_FMT(fmt_ids[k]) = f;
     }
     smp_fine(kind);
-    if (kind == FSC_KIND)                       /* v0.45: FASCIA's, last */
-        for (int j = 0; j < FSC_N; j++)
-            RECORD_FMT(fsc_rid[j]) = (void *)fsc_fns[j];
+    if (kind == VA_KIND)                       /* v0.45: the VA's, last */
+        for (int j = 0; j < VA_N; j++)
+            RECORD_FMT(va_rid[j]) = (void *)va_fns[j];
 }
 
 /* v0.48 (impbox, the owner: "exact dt2"): STRT, LEN and LOOP as the DT2's own controls.

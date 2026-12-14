@@ -54,15 +54,15 @@ from ..mnm import machines as _mnm           # noqa: E402
 # the Digitakt II's sample machines (docs/sampler.md, 8..13): all WaveTone clones
 from ..sampler import machines as _smpm         # noqa: E402
 from ..mfx import fxmachine as _fxm         # noqa: E402
-from ..fascia import machines as _fsc           # noqa: E402  (v0.45: FASCIA, type 18)
-NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES, _fxm.FX_TYPE, _fsc.TYPE) + 1))   # v0.59: to 20, FM+; v0.640: 21, FX
+from ..va import machines as _va               # noqa: E402  (ep/va: the VA synth, type 18)
+NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES, _fxm.FX_TYPE, _va.TYPE) + 1))   # v0.59: to 20, FM+; v0.640: 21, FX
 CLONE = 1                               # WaveTone
 LONG_NAME, SHORT_NAME = "Machinedrum", "MD"     # v0.11: PERC in Waverider's place; v0.634: named MACHINEDRUM (owner)
 MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  8: ("Oneshot", "ONE"), 9: ("Werp", "WRP"), 10: ("Stretch", "STR"),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
                  **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)},   # v0.26
-                 _fsc.TYPE: (_fsc.LONG, _fsc.SHORT),          # v0.45: FASCIA (ep/va: type 18)
+                 _va.TYPE: (_va.LONG, _va.SHORT),             # ep/va: the VA synth
                  _fxm.FX_TYPE: (_fxm.LONG_NAME, _fxm.SHORT_NAME)}                       # v0.640: FX
 # v0.635: FLEX's type 17 is no machine (dnfw.sampler.machines.RETIRED_TYPE): LOAD makes it a
 # ONESHOT, so no sound in RAM has it; its row in the type tables is ONESHOT's (the same names)
@@ -82,7 +82,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, _fxm.FX_TYPE, 5, *_mnm.TYPES, *((_fsc.TYPE,) if _fsc.LISTED else ()), 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID,
+LIST_NEW = (0, 2, 1, 3, _fxm.FX_TYPE, 5, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID,
 #   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
 #   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
 #   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
@@ -301,8 +301,8 @@ SHIMS = f"""
 | param_set_slot_to_id, entered from {SLOT_HOOK:#010x}: the two loads it displaced,
 | then types {NEW_TYPE}..{TYPES_LAST} -> {CLONE} (WaveTone), then back. d2 is saved at entry and
 | overwritten before it is read ({SLOT_TO_ID + 0x16:#010x}).
-| v0.45: a FASCIA sound ({_fsc.TYPE}) has FM Tone's records (type 0) on slots {_fsc.FM_SLOT_FIRST}..{_fsc.FM_SLOT_LAST}, where
-| WaveTone has none: seven of its controls ride them (dnfw.fascia.machines). a0 is the slot.
+| v0.45 (De-Pattern's FASCIA), ep/va: a VA sound ({_va.TYPE}) has FM Tone's records (type 0) on slots {_va.FM_SLOT_FIRST}..{_va.FM_SLOT_LAST}, where
+| WaveTone has none: fifteen of its controls ride them (dnfw.va.machines). a0 is the slot.
 slot_shim:
     move.l  %sp@(12),%d0
     movea.l %sp@(16),%a1
@@ -310,12 +310,12 @@ slot_shim:
     blt.s   1f
     cmpi.l  #{TYPES_LAST},%d0
     bgt.s   1f
-    cmpi.l  #{_fsc.TYPE},%d0
+    cmpi.l  #{_va.TYPE},%d0
     bne.s   2f
-    moveq   #{_fsc.FM_SLOT_FIRST},%d0
+    moveq   #{_va.FM_SLOT_FIRST},%d0
     cmp.l   %a0,%d0
     bgt.s   2f
-    moveq   #{_fsc.FM_SLOT_LAST},%d0
+    moveq   #{_va.FM_SLOT_LAST},%d0
     cmp.l   %a0,%d0
     blt.s   2f
     moveq   #0,%d0
@@ -441,24 +441,24 @@ SHIMS2 = f"""
 | from {VALID_SITE:#010x} by jsr: the type byte into d3, {NEW_TYPE}..{TYPES_LAST} read as {CLONE}, then
 | the displaced `move.l %d2,-(%sp)` under the return address. a1 is free: the jsr
 | that follows (0x400dbce8) is a scratch-register call.
-| v0.45: a FASCIA sound also owns FM Tone's records on slots {_fsc.FM_SLOT_FIRST}..{_fsc.FM_SLOT_LAST} (ids
-| {_fsc.FM_OWNED[0][0]}..{_fsc.FM_OWNED[0][1]}, {_fsc.FM_OWNED[1][0]}..{_fsc.FM_OWNED[1][1]}: record page 0), as slot_shim gives them; d2 is the parameter id.
+| v0.45 (De-Pattern's FASCIA), ep/va: a VA sound also owns FM Tone's records on slots {_va.FM_SLOT_FIRST}..{_va.FM_SLOT_LAST} (ids
+| {_va.FM_OWNED[0][0]}..{_va.FM_OWNED[0][1]}, {_va.FM_OWNED[1][0]}..{_va.FM_OWNED[1][1]}: record page 0), as slot_shim gives them; d2 is the parameter id.
 canon_valid:
     mvs.b   %a0@(222),%d3
     cmpi.l  #{NEW_TYPE},%d3
     blt.s   1f
     cmpi.l  #{TYPES_LAST},%d3
     bgt.s   1f
-    cmpi.l  #{_fsc.TYPE},%d3
+    cmpi.l  #{_va.TYPE},%d3
     bne.s   3f
     moveq   #0,%d3
-    cmpi.l  #{_fsc.FM_OWNED[1][0]},%d2
+    cmpi.l  #{_va.FM_OWNED[1][0]},%d2
     blt.s   4f
-    cmpi.l  #{_fsc.FM_OWNED[1][1]},%d2
+    cmpi.l  #{_va.FM_OWNED[1][1]},%d2
     ble.s   1f
-4:  cmpi.l  #{_fsc.FM_OWNED[0][0]},%d2
+4:  cmpi.l  #{_va.FM_OWNED[0][0]},%d2
     blt.s   3f
-    cmpi.l  #{_fsc.FM_OWNED[0][1]},%d2
+    cmpi.l  #{_va.FM_OWNED[0][1]},%d2
     ble.s   1f
 3:  moveq   #{CLONE},%d3
 1:  movea.l %sp@+,%a1
@@ -548,6 +548,7 @@ KEY_SLOT = 0x401D49A8                    # the parameter page view's key handler
 KEY_STOCK = 0x40016480                   # stock's: code 2 cycles the pages, the rest to its base
 QUANT_SITE = 0x40037BE6                  # the setter's write: movea.l %d0,%a0 ; move.w %d3,14(%a0,%d2.l*2)
 QUANT_STOCK = bytes.fromhex("204031832a14")
+CLEAR_SITE, CLEAR_STOCK = 0x40071F1E, "4fef001c4a00"   # RIFT v0.4: TRK + CLEAR, after 0x4004d5f0 re-inits the sound
 MUTE_SITE, MUTE_STOCK = 0x400275B0, "4eb940134490"   # v0.52: the frame ISR, after its voice loop: jsr 0x40134490 (a copy)
 TDM_SITE = 0x40026098                    # the SSI ISR, its transmit fill done: move.l %fp,%d2 ; addi.l #-72,%d2 (v0.16)
 TDM_STOCK = bytes.fromhex("240e0682ffffffb8")
@@ -954,6 +955,12 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(SL.APPLY_SITE, bytes.fromhex("4ef9") + _long(csyms["sl_apply"]) + bytes.fromhex("4e71"),
          "slides: the lock applier 0x400db092 through sl_apply (stock's, then the trig's slide)",
          bytes.fromhex(SL.APPLY_STOCK))
+    # RIFT v0.4 (De-Pattern, 50c80151): TRK + CLEAR (0x40071e80): after 0x4004d5f0 has re-initialised the
+    # sound from stock's record defaults, a VA track gets its own (hooks.S fsc_clear_hook, rec.c fsc_cleared)
+    _need(content, CLEAR_SITE - 6, bytes.fromhex("4eb94004d5f0"), "TRK + CLEAR's jsr 0x4004d5f0 (the sound re-initialised)")
+    edit(CLEAR_SITE, bytes.fromhex("4eb9") + _long(csyms["fsc_clear_hook"]),
+         "TRK + CLEAR: a cleared VA track gets its machine's defaults, not stock's (fsc_clear_hook)",
+         bytes.fromhex(CLEAR_STOCK))
     # (v0.632: MUTE_SITE, v0.52's FLEX MUTE SRC hook in the frame ISR, is stock's again: FLEX is out)
     _need(content, SL.SMOOTH_SITE - 10, bytes.fromhex("487980003af02d42ff64"), "the ISR pushes the smoother's source")
     edit(SL.SMOOTH_SITE, bytes.fromhex("4eb9") + _long(csyms["sl_smooth"]),
@@ -1114,8 +1121,8 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "smp_pl_quiesce", "smp_analysis_slot", "smp_slot_frames", "smp_slot_fmt", "smp_lst_lock", "smp_knob_code", "wr_draws", "smp_pos_in", "smp_playhead",
                  # v0.40: folders inside folders
                  "smp_lib_fpar", "smp_fb_titletext", "smp_fb_delete",
-                 # v0.45: FASCIA (the gate's "fascia" step asks the LFO list's mask lookup)
-                 "wr_lfo_mask", "fsc_q_off"):   # the sample link's state (v0.15)
+                 # ep/va: the VA synth (the gate's "va" step asks the LFO list's mask lookup)
+                 "wr_lfo_mask", "fsc_q_off", "fsc_clear_hook", "fsc_cleared"):   # the sample link's state (v0.15)
         layout[name] = csyms[name]
     # v0.45: PING removed (owner, 2026-11-08). Private v0.632 (docs/mfx.md): its chunk is back as the
     # Monomachine effects' (dnfw.mfx.coldfire): filter types 6..10 in the FLTR list, their names, the
