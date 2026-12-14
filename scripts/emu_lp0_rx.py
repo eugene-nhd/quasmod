@@ -106,7 +106,7 @@ class Sharc:
         for a, n in ((rx.CODE_LOAD, rx.CODE_SPAN), (rx.BUFFER, 0x4000)):
             if any(b.count and b.target < a + n and a < b.target + b.count for b in bootstream.walk(stock).blocks):
                 raise SystemExit(f"stock loads something in {a:#x}+{n:#x}")
-        stream = bootstream.insert_before_final(stock, bootstream.block(rx.CODE_LOAD, self.code + b"\0" * (-len(self.code) % 4)))
+        stream = bootstream.insert_before_final(stock, bootstream.block(rx.CODE_LOAD, self.code + bytes(rx.CODE_SPAN - len(self.code))))
         self.memory = sharcldr.LoadedMemory.from_stream(stream)
         self.runner = h._make_runner(self.memory, "dn2-1.11", self.sw["lp0_start"], {"I6": 0x300000, "I7": 0x2FFF00})
         for a in list(range(rx.WORK, rx.WORK + rx.WORK_BYTES, 4)) + list(range(rx.BLOCK, rx.BLOCK + 0x80, 4)):

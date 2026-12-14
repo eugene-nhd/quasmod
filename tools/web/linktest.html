@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Fast link test</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.5 system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.4rem;margin:0 0 .5rem}
+button,select{font:inherit;padding:.4rem .8rem;max-width:100%}
+#verdict{font-size:1.15rem;font-weight:600;margin:1rem 0}
+#log{white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace;border:1px solid #8886;border-radius:6px;padding:.8rem;min-height:8rem}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}
+</style></head><body>
+<h1>Fast link test</h1>
+<p>Works only with the test firmware, which shows version 0.648-t927. Use Chrome. Open an empty project, turn the
+volume down, and close Transfer and Overbridge. Run the first test with the sequencer stopped. If it passes, start a
+pattern and run the second one, listening for clicks or dropouts. Nothing is saved on the instrument. Switch it off
+and on when you are done.</p>
+<div class="row"><label>To <select id="out"></select></label><label>From <select id="inp"></select></label></div>
+<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="copy" disabled>Copy the report</button></div>
+<div id="verdict" aria-live="polite"></div>
+<div id="log"></div>
+<script id="core">
+/* kept free of the page so scripts/emu_linktest.py can run it under node */
+const LT = (() => {
+  const HEADER = [0xF0, 0x00, 0x20, 0x3C, 0x7D, 0x01];
+  const HELLO = 1, STATUS = 3, DIAG = 24, DSP = 32, READ = 33, SEND = 34, CHECK = 35, SUMS = 36;
+  const LOOK = 0, START = 1, STATE = 2, PORT = 3, PINS = 4, TAG = 5;
+  const FIRST_PAGE = 0x18E00, PAGES = 256, PAGE = 4096, BURST = 8, GAP = 100, US = 132;
+
+  function pack7(d) {
+    const out = [];
+    for (let i = 0; i < d.length; i += 7) {
+      const g = d.slice(i, i + 7); let h = 0;
+      g.forEach((b, k) => { if (b & 0x80) h |= 1 << (6 - k); });
+      out.push(h, ...g.map(b => b & 0x7F));
+    }
+    return out;
+  }
+  function unpack7(d) {
+    const out = []; let i = 0;
+    while (i < d.length) { const h = d[i++]; for (let k = 1; k < 8 && i < d.length; k++) out.push(d[i++] | ((h << k) & 0x80)); }
+    return out;
+  }
+  const request = (seq, cmd, payload = []) => [...HEADER, ...pack7([seq >> 8 & 255, seq & 255, cmd, ...payload]), 0xF7];
+  function parse(sx) {
+    sx = Array.from(sx);
+    if (sx.length < 8 || HEADER.some((b, k) => sx[k] !== b) || sx[sx.length - 1] !== 0xF7) return null;
+    const m = unpack7(sx.slice(HEADER.length, -1));
+    return m.length < 4 ? null : { seq: m[0] << 8 | m[1], cmd: m[2], status: m[3], payload: m.slice(4) };
+  }
+  const u16 = (p, k) => p[2 * k] << 8 | p[2 * k + 1];
+  const hex = v => "0x" + v.toString(16).padStart(4, "0");
+  const u32 = (p, k) => (p[k] << 24 | p[k + 1] << 16 | p[k + 2] << 8 | p[k + 3]) >>> 0;
+  const b16 = v => [v >> 8 & 255, v & 255], b32 = v => [...b16(v >>> 16), ...b16(v & 0xFFFF)];
+  class Stop extends Error {}
+
+  /* call(cmd, payload) -> Promise<{status, payload}>; log(text) -> {verdict, detail}.
+     o: playing (what to call the run), bursts (of 8 pages), rnd() in 0..1, pause(ms) */
+  async function run(call, log, o = {}) {
+    const { playing = false, bursts = 128, rnd = Math.random, pause = ms => new Promise(r => setTimeout(r, ms)) } = o;
+    let sentAny = false;
+    const ask = async (cmd, payload, why) => {
+      const r = await call(cmd, payload);
+      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware running?`);
+      return r.payload;
+    };
+    const read = async () => {
+      const p = await ask(READ, []);
+      if (p.length < 24) throw new Stop("a short answer to READ");
+      return { dir: u16(p, 0), enb: u16(p, 1), n: u16(p, 2), ones: u16(p, 3), raw: u16(p, 4), ok: u16(p, 5), last: u16(p, 6),
+               a: (u16(p, 7) | u16(p, 8) << 16) >>> 0, b: (u16(p, 9) | u16(p, 10) << 16) >>> 0, done: u16(p, 11) };
+    };
+    const answer = async seq => {
+      for (let k = 0; k < 400; k++) {
+        const r = await read();
+        if (r.ok && r.last === seq && r.done === seq) return r;
+        await pause(2);
+      }
+      throw new Stop("the sound chip did not answer a command");
+    };
+    const dsp = async op => answer(u16(await ask(DSP, [op]), 0));
+    const counts = async () => { const r = await dsp(LOOK); return { pages: r.a, refused: r.b & 0xFFFF, events: r.b >>> 16 }; };
+    const load = async () => { const p = await ask(DIAG, []); return { load: u32(p, 20) | 0, skips: u32(p, 28) }; };
+    const seed = () => Math.floor(rnd() * 0x100000000) >>> 0;
+    async function send(s, first, count, line = 0) {
+      const p = await ask(SEND, [...b32(s), ...b16(first), ...b16(count), ...b16(GAP), line],
+        "the firmware refused to send (the pins are not as expected, samples are loading, or more than 398 MB of samples are loaded)");
+      sentAny = true;
+      const r = { sent: u16(p, 0), gaveUp: u16(p, 1), ticks: u32(p, 4), busy: u32(p, 8), longest: u32(p, 12) };
+      if (r.gaveUp !== 0xFFFF) throw new Stop(`the sound chip stopped being ready after ${r.sent} pages and ${r.gaveUp} words; the main chip gave up, as it should`);
+      return r;
+    }
+    async function good(s, first, count, line = 0) {     /* do the sound chip's sums match what was sent? */
+      const want = await ask(SUMS, [...b32(s), ...b16(first), ...b16(count), line]);
+      const got = await answer(u16(await ask(CHECK, [...b32(first * PAGE / 4), ...b32(count * PAGE / 4)], "the firmware refused to check the pages"), 0));
+      return got.a === u32(want, 0) && got.b === u32(want, 4);
+    }
+    const mb = (bytes, ticks) => (bytes / (ticks / US)).toFixed(2) + " MB/s";
+
+    let out;
+    try {
+      await ask(HELLO, []);
+      const st = await ask(STATUS, []);
+      log(`samples ${(u32(st, 0) / 1048576).toFixed(1)} MB, loader state ${u32(st, 4)}`);
+      if (![0, 4].includes(u32(st, 4))) throw new Stop("samples are still loading: wait, then run again");
+      if (u32(st, 0) > FIRST_PAGE * PAGE) throw new Stop("the loaded samples reach the test's memory, so nothing was sent");
+      log("0. Looking only");
+      const p0 = await dsp(PINS), l0 = await load();
+      log(`  main chip dir ${hex(p0.dir)} enable ${hex(p0.enb)} pins ${hex(p0.raw)}; sound chip function ${hex(p0.a & 0xFFFF)} dir ${hex(p0.a >>> 16)} link ${hex(p0.b)}; load ${l0.load}%`);
+      if ((p0.dir & 0xFF81) !== 0xFF80 || (p0.enb & 0xFF81) !== 0xFF81 || (p0.a & 0x7FD0) !== 0x7FD0) throw new Stop("the pins are not set up as expected, so nothing was started");
+      log("1. Starting the sound chip's receiver");
+      const s1 = await dsp(START);
+      if ((s1.a & 0xFFFF) || s1.a >>> 16 !== 1) throw new Stop(`the sound chip's driver did not start (error ${hex(s1.a & 0xFFFF)})`);
+      const r1 = await dsp(PORT), c0 = await counts();
+      log(`  link ${hex(r1.a & 0xFFFF)} status ${hex(r1.a >>> 16)} transfer ${hex(r1.b)}; ready ${r1.ones}/${r1.n}; before: ${c0.pages} pages, ${c0.refused} refused, ${c0.events} errors`);
+      if (r1.ones !== r1.n) throw new Stop("the receiver started, but the ready wire stayed low");
+
+      log("2. One page");
+      const s = seed(), one = await send(s, 0, 1);
+      const c1 = await counts();
+      if (c1.pages !== c0.pages + 1) {
+        const t = await dsp(TAG);
+        const all = c1.refused !== c0.refused;
+        log(`  ${all ? `a page came in, but its first word was 0x${t.a.toString(16)} instead of 0x${FIRST_PAGE.toString(16)}` : "no whole page came in"}; errors ${c1.events}, last 0x${t.b.toString(16)}`);
+        throw new Stop(all ? "the clock works, but a data wire or the order of the bits does not" : "no whole page arrived: the clock wire, or some of its edges, did not get through");
+      }
+      if (!await good(s, 0, 1)) {
+        const bad = [];
+        for (let line = 1; line <= 8; line++) { const q = seed(); await send(q, line, 1, line); if (!await good(q, line, 1, line)) bad.push(line - 1); }
+        log(`  the page came in changed; data wires that fail alone: ${bad.length ? bad.join(", ") : "none"}`);
+        throw new Stop("a page arrived, but not as it was sent");
+      }
+      log(`  arrived exactly as sent, ${mb(PAGE, one.busy)}`);
+
+      log(`3. ${bursts * BURST} pages in groups of ${BURST}${playing ? ", while a pattern plays" : ""}`);
+      let wrong = 0, ticks = 0, busy = 0, longest = 0, top = l0.load, skips = 0, slowest = 0;
+      for (let k = 0; k < bursts; k++) {
+        const q = seed(), first = k * BURST % PAGES, r = await send(q, first, BURST);
+        ticks += r.ticks; busy += r.busy; longest = Math.max(longest, r.longest); slowest = Math.max(slowest, r.ticks);
+        if (!await good(q, first, BURST))
+          for (let j = 0; j < BURST; j++) if (!await good(q, first + j, 1)) wrong++;
+        if (k % 16 === 15 || k === bursts - 1) { const l = await load(); top = Math.max(top, l.load); skips |= l.skips; }
+      }
+      const c2 = await counts(), s2 = await dsp(STATE), total = bursts * BURST;
+      const came = c2.pages - c1.pages, refused = c2.refused - c0.refused, events = c2.events - c0.events;
+      log(`  came in ${came}/${total}, wrong ${wrong}, refused ${refused}, errors ${events}, driver ${hex(s2.a & 0xFFFF)}`);
+      log(`  speed ${mb(total * PAGE, busy)} while sending, ${mb(total * PAGE, ticks)} with the ${GAP} us gaps`);
+      log(`  slowest group ${(slowest / US / 1000).toFixed(2)} ms, longest wait for ready ${(longest / US).toFixed(1)} us; filing a page took the sound chip up to ${s2.b} cycles`);
+      log(`  sound chip load ${l0.load}% before, ${top}% highest; tracks skipped 0x${(skips >>> 0).toString(16)}`);
+      if (came === total && !wrong && !refused && !events) out = ["THE FAST LINK WORKS", `All ${total + 1} pages arrived exactly as sent.`];
+      else out = ["IT WORKS, WITH ERRORS", `${Math.max(wrong, total - came)} of ${total} pages were lost or changed.`];
+    } catch (e) {
+      out = ["STOPPED", e.message + "."];
+      if (sentAny) out[1] += " Switch the instrument off and on before running again.";
+    }
+    log(`${out[0]}: ${out[1]}`);
+    return { verdict: out[0], detail: out[1] };
+  }
+  return { request, parse, run };
+})();
+</script>
+<script>
+const $ = id => document.getElementById(id);
+let midi, seq = 0x700, waiting;
+function log(t) { $("log").textContent += t + "\n"; }
+function fill() {
+  for (const [id, ports] of [["out", midi.outputs], ["inp", midi.inputs]]) {
+    const keep = $(id).value; $(id).textContent = "";
+    for (const p of ports.values()) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; $(id).append(o); }
+    const o = [...$(id).options]; const w = o.find(x => x.value === keep) || o.find(x => /digitone/i.test(x.textContent)); if (w) $(id).value = w.value;
+  }
+  $("run").disabled = $("play").disabled = !$("out").value || !$("inp").value;
+}
+$("ports").onclick = async () => {
+  try {
+    if (!navigator.requestMIDIAccess) throw new Error("This browser can't talk to USB MIDI. Use Chrome.");
+    if (!midi) { midi = await navigator.requestMIDIAccess({ sysex: true }); midi.onstatechange = fill; }
+    fill();
+    $("verdict").textContent = $("run").disabled ? "No MIDI ports found. Check the cable and that USB CONFIG is USB MIDI." : "";
+  } catch (e) { $("verdict").textContent = e.message; }
+};
+async function go(playing) {
+  const out = midi.outputs.get($("out").value), inp = midi.inputs.get($("inp").value);
+  $("log").textContent = ""; $("verdict").textContent = playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = true;
+  log(`Fast link test${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
+  inp.onmidimessage = e => { const r = LT.parse(e.data); if (r && waiting && r.seq === waiting.seq && r.cmd === (waiting.cmd | 0x80)) { const w = waiting; waiting = null; clearTimeout(w.t); w.ok(r); } };
+  const call = (cmd, payload) => new Promise((ok, no) => {
+    seq = seq + 1 & 0xFFFF;
+    waiting = { seq, cmd, ok, t: setTimeout(() => { waiting = null; no(new Error("no answer from the instrument")); }, 2000) };
+    out.send(LT.request(seq, cmd, payload));
+  });
+  const r = await LT.run(call, log, { playing, bursts: playing ? 512 : 128 });
+  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("copy").disabled = false;
+}
+$("run").onclick = () => go(false);
+$("play").onclick = () => go(true);
+$("copy").onclick = async () => { await navigator.clipboard.writeText($("log").textContent); $("copy").textContent = "Copied"; };
+</script>
+</body></html>

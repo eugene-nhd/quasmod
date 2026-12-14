@@ -233,6 +233,10 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 MFX2E_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN   # 0x200e6000
 MFX2E_L2_SPAN = 0x1000
 MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
+# TEST BUILD ONLY: lp0.asm (lp0_cmd, the fast link's receiver: csrc/lp0, dnfw.sampler.linktest); its words in the
+# span's tail, zeros at every power-on
+LP0_L2_LOAD, LP0_L2_SPAN = 0x200E8000, 0x800
+LP0_SW = 0xB80000 + (LP0_L2_LOAD - 0x20000000) // 2          # 0xbf4000
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each
@@ -357,7 +361,7 @@ def objects() -> dict[str, bytes]:
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "fmap_ptr", "ping",
                          "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock",
-                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock", "mfx2e")}
+                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock", "mfx2e", "lp0")}
 
 
 def pvmix_object() -> bytes:
@@ -559,7 +563,8 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
                                  ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
                                  ("mfx2.asm (wr_m2_entry), in L2 (v0.636)", "mfx2", MFX2_L2_LOAD, MFX2_L2_SPAN),
                                  ("mfx2z.asm (wr_m2_zero), in L2 (v0.642)", "mfx2z", MFX2Z_L2_LOAD, MFX2Z_L2_SPAN),
-                                 ("mfx2e.asm (wr_m2e_eqs), in L2 (0.648-t18)", "mfx2e", MFX2E_L2_LOAD, MFX2E_L2_SPAN)):
+                                 ("mfx2e.asm (wr_m2e_eqs), in L2 (0.648-t18)", "mfx2e", MFX2E_L2_LOAD, MFX2E_L2_SPAN),
+                                 ("lp0.asm (lp0_cmd), in L2 (TEST BUILD ONLY)", "lp0", LP0_L2_LOAD, LP0_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
             room = PVMIX_L2_LOAD - at

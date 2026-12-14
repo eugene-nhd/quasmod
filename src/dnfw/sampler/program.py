@@ -17,6 +17,7 @@ from ..md import core as MDK
 from ..perc import machines as PM
 from ..perc import program as PP
 from ..perc.dsl import Prog, s32
+from . import linktest
 from . import machines as SM
 
 V = dict(on=0, mach=1, pos=2, frac=3, lo=4, hi=5, loop=6, mode=7, base=8, frames=9, rate=10,
@@ -2216,6 +2217,9 @@ def recorder(p: Prog, L: Layout) -> None:
             p.ld(6, cmd)
             p.st(K["vseq"], 6)
         p.if_(2, "EQ", 12, scan, kind="i")
+        p.ld(2, cmd + 4)                      # TEST BUILD ONLY: the fast-link test
+        p.iconst(12, SM.CMD_LINK)
+        p.if_(2, "EQ", 12, lambda: linktest.command(p, cmd, LK), kind="i")
         p.ld(2, cmd + 4)
         p.iconst(12, SM.CMD_PROBE)
 
