@@ -172,17 +172,14 @@ static int vzoom __attribute__((section(".data"))) = 0;     /* 0..3: the height 
 u32 slc_view0 __attribute__((section(".data"))) = 0;        /* the view's first frame (v0.62: the gate reads it) */
 #define view0 slc_view0
 static int dirty __attribute__((section(".data"))) = 0;
-/* BUG-01: sixteen target spans per octave, and a bounded smoothstep transition.
- * Geometry and all 126 waveform columns advance together. The padded PCM window
+/* BUG-01: sixteen target spans per octave; the view drawn is the one set, at the next UI pass
+ * (no glide: the waveform moves with the knob, as stock's screens do). Geometry and all 126 waveform columns advance together. The padded PCM window
  * avoids disk reads between adjacent detents. */
-#define GLIDE_TICKS 16u
-static struct slc_glide_state glide __attribute__((section(".data"))) = {0, 0, 0, 0, 0};
 u32 slc_vis0 __attribute__((section(".data"))) = 0;         /* the view drawn: its first frame */
 u32 slc_visn __attribute__((section(".data"))) = 0;         /* and its frames (0: not yet set) */
 #define vis0 slc_vis0
 #define visn slc_visn
-static u32 vis_at __attribute__((section(".data"))) = 0;    /* FRAMES of the glide's last step */
-u32 slc_glides __attribute__((section(".data"))) = 0;       /* steps made (the gate counts) */
+u32 slc_glides __attribute__((section(".data"))) = 0;       /* the view's moves (the gate counts) */
 /* v0.631 (owner: "I have to tap Right for each slice"): LEFT / RIGHT held step on through the
  * slices by themselves, as the lists' arrows do (rec.c RPT_WAIT, RPT_STEP): 0.4 s, then 12.5 a
  * second, until the key is let go (rec.c's smp_held_lo: the release itself never comes here) */
@@ -442,29 +439,14 @@ static void view_snap(void)
 {
     vis0 = view0;
     visn = view_n();
-    glide.from0 = glide.to0 = vis0;
-    glide.fromn = glide.ton = visn;
-    glide.start = FRAMES;
-    vis_at = FRAMES;
 }
 
-static void glide_poll(void)
+static void glide_poll(void)                    /* the view drawn is the view set, at the next pass */
 {
-    u32 now = FRAMES, tn = view_n();
-    if (!visn || !gliding() || now - vis_at > 3000u) {
-        view_snap();
+    if (!gliding())
         return;
-    }
-    slc_glide_retarget(&glide, now, view0, tn, &vis0, &visn);
-    if (now - vis_at < GLIDE_TICKS)
-        return;
-    vis_at = now;
-    u32 e = slc_ease(now - glide.start);
-    visn = slc_lerp(glide.fromn, glide.ton, e);
-    vis0 = slc_lerp(glide.from0, glide.to0, e);
-    if (visn > slc_nfr) visn = slc_nfr;
-    if (vis0 > slc_nfr - visn) vis0 = slc_nfr - visn;
-    slc_glides++;
+    view_snap();
+    slc_glides++;                               /* (the gate counts the view's moves) */
     smp_overlay_dirty = 1;
 }
 
