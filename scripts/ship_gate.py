@@ -1648,10 +1648,9 @@ def main() -> int:
                         cur[:9] == [1, 1, 2, 2, 3, 3, 4, 4, 5],
                         "let go: no more": cur[9] == 5 and seq(sheld_g["slc_repeats"]) == [4]
                         and held[0] >> 15 & 1 == 1 and held[1] >> 15 & 1 == 0,
-                        "BUG-01 ZOOM: the view drawn narrows every step, never past the view set, onto it":
-                        glide[0] > glide[-1] == 72000 and all(x >= y for x, y in zip(glide, glide[1:]))
-                        and len(set(glide[:10])) >= 8 and glide[10:] == [72000] * 3 and 144000 >= glide[0] > 72000,
-                        "BUG-01 a different screen each step of the glide": len(set(mid[:9])) >= 7 and shot["r0"] not in mid[1:],
+                        "BUG-01 ZOOM: the view drawn is the view set from the next UI pass on (no glide)":
+                        glide[0] in (144000, 72000) and glide[1:] == [72000] * 12,
+                        "BUG-01 the zoomed screen at once, the same on every pass after": len(set(mid)) == 1 and shot["r0"] not in mid,
                         "at rest the screen is the one the same view gives with no glide":
                         shot["r1"] == shot["s1"] == mid[-1] and rest == 72000 and seq(sheld_g["slc_vis0"]) == [120000 - (72000 * (120000 * 1024 // 144000) // 1024)]}
 
@@ -3898,6 +3897,10 @@ def main() -> int:
                     "RC4 deleting the last slice stays empty after save and reopen",
                     "RC4 imported 64-slice table: add at capacity preserves loops, last removal and refill are exact",
                     "RC4 overlapping FREE intervals and equal starts: midpoint inserted and selected in order, deletion persists",
+                    "10 a recording: deep zoom to its last span with its own frames, medium view read, FUNC + END snaps",
+                    "11 a finished read is reused at once; another slot's, or the slot changed, is read in full",
+                    "12 END, START and LOOP turned come into view and stay in it; POS alone leaves them and edits nothing",
+                    "14 the position bar shows the view the knobs set at once, before the waveform reaches it",
                 }
                 if missing := sorted(required.difference(facts)):
                     return False, f"Missing slice editor cases: {missing}"

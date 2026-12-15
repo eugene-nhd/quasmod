@@ -910,6 +910,11 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         call("smp_analyse", 1)
         attempt("TRIM's read running, after CLEAR SLICE GRID", "clear")
         attempt("after CLEAR SLICE GRID", "clear")
+        # A finished read of the slot is reused (link.c's an_holds), and the cases below are about
+        # a read under way: another slot's read started first takes the buffers, so the menu's
+        # own must run in full (refused, switched and the waits below prove that it did)
+        def unread():
+            call("smp_analyse", 1)
         # the library: two samples sent; LOAD TO PROJECT queued, a +DRIVE preview
         bufx = SENTINEL + 0x1000
         replies = []
@@ -954,19 +959,26 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         lib_ok = all(x is not None for x in libs)
         if lib_ok:
             call("smp_lib_load", libs[0])
+            unread()
             attempt("LOAD TO PROJECT queued", "edit")
             call("smp_lib_load", libs[1])
+            unread()
             attempt("LOAD TO PROJECT queued", "grid-on")
             call("smp_lib_preview", libs[1])
+            unread()
             attempt("a +DRIVE preview", "grid-off")
             call("smp_lib_preview", libs[0])
+            unread()
             attempt("a +DRIVE preview", "edit")
         # the +Drive refusing reads: two in a row, then five
         io["refuse"] = 2
+        unread()
         attempt("2 chunk reads refused", "edit")
         io["refuse"] = 5
+        unread()
         attempt("5 chunk reads refused", "grid-on")
         io["refuse"] = 10                       # (more than link.c's 8 tries: the menu starts it again)
+        unread()
         attempt("10 chunk reads refused", "grid-off")
         io["refuse"] = 0
         # a take saved into the sliced slot and normalised (its peak 3,000 of 32,767): the
@@ -1000,9 +1012,11 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 if returned_d0() == 0:
                     call("smp_pl_quiesce")
                     sw["done"] = 1
+        unread()
         attempt("a project switch mid-read", "edit", during=switch)
         switched = sw["done"]
         sw["done"] = 0
+        unread()
         attempt("a project switch mid-read", "grid-on", during=switch)
         switched += sw["done"]
         # v0.40 review: while the menu waits (READING THE SAMPLE, up to 2 minutes) the transport
@@ -1024,6 +1038,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             got_["knob E"] = returned_d0()
             tp["got"], tp["waiting"] = got_, state() == S_WAIT
         io["refuse"] = 3                        # (a read that takes a few tries: the wait lasts)
+        unread()
         tr_ = attempt("the transport while it waits", "edit", during=transport)
         io["refuse"] = 0
         g_ = tp.get("got", {})
@@ -1036,6 +1051,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         page_seen()
         machine.write(syms["slc_stock_asked"], bytes(4))
         io["refuse"] = 3
+        unread()
         key(10)
         key(10)
         ui_pass()
