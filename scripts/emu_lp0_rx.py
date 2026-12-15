@@ -106,7 +106,7 @@ class Sharc:
         for a, n in ((rx.CODE_LOAD, rx.CODE_SPAN), (rx.BUFFER, 0x4000)):
             if any(b.count and b.target < a + n and a < b.target + b.count for b in bootstream.walk(stock).blocks):
                 raise SystemExit(f"stock loads something in {a:#x}+{n:#x}")
-        stream = bootstream.insert_before_final(stock, bootstream.block(rx.CODE_LOAD, self.code + b"\0" * (-len(self.code) % 4)))
+        stream = bootstream.insert_before_final(stock, bootstream.block(rx.CODE_LOAD, self.code + bytes(rx.CODE_SPAN - len(self.code))))
         self.memory = sharcldr.LoadedMemory.from_stream(stream)
         self.runner = h._make_runner(self.memory, "dn2-1.11", self.sw["lp0_start"], {"I6": 0x300000, "I7": 0x2FFF00})
         for a in list(range(rx.WORK, rx.WORK + rx.WORK_BYTES, 4)) + list(range(rx.BLOCK, rx.BLOCK + 0x80, 4)):
@@ -173,9 +173,10 @@ def main() -> int:
     cf, s = Sender(), Sharc()
     port = Port(s)
     rnd = random.Random(1)
-    s.poke(C["BASE"], POOL); s.poke(C["FIRST"], 1); s.poke(C["LIMIT"], 0x19000)
+    s.poke(C["BASE"], POOL); s.poke(C["LIMIT"], 0xC8000)
+    tag = lambda p, n=8: 0xA5 << 24 | n << 20 | p * 8                     # noqa: E731  (page p: sector 8 p)
 
-    n = s.call(s.sw["lp0_start"])
+    n = s.call(s.sw["lp0_start"])  # (lp0_cmd sets BASE and LIMIT itself; called directly here)
     regs = {k: hex(s.word(a)) for k, a in (("ctl", LP), ("addr", DMA + 4), ("cfg", DMA + 8), ("count", DMA + 12), ("step", DMA + 16))}
     check("the stock driver opens, takes our callback and arms", s.word(C["ERROR"]) == 0 and s.word(C["HANDLE"]) == TABLE and port.armed(),
           f"{n} instructions, error {s.word(C['ERROR'])}, handle {s.word(C['HANDLE']):#x}, {regs}")
@@ -192,8 +193,8 @@ def main() -> int:
             if s.word(a) == 0:
                 s.poke(a, GUARD)
     for p in pages:
-        words = cf.send(p, sent[p], 0)
-        check(f"page {p:#x}: the stock sender puts 1,025 words on the wire", cf.finished and len(words) == 1025 and words[0] == p)
+        words = cf.send(tag(p), sent[p], 0)
+        check(f"page {p:#x}: the stock sender puts 1,025 words on the wire", cf.finished and len(words) == 1025 and words[0] == tag(p))
         steps.append(port.deliver(words))
         check(f"page {p:#x}: the driver called us once, from its own place, and the port is armed again",
               s.callbacks == [0x1CAE1C] and port.armed() and s.word(C["ERROR"]) == 0 and (s.word(LP), s.word(DMA + 8)) == ref)
@@ -210,14 +211,19 @@ def main() -> int:
 
     before = {a: v for a, v in ((a, s.word(a)) for a in (POOL, POOL + 4092, POOL + 0x19000 * 4096))}
     junk = bytes(range(256)) * 16
-    for k, tag in enumerate((0, 0x19000, 0x80000000, 0xFFFFFFFF), 1):
-        port.deliver(cf.send(tag, junk, 1))
-        check(f"tag {tag:#x} refused, port armed again", s.word(C["REFUSED"]) == k and s.word(C["LAST_TAG"]) == tag and port.armed())
+    for k, t in enumerate((0, 1, tag(0x18FFF, 9), tag(0x18FFF, 0), tag(0x19000), tag(0x18FFF) + 1, 0xFFFFFFFF, 0xA5FFFFFF), 1):
+        port.deliver(cf.send(t, junk, 1))
+        check(f"tag {t:#x} refused, port armed again", s.word(C["REFUSED"]) == k and s.word(C["LAST_TAG"]) == t and port.armed())
     check("refused pages wrote nothing", all(s.word(a) == v for a, v in before.items()) and s.word(C["PAGES"]) == 5)
 
+    part = bytes(rnd.randrange(256) for _ in range(4096))
+    s.poke(POOL + 0x900 * 4096 + 3 * 512, GUARD)
+    port.deliver(cf.send(0xA5 << 24 | 3 << 20 | 0x900 * 8, part, 0))
+    check("a short page: 3 sectors kept, nothing after them", page(0x900)[:1536] == struct.pack("<768h", *struct.unpack(">768h", part[:1536]))
+          and s.word(POOL + 0x900 * 4096 + 1536) == GUARD and s.word(C["PAGES"]) == 6)
     h_ = s.word(C["HANDLE"])
     s.call(s.sw["lp0_done"], {"R4": 0, "R8": 2, "R12": 0})
-    check("an error event is counted and nothing else", s.word(C["EVENTS"]) == 1 and s.word(C["LAST_EVENT"]) == 2 and s.word(C["PAGES"]) == 5 and h_ == s.word(C["HANDLE"]))
+    check("an error event is counted and nothing else", s.word(C["EVENTS"]) == 1 and s.word(C["LAST_EVENT"]) == 2 and s.word(C["PAGES"]) == 6 and h_ == s.word(C["HANDLE"]))
 
     cf.ready_after = 10 ** 9
     cf.send(1, junk, 0, count=200_000)

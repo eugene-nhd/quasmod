@@ -703,6 +703,7 @@ static u32 l_chunk_bytes __attribute__((section(".data"))) = 0;
 static u32 l_vseq __attribute__((section(".data"))) = 0;
 static u32 l_since __attribute__((section(".data"))) = 0;
 static u32 l_tries __attribute__((section(".data"))) = 0;
+static int l_fast __attribute__((section(".data"))) = 0;      /* the chunk went over the fast link (fastload.c) */
 u32 smp_retries __attribute__((section(".data"))) = 0;
 static u16 st[16] __attribute__((section(".data")));
 
@@ -1253,7 +1254,9 @@ static void load_poll(void)
         l_chunk_off = l_off;
         l_chunk_bytes = n;
         l_tries = 0;
-        job_start(STAGE(0), l_off, n);
+        extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes);
+        l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n) == 0;
+        job_start(STAGE(0), l_off, l_fast ? 0u : n);    /* sent fast: nothing for the TDM link */
         l_since = 0;
         smp_lstate = L_SEND;
     } else if (smp_lstate == L_SEND) {
@@ -1263,7 +1266,7 @@ static void load_poll(void)
             l_since = periods | 1;
             return;
         }
-        if (periods - l_since < 6u)
+        if (periods - l_since < (l_fast ? 1u : 6u))
             return;
         l_vseq = smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0) & 0xFFFFu;
         l_since = periods;
@@ -1296,6 +1299,11 @@ static void load_poll(void)
             return;                                         /* a second for the DSP to answer */
         }
         smp_retries++;                                      /* wrong, or no answer: again */
+        if (l_fast) {                                       /* over the TDM link, and no more fast */
+            extern void smp_fl_failed(void);
+            l_fast = 0;
+            smp_fl_failed();
+        }
         if (++l_tries > 6) {
             fast_on = 0;                                    /* nothing gets through: stop */
             if (l_kind == K_PREVIEW)
@@ -2833,6 +2841,9 @@ void smp_boot(void)
             smp_ram = 2;
         if (!smp_ram)
             return;
+        extern int smp_fl_poll(u8 *scratch);
+        if (!smp_fl_poll(STAGE(0)))                     /* the fast link's self-test (fastload.c) */
+            return;
         ram_top = smp_ram == 1 ? POOL_BYTES : RAM_PROVEN;
         smp_booted = 2;
         extern void smp_lib_boot(void);
@@ -3195,6 +3206,17 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
     } else if ((cmd >= 16 && cmd <= 23) || cmd == 26 || cmd == 30 || cmd == 31) {   /* v0.31 (link 5): the +Drive's library (lib.c); v0.40 30, 31 */
         extern u32 smp_lib_rx(u32 cmd, const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
         r = smp_lib_rx(cmd, rq, n, rp, r, &rp[3]);
+    } else if (cmd == 32) {                     /* the fast link (fastload.c): report, off, spoil a page; 3 reloads all */
+        extern u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
+        int reload = n >= 4 && rq[3] == 3;
+        if (reload && (smp_pl_busy() || up_bytes || (smp_lstate != L_DONE && smp_lstate != L_IDLE) || !dir_ok))
+            rp[3] = 1;
+        else
+            r = smp_fl_rx(rq, n, rp, r, &rp[3]);
+        if (reload && !rp[3]) {
+            span_n = 0;                         /* the DSP's copy forgotten: every sample sent again */
+            smp_load();
+        }
     } else if (cmd == 28) {                     /* v0.39: ERASE MOD DATA, "ERASE" -> started at the */
         static const u8 word[5] = {'E', 'R', 'A', 'S', 'E'};     /* next UI pass (erase.c); the */
         int ok = n >= 8;                        /* page asks twice first */
