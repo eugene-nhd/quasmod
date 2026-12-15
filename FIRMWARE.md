@@ -36,6 +36,7 @@ Every flash, every version:
 
 | version | date | adds | download | gated |
 |---|---|---|---|---|
+| [v0.648-t29 (newest verified test)](#v0648-t29) | 2026-12-14 | Slice playhead, +Drive previews during loading and earlier manual editing | [Handover](handover/handover.json) | yes, owner confirmed on hardware |
 | [v0.648-t28 (test)](#v0648-t28) | 2026-12-14 | SLICES mode, live SLCE recording and simultaneous key and sequencer playback | [Handover](handover/) | yes |
 | [v0.648-t26 (test)](#v0648-t26) | 2026-12-13 | FX SRC meter and envelope, sample scrolling, per-step locks and routed audio | [Fork patcher](patcher/) | yes |
 | **v0.648 (stable)** | 2026-12-02 | Slice editing and length, sample browser, held-trig locks, live automation and Monomachine DTIM | [Fork patcher](patcher/) | yes |
@@ -107,6 +108,14 @@ Every flash, every version:
 | v0.1 | 2026-10-06 | Waverider: a wavetable machine in MACHINE SEL | none (superseded) | before the gate |
 
 ---
+
+## v0.648-t29
+
+**Newest verified test build for Digitone II OS 1.11.** The owner confirmed T29 works on a real Digitone II. The full emulator gate cleared [b82b043a](https://github.com/marky1389/mnm-fx-and-routing-fork/commit/b82b043a1edbb0328885559c42822a348a67ed9a). The browser worker reproduced SHA-256 `20e6e838e093ddceef81ebf2740290865de829c76b29d8f663acb53a36da8743`.
+
+[SysEx](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx) · [Receipt](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx.gate.json) · [Complete changelog since T14](docs/CHANGELOG-0.648-t29.md) · [Patcher](patcher/)
+
+In SLICES mode, press a trig inside EDIT SLICE POINTS to follow playback. Long recordings can open before the waveform is complete. Preview gets priority during a project load. Physical latency and heavy FX listening tests remain open. The DSP and the six cases of dry FX under load match T28.
 
 ## v0.648-t28
 

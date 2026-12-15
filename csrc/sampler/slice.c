@@ -59,6 +59,10 @@ extern u32 smp_slot_frames(int k, int *i16);
 extern int smp_analyse_ui(int k);
 extern int smp_analysis(int *pct);
 extern int smp_analysis_slot(void);
+extern int smp_editor_pos(int t);
+extern const u8 *smp_overview(int k);
+extern int smp_slot_fmt(int k);
+extern int smp_background_edit(int k);
 extern void smp_analyse_cancel(void);
 extern const signed char *smp_hires_low(void);
 extern const signed char *smp_hires_high(void);
@@ -160,6 +164,8 @@ u32 slc_live_sends __attribute__((section(".data"))) = 0;
 #define VOICE_TRACK ((volatile u32 *)0x80005308u)
 #define CTL_FRAME ((volatile u16 *)0x80005E60u)
 static u16 pl_note[16] __attribute__((section(".data")));
+extern volatile u32 slm_voiced, slm_last_voice;
+static u32 seen_slice_key __attribute__((section(".data"))) = 0;
 u32 slc_follows __attribute__((section(".data"))) = 0;
 u32 slc_snaps __attribute__((section(".data"))) = 0;
 static int vzoom __attribute__((section(".data"))) = 0;     /* 0..3: the height x 1, 2, 4, 8 */
@@ -732,6 +738,29 @@ static void editor_labels(void *c, int show_viewport)
     MENU_TEXT(c, MENU_SMALL, 112, 0, 2, "END");
 }
 
+/* The key in SLICES starts a real sample voice. FUNC+YES instead starts
+ * the separate audition mixer, which sends no position. Give that path
+ * priority while held. Never derive a played slice from the key pitch. */
+static void editor_cursor(void *c)
+{
+    if (!visn || slot < 0 || ACTIVE_TRACK != slc_open_track) return;
+    u32 frame;
+    if (pv_on && slc_ns) {
+        const u32 *s = slc_sl + 3 * slc_cur;
+        frame = slc_preview_frame(s[0], s[1], s[2], pv_loop, (FRAMES - pv_at) * 32u);
+    } else {
+        if (track_slot() != slot) return;
+        frame = slc_voice_frame(slc_nfr, smp_editor_pos((int)slc_open_track));
+    }
+    if (frame == ~0u || frame < vis0 || frame - vis0 >= visn) return;
+    int x = fx(frame);
+    if (x < 1) x = 1;
+    if (x > 126) x = 126;
+    /* A solid column with dark shoulders, below the start/end tabs. */
+    clear(c, x - 1, 8, x + 1, 39);
+    vline(c, x, 8, 39, 0);
+}
+
 static void edit_draw(void *c)
 {
     clear(c, 0, 0, 127, 63);
@@ -744,6 +773,8 @@ static void edit_draw(void *c)
     const signed char *low = analysed ? smp_hires_low() : 0;
     const signed char *high = analysed ? smp_hires_high() : 0;
     const signed char *stereo = smp_stereo_overview(slot);
+    const u8 *outline = !analysed && smp_background_edit(slot) ? smp_overview(slot) : 0;
+    int two = stereo || (!analysed && smp_slot_fmt(slot) == 2);
     int yc = 27, h = 19;
     u32 v = visn;
     int exact = fine_ready();
@@ -751,21 +782,27 @@ static void edit_draw(void *c)
                           && (v >> slc_mid_info.shift) >= SLC_WAVE_COLUMNS;
     for (int x = 1; x <= 126; x++) {
         int k = x - 1;
+        if (outline && !local && !exact) {
+            u32 pos = vis0 + slc_partition(v, (u32)k, SLC_WAVE_COLUMNS);
+            int height = outline[slc_ratio(pos, slc_nfr, 100u)] * h / 255;
+            vline(c, x, yc - height, yc + height, 0);
+            continue;
+        }
         if (local) {
             u32 offset = vis0 - slc_mid_info.start;
             u32 first = offset + slc_partition(v, (u32)k, SLC_WAVE_COLUMNS);
             u32 end = offset + slc_partition(v, (u32)k + 1u, SLC_WAVE_COLUMNS);
             u32 lo_bin = first >> slc_mid_info.shift;
             u32 hi_bin = (end > first ? end - 1u : first) >> slc_mid_info.shift;
-            for (int side = 0; side < (stereo ? 2 : 1); side++) {
+            for (int side = 0; side < (two ? 2 : 1); side++) {
                 int lo = 127, hi = -128;
                 for (u32 bin = lo_bin; bin <= hi_bin; bin++) {
                     if (slc_mid_data[side*2][bin] < lo) lo = slc_mid_data[side*2][bin];
                     if (slc_mid_data[side*2+1][bin] > hi) hi = slc_mid_data[side*2+1][bin];
                 }
-                int half = stereo ? 9 : h, center = stereo ? (side ? 17 : 37) : yc;
-                lo = lo * (half << vzoom) / (stereo ? 127 : 128);
-                hi = hi * (half << vzoom) / (stereo ? 127 : 128);
+                int half = two ? 9 : h, center = two ? (side ? 17 : 37) : yc;
+                lo = lo * (half << vzoom) / (two ? 127 : 128);
+                hi = hi * (half << vzoom) / (two ? 127 : 128);
                 vline(c, x, center + (lo < -half ? -half : lo > half ? half : lo),
                             center + (hi > half ? half : hi < -half ? -half : hi), 0);
             }
@@ -822,17 +859,7 @@ static void edit_draw(void *c)
         marker_tab(c, fx(selected[0]), 1);
         marker_tab(c, fx(selected[1]), 0);
     }
-    if (pv_on && slc_ns) {
-        u32 *sl = &slc_sl[3 * slc_cur];
-        u32 frame = slc_preview_frame(sl[0], sl[1], sl[2], pv_loop, (FRAMES - pv_at) * 32u);
-        int xp = frame == 0xffffffffu ? -1 : fx(frame);
-        if (xp >= 2 && xp <= 125)
-            for (int yy = yc - h - 1; yy <= yc + h + 1; yy++) {   /* cleared either side, so */
-                off(c, xp - 1, yy);                              /* it reads over the wave */
-                on(c, xp, yy);
-                off(c, xp + 1, yy);
-            }
-    }
+    editor_cursor(c);
     if (msg && FRAMES - msg_at < 2250u) {
         popup(c, 24, 26, 103, 38);
         LABEL(c, 64, 29, "%s", msg);
@@ -914,6 +941,7 @@ static void edit_open(void)
     dirty = 0;
     for (u32 v = 0; v < 16; v++)                /* v0.62: the notes sounding now are not "played" */
         pl_note[v] = CTL_FRAME[1u + v];
+    seen_slice_key = slm_voiced;
     fv_slot = 0xFFFFFFFFu;
     forget_pages();
     slc_mid_data = 0;
@@ -1067,6 +1095,22 @@ static void edit_poll(void)
     u32 t = slc_open_track;
     if (!KIT || t > 15 || slc_ns < 1)
         return;
+    /* SLICES keys all play the track pitch. Follow a fresh, accepted
+     * voice lock, even if a second key reuses the very same note. */
+    if (seen_slice_key != slm_voiced) {
+        seen_slice_key = slm_voiced;
+        u32 event = slm_last_voice, v = event >> 16;
+        int k = smp_slice_number(event & 255u) - 1;
+        if (v < 16 && VOICE_TRACK[v] == t && k >= 0 && k < slc_ns) {
+            pl_note[v] = CTL_FRAME[1u + v];
+            if (k != slc_cur && !pv_on) {
+                slc_cur = k;
+                follow_view();
+                slc_follows++;
+            }
+            return;
+        }
+    }
     u32 snd = SOUND(t);
     if (SOUND_VALUE(snd, SMP_SLICE_ID) >= 2)    /* SLCE a fixed slice: the notes pick nothing */
         return;
@@ -1139,7 +1183,7 @@ void slc_poll(void)
         wait_go = 0;
         return;
     }
-    if (st == 2) {
+    if (st == 2 || ((wait_for == S_EDIT || wait_made) && smp_background_edit(slot))) {
         if (wait_for == S_GRID && !wait_made)
             make_grid();                        /* TR.DET: at the hits the read found */
         edit_open();                            /* v0.26: on to the editor, as the DT2's */

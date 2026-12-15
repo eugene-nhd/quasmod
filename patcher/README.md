@@ -6,6 +6,7 @@ Supply your own Digitone II OS 1.11, Digitakt II OS 1.17, Machinedrum UW OS 1.63
 
 | Version | Build code | Cleared firmware SHA-256 |
 | --- | --- | --- |
+| [0.648-t29 (newest verified test)](../docs/CHANGELOG-0.648-t29.md) | `dnfw-v0.648-t29.zip` | `20e6e838e093ddceef81ebf2740290865de829c76b29d8f663acb53a36da8743` |
 | [0.648-t28 (test)](../docs/CHANGELOG-0.648-t28.md) | `dnfw-v0.648-t28.zip` | `97aa5e383f7e25459e36ad5873bf1b896a5ed396207c808f5d864eb00e8401f2` |
 | [0.648-t26 (test)](../docs/CHANGELOG-0.648-t26.md) | `dnfw-v0.648-t26.zip` | `d8bbcde8f4b983793381cbd332eacdef0387fb21fcb325c6430402a261bc8e2e` |
 | **0.648 (latest stable)** | `dnfw-v0.648-t2.zip` | `f00ae5e8585a05d0586bc3353abdf55532ff796f7848cfdbe750f0ab49a358f9` |
@@ -39,3 +40,5 @@ python3 scripts/web_bundle.py /path/to/DN2mod-v0648t2-rc7.syx 0.648 MNM-FX-ROUTI
 ```
 
 The stable download is named `DN2mod_v0.648_MNM-FX-ROUTING_OS1.11.syx`. [Patcher build details](../docs/patcher.md)
+
+For T29, select **v0.648-t29 MNMFX (TEST)** under **Test builds**. The Pyodide 0.27.7 worker rebuilt the cleared T29 file byte for byte. The owner confirmed it works on a Digitone II. [Verification and limits](../docs/CHANGELOG-0.648-t29.md#verification-and-limits)

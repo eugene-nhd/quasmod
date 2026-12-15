@@ -435,6 +435,53 @@ def run(cx):
     facts["4 follow: a note on the track's voice picks (note - 24) mod 4; another track's or a fixed SLCE: nothing"] = (
         c1 == 2 and c2 == 1 and c3 == 1 and c4 == 1)
 
+    # Same pitch, two different accepted SLCE locks. No sound or slice-table edit.
+    m.write(VOICE_TRACK, struct.pack(">16I", *vt))
+    locked = []
+    before_table = sl()
+    for raw in (8, 4):
+        put("slm_last_voice", (3 << 16) | raw)
+        put("slm_voiced", long("slm_voiced") + 1)
+        call("slc_poll")
+        locked.append(long("slc_cur"))
+    facts["T29 SLICES: same pitch, two accepted locks, table unchanged"] = locked == [3, 1] and sl() == before_table
+
+    # Feed the firmware real position packets and inspect its 128 x 64 bitmap.
+    # Bit zero of each column is the bottom row. Save the previous guest state.
+    saved = {k: m.read(syms[k], size) for k, size in (("smp_pos",32), ("smp_periods",4), ("smp_pos_at",4))}
+    def overlay(owner, pos, age=0):
+        put("smp_periods", 1000)
+        positions = [65535] * 16
+        positions[owner] = pos
+        m.write(buf, struct.pack(">16H", *positions))
+        call("smp_pos_in", buf)
+        put("smp_periods", 1000 + age)
+        m.write(loading_bitmap, bytes(1024))
+        call("slc_draw", loading_canvas)
+        return struct.unpack(">128Q", m.read(loading_bitmap, 1024))
+    idle = overlay(3, 65535)
+    origin, span = vis()
+    mask = 0xffffffff << 24
+    marks = []
+    for ratio in (1, 3, 2):
+        pos = (origin + span * ratio // 4) * 65534 // n
+        frame = min(n - 1, (pos * n + 32767) // 65534)
+        x = max(1, min(126, (frame - origin) * 126 // span))
+        columns = overlay(3, pos)
+        expected = list(idle)
+        for j in range(x-1, x+2):
+            expected[j] = (idle[j] & ~mask) | (mask if j == x else 0)
+        assert list(columns) == expected, ("position", frame, x, vis(),
+                [(j, hex(a ^ b)) for j, (a,b) in enumerate(zip(columns, expected)) if a != b][:8])
+        marks.append(x)
+    facts["T29 OLED: moving voice cursor, stale, idle and foreign voice controls"] = (
+        marks[0] < marks[2] < marks[1] and overlay(4, pos) == idle and overlay(3, pos, 65) == idle
+        and overlay(3, 65535) == idle)
+    for name, raw in saved.items():
+        m.write(syms[name], raw)
+    m.write(VOICE_TRACK, vt_stock)
+    print("T29 verified cursor columns", marks, flush=True)
+
     # 5. NO closes, the table on the +Drive the editor's last
     last = sl()
     key(12)
@@ -481,6 +528,8 @@ def run(cx):
         if long("slc_state") != 3: break
         ui_pass()
     assert long("slc_state") == 4, "stereo sample did not open in the real slice editor"
+    call("smp_analysis", 0)
+    facts["T29 long stereo: edit before the complete overview"] = d0() == 1
     assert long("slc_ns") == 0, "a new sample must open without fabricated slice markers"
     put("smp_func_held", 1)
     key(15)

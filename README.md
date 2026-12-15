@@ -1,10 +1,10 @@
 # DN2MK2-MNMFX: Monomachine FX and routing for Digitone II
 
-**[v0.648-t28 test build](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648-t28)** · [SysEx](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json) · [Build locally](patcher/) · [Hardware checks](FIRMWARE.md#v0648-t28)
+**[v0.648-t29 · newest verified test build](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648-t29)** · [SysEx](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx.gate.json) · [Build locally](patcher/) · [Hardware checks](FIRMWARE.md#v0648-t29)
 
-T28 adds **SLICES** mode for GRID and SLICE tracks. Play slices with TRIG 1–16, move between pages with PAGE and record SLCE locks live. An unlocked sequencer trig on the same track can no longer take the slice intended for a manual key. [Full changes since T14 and verification results](docs/CHANGELOG-0.648-t28.md)
+**T29 works on a physical Digitone II**, as confirmed by the owner. Open **EDIT SLICE POINTS** in SLICES mode to follow playback while adjusting an endpoint. Long +Drive recordings can be auditioned during loading and edited while the waveform fills in. [Complete changelog since T14](docs/CHANGELOG-0.648-t29.md)
 
-This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. T28 passed the full emulator gate. The stable build remains **v0.648**. Earlier changes are documented for [T26](docs/CHANGELOG-0.648-t26.md) and [T14](docs/CHANGELOG-0.648-t14.md).
+This unofficial fork of [De-Pattern’s DN2mod](https://github.com/De-Pattern/dn2mk2-firmware) targets **Digitone II OS 1.11**. T29 passed the full emulator gate. The stable build remains **v0.648**. Earlier changes are documented for [T28](docs/CHANGELOG-0.648-t28.md), [T26](docs/CHANGELOG-0.648-t26.md) and [T14](docs/CHANGELOG-0.648-t14.md).
 
 - **Six Monomachine effects** in the track FLTR slot include Chorus, Flanger, Phaser, Ring Mod, Reverb and Flt+Dly. FX TRIG restarts the modulation sweep or chokes the reverb tail.
 - **Track routing** saves up to five destinations per track with each pattern. An FX machine lets a track serve as an effects bus.

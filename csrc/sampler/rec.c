@@ -1035,6 +1035,7 @@ int smp_fb_auto_preview __attribute__((section(".data"))) = 0; /* FR-01: session
 static struct fb_auto_state fb_auto __attribute__((section(".data"))) = {0, 0, 0, 0};
 static int fb_pv __attribute__((section(".data"))) = 0;    /* 1 from a slot, 2 from the +Drive */
 extern int smp_lib_preview(int k);
+extern int smp_slot_pending(int k);
 extern void smp_lib_preview_stop(void);
 extern u32 smp_lib_frames(int k);
 extern u32 smp_slot_frames(int k, int *i16);
@@ -1052,6 +1053,7 @@ static int fb_preview(int slot)
 {
     fb_preview_stop();
     int s = smp_fb_store == 1 ? smp_lib_slot_of(slot) : slot;
+    if (smp_fb_store == 1 && smp_slot_pending(s)) s = -1;
     if (s >= 0 && !smp_slot_empty(s)) {
         int i16 = 0;
         u32 fr = smp_slot_frames(s, &i16);

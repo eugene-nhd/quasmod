@@ -7,6 +7,7 @@ Paths on the Mac are under `~/Desktop/sharq/`. Builds before v0.63 are in `FIRMW
 
 | label | version | date | verdict | sha256 | build | what it is |
 |---|---|---|---|---|---|---|
+| B-23 | [v0.648-t29 (test)](../CHANGELOG-0.648-t29.md) | 2026-12-14 | **gate passed, owner confirmed on hardware** | 20e6e838e093ddce | [DN2mod_v0.648-t29_MNMFX_OS1.11.syx](../../handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx) | Slice playhead, +Drive audition priority, background waveform scan and parallel gate |
 | B-22 | [v0.648-t28 (test)](../CHANGELOG-0.648-t28.md) | 2026-12-14 | **cleared in emulation** | `97aa5e383f7e2545` | [DN2mod_v0.648-t28_MNMFX_OS1.11.syx](../../handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) | SLICES playback and recording, including simultaneous live and sequenced notes |
 | B-21 | [v0.648-t27](../CHANGELOG-0.648-t27.md) | 2026-12-13 | **pre-gate**, superseded by T28 | `4d1b76d851a799c4` | private | Initial TRIG MODE SLICES for GRID and SLICE |
 | B-20 | [v0.648-t26 (test)](../CHANGELOG-0.648-t26.md) | 2026-12-13 | **cleared in emulation** | `d8bbcde8f4b98379` | `DN2mod_v0.648-t26_MNMFX_OS1.11.syx` | FX SRC display, routed envelopes, browser and sample-lock response |
