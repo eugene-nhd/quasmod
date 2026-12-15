@@ -55,9 +55,11 @@ NOTE_OFFSET = 2                                  # header word 2 + 2t: the trig'
                                                  # the note cell is a block late)
 MAGIC = 0x5641_0003                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLUSH = 12_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it
-FLOOR = 27_000                                   # the least the guard expects of a voice: its own part (9,100 measured
-                                                 # with everything on) and the flush it may bring, a quarter over
+FLUSH = 27_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it:
+                                                 # 2026-12-14, the solved ladder: 15,072 at worst (mix_am, ladder_dr,
+                                                 # drive, halfband) by instructions, 25,152 with the chip's stalls; was 12,000
+FLOOR = 45_000                                   # the least the guard expects of a voice: its own part (9,100 measured
+                                                 # with everything on) and the flush it may bring, a quarter over (was 27,000)
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
