@@ -1260,7 +1260,12 @@ static void load_poll(void)
         l_chunk_bytes = n;
         l_tries = 0;
         extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes);
+        extern void smp_fl_pv_mark(int k);
+        if (l_kind == K_PREVIEW)
+            smp_fl_pv_mark(1);                              /* fl5: the first chunk read (once a preview) */
         l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n) == 0;
+        if (l_kind == K_PREVIEW && l_fast)
+            smp_fl_pv_mark(2);                              /* fl5: and sent fast */
         job_start(STAGE(0), l_off, l_fast ? 0u : n);    /* sent fast: nothing for the TDM link */
         l_since = 0;
         smp_lstate = L_SEND;
@@ -1278,13 +1283,14 @@ static void load_poll(void)
         l_since = periods;
         smp_lstate = L_VERIFY;
     } else if (smp_lstate == L_VERIFY) {
-        int ok = smp_status(st);
-        if (ok && st[14] == l_vseq) {
-            extern int smp_fl_match(const u16 *h);
+        extern int smp_fl_check(void);
+        int fc = l_fast ? smp_fl_check() : 0;           /* fl5: a fast chunk: 1 in, 0 not yet, -1 failed */
+        int ok = !l_fast && smp_status(st);
+        if (fc > 0 || (ok && st[14] == l_vseq)) {
             u32 a = 0, b = 0;
             if (!l_fast)
                 sums(STAGE(0), l_chunk_bytes / 4u, &a, &b);
-            if (l_fast ? smp_fl_match(st) : (st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b) {
+            if (fc > 0 || ((st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b)) {
                 if (l_kind == K_FRAMES)
                     smp_walk += l_chunk_bytes;
                 if (l_kind == K_FRAMES && l_entry >= 0) {   /* v0.38: the slot's sum runs on */
@@ -1305,8 +1311,8 @@ static void load_poll(void)
                     pv_poll();                              /* fl4: play as soon as it can, not a UI pass later */
                 return;
             }
-        } else if (periods - l_since < 1500u) {
-            return;                                         /* a second for the DSP to answer */
+        } else if (l_fast ? fc == 0 : periods - l_since < 1500u) {
+            return;                                         /* a second for the DSP to answer (fast: smp_fl_check's) */
         }
         smp_retries++;                                      /* wrong, or no answer: again */
         if (l_fast) {                                       /* over the TDM link, and no more fast */
@@ -2648,6 +2654,11 @@ static void lp_poll(void)
         l_entry = -1;
         smp_pv_state = 2;
         smp_lstate = L_READ;
+        extern void smp_fl_pv_mark(int k);
+        extern void smp_fl_turn(void (*step)(void));
+        smp_fl_pv_mark(0);                              /* fl5: its loading begins */
+        if (smp_fl_state == 4)
+            smp_fl_turn(load_poll);                     /* fl5: now, not a UI pass later */
         return;
     }
     if (one_due >= 0) {                              /* the copied slot to the DSP */

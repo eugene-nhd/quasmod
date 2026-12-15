@@ -292,6 +292,9 @@ class Run:
         self.cf = Cf(sec3, self.sh, disk_with(img), **cf_args)
         self.img, self.n, self.tdm_words, self.verifies = img, 0, 0, 0
         self.vseqs = set()
+        # fl5: the loader's sums asks (CMD_LINK SUMS, fast link on) as the DSP sees them: "drop" (an old sequence: never
+        # answered), "overtake" (that, and a later command at once), "look" (answered with another report: wrong)
+        self.mangle, self.left, self.mangled, self.asks, self.last_seq, self.seen = None, 0, set(), [], 0, set()
         for k in range(6):
             self.sh.poke(dsp.SMP_POOL_DDR + SM.CMD_OFFSET + 4 * k, 0)
 
@@ -300,6 +303,24 @@ class Run:
         p = cf.tdm(self.n & 1)
         if p:
             off, words = p
+            if off == SM.CMD_OFFSET // 4 and len(words) >= 3:
+                words, s = list(words), words[0]
+                if words[1] == SM.CMD_LINK and words[2] == T.SUMS and cf.get("smp_fl_state") == 4:
+                    if s not in self.seen:                      # (not the self-test's, still repeated after it)
+                        self.asks.append((s, self.n))
+                        if self.mangle and self.left > 0:
+                            self.left -= 1
+                            self.mangled.add(s)
+                            if self.mangle == "overtake":
+                                cf.call("smp_command", SM.CMD_LINK, T.LOOK, 0, 0, 0)
+                if s in self.mangled:
+                    if self.mangle == "look":
+                        words[2] = T.LOOK
+                    else:
+                        words[0] = self.last_seq
+                else:
+                    self.last_seq = s
+                self.seen.add(s)
             if off != SM.CMD_OFFSET // 4:
                 self.tdm_words += len(words)
             elif len(words) >= 2 and words[1] == SM.CMD_VERIFY and words[0] not in self.vseqs:
@@ -355,10 +376,11 @@ def main_() -> int:
 
     def report(r):
         p = _unpack7(r.cf.sysex(_request(32, b"\x00"))[6:-1])
-        return struct.unpack(">22I", p[4:4 + 88]) if len(p) >= 92 and p[3] == 0 else None
+        return struct.unpack(">32I", p[4:4 + 128]) if len(p) >= 132 and p[3] == 0 else None
 
-    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, budget=None, sums=None, **args):
+    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, budget=None, sums=None, mangle=None, left=0, **args):
         r = Run(sec3, sec7, img, fault, **args)
+        r.mangle, r.left = mangle, left
         if sums is not None:                                            # the receiver's sums wrong from the start
             r.sh.poke(T.WORDS["SUM_A"], sums)
         if budget is not None:
@@ -377,8 +399,9 @@ def main_() -> int:
     check("  report: as many steps as turns", q is not None and q[8] == q[9] and q[7] == 0, f"{q and q[7:]}")
     r = scenario("good wires", fast_min=frames)
     q = report(r)
-    check("  report: budget 30 ms; more steps than turns; time in reading and checking; 22 words, no previews yet", q is not None
-          and q[7] == 30000 and q[9] > q[8] and q[10] > 0 and q[12] > 0 and q[17:21] == (0, 0, 0, 0), f"{q and q[7:]}")
+    check("  report: budget 30 ms; more steps than turns; time in reading and checking; 32 words, no previews yet, no checks asked again",
+          q is not None and q[7] == 30000 and q[9] > q[8] and q[10] > 0 and q[12] > 0 and q[17:21] == (0, 0, 0, 0)
+          and q[22:32] == (0,) * 10, f"{q and q[7:]}")
     sa, sb = r.sh.word(T.WORDS["SUM_A"]), r.sh.word(T.WORDS["SUM_B"])
     check("  the receiver's sums are not zero, and its refused count is", sa != 0 and sb != 0 and r.sh.word(T.WORDS["REFUSED"]) == 0, f"{sa:#x} {sb:#x}")
     rep5 = _unpack7(r.cf.sysex(_request(32, b"\x05\x3c"))[6:-1])
@@ -407,6 +430,27 @@ def main_() -> int:
           " plus the self-test's one)", good_c >= frames and good_v == tdm.verifies - good_c + 1,
           f"fast {good_v}, TDM only {tdm.verifies}, {good_c} chunks fast")
     scenario("the receiver's sums wrong (the self-test's second check)", want_state=-1, want_why=10, sums=0x1234)
+
+    def gap(r):                                                         # periods from the first (mangled) ask to the next
+        return r.asks[1][1] - r.asks[0][1] if len(r.asks) > 1 else None
+    r = scenario("fl5: a check's answer never comes: asked again after 100 ms, stays fast", fast_min=frames, mangle="drop", left=1)
+    q = report(r)
+    check("  asked again once, about 150 periods on", q is not None and q[22:24] == (1, 0) and gap(r) is not None and 150 <= gap(r) < 200,
+          f"{q and q[22:24]}, gap {gap(r)}")
+    r = scenario("fl5: a check's answer overtaken by a later command: asked again at once, stays fast", fast_min=frames,
+                 mangle="overtake", left=1)
+    q = report(r)
+    check("  asked again once, well before 100 ms", q is not None and q[22:24] == (1, 0) and gap(r) is not None and gap(r) < 100,
+          f"{q and q[22:24]}, gap {gap(r)}")
+    r = scenario("fl5: a wrong answer once: asked again, right, stays fast", fast_min=frames, mangle="look", left=1)
+    q = report(r)
+    check("  asked again once after a wrong answer", q is not None and q[22:24] == (0, 1), f"{q and q[22:24]}")
+    r = scenario("fl5: wrong twice: the chunk goes again over TDM, fast link off (a chunk arrived changed)", want_state=-1, want_why=8,
+                 mangle="look", left=2)
+    check("  one fallback", r.cf.get("smp_fl_fallbacks") == 1)
+    r = scenario("fl5: never answered: gives up after 10 asks, over TDM, fast link off (stopped answering)", want_state=-1, want_why=11,
+                 mangle="drop", left=99)
+    check("  one fallback, 11 asks, about a second", r.cf.get("smp_fl_fallbacks") == 1 and len(r.asks) == 11, f"{len(r.asks)} asks")
     scenario("data line 2 stuck at 1", Fault(stuck={2: 1}), want_state=-1, want_why=6)
     scenario("no clock (the test page never arrives: its check finds old memory)", Fault(clock=False), want_state=-1, want_why=6)
     scenario("ready stuck at 0", Fault(ready=0), want_state=-1, want_why=4)

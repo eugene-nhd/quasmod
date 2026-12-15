@@ -4,6 +4,8 @@
  * fl4: a fast chunk is checked by the receiver's running sums (lp0_rx.asm: a += w, b += a over each page's tag and kept
  * words, since power-on), asked for with CMD_LINK op SUMS and compared with this side's (smp_fl_match), instead of a
  * separate CMD_VERIFY pass over the pool. The self-test checks both: VERIFY of its page, then the sums.
+ * fl5: a lost answer (another command's report took its place, or none came) is asked for again, and a wrong one once
+ * more, before a chunk counts as failed (smp_fl_check); the sums run over everything sent, so it is the same question.
  *
  * At power-on, after the RAM check, a self-test (smp_fl_poll) decides: the pins as found on the unit, the receiver
  * started (dnfw.sampler.fastlink), the ready line up, and one test page at 398 MB in that checks out. Anything else
@@ -53,7 +55,8 @@ static u32 fl_since __attribute__((section(".data"))) = 0, fl_t0 __attribute__((
 static u32 fl_a __attribute__((section(".data"))) = 0, fl_b __attribute__((section(".data"))) = 0;
 static u32 fl_sa __attribute__((section(".data"))) = 0, fl_sb __attribute__((section(".data"))) = 0;  /* the receiver's sums, as they should be */
 
-enum { WHY_PINS = 1, WHY_DRIVER, WHY_SILENT, WHY_READY, WHY_SEND, WHY_SUMS, WHY_NO_CHECK, WHY_CHECK_FAILED, WHY_ASKED, WHY_RX_SUMS };
+enum { WHY_PINS = 1, WHY_DRIVER, WHY_SILENT, WHY_READY, WHY_SEND, WHY_SUMS, WHY_NO_CHECK, WHY_CHECK_FAILED, WHY_ASKED, WHY_RX_SUMS,
+       WHY_NO_ANSWER };
 
 static void fl_off(u32 why)
 {
@@ -127,9 +130,32 @@ int smp_fl_send(const u8 *buf, u32 off, u32 bytes)
 
 /* fl4: ask the receiver for its sums (CMD_LINK op SUMS) -> the command's sequence; then, given its status words,
  * whether every page sent fast so far arrived as sent (a refused page is missing from its sums too) */
+static u32 ck_seq __attribute__((section(".data"))) = 0, ck_t __attribute__((section(".data"))) = 0;
+static u32 ck_asks __attribute__((section(".data"))) = 0, ck_wrong __attribute__((section(".data"))) = 0;
+static int ck_lost __attribute__((section(".data"))) = 0;      /* the last failure: no answer (1) or wrong twice (0) */
+u32 smp_fl_reasked __attribute__((section(".data"))) = 0;     /* fl5: asked again, an answer lost */
+u32 smp_fl_rewrong __attribute__((section(".data"))) = 0;     /* fl5: asked again after a wrong answer */
+#define ASK_AGAIN 150u                          /* periods (100 ms) without its answer: ask again */
+#define ASKS 10u                                /* and at most this many times (about 1 s, as the TDM link's wait) */
+
 u32 smp_fl_ask(void)
 {
-    return smp_command(CMD_LINK, SUMS, 0, 0, 0);
+    ck_seq = smp_command(CMD_LINK, SUMS, 0, 0, 0);
+    ck_t = smp_periods;
+    ck_asks = 0;
+    ck_wrong = 0;
+    return ck_seq;
+}
+
+static int ask_again(void)
+{
+    if (++ck_asks > ASKS) {
+        ck_lost = 1;
+        return -1;
+    }
+    ck_seq = smp_command(CMD_LINK, SUMS, 0, 0, 0);
+    ck_t = smp_periods;
+    return 0;
 }
 
 int smp_fl_match(const u16 *h)
@@ -137,16 +163,55 @@ int smp_fl_match(const u16 *h)
     return (h[10] | (u32)h[11] << 16) == fl_sa && (h[12] | (u32)h[13] << 16) == fl_sb;
 }
 
+/* fl5: link.c's L_VERIFY of a fast chunk, each step: 1 it arrived as sent, 0 not known yet, -1 it failed. The status
+ * words carry the latest command's report: another command after ours (a preview started or stopped) replaces it.
+ * A later sequence there, or nothing in ASK_AGAIN, asks again; a wrong answer is asked once more (a report taken
+ * before the last page was filed would be right the second time; a changed page stays in the sums). */
+int smp_fl_check(void)
+{
+    u16 h[16];
+    if (!smp_status(h))
+        return smp_periods - ck_t < ASK_AGAIN ? 0 : (smp_fl_reasked++, ask_again());
+    u16 d = (u16)(h[14] - (u16)ck_seq);
+    if (d == 0) {
+        if (smp_fl_match(h))
+            return 1;
+        if (++ck_wrong > 1) {
+            ck_lost = 0;
+            return -1;
+        }
+        smp_fl_rewrong++;
+        return ask_again();
+    }
+    if (d < 0x8000u || smp_periods - ck_t >= ASK_AGAIN) {      /* overtaken by a later command, or nothing yet */
+        smp_fl_reasked++;
+        return ask_again();
+    }
+    return 0;
+}
+
 /* fl4: preview start times (smp_lib_preview asks; link.c's pv_poll starts it playing), fast and over TDM */
 static u32 pv_t0 __attribute__((section(".data"))) = 0;
 static int pv_fast __attribute__((section(".data"))) = 0;
 static u32 pv_n[2] __attribute__((section(".data"))) = {0, 0}, pv_us[2] __attribute__((section(".data"))) = {0, 0};
 static u32 pv_last __attribute__((section(".data"))) = 0;
+static u32 pv_at[3] __attribute__((section(".data"))) = {0, 0, 0};     /* fl5: this one's loading began, read, sent */
+static u32 pv_ph[4] __attribute__((section(".data"))) = {0, 0, 0, 0};  /* fl5: fast ones in all, us, by phase */
+static u32 pv_lph[4] __attribute__((section(".data"))) = {0, 0, 0, 0}; /* fl5: the last one's */
 
 void smp_fl_pv_asked(void)
 {
     pv_t0 = TICKS;
     pv_fast = smp_fl_state == 4;
+    for (int k = 0; k < 3; k++)
+        pv_at[k] = 0;
+}
+
+/* fl5: link.c marks the preview's first chunk: 0 its loading began, 1 read from the +Drive, 2 sent */
+void smp_fl_pv_mark(int k)
+{
+    if (k >= 0 && k < 3 && !pv_at[k])
+        pv_at[k] = TICKS | 1u;
 }
 
 void smp_fl_pv_started(void)
@@ -155,13 +220,20 @@ void smp_fl_pv_started(void)
     pv_n[pv_fast && smp_fl_state == 4]++;
     pv_us[pv_fast && smp_fl_state == 4] += t;
     pv_last = t;
+    u32 at[5] = {pv_t0 | 1u, pv_at[0], pv_at[1], pv_at[2], TICKS | 1u};
+    for (int k = 0; k < 4; k++) {               /* waiting to begin, reading, sending, the check and the play */
+        pv_lph[k] = at[k] && at[k + 1] ? (at[k + 1] - at[k]) / US : 0u;
+        if (pv_fast && smp_fl_state == 4)
+            pv_ph[k] += pv_lph[k];
+    }
 }
 
 void smp_fl_failed(void)                        /* a fast chunk's check failed: the rest over the TDM link */
 {
     smp_fl_fallbacks++;
     if (smp_fl_state == 4)
-        fl_off(WHY_CHECK_FAILED);
+        fl_off(ck_lost ? WHY_NO_ANSWER : WHY_CHECK_FAILED);
+    ck_lost = 0;
 }
 
 static int late(void)
@@ -322,7 +394,9 @@ static u32 put4(u8 *rp, u32 r, u32 v)
  * every sample (link.c does it), 5 u8 ms: the turn's budget (0..200) -> u32 state, why, chunks, pages, us sending,
  * fallbacks, periods now, budget us, turns, steps, us in read (and send), us waiting to file, us waiting for the
  * check, the longest turn us, gaps, us between turns, the longest gap us; fl4: previews started fast, their us in all,
- * previews started over TDM, their us in all, the last one's us (from FUNC + YES to playing) */
+ * previews started over TDM, their us in all, the last one's us (from FUNC + YES to playing); fl5: checks asked again
+ * (an answer lost), asked again (a wrong answer), the fast previews' us in all by phase (waiting to begin, reading
+ * the first chunk, sending it, its check and the play), the last preview's four phases (0: a phase not reached) */
 u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
 {
     u32 op = n >= 4 ? rq[3] : 0xFFu;
@@ -357,5 +431,12 @@ u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
     r = put4(rp, r, pv_us[1]);
     r = put4(rp, r, pv_n[0]);
     r = put4(rp, r, pv_us[0]);
-    return put4(rp, r, pv_last);
+    r = put4(rp, r, pv_last);
+    r = put4(rp, r, smp_fl_reasked);            /* fl5 */
+    r = put4(rp, r, smp_fl_rewrong);
+    for (int k = 0; k < 4; k++)
+        r = put4(rp, r, pv_ph[k]);
+    for (int k = 0; k < 3; k++)
+        r = put4(rp, r, pv_lph[k]);
+    return put4(rp, r, pv_lph[3]);
 }
