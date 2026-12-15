@@ -954,6 +954,67 @@ static int slot_range(u32 k)
     return 1;
 }
 
+/* The sample in use loads next (Eugene, 2026-12-15: a sample assigned behind a long one in the
+ * pool stayed silent, its slices too, until the walk reached it). While the pool loads, the
+ * active track's SAMP, once it has rested WANT_REST, goes ahead of the walk: the slot loading
+ * is parked between two checked chunks and resumed after it. Then the walk's order (the
+ * kit's sample tracks first, load_order). One slot is parked at most: another SAMP wanted meanwhile waits for
+ * the jumped-to slot's end. Only the order changes: every slot is still read, sent and checked
+ * as before, its entry after its frames. */
+#define WANT_REST 375u                          /* periods (1500 a second): 0.25 s, so a scroll through the list does not churn */
+#define L_UI_TRACK (*(volatile u8 *)0x42431A6Cu)
+static u32 l_taken[4] __attribute__((section(".data")));   /* slots the walk has had */
+static u32 sus[6] __attribute__((section(".data"))) = {0xFFFFFFFFu};   /* the parked slot: entry, off, end, sa, sb, span */
+#define sus_entry (*(int *)&sus[0])
+static int want_was __attribute__((section(".data"))) = -1;
+static u32 want_at __attribute__((section(".data"))) = 0;
+
+static int taken(int k) { return l_taken[(u32)k >> 5] >> (k & 31) & 1u; }
+static void take(int k) { l_taken[(u32)k >> 5] |= 1u << (k & 31); }
+
+static int track_slot(int t)                   /* a sample track's slot, or -1 */
+{
+    int ty = L_TYPE(t), s = smp_samp_of(t);
+    return ty < 8 || ty > 13 || s < 1 || s > POOL_SLOTS ? -1 : s - 1;
+}
+
+/* the active track's slot, once rested, if the walk has yet to load it (or parked it) */
+static int ui_want(void)
+{
+    if (l_slot > POOL_SLOTS)
+        return -1;
+    int s = track_slot(L_UI_TRACK & 15);
+    if (s != want_was) {
+        want_was = s;
+        want_at = periods;
+    }
+    return s >= 0 && periods - want_at >= WANT_REST && (!taken(s) || s == sus_entry) ? s : -1;
+}
+
+static void park_swap(void)
+{
+    static u32 *const lv[6] = {(u32 *)&l_entry, &l_off, &l_end, &l_sa, &l_sb, &l_span_lo};
+    for (int i = 0; i < 6; i++) {
+        u32 t = *lv[i];
+        *lv[i] = sus[i];
+        sus[i] = t;
+    }
+    l_kind = K_FRAMES;
+}
+
+static int next_range(void);
+/* between two checked chunks of a walk slot's frames: W wanted instead -> -1 not, else
+ * next_range's answer */
+static int preempt(void)
+{
+    int w = ui_want();
+    if (w < 0 || w == l_entry || l_kind != K_FRAMES || l_entry < 0 || l_off >= l_end
+        || (sus_entry >= 0 && w != sus_entry))  /* one parked at most: W waits for this slot's end */
+        return -1;
+    park_swap();                                /* the parked one back, or none (l_entry -1) */
+    return l_entry >= 0 || next_range();        /* (l_kind K_FRAMES, l_entry -1: on to the walk) */
+}
+
 static int next_range(void)
 {
     if (smp_tables == 1 && l_kind != K_TABLES && l_kind != K_READY) {
@@ -1004,9 +1065,27 @@ static int next_range(void)
     }
     if (l_slot == 0 && !l_order_ok)
         load_order();
-    while (l_slot < POOL_SLOTS)
-        if (slot_range(smp_l_order[l_slot++]))
+    if (l_slot <= POOL_SLOTS) {                 /* the walk: the sample in use first */
+        int w = ui_want();
+        if (w >= 0 && w != sus_entry) {         /* (ui_want: not taken) */
+            take(w);
+            if (slot_range((u32)w))
+                return 1;
+        }
+        if (sus_entry >= 0) {                   /* the parked slot, before the rest */
+            park_swap();                        /* (what it parks, nothing, is dropped) */
+            sus_entry = -1;
             return 1;
+        }
+    }
+    while (l_slot < POOL_SLOTS) {
+        int k = smp_l_order[l_slot++];
+        if (taken(k))
+            continue;
+        take(k);
+        if (slot_range((u32)k))
+            return 1;
+    }
     if (l_slot == POOL_SLOTS && area_due) {     /* v0.23: the slice area, before the page */
         area_due = 0;
         if (smp_area_ok()) {
@@ -1186,6 +1265,9 @@ void smp_load(void)                             /* load (again) whatever the ima
     l_kind = K_BLANK;
     l_entry = -1;
     l_end = 0;
+    for (u32 k = 0; k < 4; k++)                 /* the walk starts over: nothing had, nothing parked */
+        l_taken[k] = 0;
+    sus_entry = -1;
     smp_lstate = next_range() ? L_READ : L_DONE;
 }
 
@@ -1342,6 +1424,11 @@ static void load_poll(void)
                     smp_head_due = 1;                       /* v0.38: a live entry: its count next */
                 if (l_kind == K_HEAD && l_off >= l_end)
                     smp_heads++;
+                int jumped = l_off < l_end ? preempt() : -1;     /* the sample in use first */
+                if (jumped >= 0) {
+                    smp_lstate = jumped ? L_READ : L_DONE;
+                    return;
+                }
                 smp_lstate = l_off < l_end || (l_kind != K_PREVIEW && next_range()) ? L_READ : L_DONE;
                 return;
             }
@@ -2638,7 +2725,7 @@ static void pv_poll(void)
  * it can actually play from the project. */
 int smp_slot_pending(int s)
 {
-    return s >= 0 && (s == one_due || s == held_entry ||
+    return s >= 0 && (s == one_due || s == held_entry || s == sus_entry ||
             (smp_lstate != L_DONE && smp_lstate != L_IDLE &&
              ((l_kind == K_FRAMES && l_entry == s) ||
               (l_kind == K_ENTRY && l_off == 8u + 16u * (u32)s))));
@@ -2968,6 +3055,7 @@ void smp_pl_quiesce(void)
     one_due = -1;
     analyse_drop(-1);
     held_entry = -1;
+    sus_entry = -1;
     push_slot = -1;
     for (int k = 0; k < 4; k++)
         push_more[k] = 0;

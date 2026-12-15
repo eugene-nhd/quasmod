@@ -675,10 +675,9 @@ static void waveform(void *c, int slot, int x0, int cy)
     const u8 *ov = slot >= 1 ? smp_overview(slot - 1) : 0;
     if (!ov) {
         hline(c, x0, x0 + SRC_WAVE_COLUMNS - 1, cy, 1);
+        if (smp_lst_open || smp_fb_open)        /* the list over it: the line only, no text cut in half */
+            return;
         int bx = x0 + SRC_WAVE_COLUMNS / 2;
-        for (int y = cy - 4; y <= cy + 4; y++)
-            for (int x = bx - 24; x <= bx + 24; x++)
-                SET_PIXEL(c, x, y, 0);
         int named = slot >= 1 && slot <= smp_count() && smp_name(slot - 1)[0];
         int loading = named && smp_lstate != 0 && smp_lstate != 4;
         extern u32 smp_walk, smp_walk_total;    /* v0.31: how far the pool's load is */
@@ -697,8 +696,14 @@ static void waveform(void *c, int slot, int x0, int cy)
             pc[i++] = '%';
             pc[i] = 0;
         }
-        TEXT(c, FONT, bx, cy - 3, CENTRED, slot < 1 ? "OFF"
-             : loading ? (smp_walk_total ? pc : "LOADING") : "EMPTY");
+        const char *t = slot < 1 ? "OFF" : loading ? (smp_walk_total ? pc : "LOADING") : "EMPTY";
+        int hw = 2;                             /* the line cleared under the whole text: 7 px a character at most */
+        for (const char *q = t; *q; q++)        /* (v0.31's 49 px fit LOADING, not LOADING 37%) */
+            hw += 4;
+        for (int y = cy - 4; y <= cy + 4; y++)
+            for (int x = bx - hw; x <= bx + hw; x++)
+                SET_PIXEL(c, x, y, 0);
+        TEXT(c, FONT, bx, cy - 3, CENTRED, "%s", t);
         return;
     }
     for (int k = 0; k < SRC_WAVE_COLUMNS; k++) {
