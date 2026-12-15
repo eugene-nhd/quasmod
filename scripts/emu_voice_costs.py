@@ -52,7 +52,7 @@ def group_tracks(group: str) -> dict:
     if group == "mnmDX":                                                    # 0.648-t17: the same, heaviest, top note
         return {4 + i: ("mnmx", k) for i, k in enumerate(range(10, 13))}
     if group.startswith("va"):                                              # ep/va: N VA voices of a panel of VA_PANELS
-        return {t: ("va", group.rstrip("0123456789")) for t in range(1, 1 + int(group.lstrip("vapx")))}
+        return {t: ("va", group.rstrip("0123456789")) for t in range(1, 1 + int(group.lstrip("vapxi")))}
     if group == "smpA":
         return {4 + i: ("smp", n) for i, n in enumerate(SMP_NAMES[:3])}
     if group == "smpB":
@@ -62,6 +62,7 @@ def group_tracks(group: str) -> dict:
 
 VA_PANELS = {                                           # one oscillator; a usual full sound; every part at its dearest
     "va": dict(PW1=30, RES=100, DEP=40, SHP=3, FRQ=90),
+    "vai": dict(),                                      # never played: what idle VA tracks cost
     "vap": dict(PW1=30, RES=100, DEP=40, SHP=3, FRQ=70, WAV2="PULS", LEV2=100, FIN2=8, SUB1="1OCT", DRFT=30, PWM2=30),
     "vax": dict(WAV1="PULS", WAV2="SAW", PW2=30, LEV2=100, SUB1="2PUL", SUB2="2PUL", PWM1=60, PWM2=60, SMD="METAL",
                 AM1=1, AM2=1, NLEV=80, NCOL=-30, NFAD=20, NSH=127, OVR=40, RES=100, FRQ=90, DEP=40, SHP=3, DRFT=64, BND=30,
@@ -92,7 +93,7 @@ def install(tracks: dict, rec: list) -> None:
                 else:
                     f.header(FR.MACHINE, t, SM.TYPE_OF[k])
                     f.sound(t, {**machines.get(1, {}), R.TUN1: R.TUN1_ZERO, **R.smp_words({SM.SAMP_REC: 4})})
-                if noted:
+                if noted and not (kind == "va" and k == "vai"):
                     f.trigger(t)
             for v in range(16):
                 f.put(0xA5A + 2 * v, v)
