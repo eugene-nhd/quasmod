@@ -718,9 +718,9 @@ static void editor_labels(void *c, int show_viewport)
     invert_band(c, 0, 126, 57, 63);
     off(c, 0, 63); off(c, 126, 63); off(c, 0, 57); off(c, 126, 57);
 
-    if (show_viewport) {
-        int left = slc_ratio(vis0, slc_nfr, 127u);
-        int right = slc_ratio(vis0 + visn, slc_nfr, 127u);
+    if (show_viewport) {                        /* where the knobs are */
+        int left = slc_ratio(view0, slc_nfr, 127u);
+        int right = slc_ratio(view0 + view_n(), slc_nfr, 127u);
         for (int x = left; x < right || x == left; x++)
             vline(c, x, 50 + (1 - (x & 1)), 54, 1);
     } else {
