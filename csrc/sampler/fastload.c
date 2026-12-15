@@ -42,7 +42,7 @@ int smp_fl_state __attribute__((section(".data"))) = 0;
 u32 smp_fl_why __attribute__((section(".data"))) = 0;
 u32 smp_fl_chunks __attribute__((section(".data"))) = 0;       /* chunks sent fast */
 u32 smp_fl_pages __attribute__((section(".data"))) = 0;
-u32 smp_fl_ticks __attribute__((section(".data"))) = 0;        /* sending them, in all */
+u32 smp_fl_us __attribute__((section(".data"))) = 0;           /* sending them, in all (us) */
 u32 smp_fl_fallbacks __attribute__((section(".data"))) = 0;    /* fast chunks whose check failed */
 u32 smp_fl_spoil __attribute__((section(".data"))) = 0;        /* the test page's: spoil the next page sent */
 static u32 fl_seq __attribute__((section(".data"))) = 0;
@@ -97,7 +97,7 @@ static int send_pages(const u8 *buf, u32 off, u32 bytes)
         while (TICKS - t1 < GAP)
             ;
     }
-    smp_fl_ticks += TICKS - t0;
+    smp_fl_us += (TICKS - t0) / US;
     return 0;
 }
 
@@ -125,6 +125,58 @@ void smp_fl_failed(void)                        /* a fast chunk's check failed: 
 static int late(void)
 {
     return smp_periods - fl_since > WAIT || TICKS - fl_t0 > WAIT_TICKS;
+}
+
+/* -- the loader's turn (link.c's smp_boot calls this instead of load_poll): while the fast link carries the
+ * chunks, load_poll's steps go on in the same UI pass until BUDGET has passed (the step that crosses it ends;
+ * a chunk's read and send are one step, about 20 ms). Budget 0: one step a pass, as before. Anything else
+ * (the TDM link, the directory, a retry): one step a pass, as before. And the numbers to find where the time goes. */
+u32 smp_fl_budget_us __attribute__((section(".data"))) = 20000u;
+static u32 st_turns __attribute__((section(".data"))) = 0, st_steps __attribute__((section(".data"))) = 0;
+static u32 st_us[5] __attribute__((section(".data"))) = {0, 0, 0, 0, 0};     /* by the loader's state at the step */
+static u32 st_turn_max __attribute__((section(".data"))) = 0;
+static u32 st_gaps __attribute__((section(".data"))) = 0, st_gap_us __attribute__((section(".data"))) = 0;
+static u32 st_gap_max __attribute__((section(".data"))) = 0, st_last __attribute__((section(".data"))) = 0;
+static int st_was __attribute__((section(".data"))) = 0;
+
+void smp_fl_turn(void (*step)(void))
+{
+    extern int smp_lstate;
+    extern int smp_load_fast_busy(void);
+    if (smp_lstate < 1 || smp_lstate > 3) {     /* idle or done: as before */
+        step();
+        st_was = 0;
+        return;
+    }
+    u32 t0 = TICKS, ticks[5];
+    for (int k = 0; k < 5; k++)              /* (a loop: no memset in this build) */
+        ticks[k] = 0;
+    if (st_was) {                               /* the rest of the UI pass, between two turns */
+        u32 g = (t0 - st_last) / US;
+        st_gaps++;
+        st_gap_us += g;
+        if (g > st_gap_max)
+            st_gap_max = g;
+    }
+    for (;;) {
+        int s = smp_lstate;
+        u32 a = TICKS;
+        step();
+        u32 b = TICKS;
+        if (s >= 0 && s < 5)
+            ticks[s] += b - a;
+        st_steps++;
+        if (smp_fl_state != 4 || !smp_load_fast_busy() || b - t0 >= smp_fl_budget_us * US)
+            break;
+    }
+    for (int k = 0; k < 5; k++)
+        st_us[k] += ticks[k] / US;
+    st_last = TICKS;
+    u32 t = (st_last - t0) / US;
+    st_turns++;
+    if (t > st_turn_max)
+        st_turn_max = t;
+    st_was = smp_lstate >= 1 && smp_lstate <= 3;
 }
 
 static int answered(u16 *h)
@@ -206,14 +258,18 @@ static u32 put4(u8 *rp, u32 r, u32 v)
 }
 
 /* SysEx 32 (link.c): u8 operation: 0 report, 1 off until power-off, 2 spoil the next page sent (one bit), 3 reload
- * every sample (link.c does it) -> u32 state, why, chunks, pages, ticks sending, fallbacks, periods now */
+ * every sample (link.c does it), 5 u8 ms: the turn's budget (0..200) -> u32 state, why, chunks, pages, us sending,
+ * fallbacks, periods now, budget us, turns, steps, us in read (and send), us waiting to file, us waiting for the
+ * check, the longest turn us, gaps, us between turns, the longest gap us */
 u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
 {
     u32 op = n >= 4 ? rq[3] : 0xFFu;
-    if (op > 3u) {
+    if (op == 4u || op > 5u || (op == 5u && (n < 5 || rq[4] > 200u))) {
         *st = 1;
         return r;
     }
+    if (op == 5u)
+        smp_fl_budget_us = rq[4] * 1000u;
     if (op == 1u && smp_fl_state == 4)
         fl_off(WHY_ASKED);
     if (op == 2u)
@@ -222,7 +278,17 @@ u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
     r = put4(rp, r, smp_fl_why);
     r = put4(rp, r, smp_fl_chunks);
     r = put4(rp, r, smp_fl_pages);
-    r = put4(rp, r, smp_fl_ticks);
+    r = put4(rp, r, smp_fl_us);
     r = put4(rp, r, smp_fl_fallbacks);
-    return put4(rp, r, smp_periods);
+    r = put4(rp, r, smp_periods);
+    r = put4(rp, r, smp_fl_budget_us);
+    r = put4(rp, r, st_turns);
+    r = put4(rp, r, st_steps);
+    r = put4(rp, r, st_us[1]);
+    r = put4(rp, r, st_us[2]);
+    r = put4(rp, r, st_us[3]);
+    r = put4(rp, r, st_turn_max);
+    r = put4(rp, r, st_gaps);
+    r = put4(rp, r, st_gap_us);
+    return put4(rp, r, st_gap_max);
 }

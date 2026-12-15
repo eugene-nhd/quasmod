@@ -227,7 +227,7 @@ class Cf:
         self.sent.append(bytes(uc.mem_read(b, n)))
 
     def _time(self, uc, t, a, s, v, d):
-        self.ticks += 400
+        self.ticks += 2000                                              # (fast: a turn's spin ends by its budget here)
         uc.mem_write(0xFC07000C, struct.pack(">I", self.ticks & 0xFFFFFFFF))
 
     def _ready(self, uc, t, a, s, v, d):
@@ -349,8 +349,14 @@ def main_() -> int:
         return f"fast link {r.cf.get('smp_fl_state')} (why {r.cf.get('smp_fl_why')}), {r.cf.get('smp_fl_chunks')} chunks fast, " \
                f"{r.cf.get('smp_fl_fallbacks')} fallbacks, {r.tdm_words} words over TDM, retries {r.cf.get('smp_retries')}"
 
-    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, **args):
+    def report(r):
+        p = _unpack7(r.cf.sysex(_request(32, b"\x00"))[6:-1])
+        return struct.unpack(">17I", p[4:4 + 68]) if len(p) >= 72 and p[3] == 0 else None
+
+    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, budget=None, **args):
         r = Run(sec3, sec7, img, fault, **args)
+        if budget is not None:
+            r.cf.put("smp_fl_budget_us", budget)
         n = r.until_loaded()
         w = r.wrong() if n else ["not loaded"]
         check(f"{name}: loads, every word right", n is not None and not w, f"{n} periods; {state(r)}")
@@ -360,7 +366,17 @@ def main_() -> int:
             check(f"  at least {fast_min} chunks fast", r.cf.get("smp_fl_chunks") >= fast_min)
         return r
 
+    r = scenario("good wires, one step a turn (budget 0)", fast_min=frames, budget=0)
+    q = report(r)
+    check("  report: as many steps as turns", q is not None and q[8] == q[9] and q[7] == 0, f"{q and q[7:]}")
     r = scenario("good wires", fast_min=frames)
+    q = report(r)
+    check("  report: budget 20 ms; more steps than turns; time in reading and checking", q is not None and q[7] == 20000
+          and q[9] > q[8] and q[10] > 0 and q[12] > 0, f"{q and q[7:]}")
+    rep5 = _unpack7(r.cf.sysex(_request(32, b"\x05\x3c"))[6:-1])
+    check("SysEx 32, 5: the budget set to 60 ms", rep5[3] == 0 and struct.unpack(">I", rep5[4 + 28:4 + 32])[0] == 60000)
+    check("  refused: a budget over 200 ms, and a missing one",
+          _status(r.cf.sysex(_request(32, b"\x05\xc9"))) == 1 and _status(r.cf.sysex(_request(32, b"\x05"))) == 1)
     check("  the frames did not go over the TDM link", r.tdm_words < 4096, f"{r.tdm_words} words")
     check("  the self-test page is in place, and nothing past it", r.sh.word(dsp.SMP_POOL_DDR + T.TEST_SECTOR * 512 + 4092) != 0)
     good = r

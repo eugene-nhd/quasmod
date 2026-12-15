@@ -1317,6 +1317,14 @@ static void load_poll(void)
     }
 }
 
+/* fastload.c: the chunk in hand goes, or the next will go, over the fast link (its turn may go on) */
+int smp_load_fast_busy(void)
+{
+    if (smp_lstate == L_READ)
+        return l_kind == K_FRAMES || l_kind == K_PREVIEW;
+    return (smp_lstate == L_SEND || smp_lstate == L_VERIFY) && l_fast;
+}
+
 /* -- saving the recorder's slots to the image ------------------------------------------------ */
 
 extern int rec_state;
@@ -2854,7 +2862,8 @@ void smp_boot(void)
     }
     extern void smp_pl_poll(void);
     smp_pl_poll();                                      /* v0.38: a LOAD, a NEW, a slot changed */
-    load_poll();
+    extern void smp_fl_turn(void (*step)(void));
+    smp_fl_turn(load_poll);                             /* load_poll, more steps a pass when fast (fastload.c) */
     save_poll();
     edits_poll();
     lp_poll();                                          /* v0.31: LOAD TO PROJECT */

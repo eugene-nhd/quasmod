@@ -11,9 +11,9 @@ button,select{font:inherit;padding:.4rem .8rem;max-width:100%}
 .row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}
 </style></head><body>
 <h1>Fast loading test</h1>
-<p>Works only with the test firmware, which shows version 0.648-t929. Use Chrome, and close Transfer and Overbridge.
+<p>Works only with the test firmware, which shows version 0.648-t930. Use Chrome, and close Transfer and Overbridge.
 Open a project whose samples add up to a few MB (5 to 20 MB is good) and wait until they have loaded. The test loads
-every sample again three times: over the fast link, then with one page spoiled on purpose, then over the old link.
+every sample again five times: over the fast link with three settings, then with one page spoiled on purpose, then over the old link.
 While it does, samples may go silent for a moment: that is the reload, not a fault. Nothing is written to the +Drive.
 Run the first test with the sequencer stopped. Then switch the instrument off and on, start a pattern, and run the
 second one, listening for clicks or dropouts.</p>
@@ -26,7 +26,7 @@ second one, listening for clicks or dropouts.</p>
 const LT = (() => {
   const HEADER = [0xF0, 0x00, 0x20, 0x3C, 0x7D, 0x01];
   const HELLO = 1, STATUS = 3, FAST = 32;
-  const REPORT = 0, SPOIL = 2, RELOAD = 3, ON = 4;
+  const REPORT = 0, SPOIL = 2, RELOAD = 3, BUDGET = 5, ON = 4;
   const WHY = ["", "the pins are not as expected", "the sound chip's driver did not start", "the sound chip did not answer",
                "the ready wire stayed low", "the sound chip stopped being ready while a page was sent", "the test page arrived changed",
                "the sound chip did not check the test page", "a chunk arrived changed", "a test run turned it off"];
@@ -61,15 +61,18 @@ const LT = (() => {
     const { playing = false, pause = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now(), most = 900000 } = o;
     const ask = async (cmd, payload, why) => {
       const r = await call(cmd, payload);
-      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware running?`);
+      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware (0.648-t930) running?`);
       return r.payload;
     };
-    const fast = async (op = REPORT) => {
-      const p = await ask(FAST, [op], op === RELOAD ? "the firmware refused to reload (is something loading, or a project switching?)" : undefined);
-      return { state: u32(p, 0) | 0, why: u32(p, 4), chunks: u32(p, 8), pages: u32(p, 12), fallbacks: u32(p, 20) };
+    const fast = async (op = REPORT, arg = []) => {
+      const p = await ask(FAST, [op, ...arg], op === RELOAD ? "the firmware refused to reload (is something loading, or a project switching?)" : undefined);
+      const w = k => u32(p, 4 * k);
+      return { state: w(0) | 0, why: w(1), chunks: w(2), pages: w(3), sendUs: w(4), fallbacks: w(5), budget: w(7), turns: w(8), steps: w(9),
+               readUs: w(10), fileUs: w(11), checkUs: w(12), turnMax: w(13), gaps: w(14), gapUs: w(15), gapMax: w(16) };
     };
     const status = async () => { const p = await ask(STATUS, []); return { bytes: u32(p, 0), state: u32(p, 4), walk: u32(p, 8), retries: u32(p, 12) }; };
     const describe = f => f.state === ON ? "on" : f.state < 0 ? `off (${WHY[f.why] || "reason " + f.why})` : `in its self-test (step ${f.state})`;
+    const ms = us => (us / 1000).toFixed(1);
     async function reload(label) {
       const before = await fast(), s0 = await status();
       await fast(RELOAD);
@@ -84,17 +87,20 @@ const LT = (() => {
         if (t > most) throw new Stop("the load took over 15 minutes");
         if (t - shown > 5000) { shown = t; log(`    ... ${(s.walk / 1048576).toFixed(1)} MB, ${(t / 1000).toFixed(0)} s`); }
       }
-      const t = (now() - t0) / 1000, after = await fast();
-      const r = { seconds: t, mb: s.walk / 1048576, chunks: after.chunks - before.chunks, fallbacks: after.fallbacks - before.fallbacks,
-                  retries: s.retries - s0.retries, after };
-      log(`  ${label}: ${r.mb.toFixed(1)} MB in ${t.toFixed(2)} s, ${(r.mb / t).toFixed(2)} MB/s; chunks sent fast ${r.chunks}, sent again ${r.retries}; fast link ${describe(after)}`);
+      const t = (now() - t0) / 1000, a = await fast(), d = k => a[k] - before[k];
+      const r = { seconds: t, mb: s.walk / 1048576, chunks: d("chunks"), fallbacks: d("fallbacks"), retries: s.retries - s0.retries, after: a };
+      const c = Math.max(1, Math.round(s.walk / 65536));
+      log(`  ${label}: ${r.mb.toFixed(1)} MB in ${t.toFixed(2)} s, ${(r.mb / t).toFixed(2)} MB/s; chunks sent fast ${r.chunks}, sent again ${r.retries}; fast link ${describe(a)}`);
+      log(`    a chunk (about ${c}): read ${ms((d("readUs") - d("sendUs")) / c)} ms, send ${ms(d("sendUs") / c)}, wait to file ${ms(d("fileUs") / c)}, ` +
+          `wait for the check ${ms(d("checkUs") / c)}; turns ${(d("turns") / c).toFixed(1)} a chunk, the rest of the UI ${ms(d("gapUs") / Math.max(1, d("gaps")))} ms a pass ` +
+          `(longest since power-on ${ms(a.gapMax)}), longest turn since power-on ${ms(a.turnMax)} ms`);
       return r;
     }
     let out;
     try {
       await ask(HELLO, []);
       const s = await status();
-      log(`samples ${(s.bytes / 1048576).toFixed(1)} MB, loader state ${s.state}`);
+      log(`samples to load ${(s.bytes / 1048576).toFixed(1)} MB reserved, loader state ${s.state}`);
       if (s.state !== 4) throw new Stop("samples are still loading, or none are loaded: wait, or open a project with samples, then run again");
       const f = await fast();
       log(`1. After power-on, the fast link is ${describe(f)}`);
@@ -103,19 +109,26 @@ const LT = (() => {
                                          : ["FAST LINK OFF", `Loading works as before. Reason: ${WHY[f.why] || f.why}.`];
         throw null;
       }
-      log("2. Every sample again, over the fast link");
-      const a = await reload("fast");
-      if (a.after.state !== ON || a.retries) throw new Stop("the fast link failed during the load (it was caught: loading carried on over the old link)");
-      log("3. Again, with one page spoiled on purpose (it must be caught)");
+      const runs = [];
+      for (const [k, b] of [[2, 0], [3, 20], [4, 60]]) {
+        log(`${k}. Every sample again, over the fast link, turn budget ${b} ms${b ? "" : " (one step a turn, as t929)"}`);
+        await fast(BUDGET, [b]);
+        const x = await reload(`fast, ${b} ms`);
+        if (x.after.state !== ON || x.retries) throw new Stop("the fast link failed during the load (it was caught: loading carried on over the old link)");
+        runs.push([b, x]);
+      }
+      await fast(BUDGET, [20]);
+      log("5. Again at 20 ms, with one page spoiled on purpose (it must be caught)");
       await fast(SPOIL);
-      const b = await reload("spoiled");
-      const caught = b.fallbacks === 1 && b.after.state === -1 && b.after.why === 8;
+      const sp = await reload("spoiled");
+      const caught = sp.fallbacks === 1 && sp.after.state === -1 && sp.after.why === 8;
       log(`  ${caught ? "caught: that chunk went again over the old link, and the fast link turned off" : "NOT caught as expected"}`);
-      log("4. Again, over the old link only");
+      log("6. Again, over the old link only");
       const c = await reload("old");
-      const x = (a.mb / a.seconds) / (c.mb / c.seconds);
-      log(`  the fast link loaded ${x.toFixed(1)} times as fast${playing ? ", while a pattern played" : ""}`);
-      out = caught ? ["THE FAST LINK LOADS", `${a.mb.toFixed(1)} MB in ${a.seconds.toFixed(1)} s instead of ${c.seconds.toFixed(1)} s (${x.toFixed(1)} times as fast); the spoiled page was caught.`]
+      const best = runs.reduce((m, x) => x[1].mb / x[1].seconds > m[1].mb / m[1].seconds ? x : m);
+      const x = (best[1].mb / best[1].seconds) / (c.mb / c.seconds);
+      log(`  speed-up over the old link: ${runs.map(([b, r]) => `${b} ms ${((r.mb / r.seconds) / (c.mb / c.seconds)).toFixed(1)}x`).join(", ")}${playing ? ", while a pattern played" : ""}`);
+      out = caught ? ["THE FAST LINK LOADS", `${best[1].mb.toFixed(1)} MB in ${best[1].seconds.toFixed(1)} s at ${best[0]} ms instead of ${c.seconds.toFixed(1)} s (${x.toFixed(1)} times as fast); the spoiled page was caught.`]
                    : ["CHECK FAILED", "The spoiled page was not handled as expected."];
       out[1] += " The fast link is now off until you switch the instrument off and on.";
     } catch (e) {
