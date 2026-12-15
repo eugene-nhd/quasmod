@@ -179,6 +179,7 @@ u32 slc_vis0 __attribute__((section(".data"))) = 0;         /* the view drawn: i
 u32 slc_visn __attribute__((section(".data"))) = 0;         /* and its frames (0: not yet set) */
 #define vis0 slc_vis0
 #define visn slc_visn
+static u32 hold_at __attribute__((section(".data"))) = 0;   /* since when a close view waits for its pages */
 u32 slc_glides __attribute__((section(".data"))) = 0;       /* the view's moves (the gate counts) */
 /* v0.631 (owner: "I have to tap Right for each slice"): LEFT / RIGHT held step on through the
  * slices by themselves, as the lists' arrows do (rec.c RPT_WAIT, RPT_STEP): 0.4 s, then 12.5 a
@@ -929,6 +930,7 @@ static void edit_open(void)
     slc_mid_data = 0;
     mid_pending.count = 0;
     live_at = 0;
+    hold_at = 0;
     erpt_code = 0;
     view_snap();                                /* v0.631: the editor opens on its view, no glide */
     slc_state = S_EDIT;
@@ -1059,11 +1061,18 @@ static void edit_poll(void)
     glide_poll();
     mid_poll();
     if (fine_view()) smp_overlay_dirty = 1;
-    else if (visn <= FINE_MAX && slot >= 0 && !fine_ready()) {
-        /* The next viewport is still filling. Keep waveform and markers on
-         * the complete preceding frame, including across the zoom threshold. */
-        vis0 = previous_start;
-        visn = previous_span;
+    if (visn > FINE_MAX || slot < 0 || fine_ready())
+        hold_at = 0;
+    else {
+        /* The next viewport is still filling. Keep waveform and markers on the complete
+         * preceding frame, including across the zoom threshold, for a tenth of a second at
+         * most: then the new view from the overview, its own frames when they are in. */
+        if (!hold_at)
+            hold_at = FRAMES | 1u;
+        if ((int)(FRAMES - hold_at) < 150) {
+            vis0 = previous_start;
+            visn = previous_span;
+        }
     }
     /* the edit to the DSP (and the +Drive) once the knobs rest */
     if (dirty && live_at && (int)(FRAMES - live_at) > 300 && slot >= 0
