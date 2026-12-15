@@ -655,7 +655,11 @@ static void waveform(void *c, int slot, int x0, int cy)
 {
     /* v0.20: no test sounds any more (gone from the DSP since v0.17): a slot with nothing
      * loaded says so, rather than showing a wave that does not play */
-    const signed char *contours = slot >= 1 ? smp_src_contours(slot - 1) : 0;
+    /* No +Drive scan for the slot the open sample list (or browser) auditions: each detent
+     * restarted a whole-sample read behind the list. The overview shows meanwhile; the
+     * chosen slot is scanned once the list closes. */
+    extern int smp_lst_open, smp_fb_open;
+    const signed char *contours = slot >= 1 && !smp_lst_open && !smp_fb_open ? smp_src_contours(slot - 1) : 0;
     if (contours) {
         if (smp_slot_fmt(slot - 1) == 2) {
             for (int i = 0; i < SRC_WAVE_COLUMNS; i++) {
