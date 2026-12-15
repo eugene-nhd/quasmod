@@ -40,7 +40,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     for k, name in enumerate(PS.NAMES):
         bpm, notes, secs, amp = PLAYED[name]
-        kw = dict(amp=amp, port=True)
+        kw = dict(amp=amp, port=True, filt="zdf")
         y = render_poly(PS.panel(k), notes, secs, **kw) if bpm is None else render(PS.panel(k), A.seq(bpm, notes), secs, **kw)
         peak = float(abs(y).max())
         f = out / f"{k:02d}_{name.lower().replace(' ', '_')}.wav"

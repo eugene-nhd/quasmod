@@ -132,7 +132,7 @@ def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bo
         VD.decimate2 = lambda x: np.convolve(x, VD.HB_TAPS)[:len(x)][::2]
         if not exact:
             VO.Osc._csaw = lambda o, q: 2.0 * (q + 0.5 * o.c * q * (1.0 - q)) - 1.0
-        return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True)
+        return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True, filt="zdf")   # Eugene, 2026-12-14: B
     finally:
         VV.np.random.default_rng, VV.AmpEnv, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
 

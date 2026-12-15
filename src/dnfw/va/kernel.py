@@ -183,6 +183,9 @@ def pack(body: Body, rng: random.Random, pins: dict[str, int], regs: list[int], 
     left = {k: len(set(users.get(k, []))) for k in range(len(ops))}
     depth = _depths(body, lat)
     noise = [rng.random() * 3.0 for _ in ops]
+    # 2026-12-14 (the solved ladder): a try may also hold to the body's own order, by WEIGHT a place in it, so fewer
+    # chains are open at once (the critical path first alone ran out of registers on it)
+    weight = rng.choice((0.0, 0.0, 0.05, 0.2, 1.0, 20.0, 20.0))    # 20: in the body's order, loads just ahead
     todo = [o for o in ops if o.op != "const"]
     out = []
     early = rng.choice((2, 4, 6, 9, 14))
@@ -191,7 +194,7 @@ def pack(body: Body, rng: random.Random, pins: dict[str, int], regs: list[int], 
         if c + max(depth[o.k] for o in todo) // max(lat, 1) >= best + (0 if lat == 1 else 8):
             return None
         ready = [o for o in todo if all(done.get(a, 99999) < c for a in o.a) and all(done.get(a, 99999) < c for a in o.after)]
-        ready.sort(key=lambda o: -(depth[o.k] + noise[o.k]))
+        ready.sort(key=lambda o: -(depth[o.k] + noise[o.k]) + weight * o.k)
         comp = [o for o in ready if o.op not in ("ld", "st") and (o.op != "iadd" or reg[order[o.k][0]] >= 8)]
         moves = [o for o in ready if o.op in ("ld", "st")]
         pick: list[Op] = []
@@ -236,7 +239,9 @@ def pack(body: Body, rng: random.Random, pins: dict[str, int], regs: list[int], 
                     continue
                 u = users.get(o.k, [])
                 soon = u and max(depth[x] for x in u) >= max((depth[q.k] for q in todo if q.op not in ("ld", "st")), default=0) - early
-                if not soon and len(free) < 6:
+                if weight >= 20.0:
+                    soon = o.k <= min((q.k for q in todo if q.op not in ("ld", "st")), default=o.k) + early
+                if not soon and (len(free) < 6 or weight > 0):    # (an order-holding try loads only what is soon used)
                     continue
                 if give(o):
                     mv = o

@@ -53,7 +53,7 @@ FS = RATE * OS
 BDT = BLOCK / RATE
 NOTE_OFFSET = 2                                  # header word 2 + 2t: the trig's note << 8 | fine (FASCIA's finding:
                                                  # the note cell is a block late)
-MAGIC = 0x5641_0002                              # a slot whose state is ours
+MAGIC = 0x5641_0003                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
 FLUSH = 12_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it
 FLOOR = 27_000                                   # the least the guard expects of a voice: its own part (9,100 measured
@@ -84,7 +84,7 @@ OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "n
 MISC = ("g", "ev", "stage", "ea", "ev0", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
         "w1s", "w1f", "w2s", "w2f", "wfc")
 OWN = ("magic",) + MISC + tuple(n + "1" for n in OSET) + tuple(n + "2" for n in OSET)      # prep's
-KL = ("s0", "s1", "s2", "s3", "t0", "t1", "t2", "t3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3")  # the ladder loop's
+KL = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3")  # the ladder loop's (fb: its last v3)
 KM = ("hx1", "hy1", "hx2", "hy2")                # the mix loop's
 STATE = OWN + KL + KM
 SW = {n: k for k, n in enumerate(STATE)}
@@ -100,7 +100,8 @@ W = {n: k for k, n in enumerate(WORDS)}
 OS_ = {n: k for k, n in enumerate(OSET + OTMP)}  # in a set
 assert len(W) == len(WORDS) and set(OWN) <= set(W)
 # a lane's words for the loops, each a pair (PEx's, PEy's): the ladder's at DM(2 k - 32, I3), the mix's after them
-LW = KL + ("G", "dG", "k", "kf", "outk", "da", "db", "tb", "dry", "wet", "dr", "lca", "lcc", "thn")
+LW = KL + ("G", "dG", "k", "kf", "outk", "da", "db", "tb", "dry", "wet", "dr", "lca", "lcc", "thn",
+            "n945", "n105", "n420", "n15", "kb0", "kb1")
 MW = KM + ("ca1", "da1", "ca2", "da2", "nl", "hr")
 LOFF = {n: 2 * k - 32 for k, n in enumerate(LW)}
 MOFF = {n: 2 * k for k, n in enumerate(MW)}
@@ -539,24 +540,21 @@ def controls(p: Prog) -> None:
         kadd(p, 2, 1.0)
         recip(p, 6, 2, 3)
 
-    def after():
+    def after():                                 # 2026-12-14: in true units, as the solved ladder's loop
         p.fpass(2, 4)
         kmul(p, 2, 8.0 / 63.0)
         p.fpass(3, 2)
         kadd(p, 2, 1.0)
-        kmul(p, 2, 1.0 / AL)
         stp(p, "da", 2)
         kmul(p, 3, 0.15)
         kadd(p, 3, 1.0)
         recip(p, 0, 3, 1)
-        kmul(p, 0, AL / 15.0)
         stp(p, "wet", 0)
         p.fconst(0, 0.0)
         stp(p, "dry", 0)
         p.fpass(2, 4)
         kmul(p, 2, 0.2 / 63.0)
         p.fpass(3, 2)
-        kmul(p, 3, 1.0 / AL)
         stp(p, "db", 3)
         p.fop(3, 2, "*", 2)                      # tanh of the bias, 0..0.2
         p.fpass(0, 3)
@@ -571,7 +569,6 @@ def controls(p: Prog) -> None:
         kadd(p, 0, 945.0)
         p.fop(0, 0, "*", 2)
         p.fop(0, 0, "*", 1)
-        kmul(p, 0, 15.0 / AL)
         stp(p, "tb", 0)
         p.iconst(8, F_DRIVE)
         st(p, "flags", 8)
@@ -589,7 +586,7 @@ def levels(p: Prog) -> None:
         knob(p, 4, f"LEV{n}")
         ld(p, 5, "din")
         p.fop(4, 4, "*", 5)
-        kmul(p, 4, 0.005 / AL)
+        kmul(p, 4, 0.005)                        # 2026-12-14: true units (the solved ladder's)
         choice(p, 8, f"AM{n}")
         p.fconst(5, 0.0)
 
@@ -625,7 +622,6 @@ def levels(p: Prog) -> None:
     p.if_(4, "GT", 12, lambda: noise_controls(p))
     ld(p, 5, "din")
     p.fop(4, 4, "*", 5)
-    kmul(p, 4, 1.0 / AL)
     st(p, "nl", 4)
     stp(p, "nl", 4)
 
@@ -750,34 +746,19 @@ def cutoff(p: Prog) -> None:
     st(p, "f", 0)
     knob(p, 4, "RES")
     st(p, "res", 4)
-    ld(p, 2, "f")
-    p.fpass(6, 2)
-    kmul(p, 2, 1.0 / RATE)                       # fb
-    p.fconst(4, 1.8730)
-    for c in (0.4955, -0.6490, 0.9988):
-        p.fop(4, 4, "*", 2)
-        kadd(p, 4, c)                            # fcr
-    p.fop(0, 4, "*", 6)
-    kmul(p, 0, -2.0 * math.pi / FS * LOG2E)
-    p.fconst(5, -3.9364)
-    for c in (1.8409, 0.9968):
-        p.fop(5, 5, "*", 2)
-        kadd(p, 5, c)                            # acr
+    # 2026-12-14 (Eugene chose B): the solved ladder (vasynth.ladder.ZdfLadderPort, zdf_coeffs): r and G = tan(pi f / FS)
+    ld(p, 6, "f")
     kmul(p, 6, 1.0 / 6000.0)
     p.fconst(12, 1.0)
     p.fop(6, 6, "MIN", 12)
-    kmul(p, 6, 0.15)
-    kadd(p, 6, 0.9)
+    kmul(p, 6, 0.06)
+    kadd(p, 6, 0.98)
+    ld(p, 5, "res")
     p.fop(5, 5, "*", 6)
-    ld(p, 6, "res")
-    p.fop(5, 5, "*", 6)
-    kmul(p, 5, 4.15 / 127.0)
-    p.fpass(4, 5)
-    kmul(p, 4, 0.5)
-    stp(p, "k", 4)                               # (fb is the sum of two outputs)
+    kmul(p, 5, 4.3 / 127.0)                      # r
+    stp(p, "k", 5)
     kmul(p, 5, 0.35)
     kadd(p, 5, 1.0)
-    kmul(p, 5, AL)
     ld(p, 6, "dout")
     p.fop(5, 5, "*", 6)
     stp(p, "outk", 5)
@@ -790,23 +771,32 @@ def cutoff(p: Prog) -> None:
         knob(p, 6, "LEV1")
         ld(p, 7, "din")
         p.fop(6, 6, "*", 7)
-        kmul(p, 6, 0.01 / AL)
+        kmul(p, 6, 0.01)
         p.fop(6, 6, "*", 5)
-    p.fpass(2, 0)
-    p.if_(8, "EQ", 12, lambda: (st(p, "f", 2), fdb(), ld(p, 2, "f")), kind="i")
+    p.if_(8, "EQ", 12, fdb, kind="i")
     stp(p, "kf", 6)
-    p.fpass(0, 2)
-    exp2(p)
-    p.fconst(12, 1.0)
-    p.fop(2, 12, "-", 0)                         # g
+    ld(p, 2, "f")
+    kmul(p, 2, math.pi / FS)                     # x (at most 0.72)
+    p.fop(4, 2, "*", 2)
+    p.fpass(7, 4)
+    kadd(p, 7, -105.0)
+    p.fop(7, 7, "*", 4)
+    kadd(p, 7, 945.0)
+    p.fop(7, 7, "*", 2)
+    p.fpass(8, 4)
+    kmul(p, 8, 15.0)
+    kadd(p, 8, -420.0)
+    p.fop(8, 8, "*", 4)
+    kadd(p, 8, 945.0)
+    recip(p, 9, 8, 10)
+    p.fop(2, 7, "*", 9)                          # G: tan's [5/4] Pade
     ld(p, 3, "g")
     p.fconst(12, 0.0)
     p.if_(3, "EQ", 12, lambda: p.fpass(3, 2))
     st(p, "g", 2)                                # where this block's ramp ends
     p.fop(2, 2, "-", 3)
-    kmul(p, 2, 1.0 / (15 * NB))
+    kmul(p, 2, 1.0 / NB)
     stp(p, "dG", 2)
-    kmul(p, 3, 1.0 / 15)
     stp(p, "G", 3)
 
 
@@ -1356,7 +1346,8 @@ def noise(p: Prog, L: Layout) -> None:
     p.if_(4, "GT", 12, some, lambda: zeros(p))
 
 
-TANH = {"T": TANH_T / AL, "d1": 28.0 / 77.0, "d0": 63.0 / 5929.0, "c": 882.0 / 5929.0, "two": 2.0, "six": 6.0 / AL}
+TANH = {"T": TANH_T / AL, "d1": 28.0 / 77.0, "d0": 63.0 / 5929.0, "c": 882.0 / 5929.0, "two": 2.0, "six": 6.0 / AL,
+        "C": TANH_T, "one": 1.0}
 
 
 def tanh(b: K.Body, z: int) -> int:
@@ -1391,36 +1382,105 @@ def mix(am: bool = False) -> K.Body:
 
 
 def ladder(drive: bool = False) -> K.Body:
-    """vasynth.ladder.Ladder.step, FDB's way back, the drive after it and the DC block: a sample of the buffer in place.
-    G is g / 15 (tanh's 15); fb the last two outputs' sum, k half the prototype's. A lane without the drive has dry 1,
-    wet 0 and the same bits as the plain loop gives"""
+    """vasynth.ladder.ZdfLadderPort.step (2026-12-14, Eugene's B), FDB's way back, the drive after it and the DC block: a
+    sample of the buffer in place. The loop solved inside the sample: R = 1 / (D + g N) a stage (N/D its tanh's gain,
+    tanh's [5/4] Pade of the clipped state), the input's gain exact past the clamp, 6 reciprocals (RECIPS and a Newton step;
+    two for the stages'). In true units (the mix's, 2026-12-14); fb holds the last v3. A lane without the drive has dry 1, wet 0 and the same
+    bits as the plain loop gives"""
     b = K.Body("ladder_dr" if drive else "ladder")
 
     def w(n):
         return b.ld("w", n)
+
+    def rcp(d, steps=1):                         # the stages' take two Newton steps: with one, a self-oscillating
+        r = b.recips(d)                          # ladder was 32 dB off B (the input's and the solve's need one)
+        for _ in range(steps):
+            r = b.mul(r, b.sub(b.const("two"), b.mul(d, r)))
+        return r
+
+    def nd(v, exact=False):
+        vc = b.clip(v, b.const("C"))
+        q = b.mul(vc, vc)
+        n = b.add(b.mul(b.add(q, w("n105")), q), w("n945"))
+        d = b.add(b.mul(b.add(b.mul(q, w("n15")), w("n420")), q), w("n945"))
+        if exact:
+            n = b.mul(n, b.add(b.mul(vc, v), w("thn")))       # (thn, tiny and above 0, as the ratio's guard)
+            d = b.mul(d, b.add(b.mul(v, v), w("thn")))
+        return n, d
     g = b.add(w("G"), w("dG"))
     b.st("w", "G", g)
-    x = b.ld("x", 0)
     sd = b.iadd(b.imul(w("seed"), w("lca")), w("lcc"))
     b.st("w", "seed", sd)
-    olds = [w(f"s{i}") for i in range(4)]
-    u = b.add(b.sub(b.add(x, b.mul(w("kf"), olds[3])), b.mul(w("k"), w("fb"))), b.mul(b.float(sd), w("thn")))
-    y = tanh(b, u)
+    v3o = w("fb")
+    xn = b.add(b.add(b.ld("x", 0), b.mul(w("kf"), v3o)), b.mul(b.float(sd), w("thn")))   # the mix's x: true units
+    nu, du = nd(b.sub(xn, b.mul(w("k"), v3o)), True)
+    b.st("w", "fb", xn)                          # held in fb's word until the solve (registers are short)
+    be = b.mul(nu, rcp(du))                      # y_(-1) = tu u
+    al = None
+    kb = []
     for i in range(4):
-        gm = b.mul(g, w(f"m{i}"))
-        s = b.add(olds[i], b.mul(b.sub(y, w(f"t{i}")), gm))
-        b.st("w", f"s{i}", s)
-        y = tanh(b, s)
-        b.st("w", f"t{i}", y)
-    b.st("w", "fb", b.add(s, olds[3]))
-    o = b.mul(s, w("outk"))
-    if drive:
-        t = tanh(b, b.add(b.mul(o, w("da")), w("db")))
-        o = b.add(b.mul(o, w("dry")), b.mul(b.sub(t, w("tb")), w("wet")))
+        old = w(f"s{i}")
+        gi = b.mul(w("G"), w(f"m{i}"))
+        ni, di = nd(old)
+        R = rcp(b.add(di, b.mul(gi, ni)), 2)
+        ca = old if al is None else b.add(old, b.mul(gi, al))
+        cb = b.mul(gi, be)
+        k = b.mul(di, R)
+        ka = b.mul(k, ca)
+        if i == 3:
+            ka3 = ka
+        b.st("w", f"s{i}", b.sub(b.add(ka, ka), old))   # s_new = 2 v - s = (2 ka - s) + 2 kb u: its first part now
+        kbi = b.mul(k, cb)
+        if i < 2:
+            b.st("w", f"kb{i}", kbi)              # held in memory until the solve (registers are short)
+        elif i == 2:
+            b.st("x", 0, kbi)                     # (and the third in the sample's own place, read by now)
+        kb.append(kbi)
+        nr = b.mul(ni, R)
+        al, be = b.mul(nr, ca), b.mul(nr, cb)
+    r = w("k")
+    u = b.mul(b.sub(w("fb"), b.mul(r, ka3)), rcp(b.add(b.const("one"), b.mul(r, kb[3]))))
+    for i in range(4):
+        t = b.mul(w(f"kb{i}") if i < 2 else b.ld("x", 0) if i == 2 else kb[i], u)
+        b.st("w", f"s{i}", b.add(w(f"s{i}"), b.add(t, t)))
+        if i == 3:
+            v = b.add(ka3, t)
+    b.st("w", "fb", v)
+    o = b.mul(v, w("outk"))
+    if drive:                                    # the drive and the DC block follow in their own pass (drive())
+        b.st("x", ("post", "M4", STEPS["M4"]), o)
+        return b
+    dc(b, o)
+    return b
+
+
+def dc(b: K.Body, o: int) -> None:
+    """the DC block, into the buffer"""
+    def w(n):
+        return b.ld("w", n)
     dy = b.add(b.sub(o, w("dx")), b.mul(w("dr"), w("dy")))
     b.st("w", "dx", o)
     b.st("w", "dy", dy)
     b.st("x", ("post", "M4", STEPS["M4"]), dy)
+
+
+def drive() -> K.Body:
+    """2026-12-14: the drive after the solved ladder (ladder_dr leaves its output in the buffer) and the DC block, in
+    true units: dsp.tanh as the ladder's (the [5/4] Pade of the clipped value, N/D from the ladder's words)"""
+    b = K.Body("drive")
+
+    def w(n):
+        return b.ld("w", n)
+    o = b.ld("x", 0)
+    z = b.add(b.mul(o, w("da")), w("db"))
+    zc = b.clip(z, b.const("C"))
+    q = b.mul(zc, zc)
+    n = b.add(b.mul(b.add(q, w("n105")), q), w("n945"))
+    d = b.add(b.mul(b.add(b.mul(q, w("n15")), w("n420")), q), w("n945"))
+    r = b.recips(d)
+    r = b.mul(r, b.sub(b.const("two"), b.mul(d, r)))
+    t = b.mul(b.mul(zc, n), r)
+    dc(b, b.add(b.mul(o, w("dry")), b.mul(b.sub(t, w("tb")), w("wet"))))
     return b
 
 
@@ -1447,7 +1507,8 @@ def halfband() -> K.Body:
     return b
 
 
-BODIES = {"mix": mix, "mix_am": lambda: mix(True), "ladder": ladder, "ladder_dr": lambda: ladder(True), "halfband": halfband}
+BODIES = {"mix": mix, "mix_am": lambda: mix(True), "ladder": ladder, "ladder_dr": lambda: ladder(True), "drive": drive,
+          "halfband": halfband}
 
 
 @functools.lru_cache(None)
@@ -1560,13 +1621,19 @@ def pair(p: Prog, L: Layout) -> None:
     chosen(F_AM, lambda: packed_loop(p, "mix_am", NB, at, TANH, MOFF), lambda: packed_loop(p, "mix", NB, at, TANH, MOFF))
     p.iconst(0, L.pairs + 4 * 32)
     p.seti(3, 0, "I3: the ladder's words")
-    for n, v in (("dr", bits(f32(DC_R))), ("lca", LCG_A), ("lcc", LCG_C), ("thn", bits(f32(THN / AL)))):
+    for n, v in (("dr", bits(f32(DC_R))), ("lca", LCG_A), ("lcc", LCG_C), ("thn", bits(f32(THN))),
+                 ("n945", bits(f32(945.0))), ("n105", bits(f32(105.0))), ("n420", bits(f32(420.0))),
+                 ("n15", bits(f32(15.0)))):
         both(n, v)
     p.iconst(0, L.buf + 8 * HIST)
     p.seti(4, 0)
     at = {"w": 3, "x": 4}
-    chosen(F_DRIVE, lambda: packed_loop(p, "ladder_dr", NB, at, TANH, LOFF),
-           lambda: packed_loop(p, "ladder", NB, at, TANH, LOFF))
+    def driven():
+        packed_loop(p, "ladder_dr", NB, at, TANH, LOFF)
+        p.iconst(0, L.buf + 8 * HIST)
+        p.seti(4, 0)
+        packed_loop(p, "drive", NB, at, TANH, LOFF)
+    chosen(F_DRIVE, driven, lambda: packed_loop(p, "ladder", NB, at, TANH, LOFF))
     p.iconst(0, L.pairs + 8 * LW.index("G"))
     p.seti(3, 0, "the far coefficients, over words the ladder has done with")
     for j in range(HB_PINNED, 13):
