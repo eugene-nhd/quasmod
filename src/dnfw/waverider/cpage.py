@@ -31,7 +31,6 @@ LINK_SOURCES = [SOURCE.parents[1] / "sampler" / "link.c", SOURCE.parents[1] / "s
                 SOURCE.parents[1] / "sampler" / "lib.c",
                 SOURCE.parents[1] / "sampler" / "pools.c",          # v0.38: per-project pools
                 SOURCE.parents[1] / "sampler" / "erase.c",          # v0.39: ERASE MOD DATA
-                SOURCE.parents[1] / "sampler" / "readtest.c",       # TEST BUILD ONLY: the +Drive's reading speed
                 # (v0.64: rectrig.c, FLEX's recorder trigs and buffers, gone: docs/flex-removal.md)
                 SOURCE.parents[1] / "sampler" / "tune.c",           # v0.61: microtuning
                 SOURCE.parents[1] / "jump" / "jump.c", SOURCE.parents[1] / "jump" / "hooks.S",   # DIRECT JUMP
