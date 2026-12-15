@@ -1296,6 +1296,7 @@ static void edit_knob(int idx, int d)
         break;
     default: return;
     }
+    view0 = slc_keep(view0, view_n(), slc_nfr, s[slc_focus_point]);   /* the point turned stays in view */
     dirty = 1;
     live_at = FRAMES | 1u;
 }
