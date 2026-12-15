@@ -1905,8 +1905,8 @@ static const u8 *read_pcm(int k, u32 f0, u32 n, int *channels, int bank)
     if (!fr || !i16 || !n || n > FINE_MAX || f0 >= fr || n > fr - f0 || !store_ok()
         || sstate || (an_state == 1 && an_slot != k)
         || (smp_lstate != L_DONE && smp_lstate != L_IDLE && !(l_kind == K_FRAMES && l_entry == k))
-        || is_recording(k) || up_bytes || smp_pl_busy())
-        return 0;
+        || up_bytes || smp_pl_busy())
+        return 0;                               /* (a saved recording reads as any sample: sstate, while it saves) */
     u32 fb = FRAME_BYTES(ENTRY(k)[12]);
     u32 lo = le32(ENTRY(k)) - SMP_POOL_DDR + fb * f0;
     u32 a = lo & ~511u, b = (lo + fb * n + 511u) & ~511u;
