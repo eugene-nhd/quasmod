@@ -53,13 +53,14 @@ FS = RATE * OS
 BDT = BLOCK / RATE
 NOTE_OFFSET = 2                                  # header word 2 + 2t: the trig's note << 8 | fine (FASCIA's finding:
                                                  # the note cell is a block late)
-MAGIC = 0x5641_0003                              # a slot whose state is ours
+MAGIC = 0x5641_0004                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLUSH = 27_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it:
-                                                 # 2026-12-14, the solved ladder: 15,072 at worst (mix_am, ladder_dr,
-                                                 # drive, halfband) by instructions, 25,152 with the chip's stalls; was 12,000
-FLOOR = 45_000                                   # the least the guard expects of a voice: its own part (9,100 measured
-                                                 # with everything on) and the flush it may bring, a quarter over (was 27,000)
+FLUSH = 30_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it:
+                                                 # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
+                                                 # 16,928 at worst (mix_am, ladder_dr, drive, halfband) by instructions,
+                                                 # 28,288 with the chip's stalls (B's: 15,072 / 25,152)
+FLOOR = 49_000                                   # the least the guard expects of a voice: its own part (9,100 measured
+                                                 # with everything on) and the flush it may bring, a quarter over
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
@@ -72,6 +73,21 @@ PMIN = 5e-5                                      # the narrowest pulse, of a cyc
 THN = 3e-4 * 0.35 * math.sqrt(3.0) / (1 << 31)   # the ladder's thermal noise, from the LCG as a signed int
 HP_R = 1.0 - 2.0 * math.pi * 8.0 / FS
 DC_R = 1.0 - 2.0 * math.pi * 10.0 / FS
+# 2026-12-15, Eugene's "tuned 7" (vasynth.ladder's defaults): the ladder's input level, its feedback's highpass, the
+# bass given back, the resonance's curve (x (a + b x) / (c + x), res^0.4's fit), its fade at the top, the cutoff's
+# rise around RES 96
+KIN = 0.1
+HP_G = math.tan(math.pi * 30.0 / FS)
+HP_CH, HP_H1, HP_A = 1.0 / (1.0 - HP_G), 1.0 / (1.0 + HP_G), (1.0 - HP_G) / (1.0 + HP_G)
+COMP = 0.15
+RES_RAT = (0.7117876687940322, 0.3827244911360371, 0.09451215993006927)
+R_FULL = 4.3 * 1.04
+TOP_HZ = 20000.0                                 # (f / TOP_HZ)^16
+SHIFT = 0.75                                     # octaves, at RES 96, none at 64 and 128
+FC_TOP = 0.45 * FS
+FBS = 10.0                                       # the feedback's saturation (vasynth.ladder.ZdfLadderPort.FBS)
+DIN_SPAN = 6.0 / KIN - 1.0                       # a negative OVR's reach, to B's drive (vasynth.voice.DIN_SPAN)
+CLIP = 3.0                                       # the ladder's output, a safety clip far above playing levels
 AL = math.sqrt(77.0)                             # the ladder's signals are x / AL
 E5 = math.exp(-5.0)
 LOG2E = math.log2(math.e)
@@ -86,7 +102,8 @@ OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "n
 MISC = ("g", "ev", "stage", "ea", "ev0", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
         "w1s", "w1f", "w2s", "w2f", "wfc")
 OWN = ("magic",) + MISC + tuple(n + "1" for n in OSET) + tuple(n + "2" for n in OSET)      # prep's
-KL = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3")  # the ladder loop's (fb: its last v3)
+KL = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3", "hs")  # the ladder loop's (fb: its last
+# v3; hs: the feedback highpass's state)
 KM = ("hx1", "hy1", "hx2", "hy2")                # the mix loop's
 STATE = OWN + KL + KM
 SW = {n: k for k, n in enumerate(STATE)}
@@ -102,12 +119,15 @@ W = {n: k for k, n in enumerate(WORDS)}
 OS_ = {n: k for k, n in enumerate(OSET + OTMP)}  # in a set
 assert len(W) == len(WORDS) and set(OWN) <= set(W)
 # a lane's words for the loops, each a pair (PEx's, PEy's): the ladder's at DM(2 k - 32, I3), the mix's after them
-LW = KL + ("G", "dG", "k", "kf", "outk", "da", "db", "tb", "dry", "wet", "dr", "lca", "lcc", "thn",
-            "n945", "n105", "n420", "n15", "kb0", "kb1")
+# (2026-12-15: 37 words; the ladder's loops reach the first 32, the drive's the last 32, from DRIVE_AT)
+LW = KL + ("G", "dG", "kc", "kf", "outk", "kh", "ha", "thn", "lca", "lcc", "kb0", "kb1", "fbs", "khq", "dr", "n945",
+           "n105", "n420", "n15", "da", "db", "tb", "dry", "wet")
 MW = KM + ("ca1", "da1", "ca2", "da2", "nl", "hr")
 LOFF = {n: 2 * k - 32 for k, n in enumerate(LW)}
+DRIVE_AT = len(LW) - 32
+LOFF_D = {n: 2 * (k - DRIVE_AT) - 32 for k, n in enumerate(LW) if k >= DRIVE_AT}
 MOFF = {n: 2 * k for k, n in enumerate(MW)}
-assert len(LW) <= 32 and len(MW) <= 16
+assert LW.index("n15") < 32 and LW.index("dx") >= DRIVE_AT and len(MW) <= 16
 PAIR_AT = (4 * len(WORDS) + 7) & ~7              # the scratch: the words above, the pairs, the buffers, the registers
 MIX_AT = PAIR_AT + 8 * len(LW)
 BUF_AT = MIX_AT + 8 * len(MW)
@@ -535,10 +555,10 @@ def controls(p: Prog) -> None:
 
     def into():
         p.fpass(5, 4)
-        kmul(p, 5, -5.0 / 64.0)
+        kmul(p, 5, -DIN_SPAN / 64.0)             # 2026-12-15: to B's drive at -64, KIN being in din
         p.fpass(2, 5)
         kadd(p, 5, 1.0)
-        kmul(p, 2, 0.6)
+        kmul(p, 2, 0.6)                          # the level given back by B's rule, 1 / (1 + 0.6 (din - 1))
         kadd(p, 2, 1.0)
         recip(p, 6, 2, 3)
 
@@ -576,6 +596,7 @@ def controls(p: Prog) -> None:
         st(p, "flags", 8)
     p.if_(4, "LT", 7, into)
     p.if_(4, "GT", 7, after)
+    kmul(p, 5, KIN)                              # 2026-12-15: the ladder's input level, in every level and FDB's
     st(p, "din", 5)
     st(p, "dout", 6)
     levels(p)
@@ -743,26 +764,62 @@ def cutoff(p: Prog) -> None:
     p.fop(4, 4, "*", 5)
     ld(p, 5, "lfc")
     p.fop(0, 4, "+", 5)
-    exp2(p)
-    clamp(p, 0, 8.0, 22000.0)
-    st(p, "f", 0)
+    clamp(p, 0, 3.0, math.log2(22000.0))         # 8 .. 22000 Hz
+    st(p, "lfc", 0)
     knob(p, 4, "RES")
     st(p, "res", 4)
-    # 2026-12-14 (Eugene chose B): the solved ladder (vasynth.ladder.ZdfLadderPort, zdf_coeffs): r and G = tan(pi f / FS)
-    ld(p, 6, "f")
-    kmul(p, 6, 1.0 / 6000.0)
-    p.fconst(12, 1.0)
-    p.fop(6, 6, "MIN", 12)
-    kmul(p, 6, 0.06)
-    kadd(p, 6, 0.98)
+    # 2026-12-15 (tuned 7, vasynth.ladder.zdf_coeffs): the cutoff up to SHIFT octaves higher around RES 96
+    p.fpass(5, 4)
+    kadd(p, 5, -96.0)
+    kmul(p, 5, 1.0 / 32.0)
+    p.fop(5, 5, "*", 5)
+    p.fconst(6, 1.0)
+    p.fop(5, 6, "-", 5)
+    p.fconst(6, 0.0)
+    p.fop(5, 5, "MAX", 6)
+    kmul(p, 5, SHIFT)
+    ld(p, 0, "lfc")
+    p.fop(0, 0, "+", 5)
+    exp2(p)
+    p.fconst(12, FC_TOP)
+    p.fop(0, 0, "MIN", 12)
+    st(p, "f", 0)
+    # r0 = R_FULL x (a + b x) / (c + x), x = RES / 127; r = r0 / (1 + (f / TOP_HZ)^16)
     ld(p, 5, "res")
-    p.fop(5, 5, "*", 6)
-    kmul(p, 5, 4.3 / 127.0)                      # r
-    stp(p, "k", 5)
-    kmul(p, 5, 0.35)
+    kmul(p, 5, 1.0 / 127.0)
+    p.fpass(6, 5)
+    kmul(p, 6, RES_RAT[1])
+    kadd(p, 6, RES_RAT[0])
+    p.fop(6, 6, "*", 5)
+    kadd(p, 5, RES_RAT[2])
+    recip(p, 8, 5, 9)
+    p.fop(6, 6, "*", 8)
+    kmul(p, 6, R_FULL)                           # r0
+    ld(p, 7, "f")
+    kmul(p, 7, 1.0 / TOP_HZ)
+    for _ in range(4):
+        p.fop(7, 7, "*", 7)
+    kadd(p, 7, 1.0)
+    recip(p, 8, 7, 9)
+    p.fop(5, 6, "*", 8)                          # r
+    p.fpass(7, 5)
+    kmul(p, 7, HP_CH)
+    stp(p, "kc", 7)
+    p.fpass(7, 5)
+    kmul(p, 7, HP_H1)
+    stp(p, "kh", 7)
+    # outk = dout / KIN (1 + r) (1 + COMP r0) / (1 + r0): the bass given back, and the open level r0 would leave
+    p.fpass(7, 6)
+    kadd(p, 7, 1.0)
+    recip(p, 8, 7, 9)
+    kmul(p, 6, COMP)
+    kadd(p, 6, 1.0)
+    p.fop(6, 6, "*", 8)
     kadd(p, 5, 1.0)
+    p.fop(5, 5, "*", 6)
     ld(p, 6, "dout")
     p.fop(5, 5, "*", 6)
+    kmul(p, 5, 1.0 / KIN)
     stp(p, "outk", 5)
     # FDB: the ladder's last output (before the drive) in the first oscillator's place, doubled
     p.fconst(6, 0.0)
@@ -777,8 +834,9 @@ def cutoff(p: Prog) -> None:
         p.fop(6, 6, "*", 5)
     p.if_(8, "EQ", 12, fdb, kind="i")
     stp(p, "kf", 6)
+    # G = tan(pi f / FS) up to 0.45 FS (x 1.41): tan's [5/4] Pade at the half angle (at most 0.71), then 2 t / (1 - t^2)
     ld(p, 2, "f")
-    kmul(p, 2, math.pi / FS)                     # x (at most 0.72)
+    kmul(p, 2, 0.5 * math.pi / FS)
     p.fop(4, 2, "*", 2)
     p.fpass(7, 4)
     kadd(p, 7, -105.0)
@@ -791,7 +849,13 @@ def cutoff(p: Prog) -> None:
     p.fop(8, 8, "*", 4)
     kadd(p, 8, 945.0)
     recip(p, 9, 8, 10)
-    p.fop(2, 7, "*", 9)                          # G: tan's [5/4] Pade
+    p.fop(2, 7, "*", 9)                          # t
+    p.fop(4, 2, "*", 2)
+    p.fconst(7, 1.0)
+    p.fop(7, 7, "-", 4)
+    recip(p, 9, 7, 10)
+    p.fop(2, 2, "+", 2)
+    p.fop(2, 2, "*", 9)                          # G
     ld(p, 3, "g")
     p.fconst(12, 0.0)
     p.if_(3, "EQ", 12, lambda: p.fpass(3, 2))
@@ -1349,7 +1413,7 @@ def noise(p: Prog, L: Layout) -> None:
 
 
 TANH = {"T": TANH_T / AL, "d1": 28.0 / 77.0, "d0": 63.0 / 5929.0, "c": 882.0 / 5929.0, "two": 2.0, "six": 6.0 / AL,
-        "C": TANH_T, "one": 1.0}
+        "C": TANH_T, "one": 1.0, "clip": CLIP}
 
 
 def tanh(b: K.Body, z: int) -> int:
@@ -1414,8 +1478,12 @@ def ladder(drive: bool = False) -> K.Body:
     sd = b.iadd(b.imul(w("seed"), w("lca")), w("lcc"))
     b.st("w", "seed", sd)
     v3o = w("fb")
-    xn = b.add(b.add(b.ld("x", 0), b.mul(w("kf"), v3o)), b.mul(b.float(sd), w("thn")))   # the mix's x: true units
-    nu, du = nd(b.sub(xn, b.mul(w("k"), v3o)), True)
+    xn = b.add(b.add(b.ld("x", 0), b.mul(w("kf"), v3o)), b.mul(b.float(sd), w("thn")))   # the mix's x, KIN in it
+    dvh = b.sub(v3o, w("hs"))                    # the highpassed feedback, a sample late, (v3 - hs) / (1 - g) ...
+    fn, fd = nd(b.mul(dvh, w("fbs")), True)      # ... its saturation's gain q = tanh(FBS w) / (FBS w)
+    q = b.mul(fn, rcp(fd))
+    b.st("w", "khq", b.mul(w("kh"), q))
+    nu, du = nd(b.sub(xn, b.mul(b.mul(w("kc"), q), dvh)), True)
     b.st("w", "fb", xn)                          # held in fb's word until the solve (registers are short)
     be = b.mul(nu, rcp(du))                      # y_(-1) = tu u
     al = None
@@ -1440,15 +1508,16 @@ def ladder(drive: bool = False) -> K.Body:
         kb.append(kbi)
         nr = b.mul(ni, R)
         al, be = b.mul(nr, ca), b.mul(nr, cb)
-    r = w("k")
-    u = b.mul(b.sub(w("fb"), b.mul(r, ka3)), rcp(b.add(b.const("one"), b.mul(r, kb[3]))))
+    kh = w("khq")                                # the feedback within the sample: h1 (v - hs), r h1 = kh (x q)
+    u = b.mul(b.sub(w("fb"), b.mul(kh, b.sub(ka3, w("hs")))), rcp(b.add(b.const("one"), b.mul(kh, kb[3]))))
     for i in range(4):
         t = b.mul(w(f"kb{i}") if i < 2 else b.ld("x", 0) if i == 2 else kb[i], u)
         b.st("w", f"s{i}", b.add(w(f"s{i}"), b.add(t, t)))
         if i == 3:
             v = b.add(ka3, t)
     b.st("w", "fb", v)
-    o = b.mul(v, w("outk"))
+    b.st("w", "hs", b.add(v, b.mul(w("ha"), b.sub(w("hs"), v))))   # hs' = v + a (hs - v)
+    o = b.clip(b.mul(v, w("outk")), b.const("clip"))
     if drive:                                    # the drive and the DC block follow in their own pass (drive())
         b.st("x", ("post", "M4", STEPS["M4"]), o)
         return b
@@ -1625,7 +1694,7 @@ def pair(p: Prog, L: Layout) -> None:
     p.seti(3, 0, "I3: the ladder's words")
     for n, v in (("dr", bits(f32(DC_R))), ("lca", LCG_A), ("lcc", LCG_C), ("thn", bits(f32(THN))),
                  ("n945", bits(f32(945.0))), ("n105", bits(f32(105.0))), ("n420", bits(f32(420.0))),
-                 ("n15", bits(f32(15.0)))):
+                 ("n15", bits(f32(15.0))), ("ha", bits(f32(HP_A))), ("fbs", bits(f32(FBS * HP_CH)))):
         both(n, v)
     p.iconst(0, L.buf + 8 * HIST)
     p.seti(4, 0)
@@ -1634,7 +1703,9 @@ def pair(p: Prog, L: Layout) -> None:
         packed_loop(p, "ladder_dr", NB, at, TANH, LOFF)
         p.iconst(0, L.buf + 8 * HIST)
         p.seti(4, 0)
-        packed_loop(p, "drive", NB, at, TANH, LOFF)
+        p.iconst(0, L.pairs + 4 * 32 + 8 * DRIVE_AT)
+        p.seti(3, 0, "I3: the drive's window of the ladder's words")
+        packed_loop(p, "drive", NB, at, TANH, LOFF_D)
     chosen(F_DRIVE, driven, lambda: packed_loop(p, "ladder", NB, at, TANH, LOFF))
     p.iconst(0, L.pairs + 8 * LW.index("G"))
     p.seti(3, 0, "the far coefficients, over words the ladder has done with")

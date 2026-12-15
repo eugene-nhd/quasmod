@@ -107,8 +107,9 @@ def test_the_packed_loops_are_their_bodies_and_a_wrong_one_is_refused():
     import copy
     from dnfw.va import kernel as K
     good = P.kernels()                           # (each is held to its body as it loads)
-    # 2026-12-14: the solved ladder (Eugene's B), 94 instructions before; its drive in a pass of its own
-    assert good["ladder"]["length"] < 160 and good["ladder_dr"]["length"] < 160 and good["drive"]["length"] < 30
+    # 2026-12-14: the solved ladder (Eugene's B), 94 instructions before; its drive in a pass of its own.
+    # 2026-12-15: tuned 7's feedback highpass and its saturation, the output's clip
+    assert good["ladder"]["length"] < 190 and good["ladder_dr"]["length"] < 190 and good["drive"]["length"] < 30
     assert good["halfband"]["length"] < 36
     for name, f in P.BODIES.items():
         bad = copy.deepcopy(good[name])
