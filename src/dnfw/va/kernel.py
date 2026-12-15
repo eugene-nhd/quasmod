@@ -276,7 +276,9 @@ def stalls(body: Body, code) -> int:
     return n
 
 
-def search(body: Body, regs, tries: int, seed: int, pin_choices=None, lat: int = 1):
+def search(body: Body, regs, tries: int, seed: int, pin_choices=None, lat: int = 1, cycles: bool = False):
+    """CYCLES (2026-12-14): rank by instructions plus the stalls the chip takes (an instruction reading the one before's
+    result), the emulator's clock counts only the first"""
     rng = random.Random(seed)
     best, n = None, 10 ** 6
     for _ in range(tries):
@@ -286,10 +288,10 @@ def search(body: Body, regs, tries: int, seed: int, pin_choices=None, lat: int =
         for c in body.consts:
             ok = [r for r in pool if r not in pins.values() and r in (pin_choices or {}).get(c, regs)]
             pins[c] = ok[0]
-        got = pack(body, rng, pins, list(regs), n if best is None else best[0] + 1, lat)
+        got = pack(body, rng, pins, list(regs), n if best is None or cycles else best[0] + 1, lat)
         if got:
             code, reg, order = got
-            key = (len(code), stalls(body, code))
+            key = ((len(code) + stalls(body, code), len(code)) if cycles else (len(code), stalls(body, code)))
             if best is None or key < best[1]:
                 best = (len(code), key, code, reg, order, pins)
                 n = len(code)
@@ -301,7 +303,7 @@ def packed(body: Body, got) -> dict:
     """a search's result as plain data: each instruction [[op, register, operand registers ..] .., move: [op, the register it
     loads or stores]]"""
     _n, key, code, reg, order, pins = got
-    return {"length": key[0], "stalls": key[1], "pins": pins,
+    return {"length": len(code), "stalls": stalls(body, code), "pins": pins,
             "code": [[[[k, reg[k], [reg[x] for x in order[k]]] for k in comp], None if mv is None else [mv, reg[mv if body.ops[mv].op == "ld" else body.ops[mv].a[0]]]]
                      for comp, mv in code]}
 
