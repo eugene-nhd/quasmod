@@ -12,6 +12,9 @@
 
 
 
+
+
+
 .SECTION/PM seg_pmco;
 
 
@@ -19,13 +22,13 @@
 
 .GLOBAL lp0_cmd.;
 lp0_cmd.:
-      DM(0x200e87b4) = R12;
+      DM(0x200e87bc) = R12;
       R2 = I4;
-      DM(0x200e87b8) = R2;
-      R2 = M4;
-      DM(0x200e87bc) = R2;
-      R2 = I13;
       DM(0x200e87c0) = R2;
+      R2 = M4;
+      DM(0x200e87c4) = R2;
+      R2 = I13;
+      DM(0x200e87c8) = R2;
       R0 = DM(0x200e8780);
       R0 = PASS R0;
       IF NE JUMP 0xbf4037;
@@ -41,13 +44,13 @@ lp0_cmd.:
       CJUMP 0xbf4055 (DB);
       DM(I7, M7) = R2;
       DM(I7, M7) = 0xbf4036;
-      R2 = DM(0x200e87c0);
+      R2 = DM(0x200e87c8);
       I13 = R2;
-      R2 = DM(0x200e87bc);
+      R2 = DM(0x200e87c4);
       M4 = R2;
-      R2 = DM(0x200e87b8);
+      R2 = DM(0x200e87c0);
       I4 = R2;
-      R12 = DM(0x200e87b4);
+      R12 = DM(0x200e87bc);
       I12 = R12;
       JUMP (M14, I12);
       R2 = 0x100;
@@ -124,48 +127,56 @@ lp0_cmd.:
       DM(0x200e87b0) = R2;
       R0 = 4;
       COMP(R8, R0);
-      IF NE JUMP 0xbf4167;
+      IF NE JUMP 0xbf417b;
       R0 = DM(0x200fa000);
       DM(0x200e8794) = R0;
       R1 = LSHIFT R0 BY -24;
       R2 = 0xa5;
       COMP(R1, R2);
-      IF NE JUMP 0xbf4141;
+      IF NE JUMP 0xbf4155;
       R4 = LSHIFT R0 BY -20;
       R2 = 0xf;
       R4 = R4 AND R2;
-      IF EQ JUMP 0xbf4141;
+      IF EQ JUMP 0xbf4155;
       R2 = 8;
       COMP(R4, R2);
-      IF GT JUMP 0xbf4141;
+      IF GT JUMP 0xbf4155;
       R12 = 0xfffff;
       R12 = R0 AND R12;
       R1 = R12 + R4;
       R2 = DM(0x200e87a8);
       COMPU(R1, R2);
-      IF GT JUMP 0xbf4141;
+      IF GT JUMP 0xbf4155;
       R1 = LSHIFT R12 BY 9;
       R2 = DM(0x200e87a0);
       R1 = R1 + R2;
       I4 = R1;
+      R8 = DM(0x200e87b4);
+      R12 = DM(0x200e87b8);
+      R8 = R8 + R0;
+      R12 = R12 + R8;
       I5 = 0x200fa004;
       R4 = LSHIFT R4 BY 7;
       LCNTR = R4, DO .lp0_copy_end UNTIL LCE;
       R2 = DM(I5, M6);
+      R8 = R8 + R2;
+      R12 = R12 + R8;
 .lp0_copy_end:
       DM(I4, M6) = R2;
+      DM(0x200e87b4) = R8;
+      DM(0x200e87b8) = R12;
       R0 = DM(0x200e878c);
       R1 = 1;
       R0 = R0 + R1;
       DM(0x200e878c) = R0;
-      JUMP 0xbf414a;
+      JUMP 0xbf415e;
       R0 = DM(0x200e8790);
       R1 = 1;
       R0 = R0 + R1;
       DM(0x200e8790) = R0;
       CJUMP 0xbf40a2 (DB);
       DM(I7, M7) = R2;
-      DM(I7, M7) = 0xbf4150;
+      DM(I7, M7) = 0xbf4164;
       R2 = EMUCLK;
       R1 = DM(0x200e87b0);
       R2 = R2 - R1;
@@ -183,7 +194,7 @@ lp0_cmd.:
       R1 = 1;
       R0 = R0 + R1;
       DM(0x200e8798) = R0;
-      JUMP 0xbf4151;
+      JUMP 0xbf4165;
       NOP;
       NOP;
       NOP;

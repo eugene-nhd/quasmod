@@ -1167,6 +1167,9 @@ void smp_load(void)                             /* load (again) whatever the ima
 #define PREVIEW_AT 0xFFFFu                  /* dnfw.sampler.program.PREVIEW_AT, PREVIEW_BYTES */
 #define PREVIEW_BYTES (10u * 48000u * 2u)
 #define PV_START 0x20000u
+#define PV_FAST 0x8000u                     /* fl4 (drive lane): over the fast link, a first chunk of 32 KB and play then */
+extern int smp_fl_state;
+static void pv_poll(void);
 static int pv_k __attribute__((section(".data"))) = -1;     /* the library entry, -1 none */
 static u32 pv_off __attribute__((section(".data"))) = 0;
 static u32 pv_bytes __attribute__((section(".data"))) = 0;
@@ -1186,6 +1189,8 @@ static void load_poll(void)
             n = CHUNK;
         if (l_kind == K_PREVIEW && pv_st && n > CHUNK / 2u)
             n = CHUNK / 2u;                                 /* v0.637: a stereo chunk is read at 2 n */
+        if (l_kind == K_PREVIEW && l_off == pv_off && smp_fl_state == 4 && n > PV_FAST)
+            n = PV_FAST;                                    /* fl4: a short first chunk, fast */
         if (l_kind == K_TABLES || l_kind == K_READY || l_kind == K_PREVIEW || (l_kind == K_AREA && !l_area_read))
             span_drop(l_off, l_off + n);                    /* v0.38: not the image's bytes */
         if (l_kind == K_AREA) {                             /* v0.23: from the copy */
@@ -1268,15 +1273,18 @@ static void load_poll(void)
         }
         if (periods - l_since < (l_fast ? 1u : 6u))
             return;
-        l_vseq = smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0) & 0xFFFFu;
+        extern u32 smp_fl_ask(void);                /* fl4: a fast chunk: the receiver's sums, no VERIFY pass */
+        l_vseq = (l_fast ? smp_fl_ask() : smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0)) & 0xFFFFu;
         l_since = periods;
         smp_lstate = L_VERIFY;
     } else if (smp_lstate == L_VERIFY) {
         int ok = smp_status(st);
         if (ok && st[14] == l_vseq) {
-            u32 a, b;
-            sums(STAGE(0), l_chunk_bytes / 4u, &a, &b);
-            if ((st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b) {
+            extern int smp_fl_match(const u16 *h);
+            u32 a = 0, b = 0;
+            if (!l_fast)
+                sums(STAGE(0), l_chunk_bytes / 4u, &a, &b);
+            if (l_fast ? smp_fl_match(st) : (st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b) {
                 if (l_kind == K_FRAMES)
                     smp_walk += l_chunk_bytes;
                 if (l_kind == K_FRAMES && l_entry >= 0) {   /* v0.38: the slot's sum runs on */
@@ -1293,6 +1301,8 @@ static void load_poll(void)
                 if (l_kind == K_HEAD && l_off >= l_end)
                     smp_heads++;
                 smp_lstate = l_off < l_end || next_range() ? L_READ : L_DONE;
+                if (l_kind == K_PREVIEW)
+                    pv_poll();                              /* fl4: play as soon as it can, not a UI pass later */
                 return;
             }
         } else if (periods - l_since < 1500u) {
@@ -2586,6 +2596,8 @@ int smp_lib_preview(int k)                       /* -> 0: asked; -1: not now */
     pv_st = fmt == 2;
     pv_sbytes = (smp_lib_frames(k) * 4u + 511u) & ~511u;
     smp_pv_state = 1;
+    extern void smp_fl_pv_asked(void);
+    smp_fl_pv_asked();                          /* fl4: its start time */
     return 0;
 }
 
@@ -2599,14 +2611,21 @@ void smp_lib_preview_stop(void)
     pv_k = -1;
 }
 
+static u32 pv_first(void)                           /* fl4: what must be in before it plays */
+{
+    return smp_fl_state == 4 ? PV_FAST : PV_START;
+}
+
 static void pv_poll(void)
 {
     if (smp_pv_state == 2 && pv_k < 0)
         smp_pv_state = 0;                           /* the +Drive refused it */
     if (smp_pv_state == 2 && (l_kind != K_PREVIEW || smp_lstate == L_DONE || smp_lstate == L_IDLE
-                          || l_off - pv_off >= (pv_bytes < PV_START ? pv_bytes : PV_START))) {
+                          || l_off - pv_off >= (pv_bytes < pv_first() ? pv_bytes : pv_first()))) {
+        extern void smp_fl_pv_started(void);
         smp_command(CMD_PREVIEW, PREVIEW_AT, pv_off, (pv_bytes / 2u), 0);
         smp_pv_state = 3;
+        smp_fl_pv_started();
     }
 }
 

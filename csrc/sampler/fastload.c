@@ -1,7 +1,9 @@
 /* The fast link (drive lane, ../../notes/DRIVE-LINK.md "Design: loading samples over the fast link"): the loader's
  * sample frames go to the sound chip as 4 KB pages over RGPIO -> link port 0, as the Digitakt II sends them, instead
- * of 496 bytes an audio period over the TDM link. Everything else stays on the TDM link: commands, the directory,
- * and the check of every chunk (CMD_VERIFY), which is unchanged.
+ * of 496 bytes an audio period over the TDM link. Everything else stays on the TDM link: commands and the directory.
+ * fl4: a fast chunk is checked by the receiver's running sums (lp0_rx.asm: a += w, b += a over each page's tag and kept
+ * words, since power-on), asked for with CMD_LINK op SUMS and compared with this side's (smp_fl_match), instead of a
+ * separate CMD_VERIFY pass over the pool. The self-test checks both: VERIFY of its page, then the sums.
  *
  * At power-on, after the RAM check, a self-test (smp_fl_poll) decides: the pins as found on the unit, the receiver
  * started (dnfw.sampler.fastlink), the ready line up, and one test page at 398 MB in that checks out. Anything else
@@ -30,6 +32,7 @@ typedef unsigned char u8;
 #define TEST_SECTOR (398u * 2048u)
 #define PAGE_WORDS 1024u
 #define START 1u
+#define SUMS 6u                                 /* dnfw.sampler.fastlink */
 #define WAIT 3000u                              /* periods (2 s) for the sound chip to answer */
 #define WAIT_TICKS (2000000u * US)              /* and the same on the main chip's timer, whichever ends first */
 
@@ -48,8 +51,9 @@ u32 smp_fl_spoil __attribute__((section(".data"))) = 0;        /* the test page'
 static u32 fl_seq __attribute__((section(".data"))) = 0;
 static u32 fl_since __attribute__((section(".data"))) = 0, fl_t0 __attribute__((section(".data"))) = 0;
 static u32 fl_a __attribute__((section(".data"))) = 0, fl_b __attribute__((section(".data"))) = 0;
+static u32 fl_sa __attribute__((section(".data"))) = 0, fl_sb __attribute__((section(".data"))) = 0;  /* the receiver's sums, as they should be */
 
-enum { WHY_PINS = 1, WHY_DRIVER, WHY_SILENT, WHY_READY, WHY_SEND, WHY_SUMS, WHY_NO_CHECK, WHY_CHECK_FAILED, WHY_ASKED };
+enum { WHY_PINS = 1, WHY_DRIVER, WHY_SILENT, WHY_READY, WHY_SEND, WHY_SUMS, WHY_NO_CHECK, WHY_CHECK_FAILED, WHY_ASKED, WHY_RX_SUMS };
 
 static void fl_off(u32 why)
 {
@@ -80,11 +84,17 @@ static int send_pages(const u8 *buf, u32 off, u32 bytes)
 {
     u32 t0 = TICKS;
     for (u32 at = 0; at < bytes; at += 4096u) {
-        u32 n = bytes - at >= 4096u ? 8u : (bytes - at) / 512u, s = (off + at) / 512u;
-        if (!send_word(TAG_MAGIC << 24 | n << 20 | s))
+        u32 n = bytes - at >= 4096u ? 8u : (bytes - at) / 512u, s = (off + at) / 512u, tag = TAG_MAGIC << 24 | n << 20 | s;
+        if (!send_word(tag))
             return -1;
+        fl_sa += tag;
+        fl_sb += fl_sa;
         for (u32 k = 0; k < PAGE_WORDS; k++) {
             u32 w = k < n * 128u ? le32(buf + at + 4u * k) : 0u;
+            if (k < n * 128u) {                 /* the sums of what should arrive (not of the spoiled word) */
+                fl_sa += w;
+                fl_sb += fl_sa;
+            }
             if (smp_fl_spoil && k == 7u) {
                 smp_fl_spoil = 0;
                 w ^= 1u << 9;
@@ -115,6 +125,38 @@ int smp_fl_send(const u8 *buf, u32 off, u32 bytes)
     return 0;
 }
 
+/* fl4: ask the receiver for its sums (CMD_LINK op SUMS) -> the command's sequence; then, given its status words,
+ * whether every page sent fast so far arrived as sent (a refused page is missing from its sums too) */
+u32 smp_fl_ask(void)
+{
+    return smp_command(CMD_LINK, SUMS, 0, 0, 0);
+}
+
+int smp_fl_match(const u16 *h)
+{
+    return (h[10] | (u32)h[11] << 16) == fl_sa && (h[12] | (u32)h[13] << 16) == fl_sb;
+}
+
+/* fl4: preview start times (smp_lib_preview asks; link.c's pv_poll starts it playing), fast and over TDM */
+static u32 pv_t0 __attribute__((section(".data"))) = 0;
+static int pv_fast __attribute__((section(".data"))) = 0;
+static u32 pv_n[2] __attribute__((section(".data"))) = {0, 0}, pv_us[2] __attribute__((section(".data"))) = {0, 0};
+static u32 pv_last __attribute__((section(".data"))) = 0;
+
+void smp_fl_pv_asked(void)
+{
+    pv_t0 = TICKS;
+    pv_fast = smp_fl_state == 4;
+}
+
+void smp_fl_pv_started(void)
+{
+    u32 t = (TICKS - pv_t0) / US;
+    pv_n[pv_fast && smp_fl_state == 4]++;
+    pv_us[pv_fast && smp_fl_state == 4] += t;
+    pv_last = t;
+}
+
 void smp_fl_failed(void)                        /* a fast chunk's check failed: the rest over the TDM link */
 {
     smp_fl_fallbacks++;
@@ -129,15 +171,17 @@ static int late(void)
 
 /* -- the loader's turn (link.c's smp_boot calls this instead of load_poll): while the fast link carries the
  * chunks, load_poll's steps go on in the same UI pass until BUDGET has passed (the step that crosses it ends;
- * a chunk's read and send are one step, about 20 ms). Budget 0: one step a pass, as before. Anything else
+ * a chunk's read and send are one step, about 24 ms on the unit; fl4: one is not begun if, by the last one's time,
+ * it would end past the budget, so a turn stays near it). Budget 0: one step a pass, as before. Anything else
  * (the TDM link, the directory, a retry): one step a pass, as before. And the numbers to find where the time goes. */
-u32 smp_fl_budget_us __attribute__((section(".data"))) = 20000u;
+u32 smp_fl_budget_us __attribute__((section(".data"))) = 30000u;
 static u32 st_turns __attribute__((section(".data"))) = 0, st_steps __attribute__((section(".data"))) = 0;
 static u32 st_us[5] __attribute__((section(".data"))) = {0, 0, 0, 0, 0};     /* by the loader's state at the step */
 static u32 st_turn_max __attribute__((section(".data"))) = 0;
 static u32 st_gaps __attribute__((section(".data"))) = 0, st_gap_us __attribute__((section(".data"))) = 0;
 static u32 st_gap_max __attribute__((section(".data"))) = 0, st_last __attribute__((section(".data"))) = 0;
 static int st_was __attribute__((section(".data"))) = 0;
+static u32 st_rs __attribute__((section(".data"))) = 0;          /* the last read-and-send step, in ticks */
 
 void smp_fl_turn(void (*step)(void))
 {
@@ -165,9 +209,13 @@ void smp_fl_turn(void (*step)(void))
         u32 b = TICKS;
         if (s >= 0 && s < 5)
             ticks[s] += b - a;
+        if (s == 1)
+            st_rs = b - a;
         st_steps++;
         if (smp_fl_state != 4 || !smp_load_fast_busy() || b - t0 >= smp_fl_budget_us * US)
             break;
+        if (smp_lstate == 1 && b - t0 + st_rs > smp_fl_budget_us * US)
+            break;                              /* fl4: a read and send that would end past the budget waits */
     }
     for (int k = 0; k < 5; k++)
         st_us[k] += ticks[k] / US;
@@ -245,6 +293,19 @@ int smp_fl_poll(u8 *scratch)
             fl_off(WHY_SUMS);
             return 1;
         }
+        fl_seq = smp_fl_ask();                  /* fl4: and the receiver's running sums over that page */
+        fl_since = smp_periods;
+        fl_t0 = TICKS;
+        smp_fl_state = 3;
+        return 0;
+    }
+    if (smp_fl_state == 3) {
+        if (!answered(h))
+            return late() ? (fl_off(WHY_NO_CHECK), 1) : 0;
+        if (!smp_fl_match(h)) {
+            fl_off(WHY_RX_SUMS);
+            return 1;
+        }
         smp_fl_state = 4;
     }
     return 1;
@@ -260,7 +321,8 @@ static u32 put4(u8 *rp, u32 r, u32 v)
 /* SysEx 32 (link.c): u8 operation: 0 report, 1 off until power-off, 2 spoil the next page sent (one bit), 3 reload
  * every sample (link.c does it), 5 u8 ms: the turn's budget (0..200) -> u32 state, why, chunks, pages, us sending,
  * fallbacks, periods now, budget us, turns, steps, us in read (and send), us waiting to file, us waiting for the
- * check, the longest turn us, gaps, us between turns, the longest gap us */
+ * check, the longest turn us, gaps, us between turns, the longest gap us; fl4: previews started fast, their us in all,
+ * previews started over TDM, their us in all, the last one's us (from FUNC + YES to playing) */
 u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
 {
     u32 op = n >= 4 ? rq[3] : 0xFFu;
@@ -290,5 +352,10 @@ u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
     r = put4(rp, r, st_turn_max);
     r = put4(rp, r, st_gaps);
     r = put4(rp, r, st_gap_us);
-    return put4(rp, r, st_gap_max);
+    r = put4(rp, r, st_gap_max);
+    r = put4(rp, r, pv_n[1]);
+    r = put4(rp, r, pv_us[1]);
+    r = put4(rp, r, pv_n[0]);
+    r = put4(rp, r, pv_us[0]);
+    return put4(rp, r, pv_last);
 }

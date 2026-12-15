@@ -11,14 +11,15 @@ button,select{font:inherit;padding:.4rem .8rem;max-width:100%}
 .row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}
 </style></head><body>
 <h1>Fast loading test</h1>
-<p>Works only with the test firmware, which shows version 0.648-t930. Use Chrome, and close Transfer and Overbridge.
+<p>Works only with the test firmware, which shows version 0.648-t931. Use Chrome, and close Transfer and Overbridge.
 Open a project whose samples add up to a few MB (5 to 20 MB is good) and wait until they have loaded. The test loads
-every sample again five times: over the fast link with three settings, then with one page spoiled on purpose, then over the old link.
+every sample again four times: over the fast link with two settings, then with one page spoiled on purpose, then over the old link.
 While it does, samples may go silent for a moment: that is the reload, not a fault. Nothing is written to the +Drive.
 Run the first test with the sequencer stopped. Then switch the instrument off and on, start a pattern, and run the
-second one, listening for clicks or dropouts.</p>
+second one, listening for clicks or dropouts. Preview times: switch off and on, preview a few +Drive samples (FUNC + YES), click 3;
+after a test run (the fast link is then off) preview the same ones again and click 3 again.</p>
 <div class="row"><label>To <select id="out"></select></label><label>From <select id="inp"></select></label></div>
-<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="copy" disabled>Copy the report</button></div>
+<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="pv" disabled>3. Preview times</button><button id="copy" disabled>Copy the report</button></div>
 <div id="verdict" aria-live="polite"></div>
 <div id="log"></div>
 <script id="core">
@@ -29,7 +30,8 @@ const LT = (() => {
   const REPORT = 0, SPOIL = 2, RELOAD = 3, BUDGET = 5, ON = 4;
   const WHY = ["", "the pins are not as expected", "the sound chip's driver did not start", "the sound chip did not answer",
                "the ready wire stayed low", "the sound chip stopped being ready while a page was sent", "the test page arrived changed",
-               "the sound chip did not check the test page", "a chunk arrived changed", "a test run turned it off"];
+               "the sound chip did not check the test page", "a chunk arrived changed", "a test run turned it off",
+               "the sound chip's running sums were wrong at power-on"];
 
   function pack7(d) {
     const out = [];
@@ -61,14 +63,15 @@ const LT = (() => {
     const { playing = false, pause = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now(), most = 900000 } = o;
     const ask = async (cmd, payload, why) => {
       const r = await call(cmd, payload);
-      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware (0.648-t930) running?`);
+      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware (0.648-t931) running?`);
       return r.payload;
     };
     const fast = async (op = REPORT, arg = []) => {
       const p = await ask(FAST, [op, ...arg], op === RELOAD ? "the firmware refused to reload (is something loading, or a project switching?)" : undefined);
       const w = k => u32(p, 4 * k);
       return { state: w(0) | 0, why: w(1), chunks: w(2), pages: w(3), sendUs: w(4), fallbacks: w(5), budget: w(7), turns: w(8), steps: w(9),
-               readUs: w(10), fileUs: w(11), checkUs: w(12), turnMax: w(13), gaps: w(14), gapUs: w(15), gapMax: w(16) };
+               readUs: w(10), fileUs: w(11), checkUs: w(12), turnMax: w(13), gaps: w(14), gapUs: w(15), gapMax: w(16),
+               pvFastN: w(17), pvFastUs: w(18), pvOldN: w(19), pvOldUs: w(20), pvLast: w(21) };
     };
     const status = async () => { const p = await ask(STATUS, []); return { bytes: u32(p, 0), state: u32(p, 4), walk: u32(p, 8), retries: u32(p, 12) }; };
     const describe = f => f.state === ON ? "on" : f.state < 0 ? `off (${WHY[f.why] || "reason " + f.why})` : `in its self-test (step ${f.state})`;
@@ -97,6 +100,20 @@ const LT = (() => {
       return r;
     }
     let out;
+    if (o.previews) {
+      try {
+        await ask(HELLO, []);
+        const f = await fast();
+        log(`fast link ${describe(f)}`);
+        const avg = (n, us) => n ? `${n}, on average ${ms(us / n)} ms from FUNC + YES to playing` : "none yet";
+        log(`previews over the fast link: ${avg(f.pvFastN, f.pvFastUs)}`);
+        log(`previews over the old link: ${avg(f.pvOldN, f.pvOldUs)}`);
+        log(`the last one: ${ms(f.pvLast)} ms`);
+        out = ["PREVIEW TIMES", "as above (the time the firmware takes; the sound chip starts playing within a few ms of it)."];
+      } catch (e) { out = ["STOPPED", (e && e.message) + "."]; }
+      log(`${out[0]}: ${out[1]}`);
+      return { verdict: out[0], detail: out[1] };
+    }
     try {
       await ask(HELLO, []);
       const s = await status();
@@ -110,20 +127,20 @@ const LT = (() => {
         throw null;
       }
       const runs = [];
-      for (const [k, b] of [[2, 0], [3, 20], [4, 60]]) {
-        log(`${k}. Every sample again, over the fast link, turn budget ${b} ms${b ? "" : " (one step a turn, as t929)"}`);
+      for (const [k, b] of [[2, 30], [3, 60]]) {
+        log(`${k}. Every sample again, over the fast link, turn budget ${b} ms`);
         await fast(BUDGET, [b]);
         const x = await reload(`fast, ${b} ms`);
         if (x.after.state !== ON || x.retries) throw new Stop("the fast link failed during the load (it was caught: loading carried on over the old link)");
         runs.push([b, x]);
       }
-      await fast(BUDGET, [20]);
-      log("5. Again at 20 ms, with one page spoiled on purpose (it must be caught)");
+      await fast(BUDGET, [30]);
+      log("4. Again at 30 ms, with one page spoiled on purpose (it must be caught)");
       await fast(SPOIL);
       const sp = await reload("spoiled");
       const caught = sp.fallbacks === 1 && sp.after.state === -1 && sp.after.why === 8;
       log(`  ${caught ? "caught: that chunk went again over the old link, and the fast link turned off" : "NOT caught as expected"}`);
-      log("6. Again, over the old link only");
+      log("5. Again, over the old link only");
       const c = await reload("old");
       const best = runs.reduce((m, x) => x[1].mb / x[1].seconds > m[1].mb / m[1].seconds ? x : m);
       const x = (best[1].mb / best[1].seconds) / (c.mb / c.seconds);
@@ -150,7 +167,7 @@ function fill() {
     for (const p of ports.values()) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; $(id).append(o); }
     const o = [...$(id).options]; const w = o.find(x => x.value === keep) || o.find(x => /digitone/i.test(x.textContent)); if (w) $(id).value = w.value;
   }
-  $("run").disabled = $("play").disabled = !$("out").value || !$("inp").value;
+  $("run").disabled = $("play").disabled = $("pv").disabled = !$("out").value || !$("inp").value;
 }
 $("ports").onclick = async () => {
   try {
@@ -160,21 +177,22 @@ $("ports").onclick = async () => {
     $("verdict").textContent = $("run").disabled ? "No MIDI ports found. Check the cable and that USB CONFIG is USB MIDI." : "";
   } catch (e) { $("verdict").textContent = e.message; }
 };
-async function go(playing) {
+async function go(playing, previews = false) {
   const out = midi.outputs.get($("out").value), inp = midi.inputs.get($("inp").value);
-  $("log").textContent = ""; $("verdict").textContent = playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = true;
-  log(`Fast loading test${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
+  $("log").textContent = ""; $("verdict").textContent = previews ? "Reading." : playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = $("pv").disabled = true;
+  log(`${previews ? "Preview times" : "Fast loading test"}${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
   inp.onmidimessage = e => { const r = LT.parse(e.data); if (r && waiting && r.seq === waiting.seq && r.cmd === (waiting.cmd | 0x80)) { const w = waiting; waiting = null; clearTimeout(w.t); w.ok(r); } };
   const call = (cmd, payload) => new Promise((ok, no) => {
     seq = seq + 1 & 0xFFFF;
     waiting = { seq, cmd, ok, t: setTimeout(() => { waiting = null; no(new Error("no answer from the instrument")); }, 2000) };
     out.send(LT.request(seq, cmd, payload));
   });
-  const r = await LT.run(call, log, { playing });
-  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("copy").disabled = false;
+  const r = await LT.run(call, log, { playing, previews });
+  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("pv").disabled = $("copy").disabled = false;
 }
 $("run").onclick = () => go(false);
 $("play").onclick = () => go(true);
+$("pv").onclick = () => go(false, true);
 $("copy").onclick = async () => { await navigator.clipboard.writeText($("log").textContent); $("copy").textContent = "Copied"; };
 </script>
 </body></html>

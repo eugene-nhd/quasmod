@@ -9,6 +9,9 @@
 // the first n x 512 bytes copied to the pool at sector s (base + 512 s). Anything else: counted as refused and
 // dropped; memory is not touched.
 //
+// Each page filed adds its tag and kept words to SUM_A / SUM_B (a += w, b += a, wrapping), which CMD_LINK op 6 reports:
+// the main chip compares them with its own after each chunk instead of a separate check (fl4).
+//
 // Both are C functions (args R4, R8, R12; result R0). Only C's scratch registers are used without saving.
 
 .SECTION/PM seg_pmco;
@@ -156,12 +159,20 @@ lp0_cmd.:
       R2 = DM({BASE});
       R1 = R1 + R2;
       I4 = R1;
+      R8 = DM({SUM_A});                 // the running sums (fl4): a += word, b += a over the tag and every word
+      R12 = DM({SUM_B});                // kept, since power-on; the main chip keeps the same over what it sent
+      R8 = R8 + R0;
+      R12 = R12 + R8;
       I5 = {BUFFER}+0x4;
       R4 = LSHIFT R4 BY 7;              // n x 128 words
       LCNTR = R4, DO .lp0_copy_end UNTIL LCE;
       R2 = DM(I5, M6);
+      R8 = R8 + R2;
+      R12 = R12 + R8;
 .lp0_copy_end:
       DM(I4, M6) = R2;
+      DM({SUM_A}) = R8;
+      DM({SUM_B}) = R12;
       R0 = DM({PAGES});
       R1 = 1;
       R0 = R0 + R1;

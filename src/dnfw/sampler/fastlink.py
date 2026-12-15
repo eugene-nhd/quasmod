@@ -9,6 +9,7 @@ self-test asks); any other only reports. Every command reports two words in VERI
     3      LP0's control | status << 16, its DMA's status
     4      port B's function enables | directions << 16, LP0's control
     5      the first word of the last page received, the last error event
+    6      SUM_A, then SUM_B: the running sums over every page filed (lp0_rx.asm), compared by the main chip (fl4)
 """
 from __future__ import annotations
 
@@ -16,12 +17,12 @@ PORTB, LP0, LP0_DMA = 0x31004080, 0x30FFE000, 0x30FFF000
 CODE_LOAD, SPAN, TAIL = 0x200E8000, 0x800, 0x780
 CODE_SW = 0xB80000 + (CODE_LOAD - 0x20000000) // 2
 _NAMES = ("STARTED", "HANDLE", "ERROR", "PAGES", "REFUSED", "LAST_TAG", "EVENTS", "LAST_EVENT", "BASE", "FIRST",
-          "LIMIT", "CYCLES", "T0", "SAVE")                      # SAVE: four words
+          "LIMIT", "CYCLES", "T0", "SUM_A", "SUM_B", "SAVE")                      # SAVE: four words
 WORDS = {n: CODE_LOAD + TAIL + 4 * k for k, n in enumerate(_NAMES)}
 # a page's first word: TAG_MAGIC << 24 | sectors << 20 | the pool's sector (512 bytes) where it goes
 TAG_MAGIC, SECTORS = 0xA5, 0x19000000 // 512                    # the pool: 400 MB
 TEST_SECTOR = 398 * 2048                                        # the self-test's page, 398 MB in (dnfw.sampler.machines PROBE_HI is 399)
-LOOK, START, STATE, PORT, PINS, TAG = range(6)
+LOOK, START, STATE, PORT, PINS, TAG, SUMS = range(7)
 
 
 def command(p, cmd: int, K: dict) -> None:
@@ -57,7 +58,8 @@ def command(p, cmd: int, K: dict) -> None:
                      (STATE, report(W["ERROR"], W["STARTED"], W["CYCLES"], None)),
                      (PORT, report(LP0, LP0 + 4, LP0_DMA + 0x30, None)),
                      (PINS, report(PORTB, PORTB + 0x18, LP0, None)),
-                     (TAG, report(W["LAST_TAG"], None, W["LAST_EVENT"], None))):
+                     (TAG, report(W["LAST_TAG"], None, W["LAST_EVENT"], None)),
+                     (SUMS, report(W["SUM_A"], None, W["SUM_B"], None))):
         p.ld(2, cmd + 8)
         p.iconst(12, op)
         p.if_(2, "EQ", 12, what, kind="i")

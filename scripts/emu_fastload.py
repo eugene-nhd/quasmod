@@ -290,7 +290,8 @@ class Run:
     def __init__(self, sec3, sec7, img, fault=None, **cf_args):
         self.sh = Dsp(sec7, fault or Fault())
         self.cf = Cf(sec3, self.sh, disk_with(img), **cf_args)
-        self.img, self.n, self.tdm_words = img, 0, 0
+        self.img, self.n, self.tdm_words, self.verifies = img, 0, 0, 0
+        self.vseqs = set()
         for k in range(6):
             self.sh.poke(dsp.SMP_POOL_DDR + SM.CMD_OFFSET + 4 * k, 0)
 
@@ -301,6 +302,9 @@ class Run:
             off, words = p
             if off != SM.CMD_OFFSET // 4:
                 self.tdm_words += len(words)
+            elif len(words) >= 2 and words[1] == SM.CMD_VERIFY and words[0] not in self.vseqs:
+                self.vseqs.add(words[0])                                # (a command goes again each period until done)
+                self.verifies += 1
             for k, w in enumerate(words):
                 sh.poke(dsp.SMP_POOL_DDR + 4 * (off + k), w)
         sh.block()
@@ -347,14 +351,16 @@ def main_() -> int:
 
     def state(r):
         return f"fast link {r.cf.get('smp_fl_state')} (why {r.cf.get('smp_fl_why')}), {r.cf.get('smp_fl_chunks')} chunks fast, " \
-               f"{r.cf.get('smp_fl_fallbacks')} fallbacks, {r.tdm_words} words over TDM, retries {r.cf.get('smp_retries')}"
+               f"{r.cf.get('smp_fl_fallbacks')} fallbacks, {r.tdm_words} words over TDM, {r.verifies} VERIFYs, retries {r.cf.get('smp_retries')}"
 
     def report(r):
         p = _unpack7(r.cf.sysex(_request(32, b"\x00"))[6:-1])
-        return struct.unpack(">17I", p[4:4 + 68]) if len(p) >= 72 and p[3] == 0 else None
+        return struct.unpack(">22I", p[4:4 + 88]) if len(p) >= 92 and p[3] == 0 else None
 
-    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, budget=None, **args):
+    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, budget=None, sums=None, **args):
         r = Run(sec3, sec7, img, fault, **args)
+        if sums is not None:                                            # the receiver's sums wrong from the start
+            r.sh.poke(T.WORDS["SUM_A"], sums)
         if budget is not None:
             r.cf.put("smp_fl_budget_us", budget)
         n = r.until_loaded()
@@ -371,15 +377,17 @@ def main_() -> int:
     check("  report: as many steps as turns", q is not None and q[8] == q[9] and q[7] == 0, f"{q and q[7:]}")
     r = scenario("good wires", fast_min=frames)
     q = report(r)
-    check("  report: budget 20 ms; more steps than turns; time in reading and checking", q is not None and q[7] == 20000
-          and q[9] > q[8] and q[10] > 0 and q[12] > 0, f"{q and q[7:]}")
+    check("  report: budget 30 ms; more steps than turns; time in reading and checking; 22 words, no previews yet", q is not None
+          and q[7] == 30000 and q[9] > q[8] and q[10] > 0 and q[12] > 0 and q[17:21] == (0, 0, 0, 0), f"{q and q[7:]}")
+    sa, sb = r.sh.word(T.WORDS["SUM_A"]), r.sh.word(T.WORDS["SUM_B"])
+    check("  the receiver's sums are not zero, and its refused count is", sa != 0 and sb != 0 and r.sh.word(T.WORDS["REFUSED"]) == 0, f"{sa:#x} {sb:#x}")
     rep5 = _unpack7(r.cf.sysex(_request(32, b"\x05\x3c"))[6:-1])
     check("SysEx 32, 5: the budget set to 60 ms", rep5[3] == 0 and struct.unpack(">I", rep5[4 + 28:4 + 32])[0] == 60000)
     check("  refused: a budget over 200 ms, and a missing one",
           _status(r.cf.sysex(_request(32, b"\x05\xc9"))) == 1 and _status(r.cf.sysex(_request(32, b"\x05"))) == 1)
     check("  the frames did not go over the TDM link", r.tdm_words < 4096, f"{r.tdm_words} words")
     check("  the self-test page is in place, and nothing past it", r.sh.word(dsp.SMP_POOL_DDR + T.TEST_SECTOR * 512 + 4092) != 0)
-    good = r
+    good, good_v, good_c = r, r.verifies, r.cf.get("smp_fl_chunks")
     rep = _unpack7(r.cf.sysex(_request(32, b"\x03"))[6:-1])
     check("SysEx 32, 3: reload everything, accepted", rep[3] == 0)
     n = r.until_loaded()
@@ -394,7 +402,11 @@ def main_() -> int:
     check("  then a reload over TDM alone, every word right", n is not None and not r.wrong(), state(r))
     check("  refused: an unknown operation", _status(r.cf.sysex(_request(32, b"\x04"))) == 1)
 
-    scenario("pins not as expected", want_state=-1, want_why=1, dir_=0xFF81)
+    tdm = scenario("pins not as expected", want_state=-1, want_why=1, dir_=0xFF81)
+    check("fast chunks checked by the receiver's sums: no VERIFY for any of them (the TDM-only load's VERIFYs, less one a chunk sent fast,"
+          " plus the self-test's one)", good_c >= frames and good_v == tdm.verifies - good_c + 1,
+          f"fast {good_v}, TDM only {tdm.verifies}, {good_c} chunks fast")
+    scenario("the receiver's sums wrong (the self-test's second check)", want_state=-1, want_why=10, sums=0x1234)
     scenario("data line 2 stuck at 1", Fault(stuck={2: 1}), want_state=-1, want_why=6)
     scenario("no clock (the test page never arrives: its check finds old memory)", Fault(clock=False), want_state=-1, want_why=6)
     scenario("ready stuck at 0", Fault(ready=0), want_state=-1, want_why=4)
