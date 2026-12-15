@@ -3901,6 +3901,7 @@ def main() -> int:
                     "11 a finished read is reused at once; another slot's, or the slot changed, is read in full",
                     "12 END, START and LOOP turned come into view and stay in it; POS alone leaves them and edits nothing",
                     "14 the position bar shows the view the knobs set at once, before the waveform reaches it",
+                    "15 the sample in use loads next: a SAMP set during the load jumps ahead of a long slot; every slot whole",
                 }
                 if missing := sorted(required.difference(facts)):
                     return False, f"Missing slice editor cases: {missing}"
