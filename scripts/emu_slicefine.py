@@ -102,44 +102,14 @@ def run(cx):
     for k in range(len(img) // 512):
         disk[STORE_SECTOR + 1 + k] = bytes(img[512 * k:512 * k + 512])
     print("Loading the mono and 1,080,317-frame stereo fixtures into the emulated pool", flush=True)
-    bar = []                                    # 16: the loading bar's value, a pass at a time
-
-    def bar_now():
-        call("smp_pool_bar")
-        v = d0() & 0xFFFFFFFF
-        return v - (1 << 32) if v >= 1 << 31 else v
     for load_pass in range(42000):
         period()
         call("smp_boot")
-        bar.append(bar_now())
         if load_pass and not load_pass % 5000:
             print(f"Pool load pass {load_pass}, state {long('smp_lstate')}", flush=True)
         if long("smp_lstate") == 4:
             break
     loaded = long("smp_lstate") == 4
-    # 16. the loading bar: 0..99 rising while the pool loads, 100 (SAMPLES LOADED) once it is in,
-    # for 1.5 s (2,250 periods), then nothing
-    after = []
-    for _ in range(2400):
-        period()
-        call("smp_boot")
-        after.append(bar_now())
-    during = [v for v in bar if v != -1]
-    gone_at = next((i for i, v in enumerate(after) if v != 100), None)
-    trail = 0                                   # (the load's last passes may show it already)
-    for v in reversed(bar):
-        if v != 100:
-            break
-        trail += 1
-    bar_detail = {"first": during[:1], "distinct": len(set(during)), "last": during[-1:] if during else None,
-                  "rising": all(a <= b for a, b in zip(during, during[1:])), "hundred_for": None if gone_at is None else gone_at + trail,
-                  "then": after[-1], "before_load": bar[:3]}
-    facts["16 the loading bar: 0..99 rising while the pool loads, SAMPLES LOADED 1.5 s, then nothing"] = (
-        loaded and len(during) > 0 and all(0 <= v <= 100 for v in during) and bar_detail["rising"]
-        and bar_detail["distinct"] >= 10 and min(during) < 10
-        and gone_at is not None and 2200 <= gone_at + trail <= 2300
-        and after[-1] == -1)
-    print(f"16 loading bar: {bar_detail}", flush=True)
     print(f"Pool loaded after {load_pass+1} passes: {loaded}", flush=True)
 
     def frames_on_disk():
@@ -1019,7 +989,7 @@ def run(cx):
         and back_again[1] >= 2 * rn_ and trimmed[1] >= 2 * (rn_ - 64))
     print(f"Recording, reuse, follow and bar: {rec_detail}", flush=True)
     return {"facts": facts, "ok": all(facts.values()),
-            "detail": {"recording": rec_detail, "bar": bar_detail, "landed": landed, "stereo_spans": sorted({s for _, s in checked}), "stereo_far": max(x for x, _ in checked), "stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
+            "detail": {"recording": rec_detail, "landed": landed, "stereo_spans": sorted({s for _, s in checked}), "stereo_far": max(x for x, _ in checked), "stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
                        "max_medium_reads_per_poll": max_reads_per_poll,
                        "max_medium_device_read_bytes": max(medium_io, default=0),
                        "max_fine_device_read_bytes": max(fine_io, default=0),

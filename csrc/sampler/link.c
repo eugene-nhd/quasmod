@@ -984,8 +984,6 @@ static int slot_range(u32 k)
     return 1;
 }
 
-static int pool_bar __attribute__((section(".data"))) = 0;        /* smp_pool_bar: 1 a whole load under way, 2 done */
-static u32 pool_done_at __attribute__((section(".data"))) = 0;    /* when it was done (periods) */
 
 static int next_range(void)
 {
@@ -1219,23 +1217,9 @@ void smp_load(void)                             /* load (again) whatever the ima
     l_kind = K_BLANK;
     l_entry = -1;
     l_end = 0;
-    pool_bar = 1;                               /* the loading bar (smp_pool_bar) */
     extern void smp_fl_p_stop(void);
     smp_fl_p_stop();                            /* fl9: an old sample's sending ends at its next piece (L_READ waits) */
     smp_lstate = next_range() ? L_READ : L_DONE;
-}
-
-/* The sample loading bar (Eugene, 2026-12-15: "load first", as Elektron's: you see when it is safe
- * to play). A whole load (power-on, a project switch, a transfer) of a pool with samples in it:
- * how far it is, 0..99, then 100 (SAMPLES LOADED) for 1.5 s once its last page is in; -1 nothing
- * (no load, a pool without samples, a load given up). smp_page.c draws it on every page. */
-int smp_pool_bar(void)
-{
-    if (pool_bar == 1 && smp_walk_total && (held_entry >= 0 || (smp_lstate != L_DONE && smp_lstate != L_IDLE))) {
-        u32 p = smp_walk_total > 0x01000000u ? smp_walk / (smp_walk_total / 100u) : smp_walk * 100u / smp_walk_total;
-        return p > 99u ? 99 : (int)p;
-    }
-    return pool_bar == 2 && periods - pool_done_at < 2250u ? 100 : -1;
 }
 
 /* v0.33: +DRIVE's preview (FUNC + YES on a library sample, as the DT2's: its first ten
@@ -1438,10 +1422,6 @@ static void load_poll(void)
                     smp_head_due = 1;                       /* v0.38: a live entry: its count next */
                 if (l_kind == K_HEAD && l_off >= l_end)
                     smp_heads++;
-                if (l_kind == K_FULL && l_off >= l_end && pool_bar == 1) {
-                    pool_bar = smp_walk_total ? 2 : 0;      /* the whole page: every sample in */
-                    pool_done_at = periods;
-                }
                 smp_lstate = l_off < l_end || (l_kind != K_PREVIEW && next_range()) ? L_READ : L_DONE;
                 if (l_kind == K_PREVIEW)
                     pv_poll();                              /* fl4: play as soon as it can, not a UI pass later */
@@ -1453,7 +1433,6 @@ static void load_poll(void)
         smp_retries++;                                      /* wrong, or no answer: again */
         if (++l_tries > 6) {
             fast_on = 0;                                    /* nothing gets through: stop */
-            pool_bar = 0;                                   /* (and no loading bar) */
             if (l_kind == K_PREVIEW)
                 pv_k = -1;                                  /* v0.33: and no preview of half of it */
             smp_lstate = L_IDLE;
