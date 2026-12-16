@@ -105,6 +105,17 @@ LONG_NAMES = {
     "FTRK": "Filter1 Keytrack", "DEP": "Filter1 EnvF Depth", "ATK": "EnvF Attack", "DEC": "EnvF Decay",
     "SHP": "EnvF Shape",
 }
+# 2026-12-15: the ladder follows the FLTR page's envelope (dnfw.va.program envelope): our own ATK DEC SHP are read by
+# nothing, kept (their records and slots) for a later control. Named "-" (Unused), so wr_lfo_mask leaves them out
+SPARE = ("ATK", "DEC", "SHP")
+LABELS.update({c: "-" for c in SPARE})
+LONG_NAMES.update({c: "Unused" for c in SPARE})
+# the FLTR envelope's times (dnfw.va.program envelope, vasynth.env): log2 of the 1/e time a quadratic in the knob up
+# to TAU_KNEE, then a line; the attack's time A^2 (a + b A) seconds
+TAU_Q = (-9.966, 0.34702, -0.003621)
+TAU_KNEE, TAU_SLOPE = 44.0, 0.0551
+TAU_AT_KNEE = TAU_Q[0] + TAU_Q[1] * TAU_KNEE + TAU_Q[2] * TAU_KNEE * TAU_KNEE
+ATK_A, ATK_B = 4.163e-5, 3.673e-7
 BOX = {"METAL": "METL", "FULLE": "FULE"}   # a choice's name in its box: four characters
 
 # FM Tone's records (page 0) on slots 50..64, which a WaveTone sound has none of: this sound owns them

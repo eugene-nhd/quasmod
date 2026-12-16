@@ -62,8 +62,9 @@ def test_the_program_sounds_as_the_prototype(name):
 def test_each_factory_sound_is_the_prototypes(k):
     v = {**PS.panel(k), "DRFT": 0}
     notes = {0: 43, 25: 48}
-    a, steps = B.play(lambda b: v, notes, 50)
-    db = apart(a, B.prototype(lambda b: v, notes, 50, exact=False))
+    fl = dict(zip(("ATK", "DEC", "SUS", "REL"), PS.fltr(k)))
+    a, steps = B.play(lambda b: v, notes, 50, fl=fl)
+    db = apart(a, B.prototype(lambda b: v, notes, 50, exact=False, fl=fl))
     assert db < (-30 if PS.NAMES[k] == "SELF OSC" else -45) and 0.02 < max(map(abs, a)) < 2.0 and steps < P.FLOOR
     assert all(VM.value(c, w) == x for (c, w), x in zip(PS.words(k).items(), PS.panel(k).values()))
 
@@ -80,6 +81,26 @@ def test_velocity_sets_each_notes_level_at_its_trig():
     k = P.f32(1.0 / 127.0)
     for i, (g, f) in enumerate(zip(got, full)):
         assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
+
+
+@pytest.mark.parametrize("fl", [dict(ATK=60, DEC=50, SUS=64, REL=60), dict(ATK=0, DEC=10, SUS=25, REL=10),
+                                dict(ATK=100, DEC=90, SUS=127, REL=100)], ids=["slow", "quick", "long"])
+def test_the_ladder_follows_the_fltr_envelope(fl):
+    """2026-12-15: the FLTR page's ATK DEC SUS REL move the ladder (DEP its amount), held then let go"""
+    v = panel(FRQ=30, RES=60, DEP=40)
+    a, _ = B.play(lambda b: v, {0: 48}, 400, off={250}, fl=fl)
+    r = B.prototype(lambda b: v, {0: 48}, 400, exact=False, off={250}, fl=fl)
+    assert apart(a, r) < -45
+
+
+def test_the_fltr_envelope_holds_its_sustain_and_falls_when_let_go():
+    d = B.Dsp()
+    fl = dict(ATK=0, DEC=10, SUS=64, REL=10)
+    seen = []
+    for b in range(500):
+        d.block(0, B.words(DEP=40), 48.0, b == 0, b == 300, 0, fl)
+        seen.append(d.state(0, "ev"))
+    assert seen[0] == 1.0 and abs(seen[290] - 64 / 127) < 1e-3 and seen[499] < 0.02 and int(d.state(0, "stage", True)) == 3
 
 
 def test_a_note_let_go_is_not_one_to_slide_from():

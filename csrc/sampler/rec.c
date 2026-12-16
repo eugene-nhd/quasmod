@@ -659,7 +659,8 @@ void fsc_cleared(u32 track)
         fsc_write_defaults(M, track);
 }
 
-/* ep/va: [SYN] held and [UP] / [DOWN] on a VA track: its next or last factory sound (dnfw.va.presets;
+/* ep/va: [SYN] held and [UP] / [DOWN] on a VA track: its next or last factory sound (dnfw.va.presets: its 40
+ * controls, AMP's and (2026-12-15) the FLTR envelope's ATK DEC SUS REL, VOICES;
  * the first is the starting sound), its name over the page. 1: the key was ours. Not while a trig is
  * held (the writes would be its p-locks). Stock gives SYN + an arrow nothing. */
 static int va_preset_step(int dir)
@@ -677,8 +678,8 @@ static int va_preset_step(int dir)
     const u8 *v = va_preset[k];
     extern int fsc_q_off;
     fsc_q_off = 1;
-    for (int j = 0; j < VA_N + VA_AMPS; j++) {
-        u32 id = j < VA_N ? M->rid[j] : va_amp_rid[j - VA_N];
+    for (int j = 0; j < VA_N + VA_AMPS + VA_FLTS; j++) {
+        u32 id = j < VA_N ? M->rid[j] : j < VA_N + VA_AMPS ? va_amp_rid[j - VA_N] : va_flt_rid[j - VA_N - VA_AMPS];
         u32 ps = PARAM_SET(owner, id, track);
         if (ps)
             SET_VALUE(ps, id, (u32)v[j] << 8, track, 0, 0, 1);
@@ -687,7 +688,7 @@ static int va_preset_step(int dir)
     if (ps)
         SET_VALUE(ps, VA_AMP_MODE_ID, VA_AMP_MODE, track, 0, 0, 1);
     fsc_q_off = 0;
-    VOICES_SET(owner + VOICE_ALLOC, track, (u32)v[VA_N + VA_AMPS]);
+    VOICES_SET(owner + VOICE_ALLOC, track, (u32)v[VA_N + VA_AMPS + VA_FLTS]);
     smp_voices_set++;
     slc_note(va_preset_name[k]);
     smp_overlay_dirty = 1;

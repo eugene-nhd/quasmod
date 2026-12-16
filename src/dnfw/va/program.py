@@ -57,7 +57,7 @@ VEL_OFFSET = 52                                  # header word 52 + 2t: the trig
 # 2026-12-15, Eugene: "let's figure out velocity". Each note's level is velocity / 127, latched at its trig and applied
 # to its 32 samples on the way to the track (w0ts's rule for their machines: VEL 100 is 2.1 dB under 127). A word of
 # 0 (no velocity sent) plays at full level.
-MAGIC = 0x5641_0005                              # a slot whose state is ours
+MAGIC = 0x5641_0006                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
 FLUSH = 30_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it:
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
@@ -752,8 +752,6 @@ def noise_controls(p: Prog) -> None:
 
 def cutoff(p: Prog) -> None:
     """the ladder's envelope, its cutoff and vasynth.ladder.coeffs"""
-    choice(p, 8, "SHP")
-    st(p, "shp", 8)
     ld(p, 8, "stage")
     p.ifz(8, "NE", lambda: envelope(p))
     knob(p, 4, "FRQ")
@@ -891,74 +889,91 @@ def _rate(p: Prog, c: str, lo: float, hi: float) -> None:
     exp2(p)
 
 
+# 2026-12-15 (Eugene: "lets try having ladder use fltr envelope"): the ladder follows the DN2 FLTR page's envelope (its
+# ATK DEC SUS REL, frame slots 71..74), as the A4's ENVF moves both its filters; DEP stays the ladder's amount. Our own
+# ATK DEC SHP are no longer read (3 slots for later). vasynth.env.FltrEnv, its closed forms (stock's AMP law, measured)
+FL_ATK, FL_DEC, FL_SUS, FL_REL = 71, 72, 73, 74
+from .machines import TAU_Q, TAU_KNEE, TAU_SLOPE, TAU_AT_KNEE, ATK_A, ATK_B   # noqa: E402 (the times' laws)
+
+
+def fltr(p: Prog, d: int, slot: int) -> None:
+    """Fd = the FLTR page's control in frame SLOT, 0..127 with its fraction. Clobbers R0, R1, R10, R12, I1"""
+    ld(p, 10, "k146")
+    PP.half(p, d, 168 + 2 * slot, 10)
+    p.iconst(12, -8)
+    p.float_(d, d, 12)
+    clamp(p, d, 0.0, 127.0)
+
+
+def _fall(p: Prog, slot: int) -> None:
+    """F0 = a block's factor exp(-BDT / tau) for the FLTR control in SLOT (vasynth.env.fltr_tau)"""
+    fltr(p, 4, slot)
+    p.fconst(12, TAU_KNEE)
+
+    def low():
+        p.fconst(0, TAU_Q[2])
+        p.fop(0, 0, "*", 4)
+        kadd(p, 0, TAU_Q[1])
+        p.fop(0, 0, "*", 4)
+        kadd(p, 0, TAU_Q[0])
+
+    def high():
+        p.fpass(0, 4)
+        kadd(p, 0, -TAU_KNEE)
+        kmul(p, 0, TAU_SLOPE)
+        kadd(p, 0, TAU_AT_KNEE)
+    p.if_(4, "LE", 12, low, high)
+    kmul(p, 0, -1.0)
+    exp2(p)                                      # 1 / tau
+    kmul(p, 0, -BDT * LOG2E)
+    exp2(p)
+
+
 def envelope(p: Prog) -> None:
-    """vasynth.env.LadderEnv.advance: stage 1 rises from ev0 to 1, 2 falls to 0"""
+    """vasynth.env.FltrEnv.advance: stage 1 rises (a line) to 1, 2 falls to SUS, 3 (let go) falls to 0"""
     def rise():
-        _rate(p, "ATK", 0.0005, 10.0)
-        ld(p, 4, "ea")
-        p.fop(4, 4, "+", 0)
-        p.fconst(12, 1.0)
+        fltr(p, 4, FL_ATK)
+        p.fconst(5, ATK_B)
+        p.fop(5, 5, "*", 4)
+        kadd(p, 5, ATK_A)
+        p.fop(5, 5, "*", 4)
+        p.fop(5, 5, "*", 4)                      # the attack's time
+        p.fconst(12, BDT)
 
         def top():
             p.iconst(0, 2)
             st(p, "stage", 0)
-            p.fconst(0, 0.0)
-            st(p, "ea", 0)
             p.fconst(0, 1.0)
             st(p, "ev", 0)
 
         def going():
-            st(p, "ea", 4)
-            p.fpass(5, 4)                        # LIN
-            ld(p, 8, "shp")
-            p.iconst(12, 2)
-            p.if_(8, "GE", 12, lambda: (p.fop(5, 5, "*", 4), p.fop(5, 5, "*", 4)), kind="i")   # EXP
-            p.iconst(12, 4)
-            p.if_(8, "GE", 12, lambda: p.fconst(5, 1.0), kind="i")                             # FULL
-            ld(p, 6, "ev0")
+            recip(p, 6, 5, 7)
+            kmul(p, 6, BDT)
+            ld(p, 4, "ev")
+            p.fop(4, 4, "+", 6)
             p.fconst(12, 1.0)
-            p.fop(7, 12, "-", 6)
-            p.fop(5, 5, "*", 7)
-            p.fop(5, 5, "+", 6)
-            st(p, "ev", 5)
-        p.if_(4, "GE", 12, top, going)
+            p.if_(4, "GE", 12, top, lambda: st(p, "ev", 4))
+        p.if_(5, "LE", 12, top, going)
 
-    def fall():
-        _rate(p, "DEC", 0.002, 10.0)
-        ld(p, 4, "ea")
-        p.fop(4, 4, "+", 0)
-        p.fconst(12, 1.0)
+    def hold():
+        fltr(p, 4, FL_SUS)
+        kmul(p, 4, 1.0 / 127.0)
+        p.fpass(6, 4)
+        _fall(p, FL_DEC)                         # (F0; F6 kept)
+        ld(p, 5, "ev")
+        p.fop(5, 5, "-", 6)
+        p.fop(5, 5, "*", 0)
+        p.fop(5, 5, "+", 6)
+        st(p, "ev", 5)
 
-        def rest():
-            p.iconst(0, 0)
-            st(p, "stage", 0)
-            p.fconst(0, 0.0)
-            st(p, "ev", 0)
-
-        def going():
-            st(p, "ea", 4)
-
-            def exp():
-                ld(p, 0, "ea")
-                kmul(p, 0, -5.0 * LOG2E)
-                exp2(p)
-                kadd(p, 0, -E5)
-                kmul(p, 0, 1.0 / (1.0 - E5))
-                st(p, "ev", 0)
-
-            def lin():
-                p.fconst(12, 1.0)
-                p.fop(0, 12, "-", 4)
-                st(p, "ev", 0)
-            ld(p, 8, "shp")
-            p.iconst(12, 1)
-            p.iop(8, 8, "AND", 12)
-            p.ifz(8, "NE", exp, lin)
-        p.if_(4, "GE", 12, rest, going)
-    assert VM.CHOICES["SHP"] == ("LIN", "EXPD", "EXPA", "EXP", "FULL", "FULLE")
+    def release():
+        _fall(p, FL_REL)
+        ld(p, 5, "ev")
+        p.fop(5, 5, "*", 0)
+        st(p, "ev", 5)
     ld(p, 8, "stage")
-    p.iconst(12, 1)
-    p.if_(8, "EQ", 12, rise, fall, kind="i")
+    p.iconst(12, 2)
+    p.if_(8, "LT", 12, rise, lambda: p.if_(8, "EQ", 12, hold, release, kind="i"), kind="i")
 
 
 # -- the audio --------------------------------------------------------------------------------
@@ -1814,6 +1829,9 @@ def _play(p: Prog, L: Layout) -> None:
     def let_go():
         p.iconst(0, 0)
         st(p, "gate", 0)
+        ld(p, 8, "stage")                        # the FLTR envelope's release
+        p.iconst(0, 3)
+        p.ifz(8, "NE", lambda: st(p, "stage", 0))
     p.ifz(0, "NE", lambda: note_on(p), lambda: p.ifz(2, "NE", let_go))
     ld(p, 0, "flags")                            # the other lane's, if one waits
     st(p, "cnt", 0)

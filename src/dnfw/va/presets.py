@@ -7,11 +7,17 @@ stock's envelope as measured in the emulator (2026-12-14): decay and release fal
 306 at 44, 957 at 70, 1775 at 90; the attack is a line, about 0.15 s at 50, 0.33 at 70, 0.62 at 90 (FDBK KICK's 20: Eugene's ear). `notes` and `amp` (seconds) are for the reference clips (scripts/va_clips.py)."""
 from __future__ import annotations
 
+import math
+
 from . import machines as VM
 
 AMP_RECORDS = (62, 64, 65, 66)                   # ATK DEC SUS REL: words 0 .. 0x7f00
 AMP_MODE = (73, 0x100)                           # MODE: ADSR
 AMP_STOCK = (8, 32, 96, 24)                      # their records' own defaults
+# 2026-12-15: the ladder follows the FLTR page's envelope (dnfw.va.program envelope): each preset sets its ATK DEC SUS
+# REL (records 45..48, frame slots 71..74), converted from the preset's old own ATK / DEC / SHP (the same times, SUS 0,
+# REL = DEC: as before, the ladder falls whatever the key does)
+FLT_RECORDS = (45, 46, 47, 48)
 
 PRESETS = (
     ("INIT", {}, AMP_STOCK, 1),
@@ -45,22 +51,49 @@ def panel(k: int) -> dict[str, int]:
     return {**VM.DEFAULTS, **knobs}
 
 
+def _ktime(v: float, lo: float, hi: float) -> float:
+    return lo * (hi / lo) ** (v / 127.0)
+
+
+def _tau(v: float) -> float:
+    l2 = (VM.TAU_Q[0] + (VM.TAU_Q[1] + VM.TAU_Q[2] * v) * v if v <= VM.TAU_KNEE
+          else VM.TAU_AT_KNEE + VM.TAU_SLOPE * (v - VM.TAU_KNEE))
+    return 2.0 ** l2
+
+
+def _attack(v: float) -> float:
+    return v * v * (VM.ATK_A + VM.ATK_B * v)
+
+
+def fltr(k: int) -> tuple[int, int, int, int]:
+    """preset K's FLTR envelope (ATK DEC SUS REL, 0..127): its old own envelope's times on the FLTR envelope's law"""
+    p = panel(k)
+    shp = VM.CHOICES["SHP"][p["SHP"]]
+    fall = _ktime(p["DEC"], 0.002, 10.0) / (5.0 if shp in ("EXPD", "EXP", "FULLE") else 3.0)    # its 1/e time
+    rise = _ktime(p["ATK"], 0.0005, 10.0) if p["ATK"] else 0.0
+    dec = min(range(128), key=lambda v: abs(math.log(_tau(v) / fall)))
+    atk = min(range(128), key=lambda v: abs(_attack(v) - rise))
+    return atk, dec, 0, dec
+
+
 def words(k: int) -> dict[str, int]:
     return {c: VM.word_of(c, v) for c, v in panel(k).items()}
 
 
 def c_header() -> str:
-    """wr_gen.h: a preset's bytes are its 40 words' high bytes in page order, ATK DEC SUS REL, VOICES"""
+    """wr_gen.h: a preset's bytes are its 40 words' high bytes in page order, AMP's ATK DEC SUS REL, FLTR's, VOICES"""
     rows = []
     for k, (name, _knobs, amp, voices) in enumerate(PRESETS):
         w = words(k)
         assert len(name) <= 13 and all(not x & 0xFF and 0 <= x <= 0x7F00 for x in w.values()) and 0 <= voices <= 16
-        rows.append("{" + ", ".join(str(x) for x in (*(w[c] >> 8 for c in VM.CONTROLS), *amp, voices)) + "}")
+        rows.append("{" + ", ".join(str(x) for x in (*(w[c] >> 8 for c in VM.CONTROLS), *amp, *fltr(k), voices)) + "}")
     q = chr(34)
     return "\n".join([
         "/* the VA's factory sounds (dnfw.va.presets) */",
         f"#define VA_PRESETS {len(PRESETS)}", f"#define VA_AMPS {len(AMP_RECORDS)}",
         f"#define VA_AMP_MODE_ID {AMP_MODE[0]}", f"#define VA_AMP_MODE {AMP_MODE[1]}",
         f"static const unsigned char va_amp_rid[VA_AMPS] = {{{', '.join(map(str, AMP_RECORDS))}}};",
-        f"static const unsigned char va_preset[VA_PRESETS][VA_N + VA_AMPS + 1] = {{{', '.join(rows)}}};",
+        f"#define VA_FLTS {len(FLT_RECORDS)}",
+        f"static const unsigned char va_flt_rid[VA_FLTS] = {{{', '.join(map(str, FLT_RECORDS))}}};",
+        f"static const unsigned char va_preset[VA_PRESETS][VA_N + VA_AMPS + VA_FLTS + 1] = {{{', '.join(rows)}}};",
         f"static const char *const va_preset_name[VA_PRESETS] = {{{', '.join(q + n + q for n in NAMES)}}};", ""])

@@ -41,9 +41,11 @@ class Dsp:
         self.frame[a & ~3] = (cur & 0xFFFF) | (v & 0xFFFF) << 16 if a & 2 else (cur & 0xFFFF0000) | v & 0xFFFF
 
     def block(self, t: int, words: dict[str, int], note: float, trig: bool, off: bool = False,
-              vel: int = 0) -> list[float]:
+              vel: int = 0, fl: dict[str, int] | None = None) -> list[float]:
         for c, w in words.items():
             self.half(168 + 2 * VM.SLOTS[c][1] + 146 * t, w)
+        for c, v in (fl or FL0).items():
+            self.half(168 + 2 * FL_SLOTS[c] + 146 * t, v << 8)
         self.half(148 + 2 * t, VM.TYPE)
         self.half(P.NOTE_OFFSET + 2 * t, int(round(note * 256)))
         self.half(P.VEL_OFFSET + 2 * t, vel << 8)    # 0: none sent (full level)
@@ -56,6 +58,11 @@ class Dsp:
     def state(self, t: int, name: str, raw: bool = False):
         w = self.mem.get(self.L.slot(t) + 4 * P.SW[name])
         return w if raw else flt(w)
+
+
+# 2026-12-15: the FLTR page's envelope the ladder follows (ATK DEC SUS REL, 0..127); the tests' usual one
+FL0 = {"ATK": 0, "DEC": 40, "SUS": 0, "REL": 40}
+FL_SLOTS = {"ATK": P.FL_ATK, "DEC": P.FL_DEC, "SUS": P.FL_SUS, "REL": P.FL_REL}
 
 
 def words(**kw) -> dict[str, int]:
@@ -81,7 +88,8 @@ def tolerances(t: int = 0) -> dict[str, float]:
                                                        "lfo1", "lfo2", "seed")}
 
 
-def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bool = True, off: dict[int, bool] | None = None):
+def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bool = True, off: dict[int, bool] | None = None,
+              fl: dict[str, int] | None = None):
     """vasynth.voice.render itself, the DSP port's way. PANEL: block -> {control: prototype value}; NOTES: block -> note;
     OFF: the blocks with a note off (none: a note is held until the next one ends it). EXACT: the prototype's own saw
     curve (the exponential) instead of the program's q + b q (1 - q). Its AMP is left out, and drift's numbers are 0"""
@@ -134,17 +142,19 @@ def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bo
         VD.decimate2 = lambda x: np.convolve(x, VD.HB_TAPS)[:len(x)][::2]
         if not exact:
             VO.Osc._csaw = lambda o, q: 2.0 * (q + 0.5 * o.c * q * (1.0 - q)) - 1.0
-        return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True, filt="zdf")   # Eugene, 2026-12-14: B
+        return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True, filt="zdf",   # Eugene, 2026-12-14: B
+                         fltr=dict(fl or FL0))
     finally:
         VV.np.random.default_rng, VV.AmpEnv, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
 
 
-def play(panel, notes: dict[int, float], blocks: int, t: int = 0, off=(), vel: dict[int, int] | None = None):
+def play(panel, notes: dict[int, float], blocks: int, t: int = 0, off=(), vel: dict[int, int] | None = None,
+         fl: dict[str, int] | None = None):
     """-> (the program's samples, the most steps a block took)"""
     d, out, most = Dsp(), [], 0
     note = 48.0
     for b in range(blocks):
         note = notes.get(b, note)
-        out += d.block(t, words(**panel(b)), note, b in notes, b in off, (vel or {}).get(b, 0))
+        out += d.block(t, words(**panel(b)), note, b in notes, b in off, (vel or {}).get(b, 0), fl)
         most = max(most, d.steps)
     return out, most
