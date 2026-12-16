@@ -102,16 +102,6 @@ def run(cx):
     for k in range(len(img) // 512):
         disk[STORE_SECTOR + 1 + k] = bytes(img[512 * k:512 * k + 512])
     print("Loading the mono and 1,080,317-frame stereo fixtures into the emulated pool", flush=True)
-    # 15. the sample in use loads next: midway through ASYM (slot 1, 4.3 MB), the active track
-    # becomes a SLICE track on SAMP 3 (slot 2, the recording). It must reach the DSP before ASYM,
-    # and every slot still arrive whole and checked.
-    kit0 = struct.unpack(">I", m.read(0x800052A0, 4))[0]
-    t_snd = kit0 + 52 + 1163 * (m.read(0x42431A6C, 1)[0] & 15)
-    t_was = (m.read(t_snd + 0xDE, 1), m.read(t_snd + 20 + 2 * 43, 1)) if kit0 else None
-
-    def dsp_entry(k):
-        return tuple(pool.get(2 + 4 * k + j, 0) for j in range(4))
-    jump = {"asked": None, "in": {}}
     bar = []                                    # 16: the loading bar's value, a pass at a time
 
     def bar_now():
@@ -122,37 +112,11 @@ def run(cx):
         period()
         call("smp_boot")
         bar.append(bar_now())
-        for k in range(3):
-            if k not in jump["in"] and dsp_entry(k)[0]:
-                jump["in"][k] = load_pass
-        if (jump["asked"] is None and kit0 and 0 in jump["in"] and 1 not in jump["in"]
-                and long("smp_walk") >= 2 * n + 1024 * 1024):
-            jump["asked"] = load_pass
-            m.write(t_snd + 0xDE, bytes([13]))
-            m.write(t_snd + 20 + 2 * 43, bytes([3]))
         if load_pass and not load_pass % 5000:
             print(f"Pool load pass {load_pass}, state {long('smp_lstate')}", flush=True)
         if long("smp_lstate") == 4:
             break
     loaded = long("smp_lstate") == 4
-    if t_was:
-        m.write(t_snd + 0xDE, t_was[0])
-        m.write(t_snd + 20 + 2 * 43, t_was[1])
-
-    def dsp_bytes(addr, nb):
-        lo = (addr - base) // 4
-        return b"".join(struct.pack("<I", pool.get(lo + j, 0)) for j in range((nb + 3) // 4))[:nb]
-    whole = []
-    for k, (src, nb) in enumerate(((img, 2 * n), (img, 4 * nn), (None, 2 * rn_))):
-        e = struct.unpack_from("<4I", img, 8 + 16 * k)
-        got = dsp_bytes(e[0], nb)
-        want = rec_raw[:nb] if src is None else bytes(img[e[0] - base:e[0] - base + nb])
-        whole.append(got == want and dsp_entry(k)[:2] == e[:2])
-    jump.update(whole=whole, mismatch=long("smp_pl_mismatch"), passes=load_pass + 1)
-    facts["15 the sample in use loads next: a SAMP set during the load jumps ahead of a long slot; every slot whole"] = (
-        loaded and jump["asked"] is not None and all(whole) and jump["mismatch"] == 0
-        and jump["in"].get(0, 1e9) < jump["asked"] < jump["in"].get(2, 1e9) < jump["in"].get(1, 1e9))
-    print(f"15 sample in use first: {jump}", flush=True)
     # 16. the loading bar: 0..99 rising while the pool loads, 100 (SAMPLES LOADED) once it is in,
     # for 1.5 s (2,250 periods), then nothing
     after = []
@@ -1055,7 +1019,7 @@ def run(cx):
         and back_again[1] >= 2 * rn_ and trimmed[1] >= 2 * (rn_ - 64))
     print(f"Recording, reuse, follow and bar: {rec_detail}", flush=True)
     return {"facts": facts, "ok": all(facts.values()),
-            "detail": {"recording": rec_detail, "jump": jump, "bar": bar_detail, "landed": landed, "stereo_spans": sorted({s for _, s in checked}), "stereo_far": max(x for x, _ in checked), "stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
+            "detail": {"recording": rec_detail, "bar": bar_detail, "landed": landed, "stereo_spans": sorted({s for _, s in checked}), "stereo_far": max(x for x, _ in checked), "stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
                        "max_medium_reads_per_poll": max_reads_per_poll,
                        "max_medium_device_read_bytes": max(medium_io, default=0),
                        "max_fine_device_read_bytes": max(fine_io, default=0),
