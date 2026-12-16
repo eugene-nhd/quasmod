@@ -2291,9 +2291,12 @@ static void wave_poll(void)
     if (wave_at >= wave_hi) wave_state = 2;
 }
 
-/* one piece of the scan -> 1 a refused read (no more this pass) */
-static int analyse_step(void)
+static void analyse_poll(void)
 {
+    if (an_state != 1) {
+        wave_poll();
+        return;
+    }
     u32 n = an_hi - an_at;
     /* Keep the foreground responsive during a long scan. */
     u32 cap = an_hi - an_lo > PREVIEW_BYTES ? 16384u : CHUNK;
@@ -2301,14 +2304,14 @@ static int analyse_step(void)
     n = (n + 511u) & ~511u;
     if (image_read(an_at, n, STAGE(3)) != 0) {
         if (++an_tries < AN_TRIES)              /* v0.40: a refused read is tried again, the */
-            return 1;                           /* next passes; AN_TRIES refusals in a row: failed */
+            return;                             /* next passes; AN_TRIES refusals in a row: failed */
         an_state = -1;
         if (src_wait_slot >= 0) {
             extern int smp_overlay_dirty;
             smp_overlay_dirty = 1;
             src_wait_slot = -1;
         }
-        return 1;
+        return;
     }
     an_tries = 0;
     u32 frames = (an_hi - an_lo) / an_fb;
@@ -2327,23 +2330,6 @@ static int analyse_step(void)
             src_wait_slot = -1;
         }
     }
-    return 0;
-}
-
-/* The scan: pieces of it until AN_BUDGET has passed in this UI pass (Eugene, 2026-12-15: the
- * +Drive reads about 15 MB/s, but the scan took one 16 or 64 KB piece a pass, so a long sample's
- * full detail took many seconds). The first piece always; another only while the pass's share is
- * not spent, so the pages stay as responsive as with one piece (a piece is about 1-4 ms, worked out). */
-#define AN_BUDGET 9u                            /* periods (1,500 a second): 6 ms */
-static void analyse_poll(void)
-{
-    if (an_state != 1) {
-        wave_poll();
-        return;
-    }
-    u32 t0 = periods;
-    while (!analyse_step() && an_state == 1 && periods - t0 < AN_BUDGET)
-        ;
 }
 
 /* the transients of the analysed slot, as the host tool finds them (dn2samples.onsets):
