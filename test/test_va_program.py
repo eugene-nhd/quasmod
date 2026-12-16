@@ -68,6 +68,20 @@ def test_each_factory_sound_is_the_prototypes(k):
     assert all(VM.value(c, w) == x for (c, w), x in zip(PS.words(k).items(), PS.panel(k).values()))
 
 
+def test_velocity_sets_each_notes_level_at_its_trig():
+    """2026-12-15: a note's level is its trig's velocity / 127, held for the note; none sent (0) is full level"""
+    v = panel(FRQ=80, RES=40)
+    notes = {0: 48, 20: 55}
+    full, _ = B.play(lambda b: v, notes, 40)
+    top, _ = B.play(lambda b: v, notes, 40, vel={b: 127 for b in range(40)})
+    assert top == full
+    vel = {b: 64 if b < 20 else 100 for b in range(40)} | {5: 1, 25: 1}     # read at the trig only
+    got, _ = B.play(lambda b: v, notes, 40, vel=vel)
+    k = P.f32(1.0 / 127.0)
+    for i, (g, f) in enumerate(zip(got, full)):
+        assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
+
+
 def test_a_note_let_go_is_not_one_to_slide_from():
     v = panel(SLI=100)
     tied, _ = B.play(lambda b: v, {0: 36, 20: 60}, 30)

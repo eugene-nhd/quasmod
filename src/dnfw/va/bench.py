@@ -40,11 +40,13 @@ class Dsp:
         cur = self.frame.get(a & ~3, 0)
         self.frame[a & ~3] = (cur & 0xFFFF) | (v & 0xFFFF) << 16 if a & 2 else (cur & 0xFFFF0000) | v & 0xFFFF
 
-    def block(self, t: int, words: dict[str, int], note: float, trig: bool, off: bool = False) -> list[float]:
+    def block(self, t: int, words: dict[str, int], note: float, trig: bool, off: bool = False,
+              vel: int = 0) -> list[float]:
         for c, w in words.items():
             self.half(168 + 2 * VM.SLOTS[c][1] + 146 * t, w)
         self.half(148 + 2 * t, VM.TYPE)
         self.half(P.NOTE_OFFSET + 2 * t, int(round(note * 256)))
+        self.half(P.VEL_OFFSET + 2 * t, vel << 8)    # 0: none sent (full level)
         self.frame[PP.TRIG_WORD] = 1 << (16 + t) if trig else 0
         self.frame[PP.TRIG_WORD + 4] = 1 << t if off else 0
         p, _ = P.run_voice(self.L, self._read, t, self.mem)
@@ -137,12 +139,12 @@ def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bo
         VV.np.random.default_rng, VV.AmpEnv, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
 
 
-def play(panel, notes: dict[int, float], blocks: int, t: int = 0, off=()):
+def play(panel, notes: dict[int, float], blocks: int, t: int = 0, off=(), vel: dict[int, int] | None = None):
     """-> (the program's samples, the most steps a block took)"""
     d, out, most = Dsp(), [], 0
     note = 48.0
     for b in range(blocks):
         note = notes.get(b, note)
-        out += d.block(t, words(**panel(b)), note, b in notes, b in off)
+        out += d.block(t, words(**panel(b)), note, b in notes, b in off, (vel or {}).get(b, 0))
         most = max(most, d.steps)
     return out, most

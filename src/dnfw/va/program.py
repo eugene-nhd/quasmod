@@ -53,7 +53,11 @@ FS = RATE * OS
 BDT = BLOCK / RATE
 NOTE_OFFSET = 2                                  # header word 2 + 2t: the trig's note << 8 | fine (FASCIA's finding:
                                                  # the note cell is a block late)
-MAGIC = 0x5641_0004                              # a slot whose state is ours
+VEL_OFFSET = 52                                  # header word 52 + 2t: the trig's velocity << 8 (0x8000dd40[t], 1..127;
+# 2026-12-15, Eugene: "let's figure out velocity". Each note's level is velocity / 127, latched at its trig and applied
+# to its 32 samples on the way to the track (w0ts's rule for their machines: VEL 100 is 2.1 dB under 127). A word of
+# 0 (no velocity sent) plays at full level.
+MAGIC = 0x5641_0005                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
 FLUSH = 30_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it:
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
@@ -100,7 +104,7 @@ BELOW1 = 1.0 - 2.0 ** -24
 OSET = ("p", "last", "dt", "sp", "sl", "st", "lfo", "cv", "do")
 OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "need", "out")
 MISC = ("g", "ev", "stage", "ea", "ev0", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
-        "w1s", "w1f", "w2s", "w2f", "wfc")
+        "w1s", "w1f", "w2s", "w2f", "wfc", "vel")
 OWN = ("magic",) + MISC + tuple(n + "1" for n in OSET) + tuple(n + "2" for n in OSET)      # prep's
 KL = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3", "hs")  # the ladder loop's (fb: its last
 # v3; hs: the feedback highpass's state)
@@ -304,6 +308,8 @@ def init(p: Prog) -> None:
     p.fconst(0, 48.0)
     p.sti(SW["note"], 1, 0)
     p.sti(SW["cur"], 1, 0)
+    p.fconst(0, 1.0)
+    p.sti(SW["vel"], 1, 0)
 
 
 def note_on(p: Prog) -> None:
@@ -349,6 +355,16 @@ def note_on(p: Prog) -> None:
         for n in ("p1", "p2", "sp1", "sp2"):
             st(p, n, 0)
     p.ifz(8, "NE", retrig)
+    # its velocity: velocity / 127, or 1 when none was sent
+    ld(p, 9, "t")
+    p.iop(8, 9, "+", 9)
+    PP.half(p, 4, VEL_OFFSET, 8)
+    p.iconst(12, -8)
+    p.float_(4, 4, 12)
+    kmul(p, 4, 1.0 / 127.0)
+    p.fconst(12, 0.0)
+    p.if_(4, "EQ", 12, lambda: p.fconst(4, 1.0))
+    st(p, "vel", 4)
 
 
 # -- the block's controls -------------------------------------------------------------------
@@ -1884,8 +1900,12 @@ def finish(p: Prog, L: Layout, lane: int) -> None:
     p.iconst(0, L.buf + 4 * lane)
     p.seti(4, 0)
     track_buffer(p, 2)
+    slot_state(p, 12, L, SW["vel"])              # 2026-12-15: the note's velocity, on the way to the track
+    p.seti(1, 12)
+    p.ldi(3, 0, 1)
     for _ in range(BLOCK):
         ldpair(p, 0, 4)
+        p.fop(0, 0, "*", 3)
         p.stpost(2, 0)
 
     # a state gone non-finite or past 2^20 (its bits above 0x49800000) starts again, silent this block
