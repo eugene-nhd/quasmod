@@ -746,8 +746,10 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 io_["fail_now"] = True
         h_rts = uc.hook_add(UC_HOOK_CODE, at_rts, begin=BLK_READ + 2, end=BLK_READ + 2)
         h_rd = uc.hook_add(UC_HOOK_CODE, at_read, begin=BLK_READ, end=BLK_READ)
-        for _ in range(300):                    # past the boot's RAM check: the directory read,
-            period()                            # the loader starts on the frames (left loading)
+        for _ in range(6000):                   # past the boot's RAM check: the directory read,
+            period()                            # the loader starts on the frames (left loading);
+                                                # (until smp_booted is 2: the fast link's self-test
+                                                # waits 2 s, 3,000 periods, for an answer this model never gives)
             call("smp_boot")
             if long("smp_booted") == 2:
                 break
