@@ -99,7 +99,7 @@ const LT = (() => {
       const r = { seconds: t, mb: s.walk / 1048576, chunks: d("chunks"), fallbacks: d("fallbacks"), retries: s.retries - s0.retries, after: a };
       const c = Math.max(1, Math.round(s.walk / 65536));
       log(`  ${label}: ${r.mb.toFixed(1)} MB in ${t.toFixed(2)} s, ${(r.mb / t).toFixed(2)} MB/s; chunks sent fast ${r.chunks}, sent again ${r.retries}, checks asked again ${d("reasked") + d("rewrong")}; fast link ${describe(a)}`);
-      log(`    a chunk (about ${c}): read ${ms((d("readUs") - d("sendUs")) / c)} ms, send ${ms(d("sendUs") / c)}, wait to file ${ms(d("fileUs") / c)}, ` +
+      log(`    a chunk (about ${c}): read ${ms((d("bgN") ? d("readUs") : d("readUs") - d("sendUs")) / c)} ms, send ${ms(d("sendUs") / c)}, wait to file ${ms(d("fileUs") / c)}, ` +
           `wait for the check ${ms(d("checkUs") / c)}; turns ${(d("turns") / c).toFixed(1)} a chunk, the rest of the UI ${ms(d("gapUs") / Math.max(1, d("gaps")))} ms a pass ` +
           `(longest since power-on ${ms(a.gapMax)}), longest turn since power-on ${ms(a.turnMax)} ms`);
       if (d("bgN")) log(`    the background job: ${d("bgN")} chunks, on average ${ms(d("bgUs") / d("bgN"))} ms from handed over to sent ` +
