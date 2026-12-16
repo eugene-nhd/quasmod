@@ -2946,24 +2946,3 @@ void rec_screen_draw(void *c)
         box(c, sx0 + 2, sy0 + 2, sx0 + 8, sy1 - 2, 0);
     LABEL(c, 113, 0, "%s", "ARM");
 }
-
-/* The sample loading bar (link.c's smp_pool_bar), along the bottom of every page while a project's
- * samples load, then SAMPLES LOADED for 1.5 s. Drawn last, over the page (page.c's wr_screen). */
-void smp_bar_draw(void *c)
-{
-    extern int smp_pool_bar(void);
-    int p = smp_pool_bar();
-    if (p < 0)
-        return;
-    for (int y = 0; y <= 8; y++)                /* (y counts up from the bottom row) */
-        for (int x = 0; x <= 127; x++)
-            SET_PIXEL(c, x, y, 0);
-    hline(c, 0, 127, 8, 0);
-    if (p >= 100) {
-        TEXT(c, FONT, 64, 1, CENTRED, "SAMPLES LOADED");
-        return;
-    }
-    box(c, 2, 1, 40, 6, 0);
-    fill(c, 4, 3, 4 + p * 34 / 99, 4);
-    TEXT(c, FONT, 85, 1, CENTRED, "SAMPLES %d%%", p);
-}
