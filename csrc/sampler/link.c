@@ -968,6 +968,8 @@ static u32 l_taken[4] __attribute__((section(".data")));   /* slots the walk has
 static u32 sus[6] __attribute__((section(".data"))) = {0xFFFFFFFFu};   /* the parked slot: entry, off, end, sa, sb, span */
 #define sus_entry (*(int *)&sus[0])
 static int want_was __attribute__((section(".data"))) = -1;
+static int pool_bar __attribute__((section(".data"))) = 0;        /* smp_pool_bar: 1 a whole load under way, 2 done */
+static u32 pool_done_at __attribute__((section(".data"))) = 0;    /* when it was done (periods) */
 static u32 want_at __attribute__((section(".data"))) = 0;
 
 static int taken(int k) { return l_taken[(u32)k >> 5] >> (k & 31) & 1u; }
@@ -1269,7 +1271,21 @@ void smp_load(void)                             /* load (again) whatever the ima
     for (u32 k = 0; k < 4; k++)                 /* the walk starts over: nothing had, nothing parked */
         l_taken[k] = 0;
     sus_entry = -1;
+    pool_bar = 1;                               /* the loading bar (smp_pool_bar) */
     smp_lstate = next_range() ? L_READ : L_DONE;
+}
+
+/* The sample loading bar (Eugene, 2026-12-15: "load first", as Elektron's: you see when it is safe
+ * to play). A whole load (power-on, a project switch, a transfer) of a pool with samples in it:
+ * how far it is, 0..99, then 100 (SAMPLES LOADED) for 1.5 s once its last page is in; -1 nothing
+ * (no load, a pool without samples, a load given up). smp_page.c draws it on every page. */
+int smp_pool_bar(void)
+{
+    if (pool_bar == 1 && smp_walk_total && (held_entry >= 0 || (smp_lstate != L_DONE && smp_lstate != L_IDLE))) {
+        u32 p = smp_walk_total > 0x01000000u ? smp_walk / (smp_walk_total / 100u) : smp_walk * 100u / smp_walk_total;
+        return p > 99u ? 99 : (int)p;
+    }
+    return pool_bar == 2 && periods - pool_done_at < 2250u ? 100 : -1;
 }
 
 /* v0.33: +DRIVE's preview (FUNC + YES on a library sample, as the DT2's: its first ten
@@ -1441,6 +1457,10 @@ static void load_poll(void)
                     smp_head_due = 1;                       /* v0.38: a live entry: its count next */
                 if (l_kind == K_HEAD && l_off >= l_end)
                     smp_heads++;
+                if (l_kind == K_FULL && l_off >= l_end && pool_bar == 1) {
+                    pool_bar = smp_walk_total ? 2 : 0;      /* the whole page: every sample in */
+                    pool_done_at = periods;
+                }
                 int jumped = l_off < l_end ? preempt() : -1;     /* the sample in use first */
                 if (jumped >= 0) {
                     smp_lstate = jumped ? L_READ : L_DONE;
@@ -1462,6 +1482,7 @@ static void load_poll(void)
         }
         if (++l_tries > 6) {
             fast_on = 0;                                    /* nothing gets through: stop */
+            pool_bar = 0;                                   /* (and no loading bar) */
             if (l_kind == K_PREVIEW)
                 pv_k = -1;                                  /* v0.33: and no preview of half of it */
             smp_lstate = L_IDLE;

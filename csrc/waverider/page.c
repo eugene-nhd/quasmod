@@ -322,6 +322,8 @@ void wr_screen(void *screen, void *canvas)
         extern void rt_fx_hint(void *canvas);   /* v0.645: the FX page's page marks (route.c) */
         rt_fx_hint(canvas);
     }
+    extern void smp_bar_draw(void *canvas);     /* the sample loading bar, over every page (smp_page.c) */
+    smp_bar_draw(canvas);
 }
 
 /* the UI loop's redraw test, as stock (and the names kept current, once a loop; and
@@ -362,6 +364,15 @@ int wr_poll(void *screen)
             tr_sig = sig;
             if (wr_active() > 0 || mfx_active() >= 0)
                 smp_overlay_dirty = 1;
+        }
+    }
+    {                                           /* the sample loading bar: drawn again when it changes */
+        extern int smp_pool_bar(void);
+        static int bar_last __attribute__((section(".data"))) = -1;
+        int b = smp_pool_bar();
+        if (b != bar_last) {
+            bar_last = b;
+            smp_overlay_dirty = 1;
         }
     }
     if (smp_overlay_dirty || slc_state != slc_last) {            /* at the next redraw tick */

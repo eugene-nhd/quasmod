@@ -112,9 +112,16 @@ def run(cx):
     def dsp_entry(k):
         return tuple(pool.get(2 + 4 * k + j, 0) for j in range(4))
     jump = {"asked": None, "in": {}}
+    bar = []                                    # 16: the loading bar's value, a pass at a time
+
+    def bar_now():
+        call("smp_pool_bar")
+        v = d0() & 0xFFFFFFFF
+        return v - (1 << 32) if v >= 1 << 31 else v
     for load_pass in range(42000):
         period()
         call("smp_boot")
+        bar.append(bar_now())
         for k in range(3):
             if k not in jump["in"] and dsp_entry(k)[0]:
                 jump["in"][k] = load_pass
@@ -146,6 +153,29 @@ def run(cx):
         loaded and jump["asked"] is not None and all(whole) and jump["mismatch"] == 0
         and jump["in"].get(0, 1e9) < jump["asked"] < jump["in"].get(2, 1e9) < jump["in"].get(1, 1e9))
     print(f"15 sample in use first: {jump}", flush=True)
+    # 16. the loading bar: 0..99 rising while the pool loads, 100 (SAMPLES LOADED) once it is in,
+    # for 1.5 s (2,250 periods), then nothing
+    after = []
+    for _ in range(2400):
+        period()
+        call("smp_boot")
+        after.append(bar_now())
+    during = [v for v in bar if v != -1]
+    gone_at = next((i for i, v in enumerate(after) if v != 100), None)
+    trail = 0                                   # (the load's last passes may show it already)
+    for v in reversed(bar):
+        if v != 100:
+            break
+        trail += 1
+    bar_detail = {"first": during[:1], "distinct": len(set(during)), "last": during[-1:] if during else None,
+                  "rising": all(a <= b for a, b in zip(during, during[1:])), "hundred_for": None if gone_at is None else gone_at + trail,
+                  "then": after[-1], "before_load": bar[:3]}
+    facts["16 the loading bar: 0..99 rising while the pool loads, SAMPLES LOADED 1.5 s, then nothing"] = (
+        loaded and len(during) > 0 and all(0 <= v <= 100 for v in during) and bar_detail["rising"]
+        and bar_detail["distinct"] >= 10 and min(during) < 10
+        and gone_at is not None and 2200 <= gone_at + trail <= 2300
+        and after[-1] == -1)
+    print(f"16 loading bar: {bar_detail}", flush=True)
     print(f"Pool loaded after {load_pass+1} passes: {loaded}", flush=True)
 
     def frames_on_disk():
@@ -1025,7 +1055,7 @@ def run(cx):
         and back_again[1] >= 2 * rn_ and trimmed[1] >= 2 * (rn_ - 64))
     print(f"Recording, reuse, follow and bar: {rec_detail}", flush=True)
     return {"facts": facts, "ok": all(facts.values()),
-            "detail": {"recording": rec_detail, "jump": jump, "landed": landed, "stereo_spans": sorted({s for _, s in checked}), "stereo_far": max(x for x, _ in checked), "stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
+            "detail": {"recording": rec_detail, "jump": jump, "bar": bar_detail, "landed": landed, "stereo_spans": sorted({s for _, s in checked}), "stereo_far": max(x for x, _ in checked), "stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
                        "max_medium_reads_per_poll": max_reads_per_poll,
                        "max_medium_device_read_bytes": max(medium_io, default=0),
                        "max_fine_device_read_bytes": max(fine_io, default=0),
