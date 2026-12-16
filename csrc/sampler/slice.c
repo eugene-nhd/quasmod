@@ -1154,6 +1154,12 @@ void slc_poll(void)
         wait_at = 0;
         return;
     }
+    /* The read waits for the sampler's start-up (the drive lane, 2026-12-15: a SLICE menu opened in
+     * the first seconds after power-on read address 0, slc_poll's frame; on t29 alone too, made
+     * likely by the fast link's 2 s self-test): its 2 minutes counted from then. */
+    extern int smp_booted;
+    if (smp_booted != 2)
+        return;
     if (!wait_at)
         wait_at = FRAMES | 1u;
     /* v0.33: 2 minutes and still waiting or reading: give up. v0.40: SIGNED. v0.33..v0.39
