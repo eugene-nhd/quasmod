@@ -128,6 +128,10 @@ ROUTE_OFFSET = 0xA5A                     # the frame's per-track routing words (
 TDM_TX, TDM_RX = 0x4E6E0100, 0x4E6DF100
 
 
+# the most periods a scenario waits for smp_booted == 2: the RAM check, then the fast link's self-test, whose
+# START this model never answers (csrc/sampler/fastload.c WAIT, 3,000 periods; drive lane, ep/main on t29)
+BOOT_WAIT = 6000
+
 def sample_link_peer(machine, audio_isr, scenario, SL, SM):
     """Decode the firmware's TDM blocks and return its DSP-side checksum replies."""
     # the DSP: its pool as words, the commands it took, the status it answers with
@@ -746,7 +750,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 io_["fail_now"] = True
         h_rts = uc.hook_add(UC_HOOK_CODE, at_rts, begin=BLK_READ + 2, end=BLK_READ + 2)
         h_rd = uc.hook_add(UC_HOOK_CODE, at_read, begin=BLK_READ, end=BLK_READ)
-        for _ in range(6000):                   # past the boot's RAM check: the directory read,
+        for _ in range(BOOT_WAIT):              # past the boot's RAM check: the directory read,
             period()                            # the loader starts on the frames (left loading);
                                                 # (until smp_booted is 2: the fast link's self-test
                                                 # waits 2 s, 3,000 periods, for an answer this model never gives)
@@ -1168,7 +1172,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             st, r = sx(20, struct.pack("<I", adler(data)))
             return (idx, at) if st == 0 else None
 
-        for _ in range(200):                    # past the boot's RAM check: the library is read
+        for _ in range(BOOT_WAIT):                    # past the boot's RAM check: the library is read
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1462,7 +1466,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             return run_until(lambda: long("smp_saved") != 0) and run_until(lambda: False, 300) is False
 
         status_out()
-        run_until(lambda: long("smp_booted") == 2, 200)
+        run_until(lambda: long("smp_booted") == 2, BOOT_WAIT)
         facts = {}
         # the scenario's own +Drive: no library on it yet (an earlier scenario's library state in
         # RAM, on a disk since replaced, would otherwise make the first write skip its format)
@@ -1601,7 +1605,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         sys.path.insert(0, str(HERE.parent / "tools"))
         import emu_lib_nest                     # noqa: PLC0415
         from dn2probe import pack7, unpack7     # noqa: PLC0415
-        for _ in range(200):                    # past the boot's RAM check
+        for _ in range(BOOT_WAIT):                    # past the boot's RAM check
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1617,7 +1621,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         # v0.38: per-project sample pools (csrc/sampler/pools.c): scripts/emu_pools.py
         sys.path.insert(0, str(HERE))
         import emu_pools                        # noqa: PLC0415
-        for _ in range(200):                    # the snapshot's own boot first (the RAM check)
+        for _ in range(BOOT_WAIT):                    # the snapshot's own boot first (the RAM check)
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1647,7 +1651,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         # v0.61: microtuning's record per project (csrc/sampler/tune.c): scripts/emu_tune.py
         sys.path.insert(0, str(HERE))
         import emu_tune                         # noqa: PLC0415
-        for _ in range(200):                    # the snapshot's own boot first (the RAM check)
+        for _ in range(BOOT_WAIT):                    # the snapshot's own boot first (the RAM check)
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1835,7 +1839,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         for k, x in enumerate(recw):
             pool[rec_off // 4 + k] = x
         status_out()
-        for _ in range(200):                    # v0.22: past the boot's RAM check first
+        for _ in range(BOOT_WAIT):                    # v0.22: past the boot's RAM check first
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1868,7 +1872,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                      and not route.get("changed"))
     elif scenario == "norm":
         status_out()
-        for _ in range(200):                    # past the boot's RAM check
+        for _ in range(BOOT_WAIT):                    # past the boot's RAM check
             period()
             call("smp_boot")
             if long("smp_booted") == 2:

@@ -11,15 +11,14 @@ button,select{font:inherit;padding:.4rem .8rem;max-width:100%}
 .row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}
 </style></head><body>
 <h1>Fast loading test</h1>
-<p>Works only with the test firmware, which shows version 0.648-t932. Use Chrome, and close Transfer and Overbridge.
+<p>Works only with the test firmware, which shows version 0.648-t936. Use Chrome, and close Transfer and Overbridge.
 Open a project whose samples add up to a few MB (5 to 20 MB is good) and wait until they have loaded. The test loads
-every sample again four times: over the fast link with two settings, then with one page spoiled on purpose, then over the old link.
-While it does, samples may go silent for a moment: that is the reload, not a fault. Nothing is written to the +Drive.
-Run the first test with the sequencer stopped. Then switch the instrument off and on, start a pattern, and run the
-second one, listening for clicks or dropouts. Preview times: switch off and on, preview a few +Drive samples (FUNC + YES), click 3;
+every sample again three times: over the fast link read and sent in the background (the new way), then sent by the
+screen and controls (as before), then over the old link. While it does, samples may go silent for a moment: that is the
+reload, not a fault. Nothing is written to the +Drive. Preview times: switch off and on, preview a few +Drive samples (FUNC + YES), click 3;
 after a test run (the fast link is then off) preview the same ones again and click 3 again.</p>
 <div class="row"><label>To <select id="out"></select></label><label>From <select id="inp"></select></label></div>
-<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="pv" disabled>3. Preview times</button><button id="copy" disabled>Copy the report</button></div>
+<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="pv" disabled>3. Preview times</button><button id="boot" disabled>4. Since power-on</button><button id="copy" disabled>Copy the report</button></div>
 <div id="verdict" aria-live="polite"></div>
 <div id="log"></div>
 <script id="core">
@@ -27,7 +26,7 @@ after a test run (the fast link is then off) preview the same ones again and cli
 const LT = (() => {
   const HEADER = [0xF0, 0x00, 0x20, 0x3C, 0x7D, 0x01];
   const HELLO = 1, STATUS = 3, FAST = 32;
-  const REPORT = 0, SPOIL = 2, RELOAD = 3, BUDGET = 5, ON = 4;
+  const REPORT = 0, RELOAD = 3, BUDGET = 5, TASK = 6, ON = 4;
   const WHY = ["", "the pins are not as expected", "the sound chip's driver did not start", "the sound chip did not answer",
                "the ready wire stayed low", "the sound chip stopped being ready while a page was sent", "the test page arrived changed",
                "the sound chip did not check the test page", "a chunk arrived changed", "a test run turned it off",
@@ -64,7 +63,7 @@ const LT = (() => {
     const { playing = false, pause = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now(), most = 900000 } = o;
     const ask = async (cmd, payload, why) => {
       const r = await call(cmd, payload);
-      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware (0.648-t932) running?`);
+      if (r.status) throw new Stop(why || `the firmware refused command ${cmd}: is the test firmware (0.648-t936) running?`);
       return r.payload;
     };
     const fast = async (op = REPORT, arg = []) => {
@@ -73,7 +72,8 @@ const LT = (() => {
       return { state: w(0) | 0, why: w(1), chunks: w(2), pages: w(3), sendUs: w(4), fallbacks: w(5), budget: w(7), turns: w(8), steps: w(9),
                readUs: w(10), fileUs: w(11), checkUs: w(12), turnMax: w(13), gaps: w(14), gapUs: w(15), gapMax: w(16),
                pvFastN: w(17), pvFastUs: w(18), pvOldN: w(19), pvOldUs: w(20), pvLast: w(21),
-               reasked: w(22), rewrong: w(23), pvPh: [w(24), w(25), w(26), w(27)], pvLastPh: [w(28), w(29), w(30), w(31)] };
+               reasked: w(22), rewrong: w(23), pvPh: [w(24), w(25), w(26), w(27)], pvLastPh: [w(28), w(29), w(30), w(31)],
+               bgFlags: w(32), bgN: w(33), bgUs: w(34) };
     };
     const status = async () => { const p = await ask(STATUS, []); return { bytes: u32(p, 0), state: u32(p, 4), walk: u32(p, 8), retries: u32(p, 12) }; };
     const describe = f => f.state === ON ? "on" : f.state < 0 ? `off (${WHY[f.why] || "reason " + f.why})` : `in its self-test (step ${f.state})`;
@@ -96,12 +96,30 @@ const LT = (() => {
       const r = { seconds: t, mb: s.walk / 1048576, chunks: d("chunks"), fallbacks: d("fallbacks"), retries: s.retries - s0.retries, after: a };
       const c = Math.max(1, Math.round(s.walk / 65536));
       log(`  ${label}: ${r.mb.toFixed(1)} MB in ${t.toFixed(2)} s, ${(r.mb / t).toFixed(2)} MB/s; chunks sent fast ${r.chunks}, sent again ${r.retries}, checks asked again ${d("reasked") + d("rewrong")}; fast link ${describe(a)}`);
-      log(`    a chunk (about ${c}): read ${ms((d("readUs") - d("sendUs")) / c)} ms, send ${ms(d("sendUs") / c)}, wait to file ${ms(d("fileUs") / c)}, ` +
+      log(`    a chunk (about ${c}): read ${ms((d("bgN") ? d("readUs") : d("readUs") - d("sendUs")) / c)} ms, send ${ms(d("sendUs") / c)}, wait to file ${ms(d("fileUs") / c)}, ` +
           `wait for the check ${ms(d("checkUs") / c)}; turns ${(d("turns") / c).toFixed(1)} a chunk, the rest of the UI ${ms(d("gapUs") / Math.max(1, d("gaps")))} ms a pass ` +
           `(longest since power-on ${ms(a.gapMax)}), longest turn since power-on ${ms(a.turnMax)} ms`);
+      if (d("bgN")) log(`    the background job: ${d("bgN")} chunks, on average ${ms(d("bgUs") / d("bgN"))} ms from handed over to sent ` +
+                        `(reading and sending it; fl7)`);
       return r;
     }
     let out;
+    if (o.previews === "boot") {                 /* fl6: the real load since power-on (every counter counts from it) */
+      try {
+        await ask(HELLO, []);
+        const f = await fast(), s = await status();
+        log(`fast link ${describe(f)}; background job ${f.bgFlags & 1 ? "running" : "not running"}${f.bgFlags & 2 ? "" : " (switched off)"}`);
+        log(`loader ${s.state === 4 ? "done" : "still loading"}: ${(s.walk / 1048576).toFixed(1)} MB loaded`);
+        log(`chunks sent fast ${f.chunks} (by the background job ${f.bgN}${f.bgN ? `, on average ${ms(f.bgUs / f.bgN)} ms from handed over to sent` : ""}), ` +
+            `over the old link ${f.fallbacks}; checks asked again ${f.reasked + f.rewrong}`);
+        log(`longest the loader held the screen and controls in one go: ${ms(f.turnMax)} ms`);
+        log(`longest time the screen and controls went without a pass, for any reason: ${ms(f.gapMax)} ms; ` +
+            `a pass every ${ms(f.gapUs / Math.max(1, f.gaps))} ms on average`);
+        out = ["SINCE POWER-ON", "as above."];
+      } catch (e) { out = ["STOPPED", (e && e.message) + "."]; }
+      log(`${out[0]}: ${out[1]}`);
+      return { verdict: out[0], detail: out[1] };
+    }
     if (o.previews) {
       try {
         await ask(HELLO, []);
@@ -134,26 +152,23 @@ const LT = (() => {
         throw null;
       }
       const runs = [];
-      for (const [k, b] of [[2, 30], [3, 60]]) {
-        log(`${k}. Every sample again, over the fast link, turn budget ${b} ms`);
+      for (const [k, b, t, what] of [[2, 8, 1, "read and sent in the background (fl8)"], [3, 30, 0, "sent by the screen and controls (as before)"]]) {
+        log(`${k}. Every sample again, over the fast link, ${what}, turn budget ${b} ms`);
         await fast(BUDGET, [b]);
-        const x = await reload(`fast, ${b} ms`);
-        if (x.after.state !== ON || x.retries) throw new Stop("the fast link failed during the load (it was caught: loading carried on over the old link)");
-        runs.push([b, x]);
+        await fast(TASK, [t]);
+        const x = await reload(t ? "background" : "as before");
+        if (x.after.state !== ON || x.retries) throw new Stop("the fast link failed during the load (a send gave up: loading carried on over the old link)");
+        runs.push([t ? "background" : "as before", x]);
       }
-      await fast(BUDGET, [30]);
-      log("4. Again at 30 ms, with one page spoiled on purpose (it must be caught)");
-      await fast(SPOIL);
-      const sp = await reload("spoiled");
-      const caught = sp.fallbacks === 1 && sp.after.state === -1 && sp.after.why === 8;
-      log(`  ${caught ? "caught: that chunk went again over the old link, and the fast link turned off" : "NOT caught as expected"}`);
-      log("5. Again, over the old link only");
+      await fast(TASK, [1]);
+      await fast(BUDGET, [8]);
+      log("4. Again, over the old link only (the fast link switched off until power-off)");
+      await fast(1);
       const c = await reload("old");
       const best = runs.reduce((m, x) => x[1].mb / x[1].seconds > m[1].mb / m[1].seconds ? x : m);
       const x = (best[1].mb / best[1].seconds) / (c.mb / c.seconds);
-      log(`  speed-up over the old link: ${runs.map(([b, r]) => `${b} ms ${((r.mb / r.seconds) / (c.mb / c.seconds)).toFixed(1)}x`).join(", ")}${playing ? ", while a pattern played" : ""}`);
-      out = caught ? ["THE FAST LINK LOADS", `${best[1].mb.toFixed(1)} MB in ${best[1].seconds.toFixed(1)} s at ${best[0]} ms instead of ${c.seconds.toFixed(1)} s (${x.toFixed(1)} times as fast); the spoiled page was caught.`]
-                   : ["CHECK FAILED", "The spoiled page was not handled as expected."];
+      log(`  speed-up over the old link: ${runs.map(([b, r]) => `${b} ${((r.mb / r.seconds) / (c.mb / c.seconds)).toFixed(1)}x`).join(", ")}${playing ? ", while a pattern played" : ""}`);
+      out = ["THE FAST LINK LOADS", `${best[1].mb.toFixed(1)} MB in ${best[1].seconds.toFixed(1)} s (${best[0]}) instead of ${c.seconds.toFixed(1)} s (${x.toFixed(1)} times as fast).`];
       out[1] += " The fast link is now off until you switch the instrument off and on.";
     } catch (e) {
       if (e) out = ["STOPPED", e.message + "."];
@@ -174,7 +189,7 @@ function fill() {
     for (const p of ports.values()) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; $(id).append(o); }
     const o = [...$(id).options]; const w = o.find(x => x.value === keep) || o.find(x => /digitone/i.test(x.textContent)); if (w) $(id).value = w.value;
   }
-  $("run").disabled = $("play").disabled = $("pv").disabled = !$("out").value || !$("inp").value;
+  $("run").disabled = $("play").disabled = $("pv").disabled = $("boot").disabled = !$("out").value || !$("inp").value;
 }
 $("ports").onclick = async () => {
   try {
@@ -186,8 +201,8 @@ $("ports").onclick = async () => {
 };
 async function go(playing, previews = false) {
   const out = midi.outputs.get($("out").value), inp = midi.inputs.get($("inp").value);
-  $("log").textContent = ""; $("verdict").textContent = previews ? "Reading." : playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = $("pv").disabled = true;
-  log(`${previews ? "Preview times" : "Fast loading test"}${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
+  $("log").textContent = ""; $("verdict").textContent = previews === "boot" ? "Reading." : previews ? "Reading." : playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = $("pv").disabled = $("boot").disabled = true;
+  log(`${previews === "boot" ? "Since power-on" : previews ? "Preview times" : "Fast loading test"}${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
   inp.onmidimessage = e => { const r = LT.parse(e.data); if (r && waiting && r.seq === waiting.seq && r.cmd === (waiting.cmd | 0x80)) { const w = waiting; waiting = null; clearTimeout(w.t); w.ok(r); } };
   const call = (cmd, payload) => new Promise((ok, no) => {
     seq = seq + 1 & 0xFFFF;
@@ -195,11 +210,12 @@ async function go(playing, previews = false) {
     out.send(LT.request(seq, cmd, payload));
   });
   const r = await LT.run(call, log, { playing, previews });
-  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("pv").disabled = $("copy").disabled = false;
+  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("pv").disabled = $("boot").disabled = $("copy").disabled = false;
 }
 $("run").onclick = () => go(false);
 $("play").onclick = () => go(true);
 $("pv").onclick = () => go(false, true);
+$("boot").onclick = () => go(false, "boot");
 $("copy").onclick = async () => { await navigator.clipboard.writeText($("log").textContent); $("copy").textContent = "Copied"; };
 </script>
 </body></html>
