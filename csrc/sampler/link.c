@@ -565,6 +565,11 @@ static int image_read(u32 off, u32 bytes, void *buf)              /* OFF, BYTES:
     return BLK_READ(STORE_SECTOR + 1u + off / 512u, bytes, buf);
 }
 
+int smp_image_read(u32 off, u32 bytes, void *buf)             /* fl7: fastload.c's task (stock's read takes its lock) */
+{
+    return image_read(off, bytes, buf);
+}
+
 static void span_drop(u32 lo, u32 hi);
 extern int smp_er_lock;                         /* v0.39: ERASE MOD DATA under way or done (erase.c) */
 static int image_write(u32 off, u32 bytes, const void *buf)
@@ -729,6 +734,8 @@ static u32 l_since __attribute__((section(".data"))) = 0;
 static u32 l_tries __attribute__((section(".data"))) = 0;
 static u32 l_rd __attribute__((section(".data"))) = 0;          /* fl6: of the chunk at l_rd_at, bytes read so far */
 static u32 l_rd_at __attribute__((section(".data"))) = 0;
+static u32 l_bgr __attribute__((section(".data"))) = 0;         /* fl7: the task reads this chunk; its overview after */
+static u32 l_an __attribute__((section(".data"))) = 0;          /* fl7: bytes of it added to the overview and slices */
 static int l_fast __attribute__((section(".data"))) = 0;      /* the chunk went over the fast link (fastload.c) */
 u32 smp_retries __attribute__((section(".data"))) = 0;
 static u16 st[16] __attribute__((section(".data")));
@@ -1269,6 +1276,7 @@ void smp_load(void)                             /* load (again) whatever the ima
     l_entry = -1;
     l_end = 0;
     l_rd = 0;                                   /* fl6 */
+    l_bgr = 0;                                  /* fl7 */
     for (u32 k = 0; k < 4; k++)                 /* the walk starts over: nothing had, nothing parked */
         l_taken[k] = 0;
     sus_entry = -1;
@@ -1321,6 +1329,7 @@ static void fold_slot(u32 budget)
 static void load_poll(void)
 {
     extern int smp_fl_bg_busy(void);
+    extern int smp_fl_bg_reads(void);
     extern volatile u32 smp_fl_bg_alive;
     if (smp_lstate == L_READ) {
         if (smp_fl_bg_busy())
@@ -1377,6 +1386,9 @@ static void load_poll(void)
                     q[2u * i + 1u] = (u8)(m >> 8);
                 }
             }
+        } else if (l_kind == K_FRAMES && smp_fl_bg_reads()) {
+            l_bgr = 1;                                      /* fl7: read by the task, as the DT2's loader */
+            l_an = 0;
         } else if (l_kind == K_FRAMES) {
             if (l_rd_at != l_off || l_rd >= n)
                 l_rd = 0;
@@ -1414,25 +1426,36 @@ static void load_poll(void)
         fold_a = l_sa;
         fold_b = l_sb;
         l_tries = 0;
-        extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes, int now);
+        extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes, int mode);
         extern void smp_fl_pv_mark(int k);
         if (l_kind == K_PREVIEW)
             smp_fl_pv_mark(1);                              /* fl5: the first chunk read (once a preview) */
-        l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n, l_kind == K_PREVIEW) == 0;
+        l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n, l_kind == K_PREVIEW ? 1 : l_bgr ? 2 : 0) == 0;
+        if (l_bgr && !l_fast) {                             /* fl7: the task did not take it: read here */
+            l_bgr = 0;
+            if (image_read(l_off, n, STAGE(0)) != 0) {
+                smp_lstate = L_IDLE;
+                return;
+            }
+            overview_add(l_off, n, STAGE(0));
+            slices_add(l_off, n, STAGE(0));
+        }
         if (l_kind == K_PREVIEW && l_fast)
             smp_fl_pv_mark(2);                              /* fl5: and sent fast */
         job_start(STAGE(0), l_off, l_fast ? 0u : n);    /* sent fast: nothing for the TDM link */
         l_since = 0;
         smp_lstate = L_SEND;
     } else if (smp_lstate == L_SEND) {
-        if (fold_at < l_chunk_bytes) fold_slot(4096u);
-        if (!job_sent())
-            return;
         if (l_fast) {                           /* fl6: the task's send done */
             extern int smp_fl_sent(void);
             int fs = smp_fl_sent();
             if (fs == 0)
                 return;
+            if (fs == -2) {                     /* fl7: the +Drive refused the task's read: stop, as a read here */
+                l_bgr = 0;
+                smp_lstate = L_IDLE;
+                return;
+            }
             if (fs < 0) {                       /* it gave up: this chunk over the TDM link (the fast link is off) */
                 l_fast = 0;
                 job_start(STAGE(0), l_chunk_off, l_chunk_bytes);
@@ -1440,19 +1463,33 @@ static void load_poll(void)
                 return;
             }
         }
-        if (!l_since) {                         /* a few periods for the last packets to land */
-            l_since = periods | 1;
-            return;
+        if (l_bgr) {                            /* fl7: the chunk is in STAGE(0): its overview and slices, in bites */
+            u32 b = l_chunk_bytes - l_an;
+            if (b > BITE)
+                b = BITE;
+            overview_add(l_chunk_off + l_an, b, STAGE(0) + l_an);
+            slices_add(l_chunk_off + l_an, b, STAGE(0) + l_an);
+            l_an += b;
+            if (l_an < l_chunk_bytes)
+                return;
+            l_bgr = 0;
         }
-        if (periods - l_since < (l_fast ? 1u : 6u))
+        if (fold_at < l_chunk_bytes) fold_slot(4096u);
+        if (!job_sent())
             return;
-        extern u32 smp_fl_ask(void);                /* fl4: a fast chunk: the receiver's sums, no VERIFY pass */
-        l_vseq = (l_fast ? smp_fl_ask() : smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0)) & 0xFFFFu;
+        if (!l_fast) {                          /* fl8: a fast chunk is in once sent (fl7: no check), no wait */
+            if (!l_since) {                     /* a few periods for the last packets to land */
+                l_since = periods | 1;
+                return;
+            }
+            if (periods - l_since < 6u)
+                return;
+        }
+        l_vseq = l_fast ? 0u : smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0) & 0xFFFFu;   /* fl7: fast, no check */
         l_since = periods;
         smp_lstate = L_VERIFY;
     } else if (smp_lstate == L_VERIFY) {
-        extern int smp_fl_check(void);
-        int fc = l_fast ? smp_fl_check() : 0;           /* fl5: a fast chunk: 1 in, 0 not yet, -1 failed */
+        int fc = l_fast;                                /* fl7: a fast chunk is in once sent (as the DT2's) */
         int ok = !l_fast && smp_status(st);
         if (fc > 0 || (ok && st[14] == l_vseq)) {
             u32 a = 0, b = 0;
@@ -1483,15 +1520,10 @@ static void load_poll(void)
                     pv_poll();                              /* fl4: play as soon as it can, not a UI pass later */
                 return;
             }
-        } else if (l_fast ? fc == 0 : periods - l_since < 1500u) {
-            return;                                         /* a second for the DSP to answer (fast: smp_fl_check's) */
+        } else if (periods - l_since < 1500u) {
+            return;                                         /* a second for the DSP to answer */
         }
         smp_retries++;                                      /* wrong, or no answer: again */
-        if (l_fast) {                                       /* over the TDM link, and no more fast */
-            extern void smp_fl_failed(void);
-            l_fast = 0;
-            smp_fl_failed();
-        }
         if (++l_tries > 6) {
             fast_on = 0;                                    /* nothing gets through: stop */
             if (l_kind == K_PREVIEW)
@@ -1510,7 +1542,9 @@ int smp_load_fast_busy(void)
 {
     if (smp_lstate == L_READ)
         return l_kind == K_FRAMES || l_kind == K_PREVIEW;
-    return (smp_lstate == L_SEND || smp_lstate == L_VERIFY) && l_fast && l_kind == K_PREVIEW;   /* fl6: frames don't wait here */
+    if (smp_lstate == L_SEND && l_bgr)
+        return 1;                                   /* fl7: its overview's bites go on in the turn (the task sending stops it) */
+    return (smp_lstate == L_SEND || smp_lstate == L_VERIFY) && l_fast;  /* fl8: no check to wait for: on to the next chunk (the task sending stops the turn) */
 }
 
 /* -- saving the recorder's slots to the image ------------------------------------------------ */
