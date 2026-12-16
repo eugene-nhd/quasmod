@@ -2136,9 +2136,9 @@ int smp_analyse_ui(int k)
     int i16;
     if (!smp_slot_frames(k, &i16) || !i16 || !store_ok())
         return -1;
-    /* Reuse completed long takes only while the full descriptor matches.
-     * Range writes and project switches also invalidate identical entries. */
-    if (an_state == 2 && an_slot == k && an_hi - an_lo > PREVIEW_BYTES
+    /* Reuse a completed read (any length: the SRC page's contours already do) while the full
+     * descriptor matches. Range writes and project switches also invalidate identical entries. */
+    if (an_state == 2 && an_slot == k
         && le32(ENTRY(k)) - SMP_POOL_DDR == an_lo && FRAME_BYTES(ENTRY(k)[12]) == an_fb
         && le32(ENTRY(k) + 4) == (an_hi - an_lo) / an_fb)
         return 0;
