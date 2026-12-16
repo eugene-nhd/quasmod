@@ -706,9 +706,21 @@ static void waveform(void *c, int slot, int x0, int cy)
         TEXT(c, FONT, bx, cy - 3, CENTRED, "%s", t);
         return;
     }
+    /* At the finished scan's scale (Eugene, 2026-12-16: the waveform drew, then redrew with taller
+     * peaks): an overview byte is |sample| >> 7, a contour sample >> 8, which smp_src_mono draws
+     * x 30 / 254 (15 px at full scale) and the stereo lanes x 7 / 127 about cy -+ 8. The overview
+     * holds L's peaks: a stereo slot shows them in both lanes until the scan is in. */
+    int st = slot >= 1 && smp_slot_fmt(slot - 1) == 2;
     for (int k = 0; k < SRC_WAVE_COLUMNS; k++) {
-        int h = ov[k * 100 / SRC_WAVE_COLUMNS] * SMP_WAVE_AMP / 255;
-        vline(c, x0 + k, cy - h, cy + h, 0);
+        int o = ov[k * 100 / SRC_WAVE_COLUMNS];
+        if (st) {
+            int h = o * 7 / 255;
+            vline(c, x0 + k, cy - 8 - h, cy - 8 + h, 0);
+            vline(c, x0 + k, cy + 8 - h, cy + 8 + h, 0);
+        } else {
+            int h = o * 15 / 255;
+            vline(c, x0 + k, cy - h, cy + h, 0);
+        }
     }
 }
 
