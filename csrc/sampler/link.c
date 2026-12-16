@@ -2810,14 +2810,17 @@ int smp_slot_pending(int s)
 static void resume_frames(void)
 {
     if (held_entry < 0 || (smp_lstate != L_DONE && smp_lstate != L_IDLE)) return;
-    if (fast_on && !smp_pl_busy() && !up_bytes) {
-        l_entry = held_entry;
-        l_off = held_off;
-        l_end = held_end;
-        l_slot = held_slot;
-        l_kind = K_FRAMES;
-        smp_lstate = L_READ;
-    }
+    /* Not now (a transfer, a project switch, the link stopped): a later pass, not dropped. Dropping
+     * it lost that slot and the rest of the walk, a parked slot too (silent until the next load);
+     * a switch's smp_pl_quiesce and a transfer's smp_load clear it themselves. */
+    if (!fast_on || smp_pl_busy() || up_bytes)
+        return;
+    l_entry = held_entry;
+    l_off = held_off;
+    l_end = held_end;
+    l_slot = held_slot;
+    l_kind = K_FRAMES;
+    smp_lstate = L_READ;
     held_entry = -1;
 }
 
