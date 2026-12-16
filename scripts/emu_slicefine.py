@@ -595,8 +595,13 @@ def run(cx):
             end = min(nn, start + (((end-1-start) >> shift)+1 << shift))
             lo_l, hi_l, lo_r, hi_r = [k >> 8 for k in extrema(first, end)]
             waves = set()
+            peak = long("slc_vpeak")
+
+            def vpx(v8):                        # slice.c's vpx at the opening gain (9): C truncates to zero
+                q = abs(v8) * 256 * 9 * 2 * 9 // (19 * 256 * peak)
+                return max(-9, min(9, -q if v8 < 0 else q))
             for center, lo, hi in ((37, lo_l, hi_l), (17, lo_r, hi_r)):
-                waves.update(range(center + int(lo*9/127), center + int(hi*9/127) + 1))
+                waves.update(range(center + vpx(lo), center + vpx(hi) + 1))
             # The single selected slice covers this whole viewport. Hardware
             # leaves one row on either side and draws opaque dotted boundaries.
             expected = set(range(8, 47)) ^ waves

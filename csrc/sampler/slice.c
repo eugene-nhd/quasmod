@@ -168,7 +168,19 @@ extern volatile u32 slm_voiced, slm_last_voice;
 static u32 seen_slice_key __attribute__((section(".data"))) = 0;
 u32 slc_follows __attribute__((section(".data"))) = 0;
 u32 slc_snaps __attribute__((section(".data"))) = 0;
-static int vzoom __attribute__((section(".data"))) = 0;     /* 0..3: the height x 1, 2, 4, 8 */
+/* FUNC + F: the waveform's height, as DT2 1.17's TRIM (40020c6c): 1..100, one a detent, ten with
+ * the knob pressed; 9 at open. Drawn against the sample's own peak: at 9 the loudest peak fills
+ * 18 of the box's 19 rows (rec.c's trim_gain, slc_dt2_wave_mono). (Eugene, 2026-12-16: smooth,
+ * not v0.6x's four steps x 1, 2, 4, 8.) */
+static int vgain __attribute__((section(".data"))) = 9;
+int slc_vpeak __attribute__((section(".data"))) = 127;      /* this draw's peak, 8-bit (1..128) */
+#define vpeak slc_vpeak
+/* V, a 16-bit sample (or an 8-bit one x 256) -> rows from the lane's centre, within +-HALF */
+static int vpx(int v, int half)
+{
+    int p = v * vgain * 2 * half / (19 * 256 * vpeak);
+    return p < -half ? -half : p > half ? half : p;
+}
 u32 slc_view0 __attribute__((section(".data"))) = 0;        /* the view's first frame (v0.62: the gate reads it) */
 #define view0 slc_view0
 static int dirty __attribute__((section(".data"))) = 0;
@@ -761,6 +773,15 @@ static void edit_draw(void *c)
     int two = stereo || (!analysed && smp_slot_fmt(slot) == 2);
     int yc = 27, h = 19;
     u32 v = visn;
+    extern int smp_wave_scale(void);
+    vpeak = 1;
+    if (analysed)
+        vpeak = smp_wave_scale();
+    else if (outline)
+        for (int k = 0; k < 100; k++)
+            if (outline[k] >> 1 > vpeak) vpeak = outline[k] >> 1;
+    if (vpeak < 1 || vpeak > 128 || (!analysed && !outline))
+        vpeak = 127;
     int exact = fine_ready();
     int local = !exact && slc_mid_data && mid_covers(&slc_mid_info, vis0, v)
                           && (v >> slc_mid_info.shift) >= SLC_WAVE_COLUMNS;
@@ -768,7 +789,7 @@ static void edit_draw(void *c)
         int k = x - 1;
         if (outline && !local && !exact) {
             u32 pos = vis0 + slc_partition(v, (u32)k, SLC_WAVE_COLUMNS);
-            int height = outline[slc_ratio(pos, slc_nfr, 100u)] * h / 255;
+            int height = vpx(outline[slc_ratio(pos, slc_nfr, 100u)] << 7, h);
             vline(c, x, yc - height, yc + height, 0);
             continue;
         }
@@ -785,10 +806,7 @@ static void edit_draw(void *c)
                     if (slc_mid_data[side*2+1][bin] > hi) hi = slc_mid_data[side*2+1][bin];
                 }
                 int half = two ? 9 : h, center = two ? (side ? 17 : 37) : yc;
-                lo = lo * (half << vzoom) / (two ? 127 : 128);
-                hi = hi * (half << vzoom) / (two ? 127 : 128);
-                vline(c, x, center + (lo < -half ? -half : lo > half ? half : lo),
-                            center + (hi > half ? half : hi < -half ? -half : hi), 0);
+                vline(c, x, center + vpx(lo << 8, half), center + vpx(hi << 8, half), 0);
             }
             continue;
         }
@@ -803,26 +821,17 @@ static void edit_draw(void *c)
                                      slc_nfr, SLC_STEREO_COLUMNS, vis0, v, (u32)(x - 1), &lo, &hi);
                 }
                 int center = plane ? 17 : 37;
-                int gain = 9 * (1 << vzoom);
-                lo = lo * gain / 127; hi = hi * gain / 127;
-                vline(c, x, center + (lo < -9 ? -9 : lo > 9 ? 9 : lo),
-                      center + (hi > 9 ? 9 : hi < -9 ? -9 : hi), 0);
+                vline(c, x, center + vpx(lo << 8, 9), center + vpx(hi << 8, 9), 0);
             }
             continue;
         }
         if (exact) {
-            int lo = (fv_lo[k] * (h << vzoom)) / 32768, hi = (fv_hi[k] * (h << vzoom)) / 32768;
-            lo = lo < -h ? -h : lo > h ? h : lo;
-            hi = hi < -h ? -h : hi > h ? h : hi;
-            vline(c, x, yc + lo, yc + hi, 0);
+            vline(c, x, yc + vpx(fv_lo[k], h), yc + vpx(fv_hi[k], h), 0);
             continue;
         }
         int lo, hi;
         slc_wave_bounds(low, high, slc_nfr, vis0, v, (u32)k, &lo, &hi);
-        lo = lo * (h << vzoom) / 128;
-        hi = hi * (h << vzoom) / 128;
-        vline(c, x, yc + (lo < -h ? -h : lo > h ? h : lo),
-              yc + (hi > h ? h : hi < -h ? -h : hi), 0);
+        vline(c, x, yc + vpx(lo << 8, h), yc + vpx(hi << 8, h), 0);
     }
     box(c, 0, 6, 127, 48);
     if (slc_ns) {
@@ -920,7 +929,7 @@ static void edit_open(void)
     slc_focus_point = -1;
     zoom = 0;
     map_until = FRAMES;
-    vzoom = 0;
+    vgain = 9;
     view0 = 0;
     dirty = 0;
     for (u32 v = 0; v < 16; v++)                /* v0.62: the notes sounding now are not "played" */
@@ -1243,8 +1252,11 @@ static void edit_knob(int idx, int d)
         }
         break;
     case 6:                                                       /* F ZOOM; FUNC: the height */
-        if (func)
-            vzoom = vzoom + d < 0 ? 0 : vzoom + d > 3 ? 3 : vzoom + d;
+        if (func) {
+            extern u32 smp_held_hi;
+            int g = vgain + d * ((smp_held_hi >> (6 + 8)) & 1u ? 10 : 1);   /* F pressed: ten a detent */
+            vgain = g < 1 ? 1 : g > 100 ? 100 : g;
+        }
         else {
             u32 old = view_n(), marker = slc_ns ? *s : view0;
             u32 anchor = marker >= view0 && marker - view0 <= old ? marker : view0 + old / 2u;
