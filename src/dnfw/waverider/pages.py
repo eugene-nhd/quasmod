@@ -49,7 +49,7 @@ LOAD = 0x4670C000                 # RAM above BSS, clear of every declared range
 # v0.13: the C page renderer is a CODE chunk of its own, well above the others (it outgrew
 # the room after this assembly, LOAD + 0x600 .. PING's chunk)
 C_LOAD = 0x46AC0000                # clear of the emulator harnesses' stack and scratch (0x46a00000..)
-C_SPAN = 0x35000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). MD graphics still end below the pool mirror.
+C_SPAN = 0x36000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). T27: +4 KB for TRIG MODE SLICES (T26's renderer 217,004 B left 84 B). MD graphics still end below the pool mirror.
 C_END = 0x46710000                # the platform runtime starts here
 ACTIVE_TRACK = 0x42431A6C         # byte: the UI's active track, 0..15
 KIT_POINTER = 0x800052A0          # the live kit; sound t at + 52 + 1163 t
@@ -737,7 +737,13 @@ wr_page:
     moveq   #9,%d1
     cmp.l   %d1,%d0
     bcs.w   4f                             | 3..8: a sample machine
-    bra.w   6b                             | any kind added later: the stock empty page
+    moveq   #{_fxm.FX_TYPE - NEW_TYPE},%d1 | FX has no A..H parameters but does own LEVEL
+    cmp.l   %d1,%d0
+    bne.w   6b                             | any kind added later: the stock empty page
+    tst.l   %sp@(16)                       | only SRC page zero exists
+    bne.w   6b
+    move.l  #fx_descriptor,%d0
+    bra.w   2f
 7:  move.l  %sp@(16),%d1                   | the Monomachine machine (d0 its index): its one page
     bne.w   6b
     moveq   #44,%d1
@@ -861,6 +867,12 @@ mnm_descriptors:
 {mnm_page_data}
 smp_descriptors:
 {smp_page_data}
+fx_descriptor:
+    .long fx_title, fx_subtitle
+    .long 0, 0, 0, 0, 0, 0, 0, 0
+    .long {TRACK_LEVEL_ID}
+{_rep("fx_title", _fxm.LONG_NAME)}
+{_rep("fx_subtitle", "THRU")}
 {_rep("subtitle", SUBTITLE)}
 {chr(10).join(_rep(f"mnm_title_{k}", t) for k, t in enumerate(MNM_TITLES))}
 {chr(10).join(_rep(f"mnm_subtitle_{k}", t) for k, t in enumerate(MNM_SUBTITLES))}

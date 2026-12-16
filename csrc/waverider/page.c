@@ -295,9 +295,11 @@ void wr_screen(void *screen, void *canvas)
     extern int smp_fb_visible(void);
     extern void smp_fb_draw(void *canvas, int samp);
     extern int smp_samp_of(int track);
-    extern int smp_list_visible(void);
+    extern int smp_list_on_screen(void);
+    extern volatile u8 smp_d_owner;
     extern void smp_list_draw(void *canvas);
     SCREEN_DRAW(screen, canvas);
+    smp_d_owner = 0xff;
     extern int sn_up(void);
     if (sn_up()) {                              /* v0.54: the stock NAME screen: nothing of ours over it */
         return;
@@ -313,7 +315,7 @@ void wr_screen(void *screen, void *canvas)
         slc_draw(canvas);
     else if (smp_fb_visible())                  /* v0.25: the folder browser (ASSIGN SAMPLE) */
         smp_fb_draw(canvas, smp_samp_of(UI_TRACK));
-    else if (smp_list_visible())                /* v0.25: the sample list, over the title bar too */
+    else if (smp_list_on_screen())                /* v0.25: the sample list, over the title bar too */
         smp_list_draw(canvas);
     else {
         tn_kb_draw(canvas);                     /* KB SETUP's H slot, when KB SETUP is on top */
@@ -637,9 +639,12 @@ void wr_page_draw(void *view, void *canvas)
     wr_names();
     if (kind == WR_FX_KIND) {                   /* v0.640: the FX machine's page (md_page.c) */
         extern int fx_page_draw(void *view, void *canvas);
-        if (!fx_page_draw(view, canvas))
+        /* The FX page already draws LEV. Stock's left meter would cover
+         * the track, octave and FX > THRU labels. Keep it on fallback only. */
+        if (!fx_page_draw(view, canvas)) {
             TEXT(canvas, FONT, 64, 30, CENTRED, "FX: ROUTE TRACKS IN (SETUP)");
-        ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
+            ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
+        }
         return;
     }
     if (kind == 1) {                            /* v0.20: the Machinedrum's own screen */

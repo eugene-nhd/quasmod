@@ -273,6 +273,30 @@ static inline unsigned int slc_follow(unsigned int start, unsigned int span,
     return origin > frames - span ? frames - span : origin;
 }
 
+/* The DSP sends a fraction of the entire source, even for a reversed
+ * or looped slice. Split the product first. Both terms fit in 32 bits
+ * even on a full pool and rounding cannot carry past the final frame. */
+static inline unsigned int slc_voice_frame(unsigned int frames, int pos)
+{
+    const unsigned int one = 65534u;
+    if (!frames || (unsigned int)pos > one) return ~0u;
+    unsigned int p = (unsigned int)pos;
+    unsigned int f = (frames / one) * p + ((frames % one) * p + one/2u) / one;
+    return f < frames ? f : frames - 1u;
+}
+
+/* The view that keeps an edited marker a tenth of it or more inside: moved only as far as that
+ * takes (unlike slc_follow, which also jumps when the marker lands on the view's centre). */
+static inline unsigned int slc_keep(unsigned int start, unsigned int span,
+        unsigned int frames, unsigned int marker)
+{
+    unsigned int margin = span / 10u;
+    if (!span || span >= frames) return 0;
+    if (marker < start + margin) start = marker > margin ? marker - margin : 0u;
+    else if (marker > start + span - margin) start = marker - (span - margin);
+    return start > frames - span ? frames - span : start;
+}
+
 /* CMD_PREVIEW uses pairs of PCM16 frames. Match its alignment and first pass,
  * then wrap to the edited loop point rather than restarting at slice START. */
 static inline unsigned int slc_preview_frame(unsigned int start, unsigned int end,

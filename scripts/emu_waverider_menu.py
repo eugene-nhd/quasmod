@@ -910,6 +910,11 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         call("smp_analyse", 1)
         attempt("TRIM's read running, after CLEAR SLICE GRID", "clear")
         attempt("after CLEAR SLICE GRID", "clear")
+        # A finished read of the slot is reused (link.c's an_holds), and the cases below are about
+        # a read under way: another slot's read started first takes the buffers, so the menu's
+        # own must run in full (refused, switched and the waits below prove that it did)
+        def unread():
+            call("smp_analyse", 1)
         # the library: two samples sent; LOAD TO PROJECT queued, a +DRIVE preview
         bufx = SENTINEL + 0x1000
         replies = []
@@ -954,19 +959,26 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         lib_ok = all(x is not None for x in libs)
         if lib_ok:
             call("smp_lib_load", libs[0])
+            unread()
             attempt("LOAD TO PROJECT queued", "edit")
             call("smp_lib_load", libs[1])
+            unread()
             attempt("LOAD TO PROJECT queued", "grid-on")
             call("smp_lib_preview", libs[1])
+            unread()
             attempt("a +DRIVE preview", "grid-off")
             call("smp_lib_preview", libs[0])
+            unread()
             attempt("a +DRIVE preview", "edit")
         # the +Drive refusing reads: two in a row, then five
         io["refuse"] = 2
+        unread()
         attempt("2 chunk reads refused", "edit")
         io["refuse"] = 5
+        unread()
         attempt("5 chunk reads refused", "grid-on")
         io["refuse"] = 10                       # (more than link.c's 8 tries: the menu starts it again)
+        unread()
         attempt("10 chunk reads refused", "grid-off")
         io["refuse"] = 0
         # a take saved into the sliced slot and normalised (its peak 3,000 of 32,767): the
@@ -1000,9 +1012,11 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 if returned_d0() == 0:
                     call("smp_pl_quiesce")
                     sw["done"] = 1
+        unread()
         attempt("a project switch mid-read", "edit", during=switch)
         switched = sw["done"]
         sw["done"] = 0
+        unread()
         attempt("a project switch mid-read", "grid-on", during=switch)
         switched += sw["done"]
         # v0.40 review: while the menu waits (READING THE SAMPLE, up to 2 minutes) the transport
@@ -1024,6 +1038,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             got_["knob E"] = returned_d0()
             tp["got"], tp["waiting"] = got_, state() == S_WAIT
         io["refuse"] = 3                        # (a read that takes a few tries: the wait lasts)
+        unread()
         tr_ = attempt("the transport while it waits", "edit", during=transport)
         io["refuse"] = 0
         g_ = tp.get("got", {})
@@ -1036,6 +1051,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         page_seen()
         machine.write(syms["slc_stock_asked"], bytes(4))
         io["refuse"] = 3
+        unread()
         key(10)
         key(10)
         ui_pass()
@@ -1298,6 +1314,45 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 lf["a slot with no identity is no sample's"] = slot_of(k2) == -1
                 machine.write(lid, was)
                 lf["its identity on the +Drive's pool image"] = d[SM.LIBID_OFFSET + 4 * s2:SM.LIBID_OFFSET + 4 * s2 + 4] == was != bytes(4)
+                # T29: while a project transfer is in flight, request a long
+                # audition, interrupt it, then audition a different short take.
+                # Measure committed bytes, not the emulator's wall clock.
+                block = 65536
+                take = bytes(rng.randrange(256) for _ in range(block*2 + 4096))
+                large = send("T29 LONG", 0, take)
+                assert large, "cannot seed long +Drive recording"
+                before_load, start_walk = long("smp_lp_done"), long("smp_walk")
+                def pump_until(condition, limit=2400):
+                    for _ in range(limit):
+                        period()
+                        call("smp_boot")
+                        if condition():
+                            return True
+                    return False
+                dsp.pop("previews", None)
+                call("smp_lib_load", large[0])
+                assert pump_until(lambda: long("smp_lp_done") > before_load and long("smp_lstate") == 2)
+                call("smp_lib_preview", large[0])
+                assert returned_d0() == 0
+                def playing():
+                    return [p for p in dsp.get("previews", []) if p[0] == 0xffff and p[2]]
+                assert pump_until(playing), "no early audition"
+                first = playing()[-1][1]
+                lf["preview after one verified project chunk"] = (
+                    long("smp_walk") - start_walk == block and dsp_at(base+first, block) == take[:block]
+                    and long("smp_lstate") not in (0,4))
+                call("smp_lib_preview_stop")
+                call("smp_lib_preview", k3)
+                assert returned_d0() == 0 and pump_until(lambda: len(playing()) == 2)
+                lf["replacement plays only the new take"] = dsp_at(base+playing()[-1][1], len(d3)) == d3
+                call("smp_lib_preview_stop")
+                assert pump_until(lambda: long("smp_lstate") == 4 and long("smp_walk") - start_walk >= len(take))
+                project_slot = slot_of(large[0])
+                assert project_slot >= 0
+                dest = struct.unpack_from("<I", machine.read(SM.MIRROR + 8 + project_slot*16, 4))[0]
+                lf["resumed transfer verified on both sides"] = (
+                    long("smp_walk") - start_walk == len(take) and
+                    img_at(dest,len(take)) == dsp_at(dest,len(take)) == take and len(playing()) == 2)
                 lid_ok = all(lf.values())
             out["lib_identity"] = lf
         out["lib_identity_ok"] = lid_ok

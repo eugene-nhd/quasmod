@@ -53,10 +53,17 @@ PACES = (("slow", 1_200_000), ("fast", 120_000))
 # the gate's list: every knob T18 adds or sits beside (MnM Delay's eight and SRR), GND-SIN's and GND-NOIS's (T17,
 # their logo T18's), and a stock control (FM Tone's A..H on SRC, the Multi-Mode filter's E) the others are held to
 _MDLY = 12
+WOFS = ("fx:11:FLTR:7", "fx:14:FLTR:7")
 STOCK_SAME = tuple(f"FM Tone:SRC:{e}" for e in range(8))
+SAMPLE_D = tuple(f"{name}:SRC:3" for name in ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE"))
+# T23. Do not wait for an event before injecting the next turn. Doing so
+# conceals lost reversals in the stock panel accumulator. Expected slots
+# include the opening turn and T8's carry at one slot per four counts.
+SAMPLE_TURNS = (1, 1, 1, 1, 1, 1, 4, 8, -1, -1, -1, -1, -1, -4, -8, 1, -1, 4, -4, 4)
+SAMPLE_SLOTS = (4, 5, 5, 5, 5, 6, 7, 9, 8, 8, 8, 8, 7, 6, 4, 5, 4, 5, 4, 5)
 CASES = (list(STOCK_SAME) + ["fx:0:FLTR:4"]
          + [f"fx:{_MDLY}:FLTR:{e}" for e in range(8)] + [f"fx:{_MDLY}:FLTR2:0"]
-         + ["GND-SIN:SRC:7"] + [f"GND-NOIS:SRC:{e}" for e in (0, 1, 2, 7)])
+         + ["GND-SIN:SRC:7"] + [f"GND-NOIS:SRC:{e}" for e in (0, 1, 2, 7)] + list(WOFS) + list(SAMPLE_D))
 
 
 def parse(spec: str):
@@ -67,13 +74,28 @@ def parse(spec: str):
 
 
 def run(build, stock, snapshot, spec, lock):
-    from emu_coupled import Coupled, SENTINEL
+    import gc
+    from contextlib import ExitStack
+    from emu_coupled import Coupled
+
+    # A pool process handles many complete guests. Retire the monitor and
+    # guest callbacks even when an assertion or an emulator call fails.
+    c = Coupled(str(build), str(snapshot), str(stock), verbose=False, dsp=False)
+    try:
+        with ExitStack() as cleanup:
+            cleanup.callback(c.watchdog())
+            return _run(c, spec, lock, cleanup)
+    finally:
+        del c
+        gc.collect()
+
+
+def _run(c, spec, lock, cleanup):
+    from emu_coupled import SENTINEL
     from emulib.live_record_machine import select_machine
     (kind, what), page, enc = parse(spec)
-    c = Coupled(str(build), str(snapshot), str(stock), verbose=False, dsp=False)
     layout = (json.loads((ROOT / "src/dnfw/mods/waverider_code.json").read_text())["layout"]
               if c.sec3 != c.stock3 else {})                    # the stock OS: stock's own commit
-    c.watchdog()
     P = c.panel.panelin
     key = lambda code: divmod(code - 1, 8)                       # noqa: E731
 
@@ -136,6 +158,47 @@ def run(build, stock, snapshot, spec, lock):
         press(K_TRIG1 + STEP)
     v0 = vals()
     rep["start"] = v0
+    rep["wofs_endpoints"] = []
+    if spec in SAMPLE_D:
+        from unicorn import UC_HOOK_CODE, m68k_const as K
+
+        c.periods(6 if lock else 16)
+        c.panel.use_uart_priority()
+        entry = c.long(0x4002F180)
+        received = entry + c.read(entry, 256).index(bytes.fromhex("4eb940001928588f")) + 6
+        packets = []
+
+        def on_receive(uc, pc, size, user):
+            addr = uc.reg_read(K.UC_M68K_REG_D0)
+            if addr:
+                item = c.read(addr, 9)
+                if item[0] == 1 and item[4:8] == bytes.fromhex("00000004"):
+                    packets.append(struct.unpack(">b", item[8:])[0])
+
+        def sample():
+            values = vals()
+            return {"track": values[43], "locks": locks(),
+                    "other": [i for i in range(101) if i != 43 and values[i] != v0[i]]}
+
+        hook = c.uc.hook_add(UC_HOOK_CODE, on_receive, begin=received, end=received)
+        cleanup.callback(c.uc.hook_del, hook)
+        c.machine.flush()
+        rep["before"] = sample()
+        rep["packets"] = packets
+        for delta in SAMPLE_TURNS:
+            c.machine.pc = P.encoder(c.panel.receiver, c.panel.profile, enc, delta)
+            if not c.periods(1, ui=1_200_000):
+                raise RuntimeError(f"{spec}: {c.halt}")
+            rep["steps"].append(sample())
+        if not c.periods(6):
+            raise RuntimeError(f"{spec}: {c.halt}")
+        rep["settled"] = sample()
+        if lock:
+            release(K_TRIG1 + STEP)
+            tap(K_RECORD)
+        rep["released"] = sample()
+        rep["faults"], rep["halt"] = c.faults(), c.halt
+        return rep
     for pace, gap in PACES:
         for sign, count in TURNS:
             for _ in range(count):
@@ -148,6 +211,8 @@ def run(build, stock, snapshot, spec, lock):
                     row["locks"] = {str(k): w for k, w in locks().items()}
                 rep["steps"].append(row)
             c.periods(6)
+            if spec in WOFS:
+                rep["wofs_endpoints"].append(locks().get(69) if lock else vals()[69])
     if lock:
         release(K_TRIG1 + STEP)
         tap(K_RECORD)
@@ -247,9 +312,47 @@ def judge(track, lock, stock=None, spec=""):
             facts["the stock OS's runs: no fault"] = not stock[0]["faults"] and not stock[0]["halt"] and not stock[1]["faults"]
         more, wrong_way = judge_series(spec, tv, lv, [r["sign"] for r in lock["steps"]], track["start"][int(s)], st)
         facts.update(more)
+    endpoints = {}
+    if spec in WOFS:
+        # With three counts per whole step, rounded to nearest, the net
+        # cumulative counts +8, -8, 0 must give +3, -3, 0 at BOTH paces.
+        expected = [x << 8 for x in (67, 61, 64)] * 2
+        endpoints = {"live": track.get("wofs_endpoints"), "held": lock.get("wofs_endpoints")}
+        facts["WOFS selected filter, depth slot and neutral initial value"] = (
+            slots == ["69"] and track["filter"] == lock["filter"] == parse(spec)[0][1]
+            and track["start"][69] == lock["start"][69] == 64 << 8)
+        facts["WOFS settled endpoints and reversals agree at both speeds"] = (
+            endpoints["live"] == endpoints["held"] == expected)
     ok = all(facts.values())
     return ok, facts, {"slot": slots, "lock_slots": lslots, "track_values": tv, "lock_values": lv,
-                       "wrong_way": wrong_way[:12]}
+                       "wrong_way": wrong_way[:12], "wofs_endpoints": endpoints}
+
+
+def judge_sample(t, lk, spec):
+    from emulib.live_record_machine import MACHINE_TYPES
+
+    machine = spec.split(":")[0]
+    rows = (t, lk)
+    expected = [i << 8 for i in SAMPLE_SLOTS]
+    start = {"track": 4 << 8, "locks": {}, "other": []}
+    live = [{"track": x, "locks": {}, "other": []} for x in expected]
+    held = [{"track": 4 << 8, "locks": {43: x}, "other": []} for x in expected]
+    facts = {
+        "same sample machine and starting slot": all(r["spec"] == spec and r["type"] == MACHINE_TYPES[machine]
+                                                     and r["before"] == start for r in rows),
+        "all D packets in order": all(r["packets"] == list(SAMPLE_TURNS) for r in rows),
+        "plain D changes only sample": t["steps"] == live,
+        "held D changes only step 5 sample lock": lk["steps"] == held,
+        "stable after drain and release": all(r["settled"] == r["released"] == path[-1]
+                                              for r, path in zip(rows, (live, held))),
+        "no processor faults": all(not r["faults"] and not r["halt"] for r in rows),
+    }
+    return {"spec": spec, "passed": all(facts.values()), "facts": facts, "slot": ["43"],
+            "track_values": [s["track"] for s in t["steps"]],
+            "lock_values": [s["locks"].get(43) if isinstance(s.get("locks"), dict) else None
+                            for s in lk["steps"]],
+            "packets": [r["packets"] for r in rows],
+            "settled": [r["settled"] for r in rows], "released": [r["released"] for r in rows]}
 
 
 def one(args):
@@ -257,6 +360,8 @@ def one(args):
     try:
         t = run(build, stock, snapshot, spec, False)
         lk = run(build, stock, snapshot, spec, True)
+        if spec in SAMPLE_D:
+            return judge_sample(t, lk, spec)
         ref = (run(stock, stock, snapshot, spec, False), run(stock, stock, snapshot, spec, True)) if spec in STOCK_SAME else None
         # (the stock OS's lock run is kept for the record, not judged: stock makes a held step's lock on the first
         # detent its scaler lets through and drops that detent's step, so its lock sits a whole value off the knob;

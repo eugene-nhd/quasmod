@@ -93,7 +93,7 @@ def _block(mem, v):
 
 
 def _inj(mem, u):
-    return [flt(mem.get(L.bufs + P2.BUF_STRIDE * u + P2.INJ_OFF + 4 * k)) for k in range(32)]
+    return [flt(mem.get(P2.injection_address(u) + 4 * k)) for k in range(32)]
 
 
 def _tone(f, v=0, a=0.3):
@@ -628,7 +628,7 @@ def test_an_injection_skips_a_voice_moved_away_and_a_wild_block(how):
     if how == "moved":
         T._put16(mem, P2.ROUTE16 + 2 * 1, 7)
     else:
-        mem.put(L.bufs + P2.BUF_STRIDE * 1 + P2.INJ_OFF + 4 * 9, 0x7FC00000 if how == "nan" else bits(64.0))
+        mem.put(P2.injection_address(1) + 4 * 9, 0x7FC00000 if how == "nan" else bits(64.0))
     own = _tone(1, 1, 0.01)
     for k in range(32):
         mem.put(BLK + 0x80 + 4 * k, bits(own[k]))
@@ -695,20 +695,52 @@ def test_inp_zero_silences_the_track_in_the_frame(kind):
     assert out[0.0] == 0.0 and out[0.5] > 1e-3, out
 
 
-@pytest.mark.parametrize("kind", [0, P2.MDLY, P2.MCHN, P2.MCHN2])
+def test_dynamix_track_12_ignores_an_unrouted_track_1_note():
+    from dnfw.mnm import rom
+    if not rom.available():
+        pytest.skip("the owner's Monomachine OS is needed for the DYNAMIX tables")
+    tabs = P2.DX.tables(rom.words, 48000.0)
+
+    def passage(note, loaded):
+        mem = _mem(list(range(16)), {11: P2.DYNAMIX}, silent=tuple(range(16)))
+        _blocks(mem)
+        _routes(mem, {})
+        if loaded:
+            for i, word in enumerate(tabs):
+                mem.put(L.dx.log + 4*i, word)
+        out = []
+        for n in range(44):
+            trig = (1 << 11 if n == 0 else 0) | int(note and n == 2)
+            mem.put(PP.TRIG_WORD, trig << 16)
+            render = {11: _tone(n, 11, 0.04)}
+            if note and n >= 2:
+                render[0] = _tone(n, 0, 0.6)
+            _cycle(mem, render)
+            out.append(tuple(_lanes(mem, 11)))
+        return out
+
+    ref = passage(False, True)
+    assert max(abs(x) for block in ref for x in block) > 1e-5
+    assert ref != passage(False, False)
+    assert ref == passage(True, True)
+
+
+@pytest.mark.parametrize("kind", range(P2.LAST + 1))
 def test_routed_audio_holds_an_fx_machines_amp_open(kind):
-    """v0.645 (owner, 2026-11-27: routed audio passed "immediately ... before another trig occurs"): routed audio
-    going into an FX machine's voice holds that voice's amp open (P2.AMP_HOLD: sustain 1, its stage the decay to
-    it, at it), each block it comes in, so the FX track neither goes silent once its note is let go nor dips at
-    each of its trigs; a voice of any other machine keeps its own amp (its envelope gates what comes in)"""
+    """An FX track without a placed trig passes routed sound immediately.
+    Another track's note never takes control of the receiving envelope."""
     vt = list(range(16))
     mem = _mem(vt, {4: kind}, types={4: FXM.FX_TYPE, 5: 0}, silent=tuple(range(16)))
     _blocks(mem)
+    # Allocate the silent FX carrier before the route, as the panel does.
+    mem.put(PP.TRIG_WORD, 1 << (16 + 4))
+    P2.run_frame(L, mem)
     junk = (0x3F418306, 1, 0xBE000000)  # routed after a note had already opened the receiver
     for v in (4, 5):
         for (k, _w), j in zip(P2.AMP_HOLD, junk):
             mem.put(P2.AMP_STATE + 0x2C * v + 4 * k, j)
-    mem.put(PP.TRIG_WORD, (1 << (16 + 4)) | (1 << (16 + 5)))
+    # A source trig and a synth trig must never latch track 4's FX envelope.
+    mem.put(PP.TRIG_WORD, (1 << (16 + 0)) | (1 << (16 + 5)))
     _routes(mem, {0: [4, 5]})
     _cycle(mem, {0: _tone(0)})                               # the routes' first block: INJ filled
     mem.put(PP.TRIG_WORD, 0)
@@ -731,12 +763,13 @@ def test_routed_audio_holds_an_fx_machines_amp_open(kind):
     assert tuple(mem.get(P2.AMP_STATE + 0x2C * 4 + 4 * k) for k, _ in P2.AMP_HOLD) == released
 
 
+@pytest.mark.parametrize("kind", range(P2.LAST + 1))
 @pytest.mark.parametrize("reset", ["disconnect", "effect", "stop"])
-def test_routed_reverb_triggers_keep_the_stock_amp_envelope(reset):
+def test_routed_fx_triggers_keep_the_stock_amp_envelope(reset, kind):
     """A route without a new FX note passes immediately; an FX note then owns
     attack, sustain and release until the route is removed. The reverb tail is
     still the effect's own: this envelope controls what is fed into it."""
-    mem = _mem(list(range(16)), {4: P2.REVERB}, types={4: FXM.FX_TYPE}, tone=(0,))
+    mem = _mem(list(range(16)), {4: kind}, types={4: FXM.FX_TYPE}, tone=(0,))
     _blocks(mem)
     # The receiver was initialized by an earlier note, before the route existed.
     mem.put(PP.TRIG_WORD, 1 << (16 + 4))
@@ -777,9 +810,9 @@ def test_routed_reverb_triggers_keep_the_stock_amp_envelope(reset):
         P2.run_frame(L, mem)
         _routes(mem, {0: [4]})
     elif reset == "effect":
-        T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * 4, 0)
+        T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * 4, (kind + 1) % 16)
         P2.run_frame(L, mem)
-        T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * 4, P2.REVERB)
+        T._put16(mem, PM.FRAME + P2.FILTER_WORD + 2 * 4, kind)
     else:
         mem.put(L.routes + 4 * P2.ROUTE_STOP, 1)
         total = sum(mem.get(L.routes + 4 * k) for k in range(P2.ROUTE_WORDS - 1))

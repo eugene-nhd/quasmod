@@ -101,8 +101,8 @@ def test_their_cost_and_floor():
     assert floors[22] == floors[23] == G.FLOOR == 60_000
     for worst in (35_475, 35_481):
         assert worst * 3 // 2 <= G.FLOOR and worst * 5 <= G.FLOOR * 4
-    # T16's floors, as they were
-    assert {t: v for t, v in floors.items() if t < 22} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 60000,
+    # T16's floors except the VO-6 admission reserve at full settings (T19).
+    assert {t: v for t, v in floors.items() if t < 22} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 144000,
                                                             18: 53400, 19: 53400, 20: 53400}
 
 
@@ -116,15 +116,26 @@ def test_every_other_machine_emits_t16s_code():
                                              for s in ("host", "init", "render", "trig")]
 
 
-def test_every_sharc_program_but_perc_is_t16s_file():
-    """the effects (DTIM's delay among them), the sample machines, PING, the readers: T16's bytes"""
+def test_t20_sharc_files_against_t16_and_reviewed_deltas():
+    """Require the original pins except for these six reviewed files.
+
+    test_t18_mdly_eqsrr also reassembles the earlier objects, including
+    the T20 pins before the T24 gain and T25 linear-address changes.
+    """
     want = _pins()["sharc_files"]
     assert "mfx2.asm" in want and "ping.asm" in want and len(want) >= 30
     d = ROOT / "csrc" / "waverider" / "sharc"
     changed = sorted(n for n, h in want.items() if hashlib.sha256((d / n).read_bytes()).hexdigest() != h)
-    # 0.648-t18: mfx2.asm (and its jump list) call MNM DLY's EQ and SRR and hold its raised estimate; without those
-    # two it is still T16's file, byte for byte (test_t18_mdly_eqsrr.test_mfx2_is_t16s_but_the_eqsrr_call)
-    assert changed in ([], ["mfx2.asm", "mfx2.json"]), changed
+    reviewed = {
+        "mfx2.asm": "34042a5bf4e60c347393370ad2b7f94a14233167d4db7c1f0852ca237cf45064",
+        "mfx2.json": "5635937de3b61a15eb615ffeea44a8b09bcb2e175fc8ebd88f866d01bcc6e2ae",
+        "ping.asm": "685dc7d2410b27eb5a7d3862e5059451ccc6ed48436f58d8fa3defba8311c684",
+        "ping.json": "dc6d6d89943f3c4672ad2ed63ef4a42a211949335d06ed72d39150072d41e194",
+        "smp.asm": "68b3b2521727e51d5578569eb3e1c1a693de053fc858be1719c7625f0a469969",
+        "smp.json": "4d5bab3b4092f012e8432dd1f9aa32914a5c3ccde01e5fb6831fbe8949278a01",
+    }
+    assert changed == sorted(reviewed)
+    assert {n: hashlib.sha256((d / n).read_bytes()).hexdigest() for n in reviewed} == reviewed
 
 
 def _logo(text: str):

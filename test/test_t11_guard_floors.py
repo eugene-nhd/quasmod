@@ -24,10 +24,13 @@ def _floor_of(typ: int) -> tuple[int, Prog]:
     return mem.get(WORD), p
 
 
-def test_every_machine_has_a_measured_floor_at_most_FLOOR():
+def test_every_machine_has_a_measured_floor_and_vo6_covers_full_controls():
     assert set(G.FLOOR_MNM) == set(MMx.NAMES), "a Monomachine machine without a measured floor"
     for name, fl in G.FLOOR_MNM.items():
-        assert 0 < fl <= G.FLOOR, (name, fl)
+        if name == "VO-6":
+            assert fl == G.VO6_FLOOR == 96_000 * 3 // 2
+        else:
+            assert 0 < fl <= G.FLOOR, (name, fl)
     floors = PP.mnm_floors()
     assert set(floors) == set(MMx.TYPES) == set(PP.MNM_TYPES)
     for ty, name in zip(MMx.TYPES, MMx.NAMES):

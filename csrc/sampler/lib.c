@@ -104,7 +104,10 @@ _Static_assert(LIB_SECTOR >= POOL_STORE_END, "the library lies above the pool's 
 /* v0.45: entries 2,048..16,383 (896 KB), and the extents' scratch for lib_room (128 KB), in
  * the mirror's free part above the per-project pools' SSUM (link.c, to + 0x22CA14) */
 #define IDXH ((u8 *)(SMP_MIRROR + 0x300000u))
+#define FOLDER_ROWS ((u16 *)(SMP_MIRROR + 0x3E0000u))
 #define EXT ((u32 *)(SMP_MIRROR + 0x3E8000u))
+_Static_assert(0x3E0000u + LIB_CAP * sizeof(u16) <= 0x3E8000u && LIB_CAP <= 65535,
+               "folder rows fit between the extension and the extent scratch");
 _Static_assert(0x300000u + (LIB_CAP - LIB_CAP_LO) * LIB_ENTRY <= 0x3E0000u
                && 0x3E8000u + LIB_CAP * 8u <= SMP_MIRROR_BYTES, "the extension's RAM inside the mirror");
 #define LSTAGE ((u8 *)(LIB_RAM + 0x24000u))                         /* 64 KB */
@@ -164,6 +167,7 @@ static u32 entry_check(const u8 *e) { return adler(e, 60, 1u) ^ 0x4C494245u; }
  * browser asks thousands of times a frame: the check itself is far too slow for that) */
 static u32 used_bits[LIB_CAP / 32] __attribute__((section(".data")));
 static u16 fold_n[LIB_FOLDERS] __attribute__((section(".data")));   /* samples in each folder */
+static u16 fold_first[LIB_FOLDERS+1] __attribute__((section(".data")));
 /* v0.40: each folder's parent as the browser takes it (-1: the top), and its depth (1: top) */
 signed char smp_lib_fpar[LIB_FOLDERS] __attribute__((section(".data")));
 static u8 fold_dep[LIB_FOLDERS] __attribute__((section(".data")));
@@ -207,27 +211,42 @@ static void used_set(int k)
 {
     const u8 *e = E(k);
     u32 b = 1u << (k & 31);
-    if (lget(e) >= LIB_DATA && lget(e + 60) == entry_check(e) && e[13] < LIB_FOLDERS)
+    if (lget(e) >= LIB_DATA && lget(e + 60) == entry_check(e) && e[13] < LIB_FOLDERS) {
         used_bits[k >> 5] |= b;
-    else
-        used_bits[k >> 5] &= ~b;
+        fold_n[e[13]]++;
+    }
 }
 
 u32 smp_lib_rev __attribute__((section(".data"))) = 0;   /* v0.33: bumped whenever the index may have changed */
 
 static void used_all(void)
 {
-    smp_lib_rev++;
     for (int k = 0; k < LIB_CAP / 32; k++)
         used_bits[k] = 0;
-    for (int k = 0; k < LIB_CAP; k++)
-        used_set(k);
     for (int f = 0; f < LIB_FOLDERS; f++)
         fold_n[f] = 0;
     for (int k = 0; k < LIB_CAP; k++)
+        used_set(k);
+    /* T22. The existing 32 KiB browser scratch holds every valid entry once.
+     * Start at each folder's exclusive end and fill backwards so rows keep
+     * ascending slot order, including sparse and extension entries. No third
+     * pass over the library and no index scans on subsequent folder changes. */
+    unsigned total = 0;
+    for (int f = 0; f < LIB_FOLDERS; f++) {
+        total += fold_n[f];
+        fold_first[f] = (u16)total;
+    }
+    fold_first[LIB_FOLDERS] = (u16)total;
+    for (int k = LIB_CAP - 1; k >= 0; k--)
         if ((used_bits[k >> 5] >> (k & 31)) & 1u)
-            fold_n[E(k)[13]]++;
+            FOLDER_ROWS[--fold_first[E(k)[13]]] = (u16)k;
     folder_tree();
+    smp_lib_rev++;
+}
+
+const u16 *smp_lib_folder_slots(int f)
+{
+    return smp_lib_state == 2 && (unsigned)f < LIB_FOLDERS ? FOLDER_ROWS + fold_first[f] : 0;
 }
 
 int smp_lib_used(int k)                         /* entry K holds a sample */
@@ -441,10 +460,7 @@ static int lib_format(void)
 
 int smp_lib_count(void)
 {
-    int n = 0;
-    for (int k = 0; k < LIB_CAP; k++)
-        n += smp_lib_used(k);
-    return n;
+    return smp_lib_state == 2 ? fold_first[LIB_FOLDERS] : 0;
 }
 
 const char *smp_lib_folder_name(int f)

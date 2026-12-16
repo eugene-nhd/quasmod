@@ -360,6 +360,81 @@ def test_mfx2_is_t16s_but_the_eqsrr_call(monkeypatch, tmp_path):
     from dnfw.waverider import dsp
     want = json.loads((ROOT / "test" / "data" / "t17" / "t16_pins.json").read_text())["sharc_files"]["mfx2.asm"]
     assert hashlib.sha256((ROOT / "csrc" / "waverider" / "sharc" / "mfx2.asm").read_bytes()).hexdigest() != want
+    import gen_ping_asm
+    import gen_smp_asm
+    from gen_waverider_sharc import TOOLCHAIN
+    from dnfw.sampler import program as sampler
+
+    def historical(name, sw, src, asm_hash, obj_hash):
+        resolved, be, offsets = RJ.resolve(src, sw, tmp_path)
+        assert hashlib.sha256(resolved.encode()).hexdigest() == asm_hash
+        obj = {"source": f"csrc/waverider/sharc/{name}.asm", "source_sha256": asm_hash,
+               "toolchain": TOOLCHAIN, "section": "seg_pmco", "load_sw": hex(sw),
+               "object_parcels_be": be.hex(), "instruction_offsets": offsets}
+        assert hashlib.sha256((json.dumps(obj, indent=2) + "\n").encode()).hexdigest() == obj_hash
+
+    pins = json.loads((ROOT / "test/data/t17/t16_pins.json").read_text())["sharc_files"]
+    # Check the current emitters and their actual assembled objects before
+    # any historical substitutions. These pins are independent of the DSL.
+    historical("smp", dsp.SMP_SW, gen_smp_asm.build(),
+               "68b3b2521727e51d5578569eb3e1c1a693de053fc858be1719c7625f0a469969",
+               "4d5bab3b4092f012e8432dd1f9aa32914a5c3ccde01e5fb6831fbe8949278a01")
+    historical("mfx2", dsp.MFX2_SW, P.program(P.dsp_layout()),
+               "34042a5bf4e60c347393370ad2b7f94a14233167d4db7c1f0852ca237cf45064",
+               "5635937de3b61a15eb615ffeea44a8b09bcb2e175fc8ebd88f866d01bcc6e2ae")
+    # Only the final FX feed gain operation was added in T24. Removing this
+    # call must produce the original T20 object, including every delay opcode.
+    monkeypatch.setattr(P, "_finish_fx_feed", lambda p, L: None)
+    historical("mfx2", dsp.MFX2_SW, P.program(P.dsp_layout()),
+               "f54093379ee1ee1e99222027fa970d0bee277d8caa436f452e2a5be0e41eca6c",
+               "24663985aa9cc0b92f2beefdd82af303992aa7581126fc469f0e4924818702aa")
+    with monkeypatch.context() as undo:
+        fixture = ROOT / "test/data/t25/reader_t24.py"
+        old = vars(sampler).copy()
+        exec(compile(fixture.read_text(), str(fixture), "exec"), old)
+        undo.setattr(sampler, "render", old["render"])
+        historical("smp", dsp.SMP_SW, gen_smp_asm.build(),
+                   "48f997878b8658f5cb071e33c4428190ad3eb1795ba34f7bfd56599fa4e4501c",
+                   "697bb985fd828cef23cc8edb5047d4491bc4682a96c7a687c9ade106c2d5b2ee")
+    with monkeypatch.context() as undo:
+        fixture = ROOT / "test/data/t20/reader_t19.py"
+        old = vars(sampler).copy()
+        exec(compile(fixture.read_text(), str(fixture), "exec"), old)
+        undo.setattr(sampler, "render", old["render"])
+        historical("smp", dsp.SMP_SW, gen_smp_asm.build(), pins["smp.asm"], pins["smp.json"])
+
+    def t19_inj(p, L, i, ru):
+        p.lsh(13, ru, P.BUF_SHIFT)
+        p.iconst(12, L.bufs + P.INJ_OFF)
+        p.iop(13, 12, "+", 13)
+        p.seti(i, 13)
+
+    def t19_quiet(p, L):
+        p.ld(8, L.W["kind"])
+        p.iconst(12, P.REVERB)
+        p.if_(8, "NE", 12, lambda: P._scan(p, L, 2), kind="i")
+
+    monkeypatch.setattr(P, "_inj", t19_inj)
+    monkeypatch.setattr(P, "_gather_owned", lambda p, L, fn: p.loop(L.X["i"], 16, fn, fast=True))
+    monkeypatch.setattr(P, "_quiet_exponent", t19_quiet)
+    historical("ping", dsp.PING_SW, gen_ping_asm.build(),
+               "fdb2085c2348a324ef7c16a13a36c4fc715ac68e14a48c1c162f8fe1b3381ca1",
+               "3c9abf0ce80f9ebee535dd3203113365e1776b264001b69379b118c382db7432")
+    historical("mfx2", dsp.MFX2_SW, P.program(P.dsp_layout()),
+               "a75537ee9bc11f579f98c3547e778e91fc7096161b02617d0b17288e932537af",
+               "4720bff6838498f42e239ec596bd2c4490cb29cc23c81f1d0be3dbf5c2c8f05f")
+
+    # Undo only the T19 envelope/dispatch functions before applying the
+    # original T18 EQ negative control. Both old hashes remain mandatory.
+    old = vars(P).copy()
+    fixture = ROOT / "test/data/t19/fx_t18.py"
+    exec(compile(fixture.read_text(), str(fixture), "exec"), old)
+    for helper in ("_effects_mask", "_effects_scan", "_fx_amp"):
+        monkeypatch.setattr(P, helper, old[helper])
+    ping = tmp_path / "ping.asm"
+    ping.write_text(gen_ping_asm.build(), encoding="utf-8", newline="\n")
+    RJ.main([str(ping), hex(dsp.PING_SW)])
+    assert hashlib.sha256(ping.read_bytes()).hexdigest() == pins["ping.asm"]
     monkeypatch.setattr(P, "_eqsrr", lambda *a: None)
     monkeypatch.setitem(P.EST, P.MDLY, 15_000)
     out = tmp_path / "mfx2.asm"

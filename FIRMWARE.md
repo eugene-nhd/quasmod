@@ -36,6 +36,9 @@ Every flash, every version:
 
 | version | date | adds | download | gated |
 |---|---|---|---|---|
+| [v0.648-t29 (newest verified test)](#v0648-t29) | 2026-12-14 | Slice playhead, +Drive previews during loading and earlier manual editing | [Handover](handover/handover.json) | yes, owner confirmed on hardware |
+| [v0.648-t28 (test)](#v0648-t28) | 2026-12-14 | SLICES mode, live SLCE recording and simultaneous key and sequencer playback | [Handover](handover/) | yes |
+| [v0.648-t26 (test)](#v0648-t26) | 2026-12-13 | FX SRC meter and envelope, sample scrolling, per-step locks and routed audio | [Fork patcher](patcher/) | yes |
 | **v0.648 (stable)** | 2026-12-02 | Slice editing and length, sample browser, held-trig locks, live automation and Monomachine DTIM | [Fork patcher](patcher/) | yes |
 | v0.647 | 2026-11-30 | Stereo pool playback and audition, sample lock editing, delay controls and DSP overload diagnostics | Historical RC2 baseline | yes |
 | v0.63 | 2026-11-19 | **FLEX level**: a FLEX take of a track plays at the level heard (+24 dB built in; GAIN 0 = old +24); a FLEX save never normalises | `builds/v0.63-FLEXLEVEL/` | yes |
@@ -103,6 +106,39 @@ Every flash, every version:
 | v0.3 | 2026-10-11 | Waverider W2: all page-1 controls, built-in scanner, its names in the LFO lists | `builds/v0.3-Waverider-W2/` | yes |
 | v0.2 | 2026-10-11 | Waverider W5: 11 tables, POS glide, display that follows the sound | none (superseded) | before the gate |
 | v0.1 | 2026-10-06 | Waverider: a wavetable machine in MACHINE SEL | none (superseded) | before the gate |
+
+---
+
+## v0.648-t29
+
+**Newest verified test build for Digitone II OS 1.11.** The owner confirmed T29 works on a real Digitone II. The full emulator gate cleared [b82b043a](https://github.com/marky1389/mnm-fx-and-routing-fork/commit/b82b043a1edbb0328885559c42822a348a67ed9a). The browser worker reproduced SHA-256 `20e6e838e093ddceef81ebf2740290865de829c76b29d8f663acb53a36da8743`.
+
+[SysEx](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx) · [Receipt](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx.gate.json) · [Complete changelog since T14](docs/CHANGELOG-0.648-t29.md) · [Patcher](patcher/)
+
+In SLICES mode, press a trig inside EDIT SLICE POINTS to follow playback. Long recordings can open before the waveform is complete. Preview gets priority during a project load. Physical latency and heavy FX listening tests remain open. The DSP and the six cases of dry FX under load match T28.
+
+## v0.648-t28
+
+**Test build for Digitone II OS 1.11.** The emulator gate passed on December 14, 2026. The browser patcher reproduced the exact cleared image. The DSP is unchanged from T26.
+
+[SysEx](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t28_MNMFX_OS1.11.syx.gate.json) · [Full changes since T14](docs/CHANGELOG-0.648-t28.md) · [Build locally](patcher/)
+
+**T28 hardware confirmation.** The owner flashed T28 on a real Digitone II and confirmed that it booted and played normally. T26 and T28 use the same 1,074,228-byte unpacked DSP program and the expanded 2 MiB upload buffer.
+
+**Checks on the unit.** Try SLICES on GRID and SLICE while an unlocked sequencer trig plays on the same track. Check the page lights, overdub a SLCE lock and reload the project. The mode reopens in TRACKS and recorded locks persist. Heavy FX loads still need listening checks for dry or silent returns.
+
+## v0.648-t26
+
+**Test build for Digitone II OS 1.11.** The full emulator gate cleared [3586045](https://github.com/marky1389/mnm-fx-and-routing-fork/commit/358604578746bbc799c1a1514a43f24122881f63) on December 13, 2026. The browser worker reproduced `DN2mod_v0.648-t26_MNMFX_OS1.11.syx` with SHA-256 `d8bbcde8f4b983793381cbd332eacdef0387fb21fcb325c6430402a261bc8e2e`.
+
+[Changes and gate coverage](docs/CHANGELOG-0.648-t26.md) · [Build with your stock files](patcher/)
+
+### Hardware checks still open
+
+1. Route track 1 into FX track 2. Turn LEVEL both ways. Verify that the FX label stays readable, the meter moves and the level follows it.
+2. Place a trig on the receiving track. Listen for attack, sustain, retrigger and release on the routed audio. Check the effect tail separately.
+3. On each sample machine, hold two steps with different sample locks, turn D in both directions, then save and reload. Check that each step retains its own selection.
+4. Listen for dry returns in heavy FX chains. Six stress cases recorded dry events despite zero measured frame overruns. This build has no physical-unit verification.
 
 ---
 

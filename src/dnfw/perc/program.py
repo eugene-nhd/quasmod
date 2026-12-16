@@ -165,11 +165,10 @@ def raw_type(p: Prog, d: int) -> None:
 
 
 def mnm_floors() -> dict[int, int]:
-    """0.648-t11 (A2): Monomachine machine type -> its guard floor (guard.FLOOR_MNM by name, at most guard.FLOOR;
-    a machine not measured keeps FLOOR)"""
+    """Per-machine guard floor. Only VO-6 needs a higher cap than the default."""
     from . import guard as G
     from ..mnm import machines as MMx
-    return {ty: min(G.FLOOR_MNM.get(name, G.FLOOR), G.FLOOR) for ty, name in zip(MMx.TYPES, MMx.NAMES)}
+    return {ty: G.FLOOR_MNM.get(name, G.FLOOR) for ty, name in zip(MMx.TYPES, MMx.NAMES)}
 
 
 def _machine_floor(p: Prog, L) -> None:
@@ -193,6 +192,56 @@ def _machine_floor(p: Prog, L) -> None:
     p.st(L.md.mnm.scratch + FLOOR_OFF, 10)
 
 
+def _fm_running_floor(p: Prog, L) -> None:
+    """T19. A live FM+DYN with no pending assignment cannot run the
+    expensive slot reset or machine init. Keep the normal 53,400 startup
+    floor otherwise. The guard still takes the larger of this and 1.5x
+    the last measured cost. R9 is the slot. Preserve I2, R2 and R3.
+    """
+    from . import guard as G
+    from ..md import core as K
+    typ = _mnm_types.TYPES[_mnm_types.NAMES.index("FM+DYN")]
+    machine = MDV.N + MNM_TYPES[typ]
+    floor = L.md.mnm.scratch + FLOOR_OFF
+
+    def running():
+        p.lsh(12, 9, 7)
+        p.iconst(11, L.state)
+        p.iop(12, 11, "+", 12)
+        p.seti(1, 12)
+        p.lsh(12, 9, 10)
+        p.iconst(11, L.md.state)
+        p.iop(12, 11, "+", 12)
+        p.iconst(10, 1)
+        p.ldi(0, M.V["on"], 1)
+        p.seti(1, 12)
+        p.iconst(11, G.FM_DYN_RUNNING)
+        p.iop(0, 0, "-", 10)
+        p.iconst(10, machine)
+        p.iconst(12, machine)
+        for word, reg in (("mach", 10), ("want", 12)):
+            p.ldi(1, K.VW[word], 1)
+            p.iop(1, 1, "-", reg)
+            p.iop(0, 0, "OR", 1)
+        p.ldi(1, K.VW["chg"], 1)
+        p.iop(0, 0, "OR", 1)
+        p.ifz(0, "EQ", lambda: p.st(floor, 11))
+
+    def maybe():
+        # SET_TYPE was just updated in I2. Its packed pair includes the adjacent slot.
+        p.ldi(8, SET_TYPE, 2)
+        p.iconst(12, 1)
+        p.iop(1, 9, "AND", 12)
+        p.ifz(1, "NE", lambda: p.lsh(8, 8, -16))
+        p.iconst(12, 0xFFFF)
+        p.iop(8, 8, "AND", 12)
+        p.iconst(12, typ)
+        p.if_(8, "EQ", 12, running, kind="i")
+    p.ld(10, floor)
+    p.iconst(12, G.FLOOR_MNM["FM+DYN"])
+    p.if_(10, "EQ", 12, maybe, kind="i")
+
+
 def _settle_base(p: Prog, L) -> None:
     """I2 = slot C['t']'s settle words; R9 = t. Clobbers R11, R12."""
     p.ld(9, L.C["t"])
@@ -212,9 +261,8 @@ def settle_check(p: Prog, L) -> None:
     shows it (VO-6, every knob swung to 127: 36k in the block its frame changed, 69k the next, 83k the one after), so
     the two blocks whose costs are used both ran a block or more after the change. The guard expects max(1.5 x the
     last block's cost, the floor word), so a settled voice is expected to cost 1.5 x the larger of its last two
-    blocks, but never more than T17 expected of it (the machine's floor caps the older block's share): less than T17
-    for a voice that costs under 2/3 of its floor (most), T17's own estimate for one that costs more (VO-6 at full
-    knobs, 78-96k a block: in the block after its quiet one T17 expects its floor, 60k, as before).
+    blocks, capped for the older block by the current machine's floor. T19 keeps VO-6's 78-96k render in that
+    estimate even when the most recent block only advanced the resampler.
     Why the two blocks' costs: a Monomachine voice renders its machine's 32 samples only in a block whose read
     position has reached 35 (md.voice.block; 29.4 a block, the 44.1 to 48 kHz step), 11 blocks of 12; in the twelfth
     it costs only its frame (3.7k), and two such blocks never come in a row (the position is 29.4 or more after any
@@ -300,12 +348,12 @@ def _settle_check(p: Prog, L) -> None:
         p.ldi(8, SET_PREV, 2)
         p.lsh(10, 8, -1)
         p.iop(8, 8, "+", 10)
-        p.ld(10, L.md.mnm.scratch + FLOOR_OFF)  # its machine's floor (_machine_floor's): never more than T17
+        p.ld(10, L.md.mnm.scratch + FLOOR_OFF)  # its machine's floor (_machine_floor's)
         p.iop(8, 8, "MIN", 10)
         p.st(L.md.mnm.scratch + FLOOR_OFF, 8)
     p.ldi(0, SET_CAND, 2)
     p.iconst(12, SETTLE_AFTER)
-    p.if_(0, "GE", 12, settled, kind="i")
+    p.if_(0, "GE", 12, settled, lambda: _fm_running_floor(p, L), kind="i")
     p.iconst(0, 0)
     p.sti(SET_RUN, 2, 0)                       # 0 unless it plays (settle_played)
 

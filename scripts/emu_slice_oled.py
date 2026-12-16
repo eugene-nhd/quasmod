@@ -109,7 +109,7 @@ def expected_editor(pcm, origin, span, slices, selected):
 
 
 def check_motion(machine, panel, layout, pcm, turn, redraw, shot):
-    """Alternate real F/G turns while a previous movement is still in flight."""
+    """Alternate real F/G turns, each drawn 32 and 80 ticks after it."""
     def check(name):
         view = tuple(machine.long(layout[s]) for s in ('slc_vis0', 'slc_visn'))
         selected = machine.long(layout['slc_cur'])
@@ -140,7 +140,11 @@ def check_motion(machine, panel, layout, pcm, turn, redraw, shot):
         for tick in (32, 48):
             advance(tick)
             views.append(check(f'motion-{index}-{tick}'))
-    assert len(set(views)) >= 6 and any(v[0] for v in views), ('zoom/pan stalled', views)
+    # Every turn moves the view, and by its second look it is where the knob set it (close up it
+    # goes straight there: no in-between views to count).
+    ends = [initial] + views[1::2]
+    assert all(a != b for a, b in zip(ends, ends[1:])) and any(v[0] for v in views), ('zoom/pan stalled', views)
+    assert views[-1][0] == machine.long(layout['slc_view0']), ('the view did not land', views)
     turn(5, -64)
     advance(1600)
     assert check('motion-restored') == initial, ('full sample extent', initial, views)
