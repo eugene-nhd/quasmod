@@ -12,6 +12,11 @@
  * leaves the fast link off until power-off, and loading is exactly today's. A chunk whose check fails after a fast
  * send goes again over the TDM link (link.c's load_poll), and turns the fast link off.
  *
+ * fl6 (option B, as the Digitakt II: its loader is a task of its own, entry 0x40153f34 at priority 5, below the UI's 6):
+ * once the fast link is on, a chunk of sample frames is sent by a task of ours at priority 5 (bg_main), which runs
+ * only while the UI task waits; load_poll keeps every decision and hands it a chunk in STAGE(0), untouched until sent.
+ * Previews and the self-test still send from the UI task. Until the task has run once, everything is sent as before.
+ *
  * The sender never waits for ever: each wait for the ready line gives up after GIVE_UP (stock's own sender,
  * 0x400cf9aa, waits for ever and is not used). Wires and speed: seen on one unit (Eugene's, 2026-12-14). */
 
@@ -72,8 +77,8 @@ static int send_word(u32 w)
     if (!(RGPIO_DATA & READY)) {
         u32 t0 = TICKS;
         while (!(RGPIO_DATA & READY))
-            if (TICKS - t0 > GIVE_UP)
-                return 0;
+            if (TICKS - t0 > GIVE_UP && !(RGPIO_DATA & READY))
+                return 0;                       /* fl6: (read again: a task can be preempted past GIVE_UP) */
     }
     for (u32 k = 0; k < 4; k++, w >>= 8) {
         u32 b = (w & 0xFFu) << 8;
@@ -83,7 +88,9 @@ static int send_word(u32 w)
     return 1;
 }
 
-static int send_pages(const u8 *buf, u32 off, u32 bytes)
+#define OS_SLEEP_US ((void (*)(u32))0x4013464cu)    /* stock's (the DT2's 0x40136544): DTIM1, the task waits */
+
+static int send_pages(const u8 *buf, u32 off, u32 bytes, int bg)
 {
     u32 t0 = TICKS;
     for (u32 at = 0; at < bytes; at += 4096u) {
@@ -106,6 +113,10 @@ static int send_pages(const u8 *buf, u32 off, u32 bytes)
                 return -1;
         }
         smp_fl_pages++;
+        if (bg) {
+            OS_SLEEP_US(GAP / US);              /* fl6: as the DT2's loader, the CPU to the other tasks */
+            continue;
+        }
         u32 t1 = TICKS;
         while (TICKS - t1 < GAP)
             ;
@@ -114,17 +125,96 @@ static int send_pages(const u8 *buf, u32 off, u32 bytes)
     return 0;
 }
 
-/* the loader's chunk, BYTES at pool offset OFF (both multiples of 512, at most 64 KB) -> 0 sent fast; -1 not
- * (the fast link off, or it gave up: then off, and the caller sends it over the TDM link) */
-int smp_fl_send(const u8 *buf, u32 off, u32 bytes)
+/* -- fl6: the task that sends (option B) ------------------------------------------------------------------- */
+#define OS_TASK_CREATE ((void (*)(void *, void (*)(void), u32, void *, u32))0x400012c8u)    /* tcb, entry, priority, stack, bytes */
+#define OS_TASK_START ((void (*)(void *))0x40001314u)
+#define OS_SEM_INIT ((void (*)(volatile u32 *, u32))0x40001398u)     /* a binary semaphore: count, waiter */
+#define OS_SEM_TAKE ((void (*)(volatile u32 *))0x4000141au)          /* waits (the DT2's microsecond wait's own) */
+#define OS_SEM_GIVE ((void (*)(volatile u32 *))0x4000155cu)          /* from a task or an interrupt */
+#define BG_TCB ((u32 *)(SMP_MIRROR + 0x4FBF00u))     /* the mirror's top: unused above + 0x408000 (lib.c's EXT) */
+#define BG_STACK ((void *)(SMP_MIRROR + 0x4FC000u))
+#define BG_STACK_BYTES 0x4000u
+#define BG_PRIORITY 5u                                  /* the DT2's loader's; the UI task's is 6 */
+static volatile u32 bg_sem[2] __attribute__((section(".data"))) = {0, 0};
+volatile u32 smp_fl_bg_alive __attribute__((section(".data"))) = 0;   /* the task has run */
+u32 smp_fl_bg_use __attribute__((section(".data"))) = 1;              /* SysEx 32 op 6: 0 sends from the UI task */
+static volatile u32 bg_state __attribute__((section(".data"))) = 0;   /* 0 idle, 1 a chunk handed over, 2 sent, 3 failed */
+static const u8 *volatile bg_buf __attribute__((section(".data"))) = 0;
+static volatile u32 bg_off __attribute__((section(".data"))) = 0, bg_bytes __attribute__((section(".data"))) = 0;
+static volatile u32 bg_t0 __attribute__((section(".data"))) = 0;
+u32 smp_fl_bg_n __attribute__((section(".data"))) = 0, smp_fl_bg_us __attribute__((section(".data"))) = 0;  /* handed over to sent */
+
+void smp_fl_bg_step(void)                       /* one chunk, if one was handed over (the emulator calls it too) */
 {
-    if (smp_fl_state != 4 || ((off | bytes) & 511u) || !bytes || bytes > 0x10000u || off / 512u + bytes / 512u > SECTORS)
-        return -1;
-    if (send_pages(buf, off, bytes) != 0) {
+    if (bg_state != 1)
+        return;
+    int r = send_pages(bg_buf, bg_off, bg_bytes, 1);
+    smp_fl_bg_us += (TICKS - bg_t0) / US;
+    smp_fl_bg_n++;
+    bg_state = r ? 3u : 2u;
+}
+
+static void bg_main(void)
+{
+    smp_fl_bg_alive = 1;
+    for (;;) {
+        OS_SEM_TAKE(bg_sem);
+        smp_fl_bg_step();
+    }
+}
+
+static void bg_start(void)                      /* once, when the self-test has passed (the UI task) */
+{
+    for (u32 k = 0; k < 64u; k++)
+        BG_TCB[k] = 0;
+    OS_SEM_INIT(bg_sem, 0);
+    OS_TASK_CREATE(BG_TCB, bg_main, BG_PRIORITY, BG_STACK, BG_STACK_BYTES);
+    OS_TASK_START(BG_TCB);
+}
+
+int smp_fl_bg_busy(void)
+{
+    return bg_state == 1u;
+}
+
+/* link.c's L_SEND, a chunk sent fast: 1 sent (or sent by the UI task), 0 not yet, -1 the task gave up (the fast link
+ * now off: the caller sends it over the TDM link) */
+int smp_fl_sent(void)
+{
+    u32 st = bg_state;
+    if (st == 1u)
+        return 0;
+    bg_state = 0;
+    if (st == 3u) {
         fl_off(WHY_SEND);
         return -1;
     }
+    return 1;
+}
+
+/* the loader's chunk, BYTES at pool offset OFF (both multiples of 512, at most 64 KB) -> 0 sent fast, or handed to
+ * the task (fl6; NOW: from this task, as a preview's); -1 not (the fast link off, or it gave up: then off, and the
+ * caller sends it over the TDM link) */
+int smp_fl_send(const u8 *buf, u32 off, u32 bytes, int now)
+{
+    if (smp_fl_state != 4 || bg_state == 1u || ((off | bytes) & 511u) || !bytes || bytes > 0x10000u
+        || off / 512u + bytes / 512u > SECTORS)
+        return -1;
     smp_fl_chunks++;
+    if (!now && smp_fl_bg_alive && smp_fl_bg_use) {
+        bg_buf = buf;
+        bg_off = off;
+        bg_bytes = bytes;
+        bg_t0 = TICKS;
+        bg_state = 1;
+        OS_SEM_GIVE(bg_sem);
+        return 0;
+    }
+    if (send_pages(buf, off, bytes, 0) != 0) {
+        smp_fl_chunks--;
+        fl_off(WHY_SEND);
+        return -1;
+    }
     return 0;
 }
 
@@ -246,7 +336,7 @@ static int late(void)
  * a chunk's read and send are one step, about 24 ms on the unit; fl4: one is not begun if, by the last one's time,
  * it would end past the budget, so a turn stays near it). Budget 0: one step a pass, as before. Anything else
  * (the TDM link, the directory, a retry): one step a pass, as before. And the numbers to find where the time goes. */
-u32 smp_fl_budget_us __attribute__((section(".data"))) = 30000u;
+u32 smp_fl_budget_us __attribute__((section(".data"))) = 8000u;    /* fl6: reading in 16 KB bites, the send in the task */
 static u32 st_turns __attribute__((section(".data"))) = 0, st_steps __attribute__((section(".data"))) = 0;
 static u32 st_us[5] __attribute__((section(".data"))) = {0, 0, 0, 0, 0};     /* by the loader's state at the step */
 static u32 st_turn_max __attribute__((section(".data"))) = 0;
@@ -284,7 +374,7 @@ void smp_fl_turn(void (*step)(void))
         if (s == 1)
             st_rs = b - a;
         st_steps++;
-        if (smp_fl_state != 4 || !smp_load_fast_busy() || b - t0 >= smp_fl_budget_us * US)
+        if (smp_fl_state != 4 || !smp_load_fast_busy() || bg_state == 1u || b - t0 >= smp_fl_budget_us * US)
             break;
         if (smp_lstate == 1 && b - t0 + st_rs > smp_fl_budget_us * US)
             break;                              /* fl4: a read and send that would end past the budget waits */
@@ -348,7 +438,7 @@ int smp_fl_poll(u8 *scratch)
         }
         fl_a = a;
         fl_b = b;
-        if (send_pages(scratch, TEST_SECTOR * 512u, 4096u) != 0) {
+        if (send_pages(scratch, TEST_SECTOR * 512u, 4096u, 0) != 0) {
             fl_off(WHY_SEND);
             return 1;
         }
@@ -379,6 +469,7 @@ int smp_fl_poll(u8 *scratch)
             return 1;
         }
         smp_fl_state = 4;
+        bg_start();                             /* fl6 */
     }
     return 1;
 }
@@ -396,16 +487,20 @@ static u32 put4(u8 *rp, u32 r, u32 v)
  * check, the longest turn us, gaps, us between turns, the longest gap us; fl4: previews started fast, their us in all,
  * previews started over TDM, their us in all, the last one's us (from FUNC + YES to playing); fl5: checks asked again
  * (an answer lost), asked again (a wrong answer), the fast previews' us in all by phase (waiting to begin, reading
- * the first chunk, sending it, its check and the play), the last preview's four phases (0: a phase not reached) */
+ * the first chunk, sending it, its check and the play), the last preview's four phases (0: a phase not reached);
+ * fl6: the task (bit 0 it has run, bit 1 in use), chunks it sent, their us from handed over to sent. 6 u8: the
+ * task's sending on (1) or off (0) */
 u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
 {
     u32 op = n >= 4 ? rq[3] : 0xFFu;
-    if (op == 4u || op > 5u || (op == 5u && (n < 5 || rq[4] > 200u))) {
+    if (op == 4u || op > 6u || (op >= 5u && n < 5) || (op == 5u && rq[4] > 200u)) {
         *st = 1;
         return r;
     }
     if (op == 5u)
         smp_fl_budget_us = rq[4] * 1000u;
+    if (op == 6u)
+        smp_fl_bg_use = rq[4] != 0;             /* fl6: the task's sending on or off (to compare) */
     if (op == 1u && smp_fl_state == 4)
         fl_off(WHY_ASKED);
     if (op == 2u)
@@ -438,5 +533,8 @@ u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st)
         r = put4(rp, r, pv_ph[k]);
     for (int k = 0; k < 3; k++)
         r = put4(rp, r, pv_lph[k]);
-    return put4(rp, r, pv_lph[3]);
+    r = put4(rp, r, pv_lph[3]);
+    r = put4(rp, r, smp_fl_bg_alive | smp_fl_bg_use << 1);   /* fl6 */
+    r = put4(rp, r, smp_fl_bg_n);
+    return put4(rp, r, smp_fl_bg_us);
 }

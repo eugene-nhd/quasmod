@@ -727,6 +727,8 @@ static u32 l_chunk_bytes __attribute__((section(".data"))) = 0;
 static u32 l_vseq __attribute__((section(".data"))) = 0;
 static u32 l_since __attribute__((section(".data"))) = 0;
 static u32 l_tries __attribute__((section(".data"))) = 0;
+static u32 l_rd __attribute__((section(".data"))) = 0;          /* fl6: of the chunk at l_rd_at, bytes read so far */
+static u32 l_rd_at __attribute__((section(".data"))) = 0;
 static int l_fast __attribute__((section(".data"))) = 0;      /* the chunk went over the fast link (fastload.c) */
 u32 smp_retries __attribute__((section(".data"))) = 0;
 static u16 st[16] __attribute__((section(".data")));
@@ -1266,6 +1268,7 @@ void smp_load(void)                             /* load (again) whatever the ima
     l_kind = K_BLANK;
     l_entry = -1;
     l_end = 0;
+    l_rd = 0;                                   /* fl6 */
     for (u32 k = 0; k < 4; k++)                 /* the walk starts over: nothing had, nothing parked */
         l_taken[k] = 0;
     sus_entry = -1;
@@ -1313,9 +1316,15 @@ static void fold_slot(u32 budget)
     fold_b = b;
 }
 
+#define BITE 0x4000u                                            /* fl6: the +Drive read a step, while the task sends */
+
 static void load_poll(void)
 {
+    extern int smp_fl_bg_busy(void);
+    extern volatile u32 smp_fl_bg_alive;
     if (smp_lstate == L_READ) {
+        if (smp_fl_bg_busy())
+            return;                                     /* fl6: STAGE(0) is the task's until it is sent */
         u32 n = l_end - l_off;
         if (n > CHUNK)
             n = CHUNK;
@@ -1369,12 +1378,23 @@ static void load_poll(void)
                 }
             }
         } else if (l_kind == K_FRAMES) {
-            if (image_read(l_off, n, STAGE(0)) != 0) {
+            if (l_rd_at != l_off || l_rd >= n)
+                l_rd = 0;
+            l_rd_at = l_off;
+            u32 b = n - l_rd;
+            if (smp_fl_state == 4 && smp_fl_bg_alive && b > BITE)
+                b = BITE;                                       /* fl6: in bites, a step each */
+            if (image_read(l_off + l_rd, b, STAGE(0) + l_rd) != 0) {
+                l_rd = 0;
                 smp_lstate = L_IDLE;                            /* the +Drive refused: stop */
                 return;
             }
-            overview_add(l_off, n, STAGE(0));
-            slices_add(l_off, n, STAGE(0));
+            overview_add(l_off + l_rd, b, STAGE(0) + l_rd);
+            slices_add(l_off + l_rd, b, STAGE(0) + l_rd);
+            l_rd += b;
+            if (l_rd < n)
+                return;
+            l_rd = 0;
         } else {                                            /* the directory page's: from DIR */
             for (u32 k = 0; k < n; k++)
                 STAGE(0)[k] = DIR[l_off + k];
@@ -1394,11 +1414,11 @@ static void load_poll(void)
         fold_a = l_sa;
         fold_b = l_sb;
         l_tries = 0;
-        extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes);
+        extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes, int now);
         extern void smp_fl_pv_mark(int k);
         if (l_kind == K_PREVIEW)
             smp_fl_pv_mark(1);                              /* fl5: the first chunk read (once a preview) */
-        l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n) == 0;
+        l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n, l_kind == K_PREVIEW) == 0;
         if (l_kind == K_PREVIEW && l_fast)
             smp_fl_pv_mark(2);                              /* fl5: and sent fast */
         job_start(STAGE(0), l_off, l_fast ? 0u : n);    /* sent fast: nothing for the TDM link */
@@ -1408,6 +1428,18 @@ static void load_poll(void)
         if (fold_at < l_chunk_bytes) fold_slot(4096u);
         if (!job_sent())
             return;
+        if (l_fast) {                           /* fl6: the task's send done */
+            extern int smp_fl_sent(void);
+            int fs = smp_fl_sent();
+            if (fs == 0)
+                return;
+            if (fs < 0) {                       /* it gave up: this chunk over the TDM link (the fast link is off) */
+                l_fast = 0;
+                job_start(STAGE(0), l_chunk_off, l_chunk_bytes);
+                l_since = 0;
+                return;
+            }
+        }
         if (!l_since) {                         /* a few periods for the last packets to land */
             l_since = periods | 1;
             return;
@@ -1478,7 +1510,7 @@ int smp_load_fast_busy(void)
 {
     if (smp_lstate == L_READ)
         return l_kind == K_FRAMES || l_kind == K_PREVIEW;
-    return (smp_lstate == L_SEND || smp_lstate == L_VERIFY) && l_fast;
+    return (smp_lstate == L_SEND || smp_lstate == L_VERIFY) && l_fast && l_kind == K_PREVIEW;   /* fl6: frames don't wait here */
 }
 
 /* -- saving the recorder's slots to the image ------------------------------------------------ */
