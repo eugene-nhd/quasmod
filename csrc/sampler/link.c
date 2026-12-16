@@ -727,6 +727,7 @@ static u32 l_chunk_bytes __attribute__((section(".data"))) = 0;
 static u32 l_vseq __attribute__((section(".data"))) = 0;
 static u32 l_since __attribute__((section(".data"))) = 0;
 static u32 l_tries __attribute__((section(".data"))) = 0;
+static int l_fast __attribute__((section(".data"))) = 0;      /* the chunk went over the fast link (fastload.c) */
 u32 smp_retries __attribute__((section(".data"))) = 0;
 static u16 st[16] __attribute__((section(".data")));
 
@@ -1279,6 +1280,9 @@ void smp_load(void)                             /* load (again) whatever the ima
 #define PREVIEW_AT 0xFFFFu                  /* dnfw.sampler.program.PREVIEW_AT, PREVIEW_BYTES */
 #define PREVIEW_BYTES (10u * 48000u * 2u)
 #define PV_START CHUNK                      /* one verified 64 KiB lead, 683 ms of mono */
+#define PV_FAST 0x8000u                     /* fl4 (drive lane): over the fast link, a first chunk of 32 KB and play then */
+extern int smp_fl_state;
+static void pv_poll(void);
 static int pv_k __attribute__((section(".data"))) = -1;     /* the library entry, -1 none */
 static u32 pv_off __attribute__((section(".data"))) = 0;
 static u32 pv_bytes __attribute__((section(".data"))) = 0;
@@ -1317,6 +1321,8 @@ static void load_poll(void)
             n = CHUNK;
         if (l_kind == K_PREVIEW && pv_st && n > CHUNK / 2u)
             n = CHUNK / 2u;                                 /* v0.637: a stereo chunk is read at 2 n */
+        if (l_kind == K_PREVIEW && l_off == pv_off && smp_fl_state == 4 && n > PV_FAST)
+            n = PV_FAST;                                    /* fl4: a short first chunk, fast */
         if (l_kind == K_TABLES || l_kind == K_READY || l_kind == K_PREVIEW || (l_kind == K_AREA && !l_area_read))
             span_drop(l_off, l_off + n);                    /* v0.38: not the image's bytes */
         if (l_kind == K_AREA) {                             /* v0.23: from the copy */
@@ -1388,7 +1394,14 @@ static void load_poll(void)
         fold_a = l_sa;
         fold_b = l_sb;
         l_tries = 0;
-        job_start(STAGE(0), l_off, n);
+        extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes);
+        extern void smp_fl_pv_mark(int k);
+        if (l_kind == K_PREVIEW)
+            smp_fl_pv_mark(1);                              /* fl5: the first chunk read (once a preview) */
+        l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n) == 0;
+        if (l_kind == K_PREVIEW && l_fast)
+            smp_fl_pv_mark(2);                              /* fl5: and sent fast */
+        job_start(STAGE(0), l_off, l_fast ? 0u : n);    /* sent fast: nothing for the TDM link */
         l_since = 0;
         smp_lstate = L_SEND;
     } else if (smp_lstate == L_SEND) {
@@ -1399,17 +1412,21 @@ static void load_poll(void)
             l_since = periods | 1;
             return;
         }
-        if (periods - l_since < 6u)
+        if (periods - l_since < (l_fast ? 1u : 6u))
             return;
-        l_vseq = smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0) & 0xFFFFu;
+        extern u32 smp_fl_ask(void);                /* fl4: a fast chunk: the receiver's sums, no VERIFY pass */
+        l_vseq = (l_fast ? smp_fl_ask() : smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0)) & 0xFFFFu;
         l_since = periods;
         smp_lstate = L_VERIFY;
     } else if (smp_lstate == L_VERIFY) {
-        int ok = smp_status(st);
-        if (ok && st[14] == l_vseq) {
-            u32 a, b;
-            sums(STAGE(0), l_chunk_bytes / 4u, &a, &b);
-            if ((st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b) {
+        extern int smp_fl_check(void);
+        int fc = l_fast ? smp_fl_check() : 0;           /* fl5: a fast chunk: 1 in, 0 not yet, -1 failed */
+        int ok = !l_fast && smp_status(st);
+        if (fc > 0 || (ok && st[14] == l_vseq)) {
+            u32 a = 0, b = 0;
+            if (!l_fast)
+                sums(STAGE(0), l_chunk_bytes / 4u, &a, &b);
+            if (fc > 0 || ((st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b)) {
                 if (l_kind == K_FRAMES)
                     smp_walk += l_chunk_bytes;
                 if (l_kind == K_FRAMES && l_entry >= 0) {
@@ -1430,12 +1447,19 @@ static void load_poll(void)
                     return;
                 }
                 smp_lstate = l_off < l_end || (l_kind != K_PREVIEW && next_range()) ? L_READ : L_DONE;
+                if (l_kind == K_PREVIEW)
+                    pv_poll();                              /* fl4: play as soon as it can, not a UI pass later */
                 return;
             }
-        } else if (periods - l_since < 1500u) {
-            return;                                         /* a second for the DSP to answer */
+        } else if (l_fast ? fc == 0 : periods - l_since < 1500u) {
+            return;                                         /* a second for the DSP to answer (fast: smp_fl_check's) */
         }
         smp_retries++;                                      /* wrong, or no answer: again */
+        if (l_fast) {                                       /* over the TDM link, and no more fast */
+            extern void smp_fl_failed(void);
+            l_fast = 0;
+            smp_fl_failed();
+        }
         if (++l_tries > 6) {
             fast_on = 0;                                    /* nothing gets through: stop */
             if (l_kind == K_PREVIEW)
@@ -1447,6 +1471,14 @@ static void load_poll(void)
         l_since = 0;
         smp_lstate = L_SEND;
     }
+}
+
+/* fastload.c: the chunk in hand goes, or the next will go, over the fast link (its turn may go on) */
+int smp_load_fast_busy(void)
+{
+    if (smp_lstate == L_READ)
+        return l_kind == K_FRAMES || l_kind == K_PREVIEW;
+    return (smp_lstate == L_SEND || smp_lstate == L_VERIFY) && l_fast;
 }
 
 /* -- saving the recorder's slots to the image ------------------------------------------------ */
@@ -2694,6 +2726,8 @@ int smp_lib_preview(int k)                       /* -> 0: asked; -1: not now */
     pv_st = fmt == 2;
     pv_sbytes = (smp_lib_frames(k) * 4u + 511u) & ~511u;
     smp_pv_state = 1;
+    extern void smp_fl_pv_asked(void);
+    smp_fl_pv_asked();                          /* fl4: its start time */
     return 0;
 }
 
@@ -2709,14 +2743,21 @@ void smp_lib_preview_stop(void)
     pv_k = -1;
 }
 
+static u32 pv_first(void)                           /* fl4: what must be in before it plays */
+{
+    return smp_fl_state == 4 ? PV_FAST : PV_START;
+}
+
 static void pv_poll(void)
 {
     if (smp_pv_state >= 2 && pv_k < 0)
         smp_lib_preview_stop();                     /* abort a refused tail as well */
     if (smp_pv_state == 2 && (l_kind != K_PREVIEW || smp_lstate == L_DONE || smp_lstate == L_IDLE
-                          || l_off - pv_off >= (pv_bytes < PV_START ? pv_bytes : PV_START))) {
+                          || l_off - pv_off >= (pv_bytes < pv_first() ? pv_bytes : pv_first()))) {
+        extern void smp_fl_pv_started(void);
         smp_command(CMD_PREVIEW, PREVIEW_AT, pv_off, (pv_bytes / 2u), 0);
         smp_pv_state = 3;
+        smp_fl_pv_started();
     }
 }
 
@@ -2774,6 +2815,11 @@ static void lp_poll(void)
         l_entry = -1;
         smp_pv_state = 2;
         smp_lstate = L_READ;
+        extern void smp_fl_pv_mark(int k);
+        extern void smp_fl_turn(void (*step)(void));
+        smp_fl_pv_mark(0);                              /* fl5: its loading begins */
+        if (smp_fl_state == 4)
+            smp_fl_turn(load_poll);                     /* fl5: now, not a UI pass later */
         return;
     }
     if (one_due >= 0) {                              /* the copied slot to the DSP */
@@ -2997,6 +3043,9 @@ void smp_boot(void)
             smp_ram = 2;
         if (!smp_ram)
             return;
+        extern int smp_fl_poll(u8 *scratch);
+        if (!smp_fl_poll(STAGE(0)))                     /* the fast link's self-test (fastload.c) */
+            return;
         ram_top = smp_ram == 1 ? POOL_BYTES : RAM_PROVEN;
         smp_booted = 2;
         extern void smp_lib_boot(void);
@@ -3007,7 +3056,8 @@ void smp_boot(void)
     }
     extern void smp_pl_poll(void);
     smp_pl_poll();                                      /* v0.38: a LOAD, a NEW, a slot changed */
-    load_poll();
+    extern void smp_fl_turn(void (*step)(void));
+    smp_fl_turn(load_poll);                             /* load_poll, more steps a pass when fast (fastload.c) */
     resume_frames();
     save_poll();
     edits_poll();
@@ -3362,6 +3412,17 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
     } else if ((cmd >= 16 && cmd <= 23) || cmd == 26 || cmd == 30 || cmd == 31) {   /* v0.31 (link 5): the +Drive's library (lib.c); v0.40 30, 31 */
         extern u32 smp_lib_rx(u32 cmd, const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
         r = smp_lib_rx(cmd, rq, n, rp, r, &rp[3]);
+    } else if (cmd == 32) {                     /* the fast link (fastload.c): report, off, spoil a page; 3 reloads all */
+        extern u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
+        int reload = n >= 4 && rq[3] == 3;
+        if (reload && (smp_pl_busy() || up_bytes || (smp_lstate != L_DONE && smp_lstate != L_IDLE) || !dir_ok))
+            rp[3] = 1;
+        else
+            r = smp_fl_rx(rq, n, rp, r, &rp[3]);
+        if (reload && !rp[3]) {
+            span_n = 0;                         /* the DSP's copy forgotten: every sample sent again */
+            smp_load();
+        }
     } else if (cmd == 28) {                     /* v0.39: ERASE MOD DATA, "ERASE" -> started at the */
         static const u8 word[5] = {'E', 'R', 'A', 'S', 'E'};     /* next UI pass (erase.c); the */
         int ok = n >= 8;                        /* page asks twice first */
