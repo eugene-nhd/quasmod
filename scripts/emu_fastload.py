@@ -3,12 +3,13 @@
     ./dev 'cd /work/kittito/drive && DNFW_SELAS=/work/tools/sel/selas $EMU_PY scripts/emu_fastload.py /work/builds/wip/drive-NAME.syx'
 
 REAL, executed: the build's ColdFire code: the power-on (smp_boot: the self-test, the loader, a UI pass every PASS
-periods), the TDM sender (smp_tdm), the fast sender, SysEx 32; the build's SHARC code from wr_smp to the voices (the
+periods), the TDM sender (smp_tdm), the fast sender, fl9's two tasks' steps; the build's SHARC code from wr_smp to the voices (the
 receiver started from it, CMD_VERIFY), stock's link-port driver's DMA-done routine and our callback.
 MODELLED: the +Drive (stock's block reader answered from a dict), the TDM link (a packet's words put where its
 offset says, as the DSP's TDM receiver does), the SPI reply, the wires, the port and its DMA (as emu_linktest), the
 clock. The RAM check is taken as passed.
-NOT SHOWN: the wires (seen on Eugene's unit, step 5), speed, timing, the sound while loading.
+NOT SHOWN: the wires (seen on Eugene's unit, step 5), speed, timing, the sound while loading; the RTOS (the tasks' steps
+are called as if the UI task had blocked); the load order's locks (no kit or pattern here: the gate's boot steps run it).
 """
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ STOP, STACK, MSG, RESULT = 0x4C000000, 0x4E000000, 0x4D000000, 0x4C001000
 SYSEX_SEND, REPLY = 0x401233F2, 0x80005E40
 BLK_READ, BLK_WRITE = 0x4012C59A, 0x4012C780
 OS_CREATE, OS_START, OS_SEM_INIT, OS_SEM_GIVE, OS_SLEEP = 0x400012C8, 0x40001314, 0x40001398, 0x4000155C, 0x4013464C
-OS_CALLS = (OS_CREATE, OS_START, OS_SEM_INIT, OS_SEM_GIVE, OS_SLEEP)
+OS_SEM_TAKE = 0x4000141A                                                 # fl9: the page lock's (and the tasks' waits)
+OS_CALLS = (OS_CREATE, OS_START, OS_SEM_INIT, OS_SEM_GIVE, OS_SLEEP, OS_SEM_TAKE)
 BLK_READY, BLK_SECTORS, STORE = 0x4461B68C, 0x4461B6B0, 0x600000
 LP, DMA, SEC_SOURCE = T.LP0, T.LP0_DMA, 0x31089800
 ISR_DONE, I6 = 0x1CAE6B, 0x16
@@ -211,7 +213,7 @@ class Cf:
             self.put(name, v)
         # fl6: no RTOS here. Stock's task create and start, the semaphore's init and give and the microsecond sleep
         # return at once (recorded); Run.period runs the task's step, as if the UI task had blocked each period
-        self.os_calls, self.in_task, self.task_reads = {}, False, 0
+        self.os_calls, self.in_task, self.task_reads, self.created = {}, False, 0, []
         for a in OS_CALLS:
             uc.mem_write(a, b"\x4e\x75")
             uc.hook_add(U.UC_HOOK_CODE, self._os, begin=a, end=a)
@@ -234,6 +236,8 @@ class Cf:
 
     def _os(self, uc, a, s, d):
         self.os_calls[a] = self.os_calls.get(a, 0) + 1
+        if a == OS_CREATE:                                              # fl9: (tcb, entry, priority, stack, bytes)
+            self.created.append(struct.unpack(">5I", bytes(uc.mem_read(uc.reg_read(self.K.UC_M68K_REG_A7) + 4, 20)))[2:])
 
     def _send(self, uc, a, s, d):
         b, n = struct.unpack(">2I", bytes(uc.mem_read(uc.reg_read(self.K.UC_M68K_REG_A7) + 4, 8)))
@@ -304,7 +308,7 @@ class Run:
         self.sh = Dsp(sec7, fault or Fault())
         self.cf = Cf(sec3, self.sh, disk_with(img), **cf_args)
         self.img, self.n, self.tdm_words, self.verifies = img, 0, 0, 0
-        self.vseqs = set()
+        self.vseqs, self.vat = set(), []
         # fl5: the loader's sums asks (CMD_LINK SUMS, fast link on) as the DSP sees them: "drop" (an old sequence: never
         # answered), "overtake" (that, and a later command at once), "look" (answered with another report: wrong)
         self.mangle, self.left, self.mangled, self.asks, self.last_seq, self.seen = None, 0, set(), [], 0, set()
@@ -337,19 +341,21 @@ class Run:
                 self.seen.add(s)
             if off != SM.CMD_OFFSET // 4:
                 self.tdm_words += len(words)
-            elif len(words) >= 2 and words[1] == SM.CMD_VERIFY and words[0] not in self.vseqs:
+            elif len(words) >= 3 and words[1] == SM.CMD_VERIFY and words[0] not in self.vseqs:
                 self.vseqs.add(words[0])                                # (a command goes again each period until done)
                 self.verifies += 1
+                self.vat.append(4 * words[2])
             for k, w in enumerate(words):
                 sh.poke(dsp.SMP_POOL_DDR + 4 * (off + k), w)
         sh.block()
         cf.uc.mem_write(REPLY, sh.reply())
         if self.n % PASS == 0:
             cf.call("smp_boot")
-            if self.task and cf.os_calls.get(OS_START):                 # fl6: the task, once started, runs
-                cf.put("smp_fl_bg_alive", 1)                            # while the UI task waits
+            if self.task and cf.os_calls.get(OS_START):                 # fl9: the tasks, once started, run
+                cf.put("smp_fl_tasks", 3)                               # while the UI task waits
                 cf.in_task = True
-                cf.call("smp_fl_bg_step")
+                cf.call("smp_fl_p_step")
+                cf.call("smp_fl_v_step")
                 cf.in_task = False
         self.n += 1
 
@@ -382,6 +388,7 @@ def main_() -> int:
     assert code == dsp.objects()["lp0"], "lp0.asm in the build is not lp0_rx.asm as it stands"
     img = image()
     frames = (len(img) - SM.DATA_OFFSET + 0xFFFF) // 0x10000
+    pieces = (len(img) - SM.DATA_OFFSET + 0x7FFF) // 0x8000
     fails = []
 
     def check(what, ok, more=""):
@@ -393,63 +400,106 @@ def main_() -> int:
         return f"fast link {r.cf.get('smp_fl_state')} (why {r.cf.get('smp_fl_why')}), {r.cf.get('smp_fl_chunks')} chunks fast, " \
                f"{r.cf.get('smp_fl_fallbacks')} fallbacks, {r.tdm_words} words over TDM, {r.verifies} VERIFYs, retries {r.cf.get('smp_retries')}"
 
-    def report(r):
-        p = _unpack7(r.cf.sysex(_request(32, b"\x00"))[6:-1])
-        return struct.unpack(">35I", p[4:4 + 140]) if len(p) >= 144 and p[3] == 0 else None
-
-    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, budget=None, sums=None, mangle=None, left=0, task=True,
-                 **args):
+    def scenario(name, fault=None, want_state=4, want_why=0, fast_min=0, sums=None, task=True, **args):
         r = Run(sec3, sec7, img, fault, **args)
-        r.mangle, r.left, r.task = mangle, left, task
+        r.task = task
         if sums is not None:                                            # the receiver's sums wrong from the start
             r.sh.poke(T.WORDS["SUM_A"], sums)
-        if budget is not None:
-            r.cf.put("smp_fl_budget_us", budget)
         n = r.until_loaded()
         w = r.wrong() if n else ["not loaded"]
         check(f"{name}: loads, every word right", n is not None and not w, f"{n} periods; {state(r)}")
         check(f"  fast link {want_state}, why {want_why}", (r.cf.get("smp_fl_state"), r.cf.get("smp_fl_why")) == (want_state, want_why))
         check("  nothing written to the +Drive", not r.cf.writes)
         if fast_min:
-            check(f"  at least {fast_min} chunks fast", r.cf.get("smp_fl_chunks") >= fast_min)
+            check(f"  at least {fast_min} pieces fast", r.cf.get("smp_fl_chunks") >= fast_min)
         return r
 
-    r = scenario("good wires, one step a turn (budget 0)", fast_min=frames, budget=0)
-    q = report(r)
-    check("  report: as many steps as turns", q is not None and q[8] == q[9] and q[7] == 0, f"{q and q[7:]}")
-    r = scenario("fl6: the task never runs: sent from the UI task, as fl5", fast_min=frames, task=False)
-    q = report(r)
-    check("  none by the task", q is not None and q[32] == 2 and q[33] == 0, f"{q and q[32:]}")
-    r = scenario("good wires", fast_min=frames)
-    q = report(r)
-    check("  report: budget 8 ms (fl6); more steps than turns; time in reading; 35 words, no previews yet, no checks asked again",
-          q is not None and q[7] == 8000 and q[9] > q[8] and q[10] > 0 and q[17:21] == (0, 0, 0, 0)
-          and q[22:32] == (0,) * 10, f"{q and q[7:]}")
-    check("fl6: the task created at priority 5 with its 16 KB stack, and started; every frame chunk sent by it, sleeping"
-          " between pages", q is not None and q[32] == 3 and q[33] >= frames and r.cf.os_calls.get(OS_START) == 1
-          and r.cf.os_calls.get(OS_SLEEP, 0) >= q[33], f"{q and q[32:]}, {r.cf.os_calls}")
-    check("fl7: every frames chunk read from the +Drive by the task; no check asked once the link is on", q is not None
-          and r.cf.task_reads == q[33] and len(r.asks) == 0, f"{r.cf.task_reads} reads by the task, {q and q[33]} chunks, {len(r.asks)} asks")
+    def frames_verified(r):                                             # VERIFYs of the samples' frames (not the self-test's)
+        return [a for a in r.vat if SM.DATA_OFFSET <= a < len(img)]
+
+    r = scenario("fl9: the tasks never run: everything over the TDM link, checked", task=False)
+    check("  no piece fast, every frames chunk checked", r.cf.get("smp_fl_chunks") == 0 and len(frames_verified(r)) >= frames, state(r))
+    r = scenario("good wires", fast_min=pieces)
+    check("fl9: two tasks created: the project's at priority 3, the preview's at 5, 16 KB stacks; both started",
+          sorted(c[0] for c in r.cf.created) == [3, 5] and all(c[2] == 0x4000 for c in r.cf.created)
+          and r.cf.os_calls.get(OS_START) == 2, f"{r.cf.created}, {r.cf.os_calls}")
+    check("fl9: every sample's frames read from the +Drive by the project task, 32 KB at a time, sleeping between pages; "
+          "no VERIFY of them (the DT2's)", r.cf.task_reads == r.cf.get("smp_fl_chunks") >= pieces and not frames_verified(r)
+          and r.cf.os_calls.get(OS_SLEEP, 0) >= pieces, f"{r.cf.task_reads} reads by the task, {state(r)}, {r.cf.os_calls}")
     sa, sb = r.sh.word(T.WORDS["SUM_A"]), r.sh.word(T.WORDS["SUM_B"])
     check("  the receiver's sums are not zero, and its refused count is", sa != 0 and sb != 0 and r.sh.word(T.WORDS["REFUSED"]) == 0, f"{sa:#x} {sb:#x}")
-    rep5 = _unpack7(r.cf.sysex(_request(32, b"\x05\x3c"))[6:-1])
-    check("SysEx 32, 5: the budget set to 60 ms", rep5[3] == 0 and struct.unpack(">I", rep5[4 + 28:4 + 32])[0] == 60000)
-    check("  refused: a budget over 200 ms, and a missing one",
-          _status(r.cf.sysex(_request(32, b"\x05\xc9"))) == 1 and _status(r.cf.sysex(_request(32, b"\x05"))) == 1)
     check("  the frames did not go over the TDM link", r.tdm_words < 4096, f"{r.tdm_words} words")
     check("  the self-test page is in place, and nothing past it", r.sh.word(dsp.SMP_POOL_DDR + T.TEST_SECTOR * 512 + 4092) != 0)
-    good, good_v, good_c = r, r.verifies, r.cf.get("smp_fl_chunks")
-    rep = _unpack7(r.cf.sysex(_request(32, b"\x03"))[6:-1])
-    check("SysEx 32, 3: reload everything, accepted", rep[3] == 0)
+    good = r
+
+    r = Run(sec3, sec7, img, Fault())                                   # fl9: a project switch while the task loads
+    r.task = False                                                      # (the task's step held back: it is mid-sample)
+    while r.n < 6000 and not r.cf.call("smp_fl_p_busy"):
+        r.period()
+        if r.cf.os_calls.get(OS_START):
+            r.cf.put("smp_fl_tasks", 3)
+    r.task = True
+    busy = r.cf.call("smp_fl_p_busy")
+    r.cf.call("smp_pl_quiesce")
+    idle_then = r.cf.call("smp_pl_idle", 0)
+    r.cf.in_task = True
+    r.cf.call("smp_fl_p_step")
+    r.cf.in_task = False
+    stopped = r.cf.call("smp_fl_p_busy") == 0
+    for _ in range(400):
+        r.period()
+    r.cf.call("smp_load")
     n = r.until_loaded()
-    check("  every word right again, all frames fast", n is not None and not r.wrong() and r.cf.get("smp_fl_chunks") >= 2 * frames, state(r))
-    check("  refused: fl5's spoil (gone in fl7)", _status(r.cf.sysex(_request(32, b"\x02"))) == 1)
-    check("  refused: an unknown operation", _status(r.cf.sysex(_request(32, b"\x04"))) == 1)
+    check("fl9: a switch while the task loads a sample: it stops at its next piece, the switch waits for it, the next load"
+          " is right", busy == 1 and idle_then == 0 and stopped and n is not None and not r.wrong(), f"{busy} {idle_then} {stopped}; {state(r)}")
+
+    pv = Run(sec3, sec7, img, Fault())                                  # fl9: a preview, streamed by its task
+    pv.until_loaded()
+    rd = pv.cf.syms["smp_lib_read"]
+    pv.cf.uc.mem_write(rd, b"\x70\x00\x4e\x75")                       # (moveq #0, d0; rts: the library modelled here)
+
+    def lib_read(uc, a, s_, d):
+        k, off, n_, buf = struct.unpack(">4I", bytes(uc.mem_read(uc.reg_read(pv.cf.K.UC_M68K_REG_A7) + 4, 16)))
+        uc.mem_write(buf, bytes((7 * (off + i) + k) & 0xFF for i in range(n_)))
+        pv.lib_reads.append((off, n_, pv.cf.in_task))
+    pv.lib_reads = []
+    import unicorn as U
+    pv.cf.uc.hook_add(U.UC_HOOK_CODE, lib_read, begin=rd, end=rd)
+    at, size = 0x200000, 300 * 1024
+    ok0 = pv.cf.call("smp_fl_v_load", 2, at, size, 0, 0, 0x20000)
+    first = pv.cf.get("smp_fl_v_done")
+    pv.cf.in_task = True
+    pv.cf.call("smp_fl_v_step")
+    pv.cf.in_task = False
+    want = bytes((7 * i + 2) & 0xFF for i in range(size))
+    got = b"".join(pv.sh.word(dsp.SMP_POOL_DDR + at + 4 * w).to_bytes(4, "little") for w in range(size // 4))
+    check("fl9: a preview: its first 128 KB sent at once (the DT2's), the rest by its task, 32 KB a read; in the DSP as read",
+          ok0 == 0 and first == 0x20000 and pv.cf.get("smp_fl_v_done") == size and got == want
+          and all(n_ <= 0x8000 for _, n_, _t in pv.lib_reads) and sum(n_ for o, n_, t in pv.lib_reads if not t) == 0x20000,
+          f"{ok0} {first:#x} {pv.cf.get('smp_fl_v_done'):#x}, {len(pv.lib_reads)} reads, same {got == want}")
+    pv.lib_reads.clear()
+    ok1 = pv.cf.call("smp_fl_v_load", 3, at, 0x10000, 1, 0x1F000, 0x8000)
+    pv.cf.in_task = True
+    pv.cf.call("smp_fl_v_step")
+    pv.cf.in_task = False
+    def st(i):
+        src = bytes((7 * j + 3) & 0xFF for j in range(4 * i, 4 * i + 4)) if 4 * i + 4 <= 0x1F000 else bytes(4)
+        l, r_ = struct.unpack("<hh", src)
+        return ((l + r_) >> 1) & 0xFFFF
+    got = [pv.sh.word(dsp.SMP_POOL_DDR + at + 4 * w) for w in range(0x10000 // 4)]
+    want = [st(2 * w) | st(2 * w + 1) << 16 for w in range(0x10000 // 4)]
+    check("  a stereo one: read at twice, summed to mono, zeros past the file's end", ok1 == 0 and got == want,
+          f"{sum(a != b for a, b in zip(got, want))} words differ")
+    ok2 = pv.cf.call("smp_fl_v_load", 2, at, size, 0, 0, 0x20000)
+    pv.cf.call("smp_fl_v_stop")
+    busy = pv.cf.call("smp_fl_v_busy")
+    pv.cf.call("smp_fl_v_step")
+    check("  stopped (a newer preview, or the key let go): it ends at its next piece", ok2 == 0 and busy == 1
+          and pv.cf.get("smp_fl_v_done") == 0x20000 and pv.cf.call("smp_fl_v_busy") == 0 and pv.cf.call("smp_fl_v_ready") == 1)
 
     tdm = scenario("pins not as expected", want_state=-1, want_why=1, dir_=0xFF81)
-    check("fl7: no VERIFY for any fast chunk (the TDM-only load's VERIFYs, less one a chunk sent fast,"
-          " plus the self-test's one)", good_c >= frames and good_v == tdm.verifies - good_c + 1,
-          f"fast {good_v}, TDM only {tdm.verifies}, {good_c} chunks fast")
+    check("  over TDM, every frames chunk checked; fast, none", len(frames_verified(tdm)) >= frames and not frames_verified(good),
+          f"{len(frames_verified(tdm))} {len(frames_verified(good))}")
     scenario("the receiver's sums wrong (the self-test's second check)", want_state=-1, want_why=10, sums=0x1234)
 
     scenario("data line 2 stuck at 1", Fault(stuck={2: 1}), want_state=-1, want_why=6)
@@ -458,12 +508,12 @@ def main_() -> int:
     r = Run(sec3, sec7, img, Fault(flip=1025 * 2 + 300))
     n = r.until_loaded()
     w = r.wrong() if n is not None else None
-    check("fl7: one bit wrong in the second chunk: not caught (as the DT2's loader), one word wrong, the link stays on",
+    check("fl7: one bit wrong in the second piece: not caught (as the DT2's loader), one word wrong, the link stays on",
           n is not None and w is not None and len(w) == 1 and r.cf.get("smp_fl_state") == 4, f"{w and w[:3]}; {state(r)}")
     r = Run(sec3, sec7, img, Fault())
     r.sh.ready = lambda: int(r.sh.edges < 4 * 1025 * 4 + 6000)        # the line drops in the second chunk
     n = r.until_loaded()
-    check("ready drops in the middle of the first chunk: the sender gives up, every word right over TDM", n is not None and not r.wrong()
+    check("ready drops in a piece: the sender gives up, the rest of that sample and every other right over TDM", n is not None and not r.wrong()
           and (r.cf.get("smp_fl_state"), r.cf.get("smp_fl_why")) == (-1, 5), state(r))
     print(f"\n{len(fails)} failed" if fails else "\nall passed")
     return bool(fails)
