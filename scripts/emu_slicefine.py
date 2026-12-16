@@ -474,7 +474,7 @@ def run(cx):
         return struct.unpack(">128Q", m.read(loading_bitmap, 1024))
     idle = overlay(3, 65535)
     origin, span = vis()
-    mask = 0xffffffff << 24
+    mask = ((1 << 39) - 1) << 17                # rows 8..46 (a column's bit 63 - y): the box's height
     marks = []
     for ratio in (1, 3, 2):
         pos = (origin + span * ratio // 4) * 65534 // n
@@ -482,8 +482,7 @@ def run(cx):
         x = max(1, min(126, (frame - origin) * 126 // span))
         columns = overlay(3, pos)
         expected = list(idle)
-        for j in range(x-1, x+2):
-            expected[j] = (idle[j] & ~mask) | (mask if j == x else 0)
+        expected[x] = idle[x] ^ mask            # one inverted column, as the DT2's TRIM playhead
         assert list(columns) == expected, ("position", frame, x, vis(),
                 [(j, hex(a ^ b)) for j, (a,b) in enumerate(zip(columns, expected)) if a != b][:8])
         marks.append(x)

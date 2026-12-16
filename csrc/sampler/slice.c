@@ -739,9 +739,10 @@ static void editor_cursor(void *c)
     int x = fx(frame);
     if (x < 1) x = 1;
     if (x > 126) x = 126;
-    /* A solid column with dark shoulders, below the start/end tabs. */
-    clear(c, x - 1, 8, x + 1, 39);
-    vline(c, x, 8, 39, 0);
+    /* One inverted column over the box's whole height, as the DT2 draws its TRIM playhead
+     * (TRIM_LINE, colour -1). (Eugene, 2026-12-16: the lit column with cleared shoulders read
+     * as a double bar inside the selected slice's inverted band, and stopped at row 39.) */
+    invert_band(c, x, x, 8, 46);
 }
 
 static void edit_draw(void *c)
