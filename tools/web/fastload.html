@@ -21,7 +21,7 @@ pages, and compare how smooth they feel. Run it once with the sequencer stopped;
 pattern, and run the second one, listening for clicks or dropouts. Preview times: switch off and on, preview a few +Drive samples (FUNC + YES), click 3;
 after a test run (the fast link is then off) preview the same ones again and click 3 again.</p>
 <div class="row"><label>To <select id="out"></select></label><label>From <select id="inp"></select></label></div>
-<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="pv" disabled>3. Preview times</button><button id="copy" disabled>Copy the report</button></div>
+<div class="row"><button id="ports">Find the Digitone</button><button id="run" disabled>1. Run, stopped</button><button id="play" disabled>2. Run while a pattern plays</button><button id="pv" disabled>3. Preview times</button><button id="boot" disabled>4. Since power-on</button><button id="copy" disabled>Copy the report</button></div>
 <div id="verdict" aria-live="polite"></div>
 <div id="log"></div>
 <script id="core">
@@ -107,6 +107,22 @@ const LT = (() => {
       return r;
     }
     let out;
+    if (o.previews === "boot") {                 /* fl6: the real load since power-on (every counter counts from it) */
+      try {
+        await ask(HELLO, []);
+        const f = await fast(), s = await status();
+        log(`fast link ${describe(f)}; background job ${f.bgFlags & 1 ? "running" : "not running"}${f.bgFlags & 2 ? "" : " (switched off)"}`);
+        log(`loader ${s.state === 4 ? "done" : "still loading"}: ${(s.walk / 1048576).toFixed(1)} MB loaded`);
+        log(`chunks sent fast ${f.chunks} (by the background job ${f.bgN}${f.bgN ? `, on average ${ms(f.bgUs / f.bgN)} ms from handed over to sent` : ""}), ` +
+            `over the old link ${f.fallbacks}; checks asked again ${f.reasked + f.rewrong}`);
+        log(`longest the loader held the screen and controls in one go: ${ms(f.turnMax)} ms`);
+        log(`longest time the screen and controls went without a pass, for any reason: ${ms(f.gapMax)} ms; ` +
+            `a pass every ${ms(f.gapUs / Math.max(1, f.gaps))} ms on average`);
+        out = ["SINCE POWER-ON", "as above."];
+      } catch (e) { out = ["STOPPED", (e && e.message) + "."]; }
+      log(`${out[0]}: ${out[1]}`);
+      return { verdict: out[0], detail: out[1] };
+    }
     if (o.previews) {
       try {
         await ask(HELLO, []);
@@ -181,7 +197,7 @@ function fill() {
     for (const p of ports.values()) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; $(id).append(o); }
     const o = [...$(id).options]; const w = o.find(x => x.value === keep) || o.find(x => /digitone/i.test(x.textContent)); if (w) $(id).value = w.value;
   }
-  $("run").disabled = $("play").disabled = $("pv").disabled = !$("out").value || !$("inp").value;
+  $("run").disabled = $("play").disabled = $("pv").disabled = $("boot").disabled = !$("out").value || !$("inp").value;
 }
 $("ports").onclick = async () => {
   try {
@@ -193,8 +209,8 @@ $("ports").onclick = async () => {
 };
 async function go(playing, previews = false) {
   const out = midi.outputs.get($("out").value), inp = midi.inputs.get($("inp").value);
-  $("log").textContent = ""; $("verdict").textContent = previews ? "Reading." : playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = $("pv").disabled = true;
-  log(`${previews ? "Preview times" : "Fast loading test"}${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
+  $("log").textContent = ""; $("verdict").textContent = previews === "boot" ? "Reading." : previews ? "Reading." : playing ? "Running. Listen for clicks or dropouts." : "Running. Leave the instrument alone."; $("run").disabled = $("play").disabled = $("pv").disabled = $("boot").disabled = true;
+  log(`${previews === "boot" ? "Since power-on" : previews ? "Preview times" : "Fast loading test"}${playing ? " while playing" : ""}, ${new Date().toISOString()}, ${out.name}`);
   inp.onmidimessage = e => { const r = LT.parse(e.data); if (r && waiting && r.seq === waiting.seq && r.cmd === (waiting.cmd | 0x80)) { const w = waiting; waiting = null; clearTimeout(w.t); w.ok(r); } };
   const call = (cmd, payload) => new Promise((ok, no) => {
     seq = seq + 1 & 0xFFFF;
@@ -202,11 +218,12 @@ async function go(playing, previews = false) {
     out.send(LT.request(seq, cmd, payload));
   });
   const r = await LT.run(call, log, { playing, previews });
-  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("pv").disabled = $("copy").disabled = false;
+  $("verdict").textContent = `${r.verdict}. ${r.detail}`; $("run").disabled = $("play").disabled = $("pv").disabled = $("boot").disabled = $("copy").disabled = false;
 }
 $("run").onclick = () => go(false);
 $("play").onclick = () => go(true);
 $("pv").onclick = () => go(false, true);
+$("boot").onclick = () => go(false, "boot");
 $("copy").onclick = async () => { await navigator.clipboard.writeText($("log").textContent); $("copy").textContent = "Copied"; };
 </script>
 </body></html>
