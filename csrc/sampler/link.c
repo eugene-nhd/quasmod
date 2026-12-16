@@ -57,6 +57,7 @@
  */
 
 #include "slice_view.h"
+#include "wr_gen.h"                                  /* fl9: SMP_SAMP_ID (the load order's locks) */
 #include "slice_select.h"
 #include "slice_grid.h"
 
@@ -732,11 +733,7 @@ static u32 l_chunk_bytes __attribute__((section(".data"))) = 0;
 static u32 l_vseq __attribute__((section(".data"))) = 0;
 static u32 l_since __attribute__((section(".data"))) = 0;
 static u32 l_tries __attribute__((section(".data"))) = 0;
-static u32 l_rd __attribute__((section(".data"))) = 0;          /* fl6: of the chunk at l_rd_at, bytes read so far */
-static u32 l_rd_at __attribute__((section(".data"))) = 0;
-static u32 l_bgr __attribute__((section(".data"))) = 0;         /* fl7: the task reads this chunk; its overview after */
-static u32 l_an __attribute__((section(".data"))) = 0;          /* fl7: bytes of it added to the overview and slices */
-static int l_fast __attribute__((section(".data"))) = 0;      /* the chunk went over the fast link (fastload.c) */
+static int l_task __attribute__((section(".data"))) = 0;      /* fl9: the range's frames are with fastload.c's task */
 u32 smp_retries __attribute__((section(".data"))) = 0;
 static u16 st[16] __attribute__((section(".data")));
 
@@ -786,6 +783,12 @@ u32 smp_walk_total __attribute__((section(".data"))) = 0;   /* the frames' bytes
 #define L_KIT (*(volatile u32 *)0x800052A0u)
 #define L_TYPE(t) (*(volatile signed char *)(L_KIT + 52u + 1163u * (u32)(t) + 0xDEu))
 extern int smp_samp_of(int track);
+#define L_UI_OWNER ((u32 (*)(void))0x4018A97Au)                 /* fl9: stock's lock read (LOCK_GET, 0x40037C52), */
+#define L_PATTERN_OF ((u32 (*)(u32))0x4003EFA8u)                /* for any track, not only the active one */
+#define L_PTRACK ((u32 (*)(u32, u32))0x4003B2EAu)               /* (pattern, track) */
+#define L_PTRACK_LEN ((int (*)(u32))0x4004F896u)
+#define L_PARAM_INDEX ((u32 (*)(u32))0x400DBCC4u)              /* a parameter id's lock index */
+#define L_LOCK_AT ((int (*)(u32, u32, u32))0x4004EAA4u)        /* (track, step, index) -> -1: none */
 
 static void load_order(void)
 {
@@ -800,6 +803,23 @@ static void load_order(void)
                 continue;
             taken[s - 1] = 1;
             smp_l_order[n++] = (u8)(s - 1);
+        }
+    u32 pat = L_KIT ? L_PATTERN_OF(L_UI_OWNER()) : 0u;
+    if (pat)                                    /* fl9: then the samples the pattern's trigs lock (the DT2's 0x4004e598) */
+        for (u32 t = 0; t < 16u; t++) {
+            int ty = L_TYPE(t);
+            u32 tr = L_PTRACK(pat, t);
+            if (ty < 8 || ty > 13 || !tr)
+                continue;
+            int len = L_PTRACK_LEN(tr);
+            for (int step = 0; step < len && step < 64; step++) {
+                u32 s = (u32)L_LOCK_AT(tr, (u32)step, L_PARAM_INDEX(SMP_SAMP_ID)) & 0xFFFFu;
+                s = s == 0xFFFFu ? 0u : s >> 8;    /* the SAMP value: 0 OFF, slot + 1 */
+                if (s < 1 || s > POOL_SLOTS || taken[s - 1])
+                    continue;
+                taken[s - 1] = 1;
+                smp_l_order[n++] = (u8)(s - 1);
+            }
         }
     for (int k = 0; k < POOL_SLOTS; k++)
         if (!taken[k])
@@ -1200,8 +1220,8 @@ void smp_load(void)                             /* load (again) whatever the ima
     l_entry = -1;
     l_end = 0;
     pool_bar = 1;                               /* the loading bar (smp_pool_bar) */
-    l_rd = 0;                                   /* fl6 */
-    l_bgr = 0;                                  /* fl7 */
+    extern void smp_fl_p_stop(void);
+    smp_fl_p_stop();                            /* fl9: an old sample's sending ends at its next piece (L_READ waits) */
     smp_lstate = next_range() ? L_READ : L_DONE;
 }
 
@@ -1226,8 +1246,9 @@ int smp_pool_bar(void)
 #define PREVIEW_AT 0xFFFFu                  /* dnfw.sampler.program.PREVIEW_AT, PREVIEW_BYTES */
 #define PREVIEW_BYTES (10u * 48000u * 2u)
 #define PV_START CHUNK                      /* one verified 64 KiB lead, 683 ms of mono */
-#define PV_FAST 0x8000u                     /* fl4 (drive lane): over the fast link, a first chunk of 32 KB and play then */
+#define PV_TASK 0x20000u                    /* fl9: the DT2's preview: its first 128 KB sent at once, then the task */
 extern int smp_fl_state;
+static int pv_task __attribute__((section(".data"))) = 0;   /* fl9: this preview streams from fastload.c's task */
 static void pv_poll(void);
 static int pv_k __attribute__((section(".data"))) = -1;     /* the library entry, -1 none */
 static u32 pv_off __attribute__((section(".data"))) = 0;
@@ -1259,23 +1280,31 @@ static void fold_slot(u32 budget)
     fold_b = b;
 }
 
-#define BITE 0x4000u                                            /* fl6: the +Drive read a step, while the task sends */
+/* fl9: fastload.c's project task, a piece of a sample read: its overview and its slices' columns */
+void smp_frames_seen(u32 off, u32 bytes, const u8 *buf)
+{
+    overview_add(off, bytes, buf);
+    slices_add(off, bytes, buf);
+}
 
 static void load_poll(void)
 {
-    extern int smp_fl_bg_busy(void);
-    extern int smp_fl_bg_reads(void);
-    extern volatile u32 smp_fl_bg_alive;
+    extern int smp_fl_p_busy(void);
+    extern int smp_fl_p_load(u32 off, u32 bytes, int fold, u32 a, u32 b);
     if (smp_lstate == L_READ) {
-        if (smp_fl_bg_busy())
-            return;                                     /* fl6: STAGE(0) is the task's until it is sent */
+        l_task = 0;
+        if (smp_fl_p_busy())
+            return;                                     /* fl9: a stopped load's last piece still going */
+        if (l_kind == K_FRAMES && smp_fl_p_load(l_off, l_end - l_off, l_entry >= 0, l_sa, l_sb) == 0) {
+            l_task = 1;                                 /* fl9: the whole range, read and sent by the task (the DT2's) */
+            smp_lstate = L_SEND;
+            return;
+        }
         u32 n = l_end - l_off;
         if (n > CHUNK)
             n = CHUNK;
         if (l_kind == K_PREVIEW && pv_st && n > CHUNK / 2u)
             n = CHUNK / 2u;                                 /* v0.637: a stereo chunk is read at 2 n */
-        if (l_kind == K_PREVIEW && l_off == pv_off && smp_fl_state == 4 && n > PV_FAST)
-            n = PV_FAST;                                    /* fl4: a short first chunk, fast */
         if (l_kind == K_TABLES || l_kind == K_READY || l_kind == K_PREVIEW || (l_kind == K_AREA && !l_area_read))
             span_drop(l_off, l_off + n);                    /* v0.38: not the image's bytes */
         if (l_kind == K_AREA) {                             /* v0.23: from the copy */
@@ -1321,27 +1350,13 @@ static void load_poll(void)
                     q[2u * i + 1u] = (u8)(m >> 8);
                 }
             }
-        } else if (l_kind == K_FRAMES && smp_fl_bg_reads()) {
-            l_bgr = 1;                                      /* fl7: read by the task, as the DT2's loader */
-            l_an = 0;
         } else if (l_kind == K_FRAMES) {
-            if (l_rd_at != l_off || l_rd >= n)
-                l_rd = 0;
-            l_rd_at = l_off;
-            u32 b = n - l_rd;
-            if (smp_fl_state == 4 && smp_fl_bg_alive && b > BITE)
-                b = BITE;                                       /* fl6: in bites, a step each */
-            if (image_read(l_off + l_rd, b, STAGE(0) + l_rd) != 0) {
-                l_rd = 0;
+            if (image_read(l_off, n, STAGE(0)) != 0) {
                 smp_lstate = L_IDLE;                            /* the +Drive refused: stop */
                 return;
             }
-            overview_add(l_off + l_rd, b, STAGE(0) + l_rd);
-            slices_add(l_off + l_rd, b, STAGE(0) + l_rd);
-            l_rd += b;
-            if (l_rd < n)
-                return;
-            l_rd = 0;
+            overview_add(l_off, n, STAGE(0));
+            slices_add(l_off, n, STAGE(0));
         } else {                                            /* the directory page's: from DIR */
             for (u32 k = 0; k < n; k++)
                 STAGE(0)[k] = DIR[l_off + k];
@@ -1361,76 +1376,54 @@ static void load_poll(void)
         fold_a = l_sa;
         fold_b = l_sb;
         l_tries = 0;
-        extern int smp_fl_send(const u8 *buf, u32 off, u32 bytes, int mode);
-        extern void smp_fl_pv_mark(int k);
-        if (l_kind == K_PREVIEW)
-            smp_fl_pv_mark(1);                              /* fl5: the first chunk read (once a preview) */
-        l_fast = (l_kind == K_FRAMES || l_kind == K_PREVIEW) && smp_fl_send(STAGE(0), l_off, n, l_kind == K_PREVIEW ? 1 : l_bgr ? 2 : 0) == 0;
-        if (l_bgr && !l_fast) {                             /* fl7: the task did not take it: read here */
-            l_bgr = 0;
-            if (image_read(l_off, n, STAGE(0)) != 0) {
-                smp_lstate = L_IDLE;
-                return;
-            }
-            overview_add(l_off, n, STAGE(0));
-            slices_add(l_off, n, STAGE(0));
-        }
-        if (l_kind == K_PREVIEW && l_fast)
-            smp_fl_pv_mark(2);                              /* fl5: and sent fast */
-        job_start(STAGE(0), l_off, l_fast ? 0u : n);    /* sent fast: nothing for the TDM link */
+        job_start(STAGE(0), l_off, n);
         l_since = 0;
         smp_lstate = L_SEND;
     } else if (smp_lstate == L_SEND) {
-        if (l_fast) {                           /* fl6: the task's send done */
-            extern int smp_fl_sent(void);
-            int fs = smp_fl_sent();
-            if (fs == 0)
+        if (l_task) {                           /* fl9: the task's sample: as the DT2's, in once sent (no check) */
+            extern int smp_fl_p_result(u32 *done, u32 *a, u32 *b);
+            u32 done, a, b;
+            int r = smp_fl_p_result(&done, &a, &b);
+            if (!r)
                 return;
-            if (fs == -2) {                     /* fl7: the +Drive refused the task's read: stop, as a read here */
-                l_bgr = 0;
+            l_task = 0;
+            if (r == -2) {                      /* the +Drive refused a read: stop, as a read here */
                 smp_lstate = L_IDLE;
                 return;
             }
-            if (fs < 0) {                       /* it gave up: this chunk over the TDM link (the fast link is off) */
-                l_fast = 0;
-                job_start(STAGE(0), l_chunk_off, l_chunk_bytes);
-                l_since = 0;
+            smp_walk += done;
+            l_off += done;
+            if (l_entry >= 0) {
+                l_sa = a;
+                l_sb = b;
+            }
+            if (r < 0) {                        /* its send gave up (the fast link now off): the rest over TDM */
+                smp_lstate = L_READ;
                 return;
             }
-        }
-        if (l_bgr) {                            /* fl7: the chunk is in STAGE(0): its overview and slices, in bites */
-            u32 b = l_chunk_bytes - l_an;
-            if (b > BITE)
-                b = BITE;
-            overview_add(l_chunk_off + l_an, b, STAGE(0) + l_an);
-            slices_add(l_chunk_off + l_an, b, STAGE(0) + l_an);
-            l_an += b;
-            if (l_an < l_chunk_bytes)
-                return;
-            l_bgr = 0;
+            if (l_entry >= 0)
+                slot_done();
+            smp_lstate = next_range() ? L_READ : L_DONE;
+            return;
         }
         if (fold_at < l_chunk_bytes) fold_slot(4096u);
         if (!job_sent())
             return;
-        if (!l_fast) {                          /* fl8: a fast chunk is in once sent (fl7: no check), no wait */
-            if (!l_since) {                     /* a few periods for the last packets to land */
-                l_since = periods | 1;
-                return;
-            }
-            if (periods - l_since < 6u)
-                return;
+        if (!l_since) {                         /* a few periods for the last packets to land */
+            l_since = periods | 1;
+            return;
         }
-        l_vseq = l_fast ? 0u : smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0) & 0xFFFFu;   /* fl7: fast, no check */
+        if (periods - l_since < 6u)
+            return;
+        l_vseq = smp_command(CMD_VERIFY, l_chunk_off / 4u, l_chunk_bytes / 4u, 0, 0) & 0xFFFFu;
         l_since = periods;
         smp_lstate = L_VERIFY;
     } else if (smp_lstate == L_VERIFY) {
-        int fc = l_fast;                                /* fl7: a fast chunk is in once sent (as the DT2's) */
-        int ok = !l_fast && smp_status(st);
-        if (fc > 0 || (ok && st[14] == l_vseq)) {
-            u32 a = 0, b = 0;
-            if (!l_fast)
-                sums(STAGE(0), l_chunk_bytes / 4u, &a, &b);
-            if (fc > 0 || ((st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b)) {
+        int ok = smp_status(st);
+        if (ok && st[14] == l_vseq) {
+            u32 a, b;
+            sums(STAGE(0), l_chunk_bytes / 4u, &a, &b);
+            if ((st[10] | (u32)st[11] << 16) == a && (st[12] | (u32)st[13] << 16) == b) {
                 if (l_kind == K_FRAMES)
                     smp_walk += l_chunk_bytes;
                 if (l_kind == K_FRAMES && l_entry >= 0) {
@@ -1470,16 +1463,6 @@ static void load_poll(void)
         l_since = 0;
         smp_lstate = L_SEND;
     }
-}
-
-/* fastload.c: the chunk in hand goes, or the next will go, over the fast link (its turn may go on) */
-int smp_load_fast_busy(void)
-{
-    if (smp_lstate == L_READ)
-        return l_kind == K_FRAMES || l_kind == K_PREVIEW;
-    if (smp_lstate == L_SEND && l_bgr)
-        return 1;                                   /* fl7: its overview's bites go on in the turn (the task sending stops it) */
-    return (smp_lstate == L_SEND || smp_lstate == L_VERIFY) && l_fast;  /* fl8: no check to wait for: on to the next chunk (the task sending stops the turn) */
 }
 
 /* -- saving the recorder's slots to the image ------------------------------------------------ */
@@ -2727,8 +2710,6 @@ int smp_lib_preview(int k)                       /* -> 0: asked; -1: not now */
     pv_st = fmt == 2;
     pv_sbytes = (smp_lib_frames(k) * 4u + 511u) & ~511u;
     smp_pv_state = 1;
-    extern void smp_fl_pv_asked(void);
-    smp_fl_pv_asked();                          /* fl4: its start time */
     return 0;
 }
 
@@ -2736,6 +2717,11 @@ void smp_lib_preview_stop(void)
 {
     if (smp_pv_state == 3)
         smp_command(CMD_PREVIEW, PREVIEW_AT, 0, 0, 0);
+    if (pv_task) {                              /* fl9: the task stops at its next piece */
+        extern void smp_fl_v_stop(void);
+        smp_fl_v_stop();
+        pv_task = 0;
+    }
     if (l_kind == K_PREVIEW) {
         l_end = l_off;                          /* the chunk in flight is the last */
         if (smp_lstate == L_READ) smp_lstate = L_DONE;
@@ -2744,21 +2730,15 @@ void smp_lib_preview_stop(void)
     pv_k = -1;
 }
 
-static u32 pv_first(void)                           /* fl4: what must be in before it plays */
-{
-    return smp_fl_state == 4 ? PV_FAST : PV_START;
-}
-
 static void pv_poll(void)
 {
-    if (smp_pv_state >= 2 && pv_k < 0)
+    extern int smp_fl_v_failed(void);
+    if (smp_pv_state >= 2 && (pv_k < 0 || (pv_task && smp_fl_v_failed())))
         smp_lib_preview_stop();                     /* abort a refused tail as well */
-    if (smp_pv_state == 2 && (l_kind != K_PREVIEW || smp_lstate == L_DONE || smp_lstate == L_IDLE
-                          || l_off - pv_off >= (pv_bytes < pv_first() ? pv_bytes : pv_first()))) {
-        extern void smp_fl_pv_started(void);
+    if (smp_pv_state == 2 && (pv_task || l_kind != K_PREVIEW || smp_lstate == L_DONE || smp_lstate == L_IDLE
+                          || l_off - pv_off >= (pv_bytes < PV_START ? pv_bytes : PV_START))) {
         smp_command(CMD_PREVIEW, PREVIEW_AT, pv_off, (pv_bytes / 2u), 0);
         smp_pv_state = 3;
-        smp_fl_pv_started();
     }
 }
 
@@ -2797,6 +2777,24 @@ static void lp_poll(void)
         return;
     if (sstate || smp_lib_busy())
         return;
+    extern int smp_fl_v_ready(void), smp_fl_v_load(int k, u32 off, u32 bytes, int stereo, u32 sbytes, u32 first);
+    extern volatile u32 smp_fl_tasks;
+    if (smp_pv_state == 1 && smp_fl_state == 4 && (smp_fl_tasks & 2u)) {   /* fl9: the DT2's: beside the loading */
+        if (!smp_fl_v_ready()) {
+            extern void smp_fl_v_stop(void);
+            smp_fl_v_stop();                            /* the last one stops at its next piece (the DT2's generation) */
+            return;
+        }
+        if (pv_k < 0 || smp_fl_v_load(pv_k, pv_off, pv_bytes, pv_st, pv_sbytes, PV_TASK) != 0) {
+            smp_pv_state = 0;
+            pv_k = -1;
+            return;
+        }
+        pv_task = 1;
+        smp_pv_state = 2;
+        pv_poll();
+        return;
+    }
     if (smp_lstate != L_DONE && smp_lstate != L_IDLE) {
         if (smp_pv_state != 1 || pv_k < 0 || up_bytes || smp_tables == 1 ||
             smp_lstate != L_READ || l_kind != K_FRAMES || l_entry < 0 ||
@@ -2819,11 +2817,6 @@ static void lp_poll(void)
         l_entry = -1;
         smp_pv_state = 2;
         smp_lstate = L_READ;
-        extern void smp_fl_pv_mark(int k);
-        extern void smp_fl_turn(void (*step)(void));
-        smp_fl_pv_mark(0);                              /* fl5: its loading begins */
-        if (smp_fl_state == 4)
-            smp_fl_turn(load_poll);                     /* fl5: now, not a UI pass later */
         return;
     }
     if (one_due >= 0) {                              /* the copied slot to the DSP */
@@ -3060,8 +3053,7 @@ void smp_boot(void)
     }
     extern void smp_pl_poll(void);
     smp_pl_poll();                                      /* v0.38: a LOAD, a NEW, a slot changed */
-    extern void smp_fl_turn(void (*step)(void));
-    smp_fl_turn(load_poll);                             /* load_poll, more steps a pass when fast (fastload.c) */
+    load_poll();
     resume_frames();
     save_poll();
     edits_poll();
@@ -3103,6 +3095,8 @@ void smp_pl_quiesce(void)
     extern void slc_pool_quiesce(void);
     rec_halt();
     smp_lib_preview_stop();
+    extern void smp_fl_p_stop(void);
+    smp_fl_p_stop();                            /* fl9: the task's sample stops at its next piece */
     slc_pool_quiesce();                        /* save old slices before changing pool identity */
     lp_head = lp_tail;
     lp_k = -1;
@@ -3133,9 +3127,9 @@ void smp_pl_quiesce(void)
  * that cannot finish (the link back down) is cut */
 int smp_pl_idle(int force)
 {
-    extern int rec_busy(void);
+    extern int rec_busy(void), smp_fl_p_busy(void), smp_fl_v_busy(void);
     int quiet = smp_tables != 1 && (smp_lstate == L_DONE || smp_lstate == L_IDLE) && !sstate
-                && !dir_due && area_slot_due < 0 && lp_k < 0;
+                && !dir_due && area_slot_due < 0 && lp_k < 0 && !smp_fl_p_busy() && !smp_fl_v_busy();
     if (quiet && (force || !rec_busy()))
         return 1;
     if (!force)
@@ -3415,17 +3409,6 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
     } else if ((cmd >= 16 && cmd <= 23) || cmd == 26 || cmd == 30 || cmd == 31) {   /* v0.31 (link 5): the +Drive's library (lib.c); v0.40 30, 31 */
         extern u32 smp_lib_rx(u32 cmd, const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
         r = smp_lib_rx(cmd, rq, n, rp, r, &rp[3]);
-    } else if (cmd == 32) {                     /* the fast link (fastload.c): report, off, spoil a page; 3 reloads all */
-        extern u32 smp_fl_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
-        int reload = n >= 4 && rq[3] == 3;
-        if (reload && (smp_pl_busy() || up_bytes || (smp_lstate != L_DONE && smp_lstate != L_IDLE) || !dir_ok))
-            rp[3] = 1;
-        else
-            r = smp_fl_rx(rq, n, rp, r, &rp[3]);
-        if (reload && !rp[3]) {
-            span_n = 0;                         /* the DSP's copy forgotten: every sample sent again */
-            smp_load();
-        }
     } else if (cmd == 28) {                     /* v0.39: ERASE MOD DATA, "ERASE" -> started at the */
         static const u8 word[5] = {'E', 'R', 'A', 'S', 'E'};     /* next UI pass (erase.c); the */
         int ok = n >= 8;                        /* page asks twice first */
