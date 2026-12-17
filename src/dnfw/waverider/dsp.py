@@ -275,7 +275,7 @@ LOOKUP16_DM = 0x2DEE04                       # 16 words; 0x2dee00 is the [-1] gu
 from ..mnm import machines as _mnm_types    # noqa: E402
 from ..sampler import machines as _smp_types
 from ..mfx import fxmachine as _fxm           # noqa: E402
-MACHINE_TYPES = max(16, max(_mnm_types.TYPES) + 1, max(_smp_types.TYPES) + 1, _fxm.FX_TYPE + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
+MACHINE_TYPES = max(16, max(_mnm_types.TYPES, default=0) + 1, max(_smp_types.TYPES) + 1, _fxm.FX_TYPE + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
 SMP_ENGINE_SLOT = 5                          # the engine slot the sample machines borrow
 SMP_TYPES = _smp_types.TYPES                 # ONESHOT WERP STRETCH REPITCH GRID SLICE (v0.19); v0.44..v0.634 BOUNCE/FLEX (17)
 ENGINES = {5: "PERC", 8: "ONESHOT", 12: "GRID"}   # types with an engine of ours

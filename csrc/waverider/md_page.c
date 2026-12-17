@@ -396,15 +396,10 @@ int md_page_draw(void *view, void *c, int page, int type)
  * An unused place (---, DENS's chorus) is left empty. */
 /* v0.59: FM+ STAT, PAR, DYN; T17: GND SIN, NOIS; SWAVE SAW, PULS, ENS (each array exactly MNM_N long: the compiler refuses a longer one,
  * and _Static_assert below a shorter) */
-static const char *const mnm_family[] = {"SID", "DIGIPRO", "DIGIPRO", "DIGIPRO", "VO", "FM+", "FM+", "FM+", "GND", "GND",
-                                         "SWAVE", "SWAVE", "SWAVE"};
-static const char *const mnm_fam_short[] = {"SID", "DPRO", "DPRO", "DPRO", "VO", "FM+", "FM+", "FM+", "GND", "GND",
-                                            "SWAV", "SWAV", "SWAV"};
-static const char *const mnm_mach_short[] = {"6581", "WAVE", "DDRW", "DENS", "VO-6", "STAT", "PAR", "DYN", "SIN", "NOIS",
-                                             "SAW", "PULS", "ENS"};
-_Static_assert(sizeof mnm_family / sizeof *mnm_family == MNM_N, "mnm_family: one a machine");
-_Static_assert(sizeof mnm_fam_short / sizeof *mnm_fam_short == MNM_N, "mnm_fam_short: one a machine");
-_Static_assert(sizeof mnm_mach_short / sizeof *mnm_mach_short == MNM_N, "mnm_mach_short: one a machine");
+/* quasmod 1.0: no Monomachine machines (MNM_N 0); this page code goes with the Machinedrum's */
+static const char *const mnm_family[1] = {0};
+static const char *const mnm_fam_short[1] = {0};
+static const char *const mnm_mach_short[1] = {0};
 
 static int mnm_k(void *view, int j)             /* knob 0..127, as the DSP and page.c read it */
 {

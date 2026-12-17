@@ -200,6 +200,8 @@ def _fm_running_floor(p: Prog, L) -> None:
     """
     from . import guard as G
     from ..md import core as K
+    if "FM+DYN" not in _mnm_types.NAMES:       # quasmod 1.0: no FM+ (no Monomachine machines)
+        return
     typ = _mnm_types.TYPES[_mnm_types.NAMES.index("FM+DYN")]
     machine = MDV.N + MNM_TYPES[typ]
     floor = L.md.mnm.scratch + FLOOR_OFF
@@ -435,7 +437,7 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
     # (perc/cold.py: the FX machine's slots, three instructions more; every type below it, T16's)
     upper = [c for c in classes if c[0] > CO.FX_TYPE]
     classes = [c for c in classes if c[0] <= CO.FX_TYPE]
-    assert not upper or classes[-1] == (CO.FX_TYPE, (0, 0))
+    assert not upper or classes[-1][1] == (0, 0)   # quasmod 1.0: (the FX machine's class, or the last empty one)
 
     def emit_class(lo, hi, cls=None):
         cls = classes if cls is None else cls

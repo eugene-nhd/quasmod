@@ -51,11 +51,15 @@ smp_quant_hook:
 | ONESHOT with no sample. Only d0's and d1's low bytes are read after (the bound's mvz.b, the
 | and.l of the shi mask), so the moveq's other bytes matter to nothing.
         .globl  smp_load_type
+| quasmod 1.0: every retired type (RETIRED_MASK: FLEX's 17 and the Monomachine machines' old types) the same way.
 smp_load_type:
+        moveq   #0, %d0
         move.b  244(%a3), %d0
-        moveq   #RETIRED_TYPE, %d1
-        cmp.b   %d1, %d0
-        bne.s   1f
+        cmpi.l  #31, %d0
+        bhi.s   1f
+        move.l  #RETIRED_MASK, %d1
+        btst    %d0, %d1
+        beq.s   1f
         moveq   #RETIRED_AS, %d0
 1:      move.l  %d0, %d1
         rts
