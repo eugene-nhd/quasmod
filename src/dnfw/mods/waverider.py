@@ -98,9 +98,7 @@ def _chunks() -> list[tuple[int, bytes, str]]:
     if "mfx_chunk" in SPEC:
         out.append((SPEC["mfx_chunk"]["load"], bytes.fromhex(SPEC["mfx_chunk"]["code"]),
                     "the Monomachine effects' FLTR-list shims, list and names (docs/mfx.md)"))
-    md = _md_ui()
-    if md is not None:
-        out.append(md)
+    # quasmod 1.0: no Machinedrum, so no MD screen graphics chunk (MD OS 1.63 is no longer read)
     out.append(_tables())
     return out
 
@@ -110,9 +108,8 @@ def _tables() -> tuple[int, bytes, str]:
     K_TABLES): the Machinedrum's (and the Monomachine's) from the owner's own firmware
     files, read now (never committed): TABLE_MAGIC, the length, then the bytes."""
     import struct
-    from ..md import core as md_core
     from ..sampler import machines as SM
-    data = md_core.tables_bytes()
+    data = b""                                 # quasmod 1.0: no Machinedrum tables (and the front door fills none)
     # v0.640: then the Monomachine effects' (dnfw.waverider.dsp.efx_tables_bytes), at EFX_TABLES_OFF
     from ..waverider import dsp as _dsp
     data += bytes(_dsp.EFX_TABLES_OFF - len(data)) + _dsp.efx_tables_bytes()

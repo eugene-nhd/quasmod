@@ -2456,7 +2456,8 @@ def main() -> int:
         # 6h. v0.28: the Monomachine machines' pages drawn as the Monomachine's (each machine its
         # own screen, none the stock grid), and their choices' detents (WPRS, two choices: four
         # detents a choice, through smp_quant as the stock setter calls it)
-        if "smp_quant" in lay:
+        from dnfw.mnm import machines as _MMq       # quasmod 1.0: none of these without Monomachine machines
+        if "smp_quant" in lay and _MMq.MACHINES:
             from dnfw.mnm import machines as MMx    # noqa: PLC0415
             from dnfw.perc import machines as PMx   # noqa: PLC0415
             kit = 0x4210C08C
@@ -2668,7 +2669,7 @@ def main() -> int:
             wprs, wlo, wtop = PMf.PARAMS[3][1], PMf.PARAMS[3][2], PMf.PARAMS[3][3]
             w_on = wlo + (95 * 2 * wtop + 127) // 254
             w_off = wlo + (31 * 2 * wtop + 127) // 254
-            dwave = MMf.TYPES[MMf.NAMES.index("DPRO-WAVE")]
+            dwave = dict(zip(MMf.NAMES, MMf.TYPES)).get("DPRO-WAVE")   # quasmod 1.0: None (its cases left out)
             q = next(r for r in SMf.QUANT if r[1] == SMf.PLAY_REC and "ONESHOT" in r[0])
             play = SMf.RECORDS[SMf.PLAY_REC][0]
             p_from, p_to = q[3][0], q[3][1]
@@ -2758,6 +2759,7 @@ def main() -> int:
                      ("v0.33: an LFO control on PERC: stock's FUNC jump kept", (5, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000),
                      ("v0.33: an LFO control on a Monomachine track: stock's", (dwave, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000),
                      ("v0.33: an LFO control on ONESHOT: stock's", (8, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000)]
+            cases = [c for c in cases if c[1][0] is not None]      # quasmod 1.0: no DPRO WAVE, no cases of it
             fs = ["wait:3"]
             for _n, args, _w in cases:
                 fs += fcase(*args)
@@ -3146,7 +3148,7 @@ def main() -> int:
         # DEFAULTS: SID on PULS, PW at the middle), not the shared records' defaults. A real
         # MACHINE SEL first (6k's: ONESHOT to the next sample machine; its commit's arguments
         # kept), then the commit called again for track 1 to SID: its eight records' words
-        if "smp_machine_commit" in lay:
+        if "smp_machine_commit" in lay and _MMq.MACHINES:     # quasmod 1.0: no SID, no MnM defaults step
             from dnfw.mnm import machines as MMo     # noqa: PLC0415
             from dnfw.perc import machines as PMo    # noqa: PLC0415
             from dnfw.perc import live as PLo        # noqa: PLC0415
@@ -3308,8 +3310,8 @@ def main() -> int:
         tr2_cmd = [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb2_snap, "--stock", stock_sec,
                    "--mod-types", ",".join(map(str, [21, *mb2_rest])), "--png-dir", work / "machines" / "tracks2",
                    "--json", work / "machines-tracks2.json"]
-        MS_SHARDS = ((0, 5), (5, 9), (9, 13), (13, 17), (17, len(_cfm.LIST_NEW)))
-        assert MS_SHARDS[-1][1] == len(_cfm.LIST_NEW) >= 17
+        _nl = len(_cfm.LIST_NEW)                   # quasmod 1.0: shards of four over however many the list has
+        MS_SHARDS = tuple((lo, min(lo + 4, _nl)) for lo in range(0, _nl, 4))
         ms_cmds = [(f"MACHINE SEL {lo + 1}-{hi}",
                     [a.venv, "-u", "scripts/emu_machine_sweep.py", "--snapshot", mb_snap, "--stock", stock_sec,
                      "--list", ",".join(map(str, _cfm.LIST_NEW)), "--list-range", f"{lo}:{hi}",

@@ -438,7 +438,7 @@ def c_header() -> str:
     # v0.635: FLEX's kind 13 (type 17) is no machine now: its row names nothing (LOAD makes such
     # a track a ONESHOT, so no track has it); every other kind 1..n is a machine's
     # quasmod 1.0: and the Monomachine machines' old kinds, below the FX machine's (LOAD makes them ONESHOTs too)
-    for retired in (t - 4 for t in _smp.RETIRED_TYPES if t <= _fxm.FX_TYPE):
+    for retired in (t - 4 for t in _smp.RETIRED_TYPES if t <= _fxm.FX_TYPE and t != _smp.RETIRED_MD):
         if retired in by_kind:
             raise ValueError(f"kind {retired} is a machine's again")
         by_kind[retired] = {}

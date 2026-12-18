@@ -80,7 +80,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, _fxm.FX_TYPE, 5, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID,
+LIST_NEW = (0, 2, 1, 3, _fxm.FX_TYPE, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, 4)   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
 #   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
 #   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
 #   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
