@@ -3,7 +3,7 @@
 .SECTION/PM seg_pmco;
 .GLOBAL wr_m2e_eqs.;
 wr_m2e_eqs.:
-      R12 = -0x74080e80;
+      R12 = -0x74087e80;
       I1 = R12;
       R0 = DM(0, I1);
       R1 = 0x4529e480;
@@ -39,7 +39,7 @@ wr_m2e_else_2.:
       R12 = 0x0;
       R0 = MAX(R0, R12);
       R8 = LSHIFT R0 BY 3;
-      R12 = -0x74081280;
+      R12 = -0x74088280;
       R8 = R12 + R8;
       I1 = R8;
       R1 = DM(0, I1);
@@ -55,7 +55,7 @@ wr_m2e_else_2.:
       R12 = 0x0;
       R0 = MAX(R0, R12);
       R8 = LSHIFT R0 BY 3;
-      R12 = -0x74084000;
+      R12 = -0x7408b000;
       R8 = R12 + R8;
       I1 = R8;
       R2 = DM(0, I1);                   // C, cos w0
@@ -67,7 +67,7 @@ wr_m2e_else_2.:
       R12 = 0x0;
       R0 = MAX(R0, R12);
       R8 = LSHIFT R0 BY 4;
-      R12 = -0x74081a80;
+      R12 = -0x74088a80;
       R8 = R12 + R8;
       I1 = R8;
       R4 = DM(0, I1);                   // G1

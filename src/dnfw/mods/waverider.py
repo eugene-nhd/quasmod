@@ -119,7 +119,7 @@ def _tables() -> tuple[int, bytes, str]:
     # 0.648-t17: then SWAVE's (dnfw.waverider.dsp.sw_tables_bytes), at SW_TABLES_DDR
     sw_off = _dsp.EFX_TABLES_OFF + _dsp.SW_TABLES_DDR - _dsp.MFX2_TABLES_DDR
     assert len(data) <= sw_off
-    data += bytes(sw_off - len(data)) + _dsp.sw_tables_bytes()
+    # quasmod 1.0: SWAVE is out, so nothing there (the EQ and SRR's address stays put)
     # 0.648-t18: then MNM DLY's EQ and SRR (dnfw.waverider.dsp.eqs_tables_bytes), at EQS_TABLES_DDR
     eq_off = _dsp.EFX_TABLES_OFF + _dsp.EQS_TABLES_DDR - _dsp.MFX2_TABLES_DDR
     assert len(data) <= eq_off
