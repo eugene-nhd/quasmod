@@ -666,22 +666,37 @@ const u8 *smp_slices(int k, int *n)
 }
 
 int smp_area_ok(void);
-/* slice J's end as an overview column, for the page: -1 if not known (a table that came in
- * the sample's file: only its starts are kept in RAM) */
+/* slice J's end as an overview column, for the page: -1 if not known yet. A table made on the
+ * instrument is in the slice area; one that came in the sample's file (only its starts kept in
+ * RAM, SLICECOL) is read once from the +Drive for the slot the page shows (fe_poll) */
+static int fe_k __attribute__((section(".data"))) = -1;          /* the slot fe_col holds, */
+static u32 fe_addr __attribute__((section(".data"))) = 0;        /*   its frames' address and count */
+static u32 fe_fr __attribute__((section(".data"))) = 0;
+static int fe_want __attribute__((section(".data"))) = -1;       /* a slot to read */
+static u8 fe_col[SLICE_MAX] __attribute__((section(".data")));
 int smp_slice_end_col(int k, int j)
 {
-    if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok || j < 0 || j >= SLICE_MAX || !smp_area_ok())
+    if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok || j < 0 || j >= SLICE_MAX)
         return -1;
     const u8 *e = DIR + 8 + 16 * k;
     u32 fr = le32(e + 4);
-    if (!(e[14] & 1) || j >= e[13] || fr < 2)
+    if (j >= e[13] || fr < 2)
         return -1;
-    u32 x = le32(SLAREA + SLICE_TB * (u32)k + 12u * (u32)j + 4u);
-    return x >= fr ? OVERVIEW_W - 1 : (int)(x / (fr / (OVERVIEW_W - 1) + 1u));
+    if (e[14] & 1) {
+        if (!smp_area_ok())
+            return -1;
+        u32 x = le32(SLAREA + SLICE_TB * (u32)k + 12u * (u32)j + 4u);
+        return x >= fr ? OVERVIEW_W - 1 : (int)(x / (fr / (OVERVIEW_W - 1) + 1u));
+    }
+    if (fe_k == k && fe_addr == le32(e) && fe_fr == fr)
+        return fe_col[j] == 0xFF ? -1 : fe_col[j];
+    fe_want = k;
+    return -1;
 }
 
 static void slices_add(u32 off, u32 bytes, const u8 *buf)
 {
+    fe_k = -1;                                  /* frames loaded: the page's file ends read again */
     if (!dir_ok)
         return;
     for (int k = 0; k < POOL_SLOTS; k++) {
@@ -3120,6 +3135,29 @@ static void rs_poll(void)
 }
 
 /* from the UI loop (page.c's wr_poll), every pass */
+/* the file's table for fe_want, read only, when no save or upload is writing */
+static void fe_poll(void)
+{
+    if (fe_want < 0 || sstate || up_bytes || !store_ok())   /* (one small read: the link's state is no matter) */
+        return;
+    int k = fe_want;
+    fe_want = -1;
+    const u8 *e = DIR + 8 + 16 * k;
+    u32 ns, fr = le32(e + 4), t = slice_table(e, &ns);
+    u32 a0 = t & ~511u, a1 = (t + 12u * ns + 511u) & ~511u;
+    u8 *b = STAGE(3) + CHUNK - 2048u;           /* (the analysis' buffer: used within a call only) */
+    int ok = ns && a1 - a0 <= 2048u && image_read(a0, a1 - a0, b) == 0;
+    for (u32 j = 0; j < SLICE_MAX; j++) {
+        u32 x = ok && j < ns ? le32(b + (t - a0) + 12u * j + 4u) : 0xFFFFFFFFu;
+        fe_col[j] = x == 0xFFFFFFFFu ? 0xFF : (u8)(x >= fr ? OVERVIEW_W - 1 : x / (fr / (OVERVIEW_W - 1) + 1u));
+    }
+    fe_k = k;
+    fe_addr = le32(e);
+    fe_fr = fr;
+    extern int smp_overlay_dirty;
+    smp_overlay_dirty = 1;
+}
+
 void smp_boot(void)
 {
     if (!smp_booted && BLK_READY) {
@@ -3162,6 +3200,7 @@ void smp_boot(void)
     lp_poll();                                          /* v0.31: LOAD TO PROJECT */
     rs_poll();                                          /* v0.46: a recording into +DRIVE > RECORDED */
     analyse_poll();
+    fe_poll();                                          /* the page's slice ends, from a file's table */
 }
 
 /* -- v0.38: what pools.c (per-project pools) needs of the pool here ---------------------------- */

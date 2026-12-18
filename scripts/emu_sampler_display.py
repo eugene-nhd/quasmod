@@ -509,6 +509,30 @@ def run(args):
             assert changed and {x for x, y in changed} == {x_end} and len(changed) >= 8, (
                 'last slice end line', x_end, sorted({x for x, y in changed}), len(changed))
             report['last_slice_end'] = {'frames': frames, 'end': short, 'x': x_end, 'pixels': len(changed)}
+            # The same from a table that came in the sample's file (the DT2's: after its frames,
+            # on a word): only its starts are in RAM; the end is read once from the +Drive.
+            m.write(entry_at, bytes(entry))            # the area's, both to the end: as 'whole'
+            m.write(area + 16, struct.pack('<I', frames))
+            m.write(cols, bytes([0, half // (frames // 99 + 1)]))
+            filed = bytearray(entry)
+            filed[14] &= ~1
+            fb = 4 if filed[12] == 2 else 2
+            t = (struct.unpack_from('<I', filed, 0)[0] - dsp.SMP_POOL_DDR + frames * fb + 3) & ~3
+            table = struct.pack('<6I', 0, half, 0, half, short, half)
+            grown = bytearray(image[:t].ljust(t, b'\0') + table)
+            grown += bytes(-len(grown) % 512)
+            image = bytes(grown)
+            m.write(entry_at, bytes(filed))
+            redraw(); redraw()
+            from_file = shot(name, 'last-end-file', "A file's slice table: the last end's line")
+            for (a_, n_), data in zip(((entry_at, 16), (area, 24), (cols, 2)), saved):
+                m.write(a_, data)
+            redraw()
+            changed_file = whole ^ from_file
+            report['last_slice_end_file'] = {'x': x_end, 'columns': sorted({x for x, y in changed_file}),
+                                             'pixels': len(changed_file)}
+            assert changed_file and {x for x, y in changed_file} == {x_end} and len(changed_file) >= 8, (
+                "a file's last slice end line", report['last_slice_end_file'])
         turn(4, 10); redraw()
         shot(name, 'marker', 'Waveform-page encoder E')
         for phase in range(4):

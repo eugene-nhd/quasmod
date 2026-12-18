@@ -4263,8 +4263,8 @@ def main() -> int:
             machines = {frame["machine"] for frame in report["frames"]}
             if machines != {"ONESHOT", "WERP", "STRETCH", "REPITCH", "SLICE", "GRID"}:
                 return False, f"Incomplete SRC display coverage: {sorted(machines)}"
-            if not report.get("last_slice_end"):            # Eugene 2026-12-18: an edited end's own line
-                return False, "Missing the SRC page's last slice end line check"
+            if not report.get("last_slice_end") or not report.get("last_slice_end_file"):   # Eugene 2026-12-18
+                return False, "Missing the SRC page's last slice end line checks"
             if not report.get("scan_wait"):                 # Eugene 2026-12-18: the DT2's line before the scan
                 return False, "Missing the SRC page's line-before-the-scan check"
             reference = report.get("slice_reference", {})
