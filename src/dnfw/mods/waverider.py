@@ -97,7 +97,7 @@ def _chunks() -> list[tuple[int, bytes, str]]:
                     "the machine shims, names, attributes and MACHINE SEL list (PERC, RESONATOR, CZ)"))
     if "mfx_chunk" in SPEC:
         out.append((SPEC["mfx_chunk"]["load"], bytes.fromhex(SPEC["mfx_chunk"]["code"]),
-                    "the Monomachine effects' FLTR-list shims, list and names (docs/mfx.md)"))
+                    "the DSP uploader's 2 MiB buffer shim (quasmod 1.0: no effects in the FLTR list)"))
     # quasmod 1.0: no Machinedrum (no MD screen graphics chunk, MD OS 1.63 no longer read) and no table chunk:
     # its tables were the Machinedrum's, the Monomachine's and the effects'. Without one, link.c's tbl_bytes()
     # finds no TABLE_MAGIC and sends nothing (smp_tables -1)

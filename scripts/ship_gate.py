@@ -171,6 +171,8 @@ def code_ranges() -> dict[int, list[tuple[int, int]]]:
         out[lay["slot_shim"]] = [(lay["slot_shim"], lay["name_long_5"])]
     if "mfx_slot" in lay:         # v0.632, the effects' chunk: its shims, then its list, names and table
         out[lay["mfx_slot"]] = [(lay["mfx_slot"], lay["mfx_code_end"])]
+    elif "dspup_free" in lay:     # quasmod 1.0: that chunk is the DSP uploader's shim alone
+        out[lay["dspup_free"]] = [(lay["dspup_free"], lay["mfx_code_end"])]
     return out
 # v0.40 (owner, 2026-11-05): the one build the missing Monomachine golden runs may be excepted
 # for -- its DSP image (section 7) and the MnM code and test as they were at v0.39 (dbbe804).
@@ -1192,7 +1194,7 @@ def main() -> int:
         from dnfw.sampler import machines as _sm   # noqa: PLC0415
         types = ["--machine-type", "3"] + ([x for t in mtypes for x in ("--machine-type", str(t))]
                                            + ["--machine-max", str(last),
-                                              "--machine-as", f"{_sm.RETIRED_TYPE}:{_sm.RETIRED_AS}"]
+                                              *[x for t in _sm.RETIRED_TYPES for x in ("--machine-as", f"{t}:{_sm.RETIRED_AS}")]]   # quasmod 1.0: MD, MnM, FX too
                                            if dsp_changed else [])
         # v0.27: SHFT (7) and GRAN (8) removed: 7 and 8 load as Multi-Mode now; v0.45: PING (6)
         # removed too, so the LOAD bound is stock again and every type above 5 loads as Multi-Mode
@@ -3278,7 +3280,10 @@ def main() -> int:
         # (v0.635: 17, FLEX's old type, is no machine and LOAD makes it a ONESHOT; set on a track here
         # without LOAD, it stands for a type met with no machine: its tables' rows must hold)
         from dnfw.waverider import coldfire as _cfm     # noqa: PLC0415
-        mb_types = sorted(_cfm.NEW_TYPES, reverse=True)
+        from dnfw.sampler import machines as _smr     # noqa: PLC0415
+        # quasmod 1.0: the machines MACHINE SEL offers (retired types load as ONESHOTs: engine checks that)
+        mb_types = sorted((t for t in _cfm.NEW_TYPES if t not in _smr.RETIRED_TYPES), reverse=True)
+        FX_LIVE = 21 in mb_types
         mb_snap, mb_js, ms_js = work / "machines-boot.snap", work / "machines-boot.json", work / "machines.json"
         stock_sec = work / "stock_section_3_MAIN_OS.bin"
         mb_cmd = [a.venv, "-u", "scripts/emu_machine_boot.py", "--build", bdir, "--stock", stock_sec,
@@ -3302,7 +3307,7 @@ def main() -> int:
         # and ROUTE AUDIO TO run on it
         mb2_rest = mb_types[16:]
         mb2_types = [21, *mb2_rest, *([0] * (15 - len(mb2_rest)))]
-        assert 21 in mb_types and len(mb2_types) == 16 and set(mb_types) <= {*mb_types[:16], *mb2_types}
+        assert not FX_LIVE or (len(mb2_types) == 16 and set(mb_types) <= {*mb_types[:16], *mb2_types})
         mb2_snap = work / "machines-boot2.snap"
         mb2_cmd = [a.venv, "-u", "scripts/emu_machine_boot.py", "--build", bdir, "--stock", stock_sec,
                    "--snapshot", ROOT.parent / "digikit/out/snapshots/dn2-1.11/boot400M.snap",
@@ -3388,7 +3393,9 @@ def main() -> int:
 
         def mb_body(tdir):
             import concurrent.futures as _cf    # noqa: PLC0415  (the standard library's, not ours)
-            for nm, cmd in (("power-on", mb_cmd), ("power-on 2", mb2_cmd)):
+            for nm, cmd in (("power-on", mb_cmd), ("power-on 2", mb2_cmd if FX_LIVE else None)):
+                if cmd is None:                 # quasmod 1.0: no FX machine, so no second power-on
+                    continue
                 rc, out = run(f"machines: {nm}", cmd, logs, env=MB_ENV, trace=tdir)
                 if rc != 0 or "machine boot: PASS" not in out:
                     return False, f"{nm}: " + " | ".join(ln.strip() for ln in out.splitlines()
@@ -3402,7 +3409,8 @@ def main() -> int:
             if cue_cmd:
                 parts.append(("machines: the FX page's cue and page marks", cue_cmd, ("fx cue: PASS",)))
             parts.append(("machines: our tracks' pages", tr_cmd, ("machine sweep: PASS", "our machines' pages")))
-            parts.append(("machines: our tracks' pages 2", tr2_cmd, ("machine sweep: PASS", "our machines' pages")))
+            if FX_LIVE:
+                parts.append(("machines: our tracks' pages 2", tr2_cmd, ("machine sweep: PASS", "our machines' pages")))
             if mf_cmd:
                 n0, c0 = mf_cmds[0]
                 parts.append((f"machines: {n0}", c0, ("machine sweep: PASS", "FLTR list sweep")))
@@ -3480,7 +3488,8 @@ def main() -> int:
             return not bad, (said if not bad else f"{len(bad)} of {len(parts)} parts failed: " + " || ".join(bad))
         later("machines", "every machine through MACHINE SEL's own list; a power-on with ours on the tracks (ColdFire)",
               "every machine, MACHINE SEL's own list (ColdFire)",
-              [mb_cmd, mb2_cmd, tr_cmd, tr2_cmd, *ms_cmd, *(mf_cmd or []), rt_cmd, cue_cmd, sorted(MB_ENV.items())],
+              [c for c in (mb_cmd, mb2_cmd if FX_LIVE else None, tr_cmd, tr2_cmd if FX_LIVE else None, *ms_cmd,
+                           *(mf_cmd or []), rt_cmd, cue_cmd) if c is not None] + [sorted(MB_ENV.items())],
               mb_body)
 
         # 6q. v0.33: the sample pages driven at random (scripts/emu_fuzz_ui.py: SAMP turns,
@@ -3859,7 +3868,7 @@ def main() -> int:
                     return False, out[-900:]
                 r = json.loads(res.read_text())
                 facts = r.get("facts", {})
-                good = bool(r.get("ok")) and len(facts) >= 15 and all(facts.values())
+                good = bool(r.get("ok")) and len(facts) >= (15 if "rt_pat" in lay else 9) and all(facts.values())   # quasmod: 9
                 return good, ("each project's tuning: written after two seconds into its own sectors, read on "
                               "LOAD and at power-on, reset by NEW, a corrupted copy falls back, another project's "
                               "refused, nothing written under ERASE's lock, every write in its region; v0.643, each "

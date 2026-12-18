@@ -21,12 +21,10 @@ POLL = "wr_poll"                        # the UI loop's redraw test (coldfire.PO
 # v0.14: the sample link (csrc/sampler), linked into the same chunk
 LINK_SOURCES = [SOURCE.parents[1] / "sampler" / "link.c", SOURCE.parents[1] / "sampler" / "hooks.S",
                 SOURCE.parents[1] / "sampler" / "smp_page.c", SOURCE.parents[1] / "sampler" / "rec.c",
-                SOURCE.parents[1] / "sampler" / "fmt.c", SOURCE.parent / "md_page.c",
-                SOURCE.parent / "mfx_hooks.S",                       # v0.633: the effects' FLTR pages
-                SOURCE.parent / "mfx_dcut_reads.c", SOURCE.parent / "mfx_dcut_reads.S",
-                SOURCE.parent / "mfx_dcut_mod.c", SOURCE.parent / "mfx_dcut_mod.S",
-                SOURCE.parent / "mfx_dcut_smooth.c", SOURCE.parent / "mfx_dcut_smooth.S",
-                SOURCE.parent / "route.c", SOURCE.parent / "route_hooks.S",   # v0.640: ROUTE AUDIO TO
+                SOURCE.parents[1] / "sampler" / "fmt.c",
+                # quasmod 1.0: MACHINE SEL's sample icon (md_page.c's MD/MnM/effects pages, the effects' hooks and
+                # ROUTE AUDIO TO are out)
+                SOURCE.parent / "msel.c", SOURCE.parent / "msel_hooks.S",
                 SOURCE.parents[1] / "sampler" / "slice.c",
                 SOURCE.parents[1] / "sampler" / "lib.c",
                 SOURCE.parents[1] / "sampler" / "pools.c",          # v0.38: per-project pools
@@ -63,33 +61,15 @@ LINK_ENTRIES = ["smp_rx_hook", "smp_panel_clock_wrap", "smp_load_type", "kb_rec_
 # parameter slides (csrc/slides, dnfw.slides): the hooks and the state the checks read
 SLIDE_ENTRIES = ["sl_first_lock_hook", "sl_panel_dispatch", "sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks"]
-# v0.633: the effects' FLTR pages (mfx_hooks.S, page.c, md_page.c)
-MFX_ENTRIES = ["mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit", "mfx_page_shown"]
-DCUT_READ_ENTRIES = ["mfx_dcut_live_read", "mfx_dcut_step_read", "mfx_dcut_lock_read", "mfx_dcut_load_word",
-                     "mfx_dcut_sound_value", "mfx_dcut_lock_value", "mfx_dcut_modulate",
-                     "mfx_dcut_lfo_mod", "mfx_dcut_controller_mod", "mfx_dcut_pitch_mod",
-                     "mfx_dcut_smooth_enter", "mfx_dcut_smooth_exit",
-                     "mfx_dcut_smooth_mask", "mfx_dcut_smooth_correct",
-                     "mfx_dcut_hp_lock", "mfx_dcut_recount", "mfx_dcut_track_copy",
-                     "mfx_dcut_page_paste", "mfx_dcut_page_merge", "mfx_dcut_track_paste"]
-# v0.640: ROUTE AUDIO TO (route.c, route_hooks.S): the hooks and the state the checks read
-ROUTE_ENTRIES = ["rt_undo_ctor", "rt_clear_call", "rt_restore_call", "rt_menu_first", "rt_ctor", "rt_draw", "rt_key", "rt_leds", "rt_leds_thunk", "rt_name_fn", "rt_open",
-                 "rt_menu_add", "rt_mask", "rt_words", "rt_cur", "rt_gen", "rt_view", "rt_held", "rt_refused",
-                 "rt_toggles", "rt_solves", "rt_targets", "rt_load", "fx_page_draw", "tr_pend_stub", "tr_view",
-                 "rt_stops", "rt_shortcuts", "rt_fx_key", "rt_stop_key", "wr_fx_named",
-                 "rt_stop_presses",       # v0.642
-                 "rt_pat", "rt_pat_cur", "rt_pat_switches", "rt_follow", "rt_follow_ui", "rt_pattern", "rt_busy",
-                 "rt_yes_opens", "rt_hints", "rt_fx_hint", "rp_writes", "rp_reads", "rp_bad",
-                 "rt_pat_set", "rt_pat_resync", "tn_touch", "rt_said", "rt_watch",   # v0.643
-                 "rt_pat_redraws",   # v0.644
-                 "rt_marks", "smp_skip_at", "smp_blown_at", "smp_late_blocks"]
+# MACHINE SEL's sample icon (msel.c, msel_hooks.S); the BUG-09 late-block counters (link.c)
+MSEL_ENTRIES = ["msel_pic", "msel_picture", "smp_skip_at", "smp_blown_at", "smp_late_blocks"]
 # 0.648-t27: TRIG MODE SLICES (sampler/slice_mode.c, slice_mode.S): the hooks and the state the checks read
 SLM_ENTRIES = ["slm_get_hook", "slm_set_hook", "slm_menu_copy", "slm_menu_end_hook", "slm_key_hook", "slm_play_hook",
                "slm_voice_hook", "slm_page_hook", "slm_led_hook", "slm_rec_hook", "slm_count", "slm_mode",
                "slm_key", "slm_play", "slm_voice", "slm_rec", "slm_page", "slm_leds",
                "slm_menu_n", "slm_plays", "slm_voiced", "slm_recorded",
                "slm_last_voice", "slm_last_rec"]
-LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MFX_ENTRIES + DCUT_READ_ENTRIES + ROUTE_ENTRIES + SLM_ENTRIES
+LINK_ENTRIES = LINK_ENTRIES + SLIDE_ENTRIES + MSEL_ENTRIES + SLM_ENTRIES
 
 
 def available() -> bool:
@@ -115,9 +95,6 @@ def compile_page(header: str, *, base: int) -> tuple[bytes, dict[str, int], int]
                      "RX_WORDS", "TX_WORDS", "CMD_WORDS",
                      "RETIRED_TYPE", "RETIRED_AS", "RETIRED_MASK"):    # v0.635: FLEX's old type, LOADed as a ONESHOT (hooks.S)
             defines[name] = int(getattr(SM, name))
-        from ..mfx2 import program as _mfx2       # v0.640: the route record (route.c, link.c)
-        defines.update({"RT_WORDS": _mfx2.ROUTE_WORDS, "RT_MAGIC": hex(_mfx2.ROUTE_MAGIC) + "u",
-                        "RT_OFFSET": hex(_mfx2.ROUTE_OFFSET) + "u", "RT_STOP": _mfx2.ROUTE_STOP})
         import os
         if os.environ.get("DNFW_SMP_STORE_TEST"):
             # an emulator-only build: the +Drive region inside the emulator's 15 MB device

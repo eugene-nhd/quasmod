@@ -31,7 +31,8 @@ RETIRED_TYPE, RETIRED_AS = 17, TYPE_OF["ONESHOT"]
 # 22..26) load as a ONESHOT with no sample, as FLEX's does (hooks.S smp_load_type tests RETIRED_MASK)
 RETIRED_MNM = (6, 7, 14, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26)
 RETIRED_MD = 5                            # and the Machinedrum's (PERC's type): out of MACHINE SEL, loads as a ONESHOT
-RETIRED_TYPES = (RETIRED_MD, RETIRED_TYPE, *RETIRED_MNM)
+RETIRED_FX = 21                         # quasmod 1.0: the FX machine (dnfw.mfx.fxmachine), with the effects and routing
+RETIRED_TYPES = (RETIRED_MD, RETIRED_TYPE, *RETIRED_MNM, RETIRED_FX)
 RETIRED_MASK = sum(1 << t for t in RETIRED_TYPES)
 ENGINED = NAMES                           # the machines this build renders (v0.15: all five)
 
