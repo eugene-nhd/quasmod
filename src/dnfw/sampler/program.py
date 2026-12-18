@@ -3655,8 +3655,8 @@ def _assign(p: Prog, L: Layout) -> None:
         p.ld(9, L.C["t"])
         _slot_pointer(p, ST.VOICE, 4, 2)
         p.sti(0, 2, 9)
-        _slot_pointer(p, ST.LADDR, 4 * len(ST.STAGES), 2)
-        for _site, _tgt, base, stride in ST.STAGES:
+        _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
+        for base, stride in ST.TABLES:
             p.iconst(12, stride)
             p.mul_ssi(1, 9, 12)
             p.iconst(12, base)
@@ -3668,10 +3668,19 @@ def _assign(p: Prog, L: Layout) -> None:
         p.st(ST.ANY, 0)
         # No histories follow a slot from a previous owner. A silent channel may
         # otherwise keep an old nonzero filter word or already-decayed gain.
-        for base, stride in ((ST.RST, ST.SLOT_STRIDE), (ST.LPOST, ST.SLOT_STRIDE), (ST.DMEM, 64)):
-            _slot_pointer(p, base, stride, 2)
-            p.iconst(1, 0)
-            p.loop(ST.STCTR, stride // 4, lambda: p.stpost(2, 1))
+        # stereo lanes: R's columns start as L's (each table's span from the voice's L column)
+        for t, (base, stride) in enumerate(ST.TABLES):
+            p.ld(9, L.C["t"])
+            p.iconst(12, stride)
+            p.mul_ssi(1, 9, 12)
+            p.iconst(12, base)
+            p.iop(1, 12, "+", 1)
+            p.seti(1, 1)
+            _slot_pointer(p, ST.RST + ST.ROFF[t], ST.RSLOT, 2)
+            _copy_words(p, ST.TABLE_BYTES[t] // 4)
+        _slot_pointer(p, ST.DMEM, 64, 2)
+        p.iconst(1, 0)
+        p.loop(ST.STCTR, 16, lambda: p.stpost(2, 1))
         p.iconst(0, 0)
         for base,stride in ((ST.RING_STATE+8,16),(ST.TAIL,4),(ST.DUP,4),(ST.MONO,4)):
             _slot_pointer(p, base, stride, 2)
@@ -3686,9 +3695,9 @@ def _assign(p: Prog, L: Layout) -> None:
 
 def _free(p: Prog) -> None:
     """Clear all cached stage pointers before the released slot can be reused."""
-    _slot_pointer(p, ST.LADDR, 4 * len(ST.STAGES), 2)
+    _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
     p.iconst(1, 0)
-    p.loop(ST.STCTR, len(ST.STAGES), lambda: p.stpost(2, 1))
+    p.loop(ST.STCTR, len(ST.TABLES), lambda: p.stpost(2, 1))
     p.ld(0, ST.ANY)
     p.iconst(12, 1)
     p.iop(0, 0, "-", 12)
