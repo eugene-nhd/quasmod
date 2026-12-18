@@ -159,3 +159,15 @@ def test_each_slot_has_its_own_tolerances():
     a, _ = B.play(lambda b: v, {0: 40}, 6, t=3)
     b, _ = B.play(lambda b: v, {0: 40}, 6, t=4)
     assert a != b and max(map(abs, a)) < 2.0
+
+
+def test_fdbk_kick_sounds_on_every_trig():
+    """2026-12-17 (Eugene, va-fenv1: "no sound after that"): FDB fed the ladder's raw output back, so once the filter
+    closed its loop latched at the clip and the next trigs were silent; it now takes the highpassed output"""
+    k = PS.NAMES.index("FDBK KICK")
+    w, fl = PS.words(k), dict(zip(("ATK", "DEC", "SUS", "REL"), PS.fltr(k)))
+    d = B.Dsp()
+    for note in range(2):
+        peak = max(max(abs(x) for x in d.block(0, w, 36.0, b == 0, b == 40, fl=fl)) for b in range(450))
+        assert peak > 0.1, (note, peak)
+    assert all(abs(d.state(0, s)) < 1.0 for s in ("s0", "s1", "s2", "s3")), "the ladder left at a DC level"

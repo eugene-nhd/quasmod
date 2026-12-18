@@ -835,7 +835,7 @@ def cutoff(p: Prog) -> None:
     p.fop(5, 5, "*", 6)
     kmul(p, 5, 1.0 / KIN)
     stp(p, "outk", 5)
-    # FDB: the ladder's last output (before the drive) in the first oscillator's place, doubled
+    # FDB: the ladder's last output, highpassed (before the drive) in the first oscillator's place, doubled
     p.fconst(6, 0.0)
     ld(p, 8, "kind1")
     p.iconst(12, 4)
@@ -1509,8 +1509,9 @@ def ladder(drive: bool = False) -> K.Body:
     sd = b.iadd(b.imul(w("seed"), w("lca")), w("lcc"))
     b.st("w", "seed", sd)
     v3o = w("fb")
-    xn = b.add(b.add(b.ld("x", 0), b.mul(w("kf"), v3o)), b.mul(b.float(sd), w("thn")))   # the mix's x, KIN in it
     dvh = b.sub(v3o, w("hs"))                    # the highpassed feedback, a sample late, (v3 - hs) / (1 - g) ...
+    # 2026-12-17: FDB from the highpassed output (v3 - hs): no DC builds in its loop (FDBK KICK latched at the clip)
+    xn = b.add(b.add(b.ld("x", 0), b.mul(w("kf"), dvh)), b.mul(b.float(sd), w("thn")))   # the mix's x, KIN in it
     fn, fd = nd(b.mul(dvh, w("fbs")), True)      # ... its saturation's gain q = tanh(FBS w) / (FBS w)
     q = b.mul(fn, rcp(fd))
     b.st("w", "khq", b.mul(w("kh"), q))

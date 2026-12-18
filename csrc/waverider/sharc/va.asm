@@ -970,7 +970,7 @@ wr_va_else_32.:
       F0 = F0 + F12;
       R12 = 0xbee732;                        // return address - 1: wr_va_ret_33. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_33.;
 wr_va_ret_33.:
       R1 = 0x0;                         // 0.0
@@ -978,7 +978,7 @@ wr_va_ret_33.:
       F0 = PASS F1;
       R12 = 0xbee73f;                        // return address - 1: wr_va_ret_34. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_34.;
 wr_va_ret_34.:
       R4 = DM(36, I3);
@@ -1147,7 +1147,7 @@ wr_va_else_43.:
       F0 = F2 + F12;
       R12 = 0xbee867;                        // return address - 1: wr_va_ret_44. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_44.;
 wr_va_ret_44.:
       F2 = PASS F0;
@@ -1294,7 +1294,7 @@ wr_va_else_50.:
       F0 = F0 + F12;
       R12 = 0xbee985;                        // return address - 1: wr_va_ret_51. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_51.;
 wr_va_ret_51.:
       R4 = DM(69, I3);
@@ -1503,7 +1503,7 @@ wr_va_else_60.:
       F0 = F2 + F12;
       R12 = 0xbeeb06;                        // return address - 1: wr_va_ret_61. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_61.;
 wr_va_ret_61.:
       F2 = PASS F0;
@@ -1650,7 +1650,7 @@ wr_va_else_67.:
       F0 = F0 + F12;
       R12 = 0xbeec25;                        // return address - 1: wr_va_ret_68. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_68.;
 wr_va_ret_68.:
       R4 = DM(90, I3);
@@ -2180,7 +2180,7 @@ wr_va_else_95.:
       F0 = F0 + F12;
       R12 = 0xbef006;                        // return address - 1: wr_va_ret_97. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_97.;
 wr_va_ret_97.:
       R5 = DM(39, I3);
@@ -2189,7 +2189,7 @@ wr_va_ret_97.:
       F0 = F0 - F5;
       R12 = 0xbef014;                        // return address - 1: wr_va_ret_98. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_98.;
 wr_va_ret_98.:
       R4 = DM(52, I3);
@@ -2277,7 +2277,7 @@ wr_va_else_101.:
       F0 = F0 + F12;
       R12 = 0xbef0b6;                        // return address - 1: wr_va_ret_104. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_104.;
 wr_va_ret_104.:
       R1 = 0x0;                         // 0.0
@@ -2285,7 +2285,7 @@ wr_va_ret_104.:
       F0 = PASS F1;
       R12 = 0xbef0c3;                        // return address - 1: wr_va_ret_105. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_105.;
 wr_va_ret_105.:
       R12 = 0x3f800000;                 // 1.0
@@ -2339,7 +2339,7 @@ wr_va_else_103.:
       F0 = F0 + F12;
       R12 = 0xbef126;                        // return address - 1: wr_va_ret_107. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_107.;
 wr_va_ret_107.:
       R1 = 0x0;                         // 0.0
@@ -2347,7 +2347,7 @@ wr_va_ret_107.:
       F0 = PASS F1;
       R12 = 0xbef133;                        // return address - 1: wr_va_ret_108. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_108.;
 wr_va_ret_108.:
       R12 = 0x3f800000;                 // 1.0
@@ -2520,14 +2520,14 @@ wr_va_fi_121.:
       F0 = F0 * F12;
       R12 = 0xbef263;                        // return address - 1: wr_va_ret_122. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_122.;
 wr_va_ret_122.:
       R12 = -0x4583deeb;                // -0.0009617966716177762
       F0 = F0 * F12;
       R12 = 0xbef26f;                        // return address - 1: wr_va_ret_123. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_123.;
 wr_va_ret_123.:
       R5 = DM(28, I3);
@@ -2586,14 +2586,14 @@ wr_va_fi_127.:
       F0 = F0 * F12;
       R12 = 0xbef2d4;                        // return address - 1: wr_va_ret_128. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_128.;
 wr_va_ret_128.:
       R12 = -0x4583deeb;                // -0.0009617966716177762
       F0 = F0 * F12;
       R12 = 0xbef2e0;                        // return address - 1: wr_va_ret_129. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_129.;
 wr_va_ret_129.:
       R5 = DM(28, I3);
@@ -2746,7 +2746,7 @@ wr_va_else_133.:
       F0 = F0 + F5;
       R12 = 0xbef3f7;                        // return address - 1: wr_va_ret_134. - 1
       I12 = R12;
-      JUMP 0xbf05d4;                         // -> wr_va_sub_exp2.
+      JUMP 0xbf05c6;                         // -> wr_va_sub_exp2.
 .GLOBAL wr_va_ret_134.;
 wr_va_ret_134.:
       R12 = 0x4728c000;                 // 43200.0
@@ -3340,14 +3340,14 @@ wr_va_loop_161.:
       IF LT JUMP 0xbef824;                   // -> wr_va_else_162.
       R12 = 0xbef817;                        // return address - 1: wr_va_ret_163. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_163.;
 wr_va_ret_163.:
       COMP(F0, F1);
       IF LT JUMP 0xbef824;                   // -> wr_va_else_164.
       R12 = 0xbef823;                        // return address - 1: wr_va_ret_165. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_165.;
 wr_va_ret_165.:
 .GLOBAL wr_va_else_164.;
@@ -3484,14 +3484,14 @@ wr_va_else_174.:
       IF LT JUMP 0xbef8f5;                   // -> wr_va_else_180.
       R12 = 0xbef8e8;                        // return address - 1: wr_va_ret_181. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_181.;
 wr_va_ret_181.:
       COMP(F0, F1);
       IF LT JUMP 0xbef8f5;                   // -> wr_va_else_182.
       R12 = 0xbef8f4;                        // return address - 1: wr_va_ret_183. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_183.;
 wr_va_ret_183.:
 .GLOBAL wr_va_else_182.;
@@ -3540,14 +3540,14 @@ wr_va_else_186.:
       IF LT JUMP 0xbef93f;                   // -> wr_va_else_190.
       R12 = 0xbef932;                        // return address - 1: wr_va_ret_191. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_191.;
 wr_va_ret_191.:
       COMP(F0, F1);
       IF LT JUMP 0xbef93f;                   // -> wr_va_else_192.
       R12 = 0xbef93e;                        // return address - 1: wr_va_ret_193. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_193.;
 wr_va_ret_193.:
 .GLOBAL wr_va_else_192.;
@@ -3673,14 +3673,14 @@ wr_va_loop_201.:
       IF LT JUMP 0xbefa12;                   // -> wr_va_else_202.
       R12 = 0xbefa05;                        // return address - 1: wr_va_ret_203. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_203.;
 wr_va_ret_203.:
       COMP(F0, F1);
       IF LT JUMP 0xbefa12;                   // -> wr_va_else_204.
       R12 = 0xbefa11;                        // return address - 1: wr_va_ret_205. - 1
       I12 = R12;
-      JUMP 0xbf0614;                         // -> wr_va_sub_edge.
+      JUMP 0xbf0606;                         // -> wr_va_sub_edge.
 .GLOBAL wr_va_ret_205.;
 wr_va_ret_205.:
 .GLOBAL wr_va_else_204.;
@@ -3960,7 +3960,7 @@ wr_va_next_2.:
 wr_va_full_4.:
       R8 = DM(0x2e6414);
       R8 = PASS R8;
-      IF EQ JUMP 0xbf05c3;                   // -> wr_va_else_212.
+      IF EQ JUMP 0xbf05b5;                   // -> wr_va_else_212.
       R0 = 0x2e6e90;
       I3 = R0;
       BIT SET MODE1 0x200000;
@@ -4142,15 +4142,15 @@ wr_va_fi_215.:
       R12 = 0x2;
       R8 = R8 AND R12;
       R8 = PASS R8;
-      IF EQ JUMP 0xbeffc7;                   // -> wr_va_else_217.
-      R9 = 0x4069642a;                  // C, 3.6467385953296536
-      S9 = 0x4069642a;
-      R13 = 0x40000000;                 // two, 2.0
-      S13 = 0x40000000;
-      R3 = 0x3f800000;                  // one, 1.0
-      S3 = 0x3f800000;
-      R8 = 0x40400000;                  // clip, 3.0
-      S8 = 0x40400000;
+      IF EQ JUMP 0xbeffc2;                   // -> wr_va_else_217.
+      R5 = 0x4069642a;                  // C, 3.6467385953296536
+      S5 = 0x4069642a;
+      R3 = 0x40000000;                  // two, 2.0
+      S3 = 0x40000000;
+      R8 = 0x3f800000;                  // one, 1.0
+      S8 = 0x3f800000;
+      R13 = 0x40400000;                 // clip, 3.0
+      S13 = 0x40400000;
       R15 = 0x40;
       S15 = 0x40;
       BIT SET MODE1 0x200000;           // both PEs
@@ -4160,184 +4160,182 @@ wr_va_fi_215.:
 wr_va_ladder_dr_218.:
       R12 = DM(-6, I3);
       R10 = DM(-4, I3);
-      F12 = F10 + F12, R6 = DM(-18, I3);
-      DM(-6, I3) = R12;
-      R2 = DM(10, I3);
-      R14 = R6 * R2 (SSI), R7 = DM(12, I3);
-      R7 = R14 + R7, R4 = DM(-24, I3);
-      F6 = FLOAT R7, R11 = DM(0, I4);
-      R2 = DM(0, I3);
-      F12 = F2 * F4, R0 = DM(8, I3);
-      F11 = F0 * F6, F14 = F11 + F12, DM(-18, I3) = R7;
-      F10 = F11 + F14, R14 = DM(-8, I3);
-      F7 = F4 - F14, DM(-24, I3) = R10;
-      R2 = DM(18, I3);
-      F2 = F2 * F7, R14 = DM(26, I3);
-      F5 = CLIP F2 BY F9, R11 = DM(24, I3);
-      F0 = F5 * F5, R4 = DM(30, I3);
-      F1 = F0 + F14, R14 = DM(28, I3);
-      F12 = F1 * F0;
-      F11 = F0 * F4, F1 = F11 + F12, R12 = DM(24, I3);
-      F14 = F2 * F5, F6 = F11 + F14, R11 = DM(8, I3);
-      F11 = F0 * F6, F6 = F11 + F14;
-      F0 = F1 * F6, F1 = F11 + F12, R11 = DM(8, I3);
-      F12 = F2 * F2;
-      F4 = F11 + F12;
-      F6 = F1 * F4;
-      F2 = RECIPS F6, R1 = DM(4, I3);
+      F14 = F10 + F12, R0 = DM(-18, I3);
+      DM(-6, I3) = R14;
+      R14 = DM(10, I3);
+      R6 = R0 * R14 (SSI), R9 = DM(12, I3);
+      R10 = R9 + R6, R11 = DM(-24, I3);
+      F4 = FLOAT R10, R12 = DM(-8, I3);
+      F0 = F11 - F12, R9 = DM(0, I4);
+      R7 = DM(0, I3);
+      F14 = F0 * F7, R1 = DM(8, I3);
+      F14 = F1 * F4, F9 = F9 + F14, R1 = DM(18, I3);
+      F9 = F9 + F14, DM(-18, I3) = R10;
+      F6 = F1 * F0, R12 = DM(26, I3);
+      F2 = CLIP F6 BY F5, R14 = DM(24, I3);
+      F7 = F2 * F2, R1 = DM(30, I3);
+      F10 = F7 + F12, R11 = DM(28, I3);
+      F10 = F10 * F7, DM(-24, I3) = R9;
+      F12 = F1 * F7, F4 = F10 + F14, R14 = DM(24, I3);
+      F10 = F2 * F6, F2 = F11 + F12, R12 = DM(8, I3);
+      F11 = F2 * F7, F2 = F10 + F12;
+      F1 = F2 * F4, F7 = F11 + F14, R14 = DM(8, I3);
+      F11 = F6 * F6;
+      F2 = F11 + F14;
+      F2 = F2 * F7;
+      F7 = RECIPS F2, R6 = DM(4, I3);
+      F12 = F2 * F7;
+      F2 = F3 - F12, R14 = DM(-2, I3);
+      F7 = F2 * F7;
+      F2 = F1 * F7;
       F12 = F2 * F6;
-      F6 = F13 - F12, R4 = DM(-2, I3);
-      F6 = F2 * F6;
-      F5 = F0 * F6;
-      F1 = F1 * F5;
-      F2 = F5 * F4, R12 = DM(26, I3);
-      F14 = F2 * F7, DM(20, I3) = R1;
-      F4 = F10 - F14, R14 = DM(24, I3);
-      F1 = CLIP F4 BY F9;
-      F5 = F1 * F1, R2 = DM(30, I3);
-      F6 = F5 + F12, R11 = DM(28, I3);
-      F10 = F5 * F6;
-      F14 = F2 * F5, F0 = F10 + F14, R10 = DM(24, I3);
-      F11 = F1 * F4, F2 = F11 + F14, R12 = DM(8, I3);
-      F14 = F2 * F5, F7 = F11 + F12;
-      F6 = F0 * F7, F0 = F10 + F14, R11 = DM(8, I3);
-      F14 = F4 * F4;
-      F4 = F11 + F14;
+      F7 = F14 * F2, DM(20, I3) = R12;
+      F14 = F0 * F7, R11 = DM(26, I3);
+      F2 = F9 - F14, R10 = DM(24, I3);
+      F4 = CLIP F2 BY F5;
+      F6 = F4 * F4, R1 = DM(30, I3);
+      F7 = F11 + F6, R11 = DM(28, I3);
+      F14 = F6 * F7;
+      F14 = F1 * F6, F0 = F10 + F14, R9 = DM(24, I3);
+      F14 = F2 * F4, F1 = F11 + F14, R11 = DM(8, I3);
+      F14 = F1 * F6, F6 = F11 + F14;
+      F6 = F0 * F6, F0 = F9 + F14, R9 = DM(8, I3);
+      F14 = F2 * F2;
+      F4 = F9 + F14;
       F7 = F0 * F4;
-      F1 = RECIPS F7, R4 = DM(-32, I3);
-      F12 = F1 * F7, R5 = DM(-6, I3);
-      F7 = F13 - F12, R2 = DM(-16, I3);
-      F1 = F1 * F7;
-      F6 = F1 * F6;
-      F1 = F2 * F5, R10 = DM(26, I3);
-      F2 = CLIP F4 BY F9, R12 = DM(24, I3);
-      F2 = F2 * F2, R5 = DM(30, I3);
-      F0 = F10 + F2, R14 = DM(28, I3);
-      F11 = F0 * F2;
-      F10 = F2 * F5, F5 = F11 + F12, R11 = DM(24, I3);
-      F10 = F1 * F5, F7 = F10 + F14;
-      F12 = F2 * F7;
-      F1 = F1 * F6, F14 = F11 + F12;
-      F7 = F10 + F14;
-      F6 = RECIPS F7;
-      F12 = F6 * F7;
-      F0 = F13 - F12;
-      F2 = F0 * F6;
-      F12 = F2 * F7;
-      F6 = F13 - F12;
-      F2 = F2 * F6;
-      F0 = F2 * F14;
-      F10 = F0 * F4;
-      F11 = F10 + F10;
-      F10 = F11 - F4;
-      F6 = F1 * F0, R14 = DM(-30, I3);
-      F2 = F2 * F5, R0 = DM(-6, I3);
-      F5 = F2 * F4, DM(-32, I3) = R10;
-      F4 = F2 * F1, DM(14, I3) = R6;
-      F2 = CLIP F14 BY F9, R6 = DM(-14, I3);
-      F0 = F0 * F6, R12 = DM(26, I3);
-      F7 = F2 * F2, R10 = DM(24, I3);
-      F2 = F7 + F12, R6 = DM(30, I3);
-      F11 = F2 * F7, R12 = DM(28, I3);
-      F1 = F11 + F10, R10 = DM(24, I3);
-      F11 = F7 * F6;
-      F11 = F0 * F5, F2 = F11 + F12;
-      F12 = F2 * F7, F7 = F11 + F14;
-      F2 = F0 * F4, F12 = F10 + F12;
-      F11 = F1 * F0;
-      F6 = F11 + F12;
-      F5 = RECIPS F6;
-      F10 = F5 * F6;
-      F0 = F13 - F10;
-      F4 = F0 * F5;
-      F10 = F6 * F4;
-      F5 = F13 - F10;
-      F5 = F4 * F5;
-      F4 = F12 * F5;
-      F12 = F4 * F7;
-      F10 = F12 + F12;
-      F6 = F2 * F4, F4 = F10 - F14;
-      F5 = F5 * F1, R14 = DM(-28, I3);
-      F7 = F5 * F7, R12 = DM(-6, I3);
-      F1 = F2 * F5, R0 = DM(-12, I3);
-      F5 = F0 * F12, R12 = DM(26, I3);
-      F2 = CLIP F14 BY F9, R10 = DM(24, I3);
-      F0 = F2 * F2, DM(-30, I3) = R4;
-      F2 = F0 + F12, R4 = DM(30, I3);
-      F11 = F2 * F0, DM(16, I3) = R6;
-      F2 = F11 + F10, R12 = DM(28, I3);
-      F10 = F0 * F4, R11 = DM(24, I3);
-      F10 = F2 * F5, F6 = F10 + F12;
-      F12 = F0 * F6;
-      F4 = F1 * F5, F1 = F11 + F12;
-      F0 = F10 + F1;
-      F6 = RECIPS F0;
-      F12 = F0 * F6;
-      F10 = F13 - F12;
-      F6 = F6 * F10;
-      F12 = F0 * F6;
-      F11 = F13 - F12;
-      F6 = F6 * F11;
-      F10 = F5 * F7;
-      F7 = F1 * F6, F0 = F10 + F14;
-      F11 = F0 * F7;
-      F10 = F11 + F11;
-      F2 = F2 * F6, F1 = F10 - F14;
-      F10 = F7 * F4, R12 = DM(-26, I3);
-      F6 = F0 * F2, DM(-28, I3) = R1;
-      F1 = F2 * F4, R0 = DM(-6, I3);
-      F7 = CLIP F12 BY F9, R5 = DM(-10, I3);
-      F2 = F0 * F5, DM(0, I4) = R10;
-      F0 = F7 * F7, R14 = DM(26, I3);
-      F7 = F0 + F14, R14 = DM(24, I3);
-      F11 = F0 * F7, R5 = DM(30, I3);
-      F10 = F0 * F5, F4 = F11 + F14, R14 = DM(28, I3);
-      F10 = F2 * F4, F11 = F10 + F14, R14 = DM(24, I3);
-      F11 = F11 * F0;
-      F11 = F2 * F6, F5 = F11 + F14;
-      F0 = F10 + F5;
-      F6 = RECIPS F0;
-      F14 = F0 * F6, F7 = F11 + F12;
-      F14 = F13 - F14;
-      F6 = F14 * F6;
-      F14 = F0 * F6;
-      F10 = F13 - F14;
-      F0 = F6 * F10;
-      F6 = F1 * F2;
-      F5 = F0 * F5;
-      F11 = F5 * F7;
-      F10 = F11 + F11;
-      F1 = F0 * F4, F14 = F10 - F12, R0 = DM(20, I3);
-      F2 = F6 * F5, R10 = DM(-24, I3);
-      F5 = F1 * F7, R12 = DM(-8, I3);
-      F1 = F1 * F6, F6 = F11 - F12, DM(-26, I3) = R14;
-      F14 = F0 * F6;
-      F6 = F10 - F14;
-      F14 = F0 * F2;
-      F0 = F3 + F14, R7 = DM(14, I3);
-      F4 = RECIPS F0;
-      F12 = F0 * F4, R10 = DM(-32, I3);
-      F0 = F13 - F12;
-      F0 = F0 * F4;
+      F1 = RECIPS F7, R12 = DM(-32, I3);
+      F14 = F1 * F7, R2 = DM(-6, I3);
+      F4 = F3 - F14, R7 = DM(-16, I3);
+      F0 = F1 * F4;
       F6 = F0 * F6;
-      F12 = F6 * F7, R7 = DM(16, I3);
-      F12 = F12 + F12, R0 = DM(-30, I3);
-      F14 = F2 * F6, F12 = F10 + F12;
-      F10 = F6 * F7, R2 = DM(0, I4);
-      F4 = F10 + F10, DM(-32, I3) = R12;
-      F4 = F0 + F4, R10 = DM(-28, I3);
-      F12 = F2 * F6, F0 = F11 + F14, R6 = DM(-26, I3);
-      F12 = F12 + F12, DM(-30, I3) = R4;
-      F7 = F10 + F12, DM(-24, I3) = R0;
-      F10 = F14 + F14, DM(-28, I3) = R7;
-      F4 = F10 + F6, R2 = DM(6, I3);
-      R11 = DM(-8, I3);
-      F6 = F11 - F0, R7 = DM(2, I3);
-      F10 = F2 * F6, DM(-26, I3) = R4;
-      F6 = F10 + F0;
-      F2 = F0 * F7, DM(-8, I3) = R6;
-      F14 = CLIP F2 BY F8;
-      DM(I4, M4) = R14;
+      F1 = F2 * F7, R11 = DM(26, I3);
+      F0 = CLIP F12 BY F5, R14 = DM(24, I3);
+      F4 = F0 * F0, R0 = DM(30, I3);
+      F2 = F11 + F4, R10 = DM(28, I3);
+      F9 = F2 * F4;
+      F11 = F0 * F4, F2 = F9 + F14, R9 = DM(24, I3);
+      F7 = F11 + F10;
+      F14 = F4 * F7;
+      F7 = F1 * F6, F0 = F9 + F14;
+      F9 = F1 * F2;
+      F1 = F9 + F0;
+      F4 = RECIPS F1;
+      F14 = F1 * F4;
+      F6 = F3 - F14;
+      F4 = F4 * F6;
+      F14 = F4 * F1;
+      F6 = F3 - F14;
+      F4 = F4 * F6;
+      F1 = F0 * F4;
+      F9 = F1 * F12;
+      F10 = F9 + F9;
+      F6 = F1 * F7, F10 = F10 - F12;
+      F0 = F2 * F4, R14 = DM(-30, I3);
+      F4 = F12 * F0, DM(-32, I3) = R10;
+      F0 = F0 * F7, R2 = DM(-6, I3);
+      F1 = CLIP F14 BY F5, R7 = DM(-14, I3);
+      F7 = F2 * F7, DM(14, I3) = R6;
+      F6 = F1 * F1, R12 = DM(26, I3);
+      F1 = F6 + F12, R11 = DM(24, I3);
+      F12 = F1 * F6, R1 = DM(30, I3);
+      F12 = F1 * F6, F1 = F11 + F12, R10 = DM(28, I3);
+      F9 = F1 * F7, F12 = F10 + F12, R11 = DM(24, I3);
+      F10 = F6 * F12;
+      F10 = F10 + F11;
+      F6 = F10 + F9;
+      F2 = RECIPS F6;
+      F12 = F2 * F6;
+      F9 = F3 - F12;
+      F12 = F2 * F9;
+      F11 = F6 * F12;
+      F2 = F3 - F11;
+      F2 = F2 * F12;
+      F11 = F7 * F4;
+      F0 = F0 * F7, F7 = F11 + F14;
+      F4 = F2 * F10;
+      F11 = F4 * F7;
+      F10 = F11 + F11;
+      F14 = F0 * F4, F10 = F10 - F14;
+      F4 = F2 * F1, R12 = DM(-28, I3);
+      F1 = F7 * F4, DM(-30, I3) = R10;
+      F2 = F0 * F4, R4 = DM(-6, I3);
+      F6 = CLIP F12 BY F5, R0 = DM(-12, I3);
+      F7 = F0 * F4, DM(16, I3) = R14;
+      F6 = F6 * F6, R9 = DM(26, I3);
+      F0 = F9 + F6, R10 = DM(24, I3);
+      F14 = F0 * F6, R0 = DM(30, I3);
+      F14 = F0 * F6, F0 = F10 + F14, R10 = DM(28, I3);
+      F14 = F0 * F7, F11 = F10 + F14, R4 = DM(24, I3);
+      F9 = F11 * F6;
+      F10 = F9 + F4;
+      F9 = F1 * F7, F1 = F10 + F14;
+      F6 = RECIPS F1;
+      F14 = F1 * F6, F11 = F9 + F12;
+      F9 = F3 - F14;
+      F6 = F9 * F6;
+      F14 = F1 * F6;
+      F1 = F3 - F14;
+      F4 = F1 * F6;
+      F7 = F2 * F7;
+      F1 = F10 * F4;
+      F9 = F11 * F1;
+      F10 = F9 + F9;
+      F9 = F1 * F7, F10 = F10 - F12;
+      F6 = F4 * F0, DM(-28, I3) = R10;
+      F1 = F11 * F6, DM(0, I4) = R9;
+      F2 = F6 * F7, R14 = DM(-26, I3);
+      F6 = CLIP F14 BY F5, R0 = DM(-6, I3);
+      F4 = F6 * F6, R6 = DM(-10, I3);
+      F6 = F0 * F6, R10 = DM(26, I3);
+      F0 = F10 + F4, R11 = DM(24, I3);
+      F12 = F0 * F4, R0 = DM(30, I3);
+      F12 = F0 * F4, F0 = F11 + F12, R9 = DM(28, I3);
+      F9 = F0 * F6, F12 = F9 + F12, R10 = DM(24, I3);
+      F11 = F12 * F4;
+      F12 = F11 + F10;
+      F11 = F1 * F6, F7 = F9 + F12;
+      F1 = RECIPS F7;
+      F4 = F1 * F7, F11 = F11 + F14;
+      F4 = F3 - F4;
+      F1 = F1 * F4;
+      F4 = F1 * F7;
+      F4 = F3 - F4;
+      F7 = F1 * F4;
+      F6 = F2 * F6;
+      F4 = F12 * F7;
+      F10 = F4 * F11;
+      F9 = F10 + F10;
+      F1 = F0 * F7, F2 = F9 - F14, R0 = DM(20, I3);
+      F4 = F6 * F4, DM(-26, I3) = R2;
+      F12 = F11 * F1, R11 = DM(-24, I3);
+      F6 = F1 * F6, R14 = DM(-8, I3);
+      F14 = F0 * F4, F7 = F10 - F14;
+      F14 = F0 * F7, F7 = F8 + F14;
+      F1 = F11 - F14;
+      F2 = RECIPS F7, R14 = DM(14, I3);
+      F9 = F2 * F7, R11 = DM(-32, I3);
+      F7 = F3 - F9;
+      F0 = F2 * F7;
+      F2 = F0 * F1;
+      F14 = F2 * F14, R7 = DM(16, I3);
+      F9 = F14 + F14, R0 = DM(-30, I3);
+      F9 = F9 + F11;
+      F14 = F2 * F7, R7 = DM(0, I4);
+      F14 = F14 + F14, DM(-32, I3) = R9;
+      F14 = F0 + F14, R1 = DM(-28, I3);
+      F9 = F2 * F7, DM(-30, I3) = R14;
+      F9 = F9 + F9, R11 = DM(-26, I3);
+      F9 = F9 + F1;
+      F14 = F2 * F4, DM(-28, I3) = R9;
+      F9 = F14 + F14, R2 = DM(6, I3);
+      F4 = F11 + F9, R9 = DM(-8, I3);
+      F11 = F10 + F14, DM(-26, I3) = R4;
+      F7 = F9 - F11, R0 = DM(2, I3);
+      F14 = F2 * F7, DM(-24, I3) = R11;
+      F7 = F11 + F14;
+      F2 = F0 * F11, DM(-8, I3) = R7;
+      F0 = CLIP F2 BY F13;
+      DM(I4, M4) = R0;
       R15 = R15 - 1;
       IF NE JUMP 0xbefd97;                   // -> wr_va_ladder_dr_218.
       BIT CLR MODE1 0x200000;
@@ -4382,21 +4380,21 @@ wr_va_drive_219.:
       DM(I4, M4) = R2;
       DM(-30, I3) = R2;
       R15 = R15 - 1;
-      IF NE JUMP 0xbeff80;                   // -> wr_va_drive_219.
+      IF NE JUMP 0xbeff7b;                   // -> wr_va_drive_219.
       BIT CLR MODE1 0x200000;
       NOP;
       NOP;
-      JUMP 0xbf01c3;                         // -> wr_va_fi_220.
+      JUMP 0xbf01b5;                         // -> wr_va_fi_220.
 .GLOBAL wr_va_else_217.;
 wr_va_else_217.:
       R8 = 0x4069642a;                  // C, 3.6467385953296536
       S8 = 0x4069642a;
-      R9 = 0x40000000;                  // two, 2.0
-      S9 = 0x40000000;
-      R4 = 0x3f800000;                  // one, 1.0
-      S4 = 0x3f800000;
-      R12 = 0x40400000;                 // clip, 3.0
-      S12 = 0x40400000;
+      R10 = 0x40000000;                 // two, 2.0
+      S10 = 0x40000000;
+      R7 = 0x3f800000;                  // one, 1.0
+      S7 = 0x3f800000;
+      R1 = 0x40400000;                  // clip, 3.0
+      S1 = 0x40400000;
       R15 = 0x40;
       S15 = 0x40;
       BIT SET MODE1 0x200000;           // both PEs
@@ -4406,189 +4404,187 @@ wr_va_else_217.:
 wr_va_ladder_221.:
       R11 = DM(-6, I3);
       R14 = DM(-4, I3);
-      F14 = F11 + F14, R1 = DM(-18, I3);
-      R0 = DM(10, I3);
-      R5 = R1 * R0 (SSI), DM(-6, I3) = R14;
-      R10 = DM(12, I3);
-      R2 = R10 + R5, R10 = DM(-24, I3);
-      F7 = FLOAT R2, R11 = DM(0, I4);
-      R6 = DM(0, I3);
-      F14 = F10 * F6, R0 = DM(8, I3);
-      F11 = F0 * F7, F13 = F11 + F14, DM(-18, I3) = R2;
-      F11 = F11 + F13, R13 = DM(-8, I3);
-      F0 = F10 - F13, R1 = DM(18, I3);
-      F7 = F1 * F0, R10 = DM(26, I3);
-      F1 = CLIP F7 BY F8, R13 = DM(24, I3);
-      F6 = F1 * F1, R3 = DM(30, I3);
-      F2 = F10 + F6, DM(-24, I3) = R11;
-      F10 = F2 * F6, R14 = DM(28, I3);
-      F10 = F3 * F6, F5 = F10 + F13, R3 = DM(24, I3);
-      F13 = F1 * F7, F1 = F10 + F14, R10 = DM(8, I3);
-      F14 = F1 * F6, F2 = F10 + F13;
-      F3 = F3 + F14, R13 = DM(8, I3);
-      F1 = F2 * F5;
-      F10 = F7 * F7;
-      F6 = F10 + F13;
-      F5 = F3 * F6;
-      F3 = RECIPS F5, R2 = DM(4, I3);
-      F13 = F3 * F5;
-      F6 = F9 - F13, R7 = DM(-2, I3);
-      F5 = F3 * F6;
-      F6 = F1 * F5;
-      F3 = F2 * F6;
-      F7 = F7 * F6, DM(20, I3) = R3;
-      F13 = F0 * F7, R10 = DM(26, I3);
-      F7 = F11 - F13, R11 = DM(24, I3);
-      F1 = CLIP F7 BY F8;
-      F6 = F1 * F1, R0 = DM(30, I3);
-      F2 = F10 + F6, R10 = DM(28, I3);
-      F13 = F2 * F6;
-      F14 = F0 * F6, F0 = F11 + F13, R11 = DM(24, I3);
-      F13 = F1 * F7, F1 = F10 + F14, R10 = DM(8, I3);
-      F13 = F1 * F6, F5 = F10 + F13;
-      F0 = F0 * F5, F1 = F11 + F13, R13 = DM(8, I3);
-      F10 = F7 * F7;
-      F6 = F10 + F13;
-      F3 = F1 * F6;
-      F7 = RECIPS F3, R14 = DM(-32, I3);
-      F13 = F3 * F7, R5 = DM(-6, I3);
-      F1 = F9 - F13, R2 = DM(-16, I3);
-      F6 = F1 * F7;
-      F6 = F0 * F6;
-      F5 = F2 * F5, R13 = DM(26, I3);
-      F7 = CLIP F14 BY F8, R10 = DM(24, I3);
-      F0 = F7 * F7, R3 = DM(30, I3);
-      F7 = F0 + F13, R11 = DM(28, I3);
-      F13 = F0 * F7;
-      F1 = F10 + F13, R10 = DM(24, I3);
-      F13 = F3 * F0;
-      F11 = F1 * F5, F7 = F11 + F13;
-      F13 = F0 * F7;
-      F7 = F10 + F13;
-      F10 = F11 + F7;
-      F2 = RECIPS F10;
-      F13 = F2 * F10;
-      F3 = F9 - F13;
-      F2 = F3 * F2;
-      F13 = F2 * F10;
-      F3 = F9 - F13;
-      F0 = F3 * F2;
-      F5 = F5 * F6;
-      F3 = F0 * F7;
-      F13 = F3 * F14;
-      F10 = F13 + F13;
-      F11 = F3 * F5, F6 = F10 - F14;
-      F3 = F1 * F0, R13 = DM(-30, I3);
-      F1 = F14 * F3, DM(-32, I3) = R6;
-      F3 = F3 * F5, R5 = DM(-6, I3);
-      F7 = CLIP F13 BY F8, DM(14, I3) = R11;
-      F7 = F7 * F7, R0 = DM(-14, I3);
-      F6 = F0 * F5, R10 = DM(26, I3);
-      F2 = F10 + F7, R11 = DM(24, I3);
-      F14 = F2 * F7, R2 = DM(30, I3);
-      F10 = F2 * F7, F0 = F11 + F14, R14 = DM(28, I3);
-      F14 = F0 * F6, F5 = F10 + F14, R11 = DM(24, I3);
-      F10 = F7 * F5;
-      F11 = F10 + F11;
-      F10 = F1 * F6, F7 = F11 + F14;
-      F5 = RECIPS F7;
-      F14 = F5 * F7;
-      F1 = F3 * F6, F3 = F9 - F14;
-      F6 = F3 * F5, F3 = F10 + F13;
-      F14 = F6 * F7;
-      F2 = F9 - F14;
-      F2 = F2 * F6;
-      F6 = F2 * F11;
-      F14 = F3 * F6;
-      F10 = F14 + F14;
-      F13 = F1 * F6, F7 = F10 - F13;
-      F0 = F2 * F0, R14 = DM(-28, I3);
-      F3 = F3 * F0, DM(-30, I3) = R7;
-      F0 = F0 * F1, R1 = DM(-6, I3);
-      F6 = CLIP F14 BY F8, DM(16, I3) = R13;
-      F2 = F6 * F6, R5 = DM(-12, I3);
-      F5 = F1 * F5, R10 = DM(26, I3);
-      F6 = F10 + F2, R13 = DM(24, I3);
-      F11 = F2 * F6, R1 = DM(30, I3);
-      F11 = F3 * F5, F3 = F11 + F13, R13 = DM(28, I3);
-      F10 = F1 * F2, R6 = DM(24, I3);
-      F13 = F3 * F5, F7 = F10 + F13;
-      F2 = F2 * F7, F7 = F11 + F14;
-      F10 = F6 + F2;
-      F0 = F0 * F5, F1 = F10 + F13;
-      F6 = RECIPS F1;
-      F13 = F1 * F6;
-      F2 = F9 - F13;
-      F6 = F2 * F6;
-      F13 = F6 * F1;
-      F2 = F9 - F13;
+      F0 = F11 + F14, R5 = DM(-18, I3);
+      R11 = DM(10, I3);
+      R12 = R5 * R11 (SSI), R9 = DM(12, I3);
+      R6 = R9 + R12, DM(-6, I3) = R0;
+      F2 = FLOAT R6, R11 = DM(-24, I3);
+      R12 = DM(-8, I3);
+      F3 = F11 - F12, R11 = DM(0, I4);
+      R0 = DM(0, I3);
+      F13 = F0 * F3, R4 = DM(8, I3);
+      F9 = F2 * F4, F13 = F11 + F13, DM(-18, I3) = R6;
+      F11 = F9 + F13, R5 = DM(18, I3);
+      F2 = F3 * F5, R9 = DM(26, I3);
+      F5 = CLIP F2 BY F8, R12 = DM(24, I3);
+      F0 = F5 * F5, R4 = DM(30, I3);
+      F6 = F9 + F0, R13 = DM(28, I3);
+      F9 = F0 * F6, DM(-24, I3) = R11;
+      F9 = F0 * F4, F12 = F9 + F12, R14 = DM(24, I3);
+      F13 = F2 * F5, F4 = F9 + F13, R9 = DM(8, I3);
+      F13 = F0 * F4, F6 = F9 + F13;
+      F4 = F14 + F13, R9 = DM(8, I3);
+      F6 = F12 * F6;
+      F14 = F2 * F2;
+      F0 = F9 + F14;
+      F2 = F0 * F4;
+      F0 = RECIPS F2, R9 = DM(4, I3);
+      F14 = F2 * F0;
+      F5 = F10 - F14, R4 = DM(-2, I3);
+      F2 = F0 * F5;
       F5 = F2 * F6;
-      F1 = F5 * F10;
-      F10 = F1 * F7;
-      F11 = F10 + F10;
-      F6 = F3 * F5, F14 = F11 - F14;
-      F1 = F0 * F1, DM(-28, I3) = R14;
-      F3 = F7 * F6, R13 = DM(-26, I3);
-      F0 = F0 * F6, R2 = DM(-6, I3);
-      F5 = CLIP F13 BY F8, R6 = DM(-10, I3);
-      F6 = F2 * F6, R14 = DM(26, I3);
-      F7 = F5 * F5, DM(0, I4) = R1;
-      F1 = F7 + F14, R10 = DM(24, I3);
-      F14 = F1 * F7, R2 = DM(30, I3);
-      F11 = F2 * F7, F2 = F10 + F14, R14 = DM(28, I3);
-      F10 = F2 * F6, F5 = F11 + F14, R14 = DM(24, I3);
-      F11 = F7 * F5;
-      F11 = F3 * F6, F1 = F11 + F14;
-      F5 = F10 + F1;
-      F7 = RECIPS F5;
-      F14 = F7 * F5;
-      F6 = F0 * F6, F0 = F9 - F14;
-      F0 = F0 * F7, F3 = F11 + F13;
-      F14 = F5 * F0;
-      F5 = F9 - F14;
-      F7 = F0 * F5;
-      F0 = F1 * F7;
+      F12 = F9 * F5;
+      F4 = F5 * F4, R9 = DM(26, I3);
+      F14 = F3 * F4, DM(20, I3) = R12;
+      F3 = F11 - F14, R13 = DM(24, I3);
+      F5 = CLIP F3 BY F8;
+      F4 = F5 * F5, R0 = DM(30, I3);
+      F2 = F9 + F4, R11 = DM(28, I3);
+      F9 = F2 * F4;
+      F12 = F0 * F4, F6 = F9 + F13, R14 = DM(24, I3);
+      F12 = F3 * F5, F2 = F11 + F12, R9 = DM(8, I3);
+      F9 = F2 * F4, F2 = F9 + F12;
+      F2 = F2 * F6, F4 = F9 + F14, R11 = DM(8, I3);
+      F13 = F3 * F3;
+      F3 = F11 + F13;
+      F4 = F3 * F4;
+      F3 = RECIPS F4, R12 = DM(-32, I3);
+      F13 = F3 * F4, R5 = DM(-6, I3);
+      F0 = F10 - F13, R13 = DM(-16, I3);
+      F4 = F0 * F3;
+      F6 = F2 * F4;
+      F0 = F13 * F5, R13 = DM(26, I3);
+      F3 = CLIP F12 BY F8, R11 = DM(24, I3);
+      F2 = F3 * F3, R4 = DM(30, I3);
+      F5 = F2 + F13, R14 = DM(28, I3);
+      F13 = F2 * F5;
+      F11 = F2 * F4, F5 = F11 + F13, R9 = DM(24, I3);
+      F11 = F0 * F5, F3 = F11 + F14;
+      F13 = F3 * F2;
+      F6 = F0 * F6, F13 = F9 + F13;
+      F2 = F11 + F13;
+      F4 = RECIPS F2;
+      F14 = F2 * F4;
+      F3 = F10 - F14;
+      F0 = F3 * F4;
+      F14 = F2 * F0;
+      F4 = F10 - F14;
+      F0 = F0 * F4;
+      F4 = F13 * F0;
+      F14 = F12 * F4;
+      F11 = F14 + F14;
+      F0 = F0 * F5, F11 = F11 - F12;
+      F9 = F6 * F4, R13 = DM(-30, I3);
+      F5 = F0 * F12, R3 = DM(-6, I3);
+      F0 = F0 * F6, R4 = DM(-14, I3);
+      F6 = F3 * F4, R12 = DM(26, I3);
+      F3 = CLIP F13 BY F8, R14 = DM(24, I3);
+      F3 = F3 * F3, DM(-32, I3) = R11;
+      F2 = F3 + F12, DM(14, I3) = R9;
+      F9 = F2 * F3, R4 = DM(30, I3);
+      F11 = F3 * F4, F2 = F9 + F14, R14 = DM(28, I3);
+      F9 = F2 * F6, F4 = F11 + F14, R12 = DM(24, I3);
+      F11 = F3 * F4;
+      F3 = F0 * F6, F0 = F11 + F12;
+      F9 = F9 + F0;
+      F4 = RECIPS F9;
+      F14 = F9 * F4;
+      F12 = F10 - F14;
+      F4 = F12 * F4;
+      F12 = F9 * F4;
+      F9 = F10 - F12;
+      F4 = F9 * F4;
+      F12 = F6 * F5;
+      F6 = F13 + F12;
+      F0 = F0 * F4;
+      F14 = F6 * F0;
+      F9 = F14 + F14;
+      F4 = F2 * F4, F13 = F9 - F13;
+      F2 = F0 * F3, DM(-30, I3) = R13;
+      F0 = F4 * F6, R13 = DM(-28, I3);
+      F3 = F3 * F4, R4 = DM(-6, I3);
+      F5 = CLIP F13 BY F8, R14 = DM(-12, I3);
+      F4 = F14 * F4, R14 = DM(26, I3);
+      F5 = F5 * F5, DM(16, I3) = R2;
+      F2 = F5 + F14, R14 = DM(24, I3);
+      F11 = F2 * F5, R2 = DM(30, I3);
+      F9 = F2 * F5, F2 = F11 + F14, R12 = DM(28, I3);
+      F12 = F2 * F4, F6 = F9 + F12, R9 = DM(24, I3);
+      F14 = F5 * F6;
+      F11 = F0 * F4, F0 = F9 + F14;
+      F6 = F0 + F12;
+      F12 = RECIPS F6;
+      F14 = F12 * F6;
+      F4 = F3 * F4, F5 = F10 - F14;
+      F5 = F12 * F5;
+      F14 = F5 * F6;
+      F3 = F10 - F14;
+      F5 = F3 * F5, F3 = F11 + F13;
+      F0 = F0 * F5;
       F11 = F0 * F3;
-      F10 = F11 + F11;
-      F1 = F0 * F6, F0 = F10 - F13, R5 = DM(20, I3);
-      F2 = F2 * F7, DM(-26, I3) = R0;
-      F10 = F3 * F2, R3 = DM(-24, I3);
-      F14 = F2 * F6, R13 = DM(-8, I3);
-      F0 = F1 * F5, F7 = F11 - F13;
-      F13 = F5 * F7;
-      F5 = F3 - F13;
-      F6 = F0 + F4, R7 = DM(14, I3);
-      F2 = RECIPS F6;
-      F13 = F2 * F6, R6 = DM(-32, I3);
-      F0 = F9 - F13;
-      F3 = F0 * F2;
-      F2 = F3 * F5;
-      F13 = F2 * F7, R7 = DM(16, I3);
-      F13 = F13 + F13, R0 = DM(-30, I3);
-      F3 = F6 + F13;
-      F13 = F2 * F7, R7 = DM(0, I4);
-      F13 = F13 + F13, DM(-32, I3) = R3;
-      F3 = F0 + F13, R13 = DM(-28, I3);
-      F0 = F2 * F7, R7 = DM(-26, I3);
-      F5 = F0 + F0, DM(-30, I3) = R3;
-      F3 = F13 + F5;
-      F13 = F1 * F2, DM(-28, I3) = R3;
-      F5 = F13 + F13, R6 = DM(6, I3);
-      F5 = F5 + F7, R7 = DM(-8, I3);
-      F13 = F13 + F11, DM(-26, I3) = R5;
-      F3 = F7 - F13, R7 = DM(2, I3);
-      F11 = F3 * F6, DM(-24, I3) = R13;
-      F6 = F11 + F13, R0 = DM(-22, I3);
-      F11 = F13 * F7, R5 = DM(22, I3);
-      F11 = CLIP F11 BY F12, DM(-8, I3) = R6;
-      F13 = F11 - F0, DM(-22, I3) = R11;
-      R2 = DM(-20, I3);
-      F5 = F2 * F5;
-      F13 = F5 + F13;
+      F11 = F11 + F11;
+      F6 = F2 * F5, F5 = F11 - F13;
+      F14 = F4 * F0, DM(-28, I3) = R5;
+      F5 = F3 * F6, R11 = DM(-26, I3);
+      F2 = F6 * F4, DM(0, I4) = R14;
+      F4 = CLIP F11 BY F8, R6 = DM(-6, I3);
+      F0 = F4 * F4, R3 = DM(-10, I3);
+      F3 = F3 * F6, R12 = DM(26, I3);
+      F9 = F0 + F12, R14 = DM(24, I3);
+      F9 = F9 * F0, R4 = DM(30, I3);
+      F13 = F0 * F4, F4 = F9 + F14, R9 = DM(28, I3);
+      F9 = F3 * F4, F6 = F9 + F13, R12 = DM(24, I3);
+      F13 = F0 * F6;
+      F12 = F13 + F12;
+      F13 = F3 * F5, F0 = F9 + F12;
+      F6 = RECIPS F0;
+      F14 = F0 * F6, F5 = F11 + F13;
+      F13 = F10 - F14;
+      F6 = F13 * F6;
+      F14 = F0 * F6;
+      F9 = F10 - F14;
+      F0 = F6 * F9;
+      F2 = F2 * F3;
+      F3 = F0 * F12;
+      F13 = F3 * F5;
+      F9 = F13 + F13;
+      F11 = F9 - F11, R6 = DM(20, I3);
+      F3 = F2 * F3, R9 = DM(-24, I3);
+      F0 = F0 * F4, R14 = DM(-8, I3);
+      F5 = F0 * F5, DM(-26, I3) = R11;
+      F4 = F0 * F2;
+      F0 = F13 - F14;
+      F12 = F0 * F6;
+      F9 = F3 * F6, F6 = F9 - F12;
+      F0 = F9 + F7, R2 = DM(14, I3);
+      F14 = RECIPS F0;
+      F12 = F14 * F0, R11 = DM(-32, I3);
+      F12 = F10 - F12;
+      F0 = F14 * F12;
+      F6 = F0 * F6;
+      F12 = F2 * F6, R2 = DM(16, I3);
+      F14 = F12 + F12, R12 = DM(-30, I3);
+      F0 = F11 + F14;
+      F9 = F6 * F2, R2 = DM(0, I4);
+      F9 = F9 + F9, DM(-32, I3) = R0;
+      F11 = F2 * F6, F14 = F9 + F12, R9 = DM(-28, I3);
+      F12 = F11 + F11, R0 = DM(-26, I3);
+      F11 = F9 + F12, DM(-30, I3) = R14;
+      F9 = F6 * F3, DM(-28, I3) = R11;
+      F11 = F9 + F9, R6 = DM(6, I3);
+      F3 = F11 + F0, R11 = DM(-8, I3);
+      F0 = F9 + F13, DM(-26, I3) = R3;
+      F3 = F11 - F0, R2 = DM(2, I3);
+      F14 = F3 * F6, DM(-24, I3) = R0;
+      F11 = F0 + F14, R14 = DM(-22, I3);
+      F2 = F0 * F2, R0 = DM(22, I3);
+      F9 = CLIP F2 BY F1, R6 = DM(-20, I3);
+      F14 = F0 * F6, F3 = F9 - F14, DM(-8, I3) = R11;
+      F13 = F3 + F14, DM(-22, I3) = R9;
       DM(-20, I3) = R13;
       DM(I4, M4) = R13;
       R15 = R15 - 1;
-      IF NE JUMP 0xbeffe8;                   // -> wr_va_ladder_221.
+      IF NE JUMP 0xbeffe3;                   // -> wr_va_ladder_221.
       BIT CLR MODE1 0x200000;
       NOP;
       NOP;
@@ -4673,7 +4669,7 @@ wr_va_halfband_222.:
       F10 = F8 + F13;
       DM(I2, M4) = R10;
       R15 = R15 - 1;
-      IF NE JUMP 0xbf0230;                   // -> wr_va_halfband_222.
+      IF NE JUMP 0xbf0222;                   // -> wr_va_halfband_222.
       BIT CLR MODE1 0x200000;
       NOP;
       NOP;
@@ -4983,7 +4979,7 @@ wr_va_halfband_222.:
       DM(I2, M6) = F0;
       R12 = 0x49800000;
       COMP(R2, R12);
-      IF LT JUMP 0xbf043b;                   // -> wr_va_else_223.
+      IF LT JUMP 0xbf042d;                   // -> wr_va_else_223.
       R12 = LSHIFT R9 BY 9;
       R11 = 0x20098400;
       R12 = R11 + R12;
@@ -5002,13 +4998,13 @@ wr_va_halfband_222.:
 wr_va_loop_224.:
       DM(I4, M6) = F1;
       R15 = R15 - 1;
-      IF NE JUMP 0xbf0436;                   // -> wr_va_loop_224.
+      IF NE JUMP 0xbf0428;                   // -> wr_va_loop_224.
 .GLOBAL wr_va_else_223.;
 wr_va_else_223.:
       R8 = DM(0x2e6414);
       R12 = 0x2;
       COMP(R8, R12);
-      IF LT JUMP 0xbf05be;                   // -> wr_va_else_225.
+      IF LT JUMP 0xbf05b0;                   // -> wr_va_else_225.
       R9 = DM(0x2e6420);
       R12 = LSHIFT R9 BY 9;
       R11 = 0x200984a8;
@@ -5291,7 +5287,7 @@ wr_va_else_223.:
       DM(I2, M6) = F0;
       R12 = 0x49800000;
       COMP(R2, R12);
-      IF LT JUMP 0xbf05be;                   // -> wr_va_else_226.
+      IF LT JUMP 0xbf05b0;                   // -> wr_va_else_226.
       R12 = LSHIFT R9 BY 9;
       R11 = 0x20098400;
       R12 = R11 + R12;
@@ -5310,7 +5306,7 @@ wr_va_else_223.:
 wr_va_loop_227.:
       DM(I4, M6) = F1;
       R15 = R15 - 1;
-      IF NE JUMP 0xbf05b9;                   // -> wr_va_loop_227.
+      IF NE JUMP 0xbf05ab;                   // -> wr_va_loop_227.
 .GLOBAL wr_va_else_226.;
 wr_va_else_226.:
 .GLOBAL wr_va_else_225.;
@@ -5336,7 +5332,7 @@ wr_va_sub_exp2.:
       R12 = 0x0;
       F14 = FLOAT R13 BY R12;
       COMP(F0, F14);
-      IF GE JUMP 0xbf05ef;                   // -> wr_va_else_228.
+      IF GE JUMP 0xbf05e1;                   // -> wr_va_else_228.
       R12 = 0x1;
       R13 = R13 - R12;
       R12 = 0x0;
@@ -5367,7 +5363,7 @@ wr_va_else_228.:
 .GLOBAL wr_va_sub_edge.;
 wr_va_sub_edge.:
       COMP(F1, F6);
-      IF NE JUMP 0xbf062a;                   // -> wr_va_else_229.
+      IF NE JUMP 0xbf061c;                   // -> wr_va_else_229.
       F0 = F0 - F6;
       F11 = F0 * F5;
       R13 = DM(17, I3);
@@ -5376,7 +5372,7 @@ wr_va_sub_edge.:
       R8 = DM(12, I3);
       R9 = DM(13, I3);
       R1 = DM(10, I3);
-      JUMP 0xbf0639;                         // -> wr_va_fi_230.
+      JUMP 0xbf062b;                         // -> wr_va_fi_230.
 .GLOBAL wr_va_else_229.;
 wr_va_else_229.:
       F11 = F0 - F1;
