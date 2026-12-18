@@ -98,45 +98,10 @@ def _chunks() -> list[tuple[int, bytes, str]]:
     if "mfx_chunk" in SPEC:
         out.append((SPEC["mfx_chunk"]["load"], bytes.fromhex(SPEC["mfx_chunk"]["code"]),
                     "the Monomachine effects' FLTR-list shims, list and names (docs/mfx.md)"))
-    # quasmod 1.0: no Machinedrum, so no MD screen graphics chunk (MD OS 1.63 is no longer read)
-    out.append(_tables())
+    # quasmod 1.0: no Machinedrum (no MD screen graphics chunk, MD OS 1.63 no longer read) and no table chunk:
+    # its tables were the Machinedrum's, the Monomachine's and the effects'. Without one, link.c's tbl_bytes()
+    # finds no TABLE_MAGIC and sends nothing (smp_tables -1)
     return out
-
-
-def _tables() -> tuple[int, bytes, str]:
-    """v0.26: the tables the ColdFire sends the DSP at power-on (csrc/sampler/link.c,
-    K_TABLES): the Machinedrum's (and the Monomachine's) from the owner's own firmware
-    files, read now (never committed): TABLE_MAGIC, the length, then the bytes."""
-    import struct
-    from ..sampler import machines as SM
-    data = b""                                 # quasmod 1.0: no Machinedrum tables (and the front door fills none)
-    # v0.640: then the Monomachine effects' (dnfw.waverider.dsp.efx_tables_bytes), at EFX_TABLES_OFF
-    from ..waverider import dsp as _dsp
-    data += bytes(_dsp.EFX_TABLES_OFF - len(data)) + _dsp.efx_tables_bytes()
-    # 0.648-t17: then SWAVE's (dnfw.waverider.dsp.sw_tables_bytes), at SW_TABLES_DDR
-    sw_off = _dsp.EFX_TABLES_OFF + _dsp.SW_TABLES_DDR - _dsp.MFX2_TABLES_DDR
-    assert len(data) <= sw_off
-    # quasmod 1.0: SWAVE is out, so nothing there (the EQ and SRR's address stays put)
-    # 0.648-t18: then MNM DLY's EQ and SRR (dnfw.waverider.dsp.eqs_tables_bytes), at EQS_TABLES_DDR
-    eq_off = _dsp.EFX_TABLES_OFF + _dsp.EQS_TABLES_DDR - _dsp.MFX2_TABLES_DDR
-    assert len(data) <= eq_off
-    data += bytes(eq_off - len(data)) + _dsp.eqs_tables_bytes()
-    if len(data) > SM.TABLE_ROOM - 512:
-        raise ModError(f"the tables ({len(data):,} B) do not fit the DSP's table area")
-    return (SM.TABLE_LOAD, struct.pack("<II", SM.TABLE_MAGIC, len(data)) + data,
-            "the Machinedrum's and Monomachine's tables, sent to the DSP at power-on (v0.26)")
-
-
-def _md_ui() -> tuple[int, bytes, str] | None:
-    """v0.20: the Machinedrum's screen graphics for PERC's page (csrc/waverider/md_page.c),
-    read from the owner's MD OS 1.63 now (dnfw.md.ui; never committed). Without it the page
-    is drawn as before."""
-    from ..md import rom as md_rom, ui as md_ui
-    from ..waverider import pages
-    if not md_rom.available():
-        return None
-    return (pages.MDUI_LOAD, md_ui.blob(),
-            "the Machinedrum's knob, pointers, clip and fonts (read from your MD OS, v0.20)")
 
 
 def ram() -> list[Extent]:

@@ -314,14 +314,6 @@ class DspError(ValueError):
     pass
 
 
-def fmap16() -> bytes:
-    """the relocated filter map: [-1] and types 0..15 as stock reads them, but the Monomachine
-    effects' types (dnfw.mfx.program FIRST..LAST), which read 0: no stock filter on their tracks."""
-    from ..mfx import program as MX
-    table = [0 if MX.FIRST <= t <= MX.LAST else FMAP_STOCK16[1 + t] for t in range(FMAP_TYPES)]
-    return struct.pack(f"<{1 + FMAP_TYPES}I", FMAP_STOCK16[0], *table)
-
-
 def lookup16() -> bytes:
     """the relocated machine lookup: [-1] = 0, then type -> engine slot: the stock five
     and ours as themselves, the sample machines (8..12) to 5 -- PERC's slot, so the stock
@@ -359,9 +351,8 @@ def objects() -> dict[str, bytes]:
     spec = _code()
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
-                         "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "fmap_ptr", "ping",
-                         "pvmix", "pvmix_jump", "mfx2", "mfx2_jump", "mfx2_site_stock",
-                         "mfx2z", "mfx2z_jump", "mfx2z_site_stock", "mfx2e", "lp0")}
+                         "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "ping",
+                         "pvmix", "pvmix_jump", "lp0")}   # quasmod 1.0: no effects (mfx2*) and no filter map
 
 
 def pvmix_object() -> bytes:
@@ -387,11 +378,7 @@ def spans() -> list[tuple[str, int, bytes]]:
     end), so the region is written end to end and every code object is followed by
     at least 64 bytes of zeros (a zero word is a NOP)."""
     obj = objects()
-    from ..mfx2 import program as M2
     from ..sampler import program as SP
-    if not (REGION[0] <= M2.INJ_BASE and M2.injection_address(15) + 32 * 4 <= STATE_DM
-            and 1 << M2.INJ_SHIFT == 32 * 4):
-        raise DspError("routed blocks overlap stock data or the PERC save area")
     if not (SMP_DEC_DM + 16 * SP.DEC_STRIDE <= SP.RELATCH
             and SP.RELATCH + 16 * SP.RELATCH_WORDS * 4 <= SP.PHASE_ROWS
             and SP.PHASE_END <= PING_CODE_DM):
@@ -400,19 +387,16 @@ def spans() -> list[tuple[str, int, bytes]]:
         from ..sampler import stereo as ST
         # T8: only unused, boot-zeroed padding may hold the hot stereo saves.
         # PING_T_DM is still RING MOD scratch despite its historical name.
-        misc_end = MFX2_MISC_DM + 4 * len(M2.X_NAMES)
-        if not (PING_CODE_DM + len(obj["ping"]) + 64 <= MFX2_MISC_DM
-                and misc_end <= ST.HOT_L1 < ST.HOT_L1 + ST.HOT_BYTES <= MFX_SCRATCH_DM):
-            raise DspError("stereo hot L1 state overlaps shared-tail code, MFX2 words or RING MOD scratch")
+        if not (PING_CODE_DM + len(obj["ping"]) + 64 <= ST.HOT_L1 < ST.HOT_L1 + ST.HOT_BYTES <= MFX_SCRATCH_DM):
+            raise DspError("stereo hot L1 state overlaps the shared-tail code")   # quasmod 1.0: no effects' words
     raw = [
-        ("routed blocks: 16 tracks x 32 samples (zeros)", REGION[0], b""),
+        ("the region's start (was the routed blocks; quasmod 1.0: no routing)", REGION[0], b""),
         ("state: save area, PERC scratch, idle_load's counters (zeros)", STATE_DM, bytes(STATE_BYTES)),
         ("PERC state: 16 voices x 128 bytes (zeros)", PERC_STATE_DM, bytes(16 * PERC_STATE_STRIDE)),
         ("idle_load.asm (wr_idle)", IDLE_DM, obj["idle_load"]),
         ("block_count.asm (wr_count)", COUNT_DM, obj["block_count"]),
         ("entry_mark.asm (wr_emark)", EMARK_DM, obj["entry_mark"]),
         ("machine lookup, 16 types ([-1] guard, then the table; v0.13)", LOOKUP16_DM - 4, lookup16()),
-        ("filter map, 16 types ([-1] as stock's, then the table; v0.632)", FMAP16_DM - 4, fmap16()),
         ("sample machines' state: 16 voices x 128 bytes (zeros)", SMP_STATE_DM, bytes(16 * SMP_STATE_STRIDE)),
         ("sample machines' scratch (zeros)", SMP_SCRATCH_DM, bytes(0x100)),
         ("the recorder's staging block: 32 floats (zeros)", SMP_STAGE_DM, bytes(0x80)),
@@ -462,12 +446,7 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
         ("PERC tables", PERC_TABLES_DDR, _perc_tables()),
         ("the DT2 sample reader's coefficients (from the owner's DT2 image; v0.18)", SMP_TABLES_DDR,
          _smp_tables()),
-        ("Machinedrum sine and tables (zeros: the DSP decodes them; v0.24)", MD_TABLES_DDR,
-         bytes(_md_core().TABLE_LAYOUT[_md_core().SHIPPED][0])),
-        # v0.26: what ships (the host's pitch table and zpack) comes over the fast link from
-        # the ColdFire at power-on (dnfw.mods.waverider's table chunk): not in this stream
-        ("Machinedrum P-I delay lines: 16 slots x 8 KB (zeros; v0.32)", MD_DELAY_DDR,
-         bytes(16 * _md_core().PI_DELAY_STRIDE)),
+        # quasmod 1.0: no Machinedrum, so no MD tables or P-I delay lines
         ("sample pool: its empty directory's magic and count (v0.17: no test sounds; the +Drive's load in)",
          SMP_POOL_DDR, _smp_pool()[:8]),
         ("sample pool: the rest of its directory and names (zeros)", SMP_POOL_DDR + 8,
@@ -560,9 +539,6 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
     out = []
     for what, name, at, span in (("perc.asm (wr_perc), in L2", "perc", PERC_L2_LOAD, PERC_L2_SPAN),
                                  ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
-                                 ("mfx2.asm (wr_m2_entry), in L2 (v0.636)", "mfx2", MFX2_L2_LOAD, MFX2_L2_SPAN),
-                                 ("mfx2z.asm (wr_m2_zero), in L2 (v0.642)", "mfx2z", MFX2Z_L2_LOAD, MFX2Z_L2_SPAN),
-                                 ("mfx2e.asm (wr_m2e_eqs), in L2 (0.648-t18)", "mfx2e", MFX2E_L2_LOAD, MFX2E_L2_SPAN),
                                  ("lp0.asm (lp0_cmd, the fast link's receiver), in L2", "lp0", LP0_L2_LOAD, LP0_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
@@ -577,12 +553,9 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
             raise DspError(f"{name}.asm ({len(code)} bytes) leaves fewer than 64 bytes of its L2 span")
         out.append((what, at, code + bytes(span - len(code))))
     # v0.32: the voices' working state (zeros)
-    out.append(("Machinedrum voices: 16 slots x 1 KB, in L2 (zeros; v0.32)", MD_STATE_L2,
-                bytes(16 * _md_core().MD_STRIDE)))
-    out.append(("Monomachine scratch and the voice order, in L2 (zeros; v0.32)", MNM_SCRATCH_L2,
+    # quasmod 1.0: no Machinedrum voices or DPRO tables; the scratch keeps the voice order the sample machines read
+    out.append(("the front door's scratch and the voice order, in L2 (zeros; v0.32)", MNM_SCRATCH_L2,
                 bytes(MNM_SCRATCH_BYTES)))
-    out.append(("the DPRO tables' room in L2 (zeros, filled by the build; v0.36)", MNM_DT_L2,
-                bytes(MNM_DT_BYTES)))
     out.append(("the main mix's tap for the recorder's MAIN, in L2 (zeros; v0.37)", MAIN_TAP_L2,
                 bytes(MAIN_TAP_BYTES)))
     if _smp_types.STEREO:                       # stereo stage 3: the R pass's code and its data (zeros)
@@ -676,15 +649,8 @@ def runtime_ddr() -> list[tuple[str, int, int]]:
     v0.642 doubled the effects' rooms (BUF_STRIDE 0x20000 -> 0x40000); checked here, they end at 0x81800000,
     far below the pool (0x84000000). The effects' tables and the route record sit in rooms the pool keeps for
     them (TABLE_AREA, its directory page at +0xF40), not in its sample frames"""
-    from ..mfx2 import program as _P2
-    from ..mfx import program as _P1
     from ..sampler import machines as _SM
-    return [
-        ("the effects' rooms (MNM DLY / CHORUS / FLANGER / REVERB lines, routed-in blocks), 16 tracks",
-         MFX2_BUF_DDR, MFX2_BUF_DDR + 16 * _P2.BUF_STRIDE),
-        ("RING MOD's program's rooms (dnfw.mfx.program, inside the effects' rooms: it writes none of them now)",
-         MFX_BUF_DDR, MFX_BUF_DDR + 16 * _P1.BUF_STRIDE),
-        ("the Machinedrum P-I delay lines, 16 slots", MD_DELAY_DDR, MD_DELAY_DDR + 16 * _md_core().PI_DELAY_STRIDE),
+    return [                                    # quasmod 1.0: no effects' rooms, no Machinedrum lines
         ("the sample pool (its directory, the samples of bank A, the recordings, the slice and table areas)",
          SMP_POOL_DDR, SMP_POOL_DDR + _SM.POOL_BYTES),
     ]
@@ -703,10 +669,6 @@ def check_runtime_ddr() -> None:
         for pw, plo, phi in pool:
             if (what, lo, hi) != (pw, plo, phi) and lo < phi and plo < hi:
                 raise DspError(f"{what} ({lo:#x}..{hi:#x}) overlaps {pw} ({plo:#x}..{phi:#x})")
-    md = [r for r in regs if r[1] == MD_DELAY_DDR][0]
-    fx = regs[0]
-    if fx[1] < md[2] and md[1] < fx[2]:
-        raise DspError(f"{fx[0]} overlaps {md[0]}")
 
 
 def placements() -> list[dict]:
@@ -722,10 +684,6 @@ def placements() -> list[dict]:
                      f"{LOOKUP16_DM:#x} (16 types)",
              "load_address": f"{sw_to_load(LOOKUP_SITE_SW):#010x}", "bytes": 6,
              "stock": sharc_object.load_bytes(LOOKUP_SITE_STOCK).hex(), "new": obj["lookup_ptr"].hex()},
-            {"what": f"patch: the filter map's base at sw {FMAP_SITE_SW:#x}, I5 = 0x25d728 -> "
-                     f"{FMAP16_DM:#x} (16 types; the effects' read 0)",
-             "load_address": f"{sw_to_load(FMAP_SITE_SW):#010x}", "bytes": 6,
-             "stock": sharc_object.load_bytes(FMAP_SITE_STOCK).hex(), "new": obj["fmap_ptr"].hex()},
             {"what": f"patch: the idle loop's back edge at sw {IDLE_SITE_SW:#x} -> JUMP {IDLE_SW:#x}",
              "load_address": f"{l2_sw_to_load(IDLE_SITE_SW):#010x}", "bytes": len(obj["idle_jump"]),
              "stock": IDLE_SITE_STOCK.hex(), "new": obj["idle_jump"].hex()},
@@ -872,22 +830,6 @@ def section7(stock: bytes) -> bytes:
         raise DspError("sw 0x1c2958 is not the stock `I5 = 0x25d748`")
     if len(obj["lookup_ptr"]) != 6:
         raise DspError("the lookup pointer patch is not one 48-bit instruction")
-    fmap = struct.unpack("<17I", bootstream.read_span(stock, dm_to_load(FMAP_DM - 4), 68))
-    if fmap != FMAP_STOCK16:
-        raise DspError(f"the filter map and what follows it are {fmap}, not stock {FMAP_STOCK16}")
-    if bootstream.read_span(stock, sw_to_load(FMAP_SITE_SW), 6) != sharc_object.load_bytes(FMAP_SITE_STOCK):
-        raise DspError("sw 0x1c2c37 is not the stock `I5 = 0x25d728`")
-    if len(obj["fmap_ptr"]) != 6:
-        raise DspError("the filter map pointer patch is not one 48-bit instruction")
-    if bootstream.read_span(stock, sw_to_load(MFX2_SITE_SW), 6) != obj["mfx2_site_stock"]:
-        raise DspError(f"sw {MFX2_SITE_SW:#x} is not the stock `{MFX2_SITE_STOCK_LINE}` (the effects' JUMP site)")
-    if len(obj["mfx2_jump"]) != 6:
-        raise DspError("the effects' JUMP is not one 48-bit instruction")
-    if bootstream.read_span(stock, sw_to_load(MFX2Z_SITE_SW), 6) != obj["mfx2z_site_stock"]:
-        raise DspError(f"sw {MFX2Z_SITE_SW:#x} is not the stock `{MFX2Z_SITE_STOCK_LINE}` (the routing's first "
-                       "instruction: the sources' zeroing JUMP site)")
-    if len(obj["mfx2z_jump"]) != 6:
-        raise DspError("the sources' zeroing JUMP is not one 48-bit instruction")
     added = spans()
     _check_free(stock, added)
     ddr = ddr_spans()
@@ -900,13 +842,10 @@ def section7(stock: bytes) -> bytes:
         stock, b"".join(_blocks(at, payload) for _, at, payload in added + ddr + l2)))
     bootstream.write_span(out, sw_to_load(ENTRY_SW), entry)
     bootstream.write_span(out, sw_to_load(LOOKUP_SITE_SW), obj["lookup_ptr"])
-    bootstream.write_span(out, sw_to_load(FMAP_SITE_SW), obj["fmap_ptr"])
     bootstream.write_span(out, l2_sw_to_load(IDLE_SITE_SW), obj["idle_jump"])
     bootstream.write_span(out, sw_to_load(CALL_SITE_SW), obj["emark_jump"])
     bootstream.write_span(out, sw_to_load(OUTPUT_SITE_SW), obj["output_jump"])
     bootstream.write_span(out, sw_to_load(PVMIX_SITE_SW), obj["pvmix_jump"])
-    bootstream.write_span(out, sw_to_load(MFX2_SITE_SW), obj["mfx2_jump"])
-    bootstream.write_span(out, sw_to_load(MFX2Z_SITE_SW), obj["mfx2z_jump"])
     if _smp_types.STEREO:  # FR-02: assert every stock hook before patching
         for site, stock_call, ours in stereo_jumps():
             at = sw_to_load(site)
