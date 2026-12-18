@@ -679,6 +679,16 @@ static void waveform(void *c, int slot, int x0, int cy)
         return;
     }
     const u8 *ov = slot >= 1 ? smp_overview(slot - 1) : 0;
+    /* Eugene 2026-12-18 (the first picture shorter, then the scan's taller): as the DT2's
+     * SourcePageView (1.17 4010eebc: its waveform record not ready -> 4010f008, a line), a
+     * sample whose scan is still to come shows the centre line only, then its one picture.
+     * The overview (every 16th frame: its peaks short) only where no scan comes. */
+    extern int smp_analysis(int *pct), smp_analysis_slot(void);
+    int fmt = slot >= 1 ? smp_slot_fmt(slot - 1) : 0;
+    if (ov && (fmt == 1 || fmt == 2) && !(smp_analysis_slot() == slot - 1 && smp_analysis(0) < 0)) {
+        hline(c, x0, x0 + SRC_WAVE_COLUMNS - 1, cy, 0);           /* solid, colour 1 (DT2 40112660) */
+        return;
+    }
     if (!ov) {
         hline(c, x0, x0 + SRC_WAVE_COLUMNS - 1, cy, 1);
         if (smp_lst_open || smp_fb_open)        /* the list over it: the line only, no text cut in half */

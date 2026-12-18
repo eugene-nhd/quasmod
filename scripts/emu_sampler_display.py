@@ -450,8 +450,32 @@ def run(args):
                 assert compare != after, (name, 'controls did not follow the parameter fixtures')
             compare = after
         for addr, data in initial_words.items(): m.write(addr, data)
-        keypress(2); redraw()
+        if 'scan_wait' not in report:
+            # Eugene 2026-12-18, as the DT2's SourcePageView: until the sample's scan is in, the
+            # strip is its centre line only (no shorter first picture). The +Drive held unready
+            # the first time the page opens, so no scan can run, and the slot's length moved by 64
+            # frames, so the finished scan no longer matches it (as a newly chosen sample's).
+            ready_flag = 0x4461B68C
+            previous_ready = m.read(ready_flag, 4)
+            length_at = sm.MIRROR + 8 + 4
+            previous_length = m.read(length_at, 4)
+            m.write(ready_flag, bytes(4))
+            m.write(length_at, struct.pack('<I', struct.unpack('<I', previous_length)[0] - 64))
+            keypress(2); redraw()
+            waiting = shot(name, 'wave-wait', 'Before the scan: the centre line only')
+            m.write(length_at, previous_length)
+            m.write(ready_flag, previous_ready)
+            keypress(2); redraw(); keypress(2); redraw()   # out and back: the page with the scan in
+        else:
+            waiting = None
+            keypress(2); redraw()
         wave = shot(name, 'wave', 'Stereo waveform page')
+        if waiting is not None:
+            in_strip = lambda px: {(x, y) for x, y in px if 25 <= x <= 120 and 20 <= y <= 58}
+            before, after = in_strip(waiting), in_strip(wave)
+            full = [y for y in range(20, 59) if sum((x, y) in before for x in range(25, 121)) >= 90]
+            report['scan_wait'] = {'pixels': len(before), 'waveform_pixels': len(after), 'line_rows': full}
+            assert len(full) == 1 and len(before) * 2 < len(after), ('the line before the scan', report['scan_wait'])
         assert first != wave
         region = lambda x1, x2, y1, y2: sum((x,y) in wave for x in range(x1,x2) for y in range(y1,y2))
         upper_loud, lower_quiet = region(28,44,25,37), region(28,44,41,53)
