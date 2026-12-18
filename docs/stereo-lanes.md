@@ -61,6 +61,25 @@ Traced order of one block (`scripts/sharc_body_order.py`; listing with `scripts/
 - **The reader takes L and R in one pass** from each 32-bit word (now: L, L again on a new note, R: ~6 % extra).
 - Mono voices and the FM voices: untouched (stock's body as it is).
 
+## Who writes the stages' state (B1, traced 2026-12-18)
+
+`scripts/sharc_state_writers.py`, voice 0, all six filter types, the sound's parameters moving every block
+(`docs/data/stereo-state-writers.json`). Every write into a stage's state block, by the routine that made it:
+
+- **Set-up only** (parameters: the same for L and R): the amp's first seven words (`0xb8028c`), base-width's first
+  six (`0xb813e8`), most of Multimode's (`0xb81d6d`), Lowpass 4's low words (`0xb81144`), the EQ's (`0xb81b45`).
+- **The stage only** (history: R's own): e.g. `0x1cdb56` +0x10..0x34, the amp +0x1c..0x28.
+- **The body itself**: `0xb8251b`, `0xb8265b`, `0x1cdb56` +0x0 and +0x4, Multimode +0x28.
+- **Both a helper and the stage** (most of LP4, the EQ, the combs, the DC blocker's +0x60..0x6c, base-width
+  +0x18/0x1c): helpers the per-voice loop calls (`0xb811f1`, `0xb81c8d`, `0xb818c7`, `0xb805d8`, `0xb80b93`,
+  `0xb8135a`) write history words too: resets or interpolation. R must get the same helper calls on its own state,
+  when and as L's voice gets them.
+
+So a plain copy of parameter words is not enough: **the R lane has to make the calls the body makes for that voice,
+decided by the same flags** (B3's real work: the body's per-voice decisions for one lane, about 0x1c9563..0x1c99d0
+and the stage-major loops' flag tests). Calls whose words are pure parameters (the set-ups) can be replaced by a copy
+of those words.
+
 ## Milestones
 
 | | what | done when |
