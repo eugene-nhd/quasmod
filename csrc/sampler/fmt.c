@@ -496,6 +496,41 @@ static void f_slen(int v, char *buf)            /* GRID's LEN: how many slices, 
     put_num(buf, (coarse(v, SMP_SLEN_ID) >> 1) + 1);
 }
 
+/* ep/stretch, SMEAR (De-Pattern's RIFT v0.16..v0.31; dnfw.smear.live._speed): SPD, -4.00..+4.00 (64
+ * frozen, FRZ; within 0.05 of a half: that half); WIN, the grain window's name (live.WIN_NAMES,
+ * k * 7 >> 7); FRZ, OFF / ON (its raw 0..100, ON from SMR_FRZ_ON) */
+static void f_spd(int v, char *buf)
+{
+    int k = coarse(v, SMR_SPD_ID), x = (k - 64) * 400, h = x / 63;   /* x: hundredths x 63 */
+    if (h < -400) h = -400, x = -400 * 63;     /* -4.00 at 0 and 1, as +4.00 at 127 */
+    int m = (h >= 0 ? h + 25 : h - 25) / 50 * 50;
+    if (x - 63 * m < 315 && 63 * m - x < 315)
+        h = m;
+    if (k == 64) {
+        put(buf, "FRZ", 4);
+        return;
+    }
+    int a = h < 0 ? -h : h;
+    buf[0] = h < 0 ? '-' : '+';
+    buf[1] = (char)('0' + a / 100);
+    buf[2] = '.';
+    buf[3] = (char)('0' + a / 10 % 10);
+    buf[4] = (char)('0' + a % 10);
+    buf[5] = 0;
+}
+
+static void f_win(int v, char *buf)
+{
+    static const char *n[7] = {"GAUS", "BHAR", "EXPO", "TRI", "RAMP", "SINC", "RECT"};
+    int k = coarse(v, SMR_WIN_ID) * 7 >> 7;
+    put(buf, n[k > 6 ? 6 : k], 5);
+}
+
+static void f_frz(int v, char *buf)
+{
+    put(buf, ((v >> 8) & 0xFF) >= SMR_FRZ_ON ? "ON" : "OFF", 4);
+}
+
 /* v0.47: the Monomachine's TUNE as a signed knob, -64..+63 (0 in tune, 32 a semitone),
  * not stock's percentage of the record it sits on */
 static void f_mtune(int v, char *buf)
@@ -516,6 +551,9 @@ static void (*const fmt_fns[])(int, char *) = {f_play, f_mode, f_bars, f_seg, f_
                                                f_slce, f_slen, f_mtune};   /* (v0.22: the recorder's are a screen's now) */
 #define NFMT (int)(sizeof fmt_ids / sizeof fmt_ids[0])
 static void *stock_fmt[NFMT] __attribute__((section(".data")));
+/* ep/stretch: SMEAR's WIN and FRZ records' stock formatters (WaveTone's own), put back off SMEAR */
+static const u16 smr_fmt_ids[2] = {SMR_WIN_ID, SMR_FRZ_ID};
+static void *smr_stock_fmt[2] __attribute__((section(".data")));
 static int fmt_saved __attribute__((section(".data"))) = 0;
 
 void smp_fine(int kind);
@@ -527,6 +565,8 @@ void smp_formats(int kind)
     if (!fmt_saved) {
         for (int k = 0; k < NFMT; k++)
             stock_fmt[k] = RECORD_FMT(fmt_ids[k]);
+        for (int k = 0; k < 2; k++)
+            smr_stock_fmt[k] = RECORD_FMT(smr_fmt_ids[k]);
         fmt_saved = 1;
     }
     int smp = SMP_IDX(kind) >= 0;   /* (v0.26: 10.. the Monomachine's) */
@@ -540,11 +580,20 @@ void smp_formats(int kind)
         int slices = fmt_ids[k] == SMP_SLICE_ID || fmt_ids[k] == SMP_SLEN_ID;  /* GRID's, SLICE's */
         if (smp && (!grid_only || kind == SMP_GRID_KIND)
             && (!slices || kind == SMP_GRID_KIND || kind == SMP_SLICE_KIND)
-            && (fmt_ids[k] != SMP_MODE_REC || kind == SMP_WERP_KIND))
+            && (fmt_ids[k] != SMP_MODE_REC || kind == SMP_WERP_KIND)
+            && !(kind == SMP_SMEAR_KIND && (fmt_ids[k] == SMP_PLAY_REC || fmt_ids[k] == SMP_BARS_REC
+                                            || fmt_ids[k] == SMP_SEG_REC)))   /* ep/stretch: SMEAR's own */
             f = (void *)fmt_fns[k];
         RECORD_FMT(fmt_ids[k]) = f;
     }
+    for (int k = 0; k < 2; k++)
+        RECORD_FMT(smr_fmt_ids[k]) = smr_stock_fmt[k];
     smp_fine(kind);
+    if (kind == SMP_SMEAR_KIND) {               /* ep/stretch (RIFT v0.16, v0.22): SMEAR's SPD, WIN, FRZ */
+        RECORD_FMT(SMR_SPD_ID) = (void *)f_spd;
+        RECORD_FMT(SMR_WIN_ID) = (void *)f_win;
+        RECORD_FMT(SMR_FRZ_ID) = (void *)f_frz;
+    }
 }
 
 /* v0.48 (impbox, the owner: "exact dt2"): STRT, LEN and LOOP as the DT2's own controls.
@@ -574,6 +623,8 @@ int smp_fine_mask(int kind)
         return 7;                               /* ONESHOT: STRT, LEN, LOOP */
     if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND)
         return 3;                               /* STRT, LEN */
+    if (kind == SMP_SMEAR_KIND)                 /* ep/stretch (RIFT v0.29): SMEAR's STRT and SIZE, read against 120 */
+        return 3;
     return 0;
 }
 

@@ -35,7 +35,7 @@ static const msel_logo_t *msel_logo_of(void *view)
 {
     int col = *(const int *)((const char *)view + 424);
     int t = MSEL_CURSOR_TYPE(view);
-    if (col == 0 && t >= 8 && t <= 13)                              /* ONESHOT .. SLICE */
+    if (col == 0 && t >= 8 && t <= 14)                              /* ONESHOT .. SLICE, SMEAR (ep/stretch) */
         return &sample_icon;
     return 0;
 }

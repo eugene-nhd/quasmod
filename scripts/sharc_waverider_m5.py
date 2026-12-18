@@ -97,7 +97,7 @@ TUN1_ZERO = 0x4000              # the frame word for 0 semitones: the sound's ow
 FRAME_COPY = 0x25C48C           # where sw 0x1c2712 copies the frame image
 PERC_L = PL.layout()            # where the build puts PERC (dnfw.waverider.dsp)
 SMP_L = SL.layout()             # and the sample machines (v0.13)
-SMP_RENDERED = tuple(SM.TYPE_OF[n] for n in SM.ENGINED)
+SMP_RENDERED = tuple(SM.TYPE_OF[n] for n in SM.ENGINED if n != "SMEAR")   # ep/stretch: SMEAR is smear.asm's
 
 
 # -- the machine ------------------------------------------------------------------------------
@@ -161,7 +161,10 @@ def init_on(snap, m2mach, image: Image, warm: bool = False):
         from dnfw.md import bench as MDB
         L = PL.layout().md
         for a, w in MDB.table_mem(L).items():
-            if L.tables <= a < L.T[MDK.SHIPPED]:
+            # ep/stretch: not over SMEAR's DDR (dsp.SMEAR_DDR.., the Machinedrum's tables until quasmod 1.0):
+            # with no Machinedrum the DSP fills none of them (40 blocks from power-on leave SMEAR's tables
+            # whole), so the stand-in must not either
+            if L.tables <= a < L.T[MDK.SHIPPED] and not dsp.SMEAR_DDR <= a < dsp.SMEAR_DDR_END:
                 m2.poke(runner.state, a, w)
         m2.poke(runner.state, L.C["fill"], MDK.Z_N)
         # v0.26: and the Digibank stand-in DENS and DDRW read, built (8 s after the tables)
@@ -223,7 +226,7 @@ def load_frames(a) -> list[bytes] | None:
 SKIP_MIX = False
 MIX_FROM, MIX_TO = 0x1C3054, 0x1C3105
 FAST_STEPS = {"voice", "chords", "garbage", "wipe", "slicestatic", "smp", "stock", "mfx", "shft", "gran",
-              "mnm", "frame"}
+              "mnm", "frame", "smear", "mstress"}
 
 
 def _fast(step: str) -> None:
@@ -240,7 +243,7 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
     run on the DSP's memory at that entry); loop entries."""
     state = init
     out = {"machine": [], "amp_in": [], "amp_out": [], "buffers": [], "buffer_bits": [], "t5_inputs": [],
-           "perc": [], "smp": [], "loop_entries": 0, "smp_entries": 0, "setup": []}
+           "perc": [], "smp": [], "smr": [], "loop_entries": 0, "smp_entries": 0, "setup": []}
     instr = wall = 0
     for b in range(blocks):
         tap = {}
@@ -350,6 +353,42 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                      if m["rsl"] >= 0 else [])}
                               for t, m in tap.get("smp_model", {}).items()}
 
+        def at_smear(r):
+            # ep/stretch (RIFT v0.16): smear.asm's entry, smp.asm's tail: the sample machines' outputs, then
+            # SMEAR's model (dnfw.smear.stage run on the DSP's memory here): every track whose mailbox is on,
+            # its buffer; the stage's words; each such track's state in DDR
+            at_after_smp(r)
+            if "smr_model" in tap:
+                return
+            from dnfw.perc.dsl import Mem as _Mem, Prog as _Prog
+            from dnfw.smear import stage as _SG
+            st = r.state
+            S_ = dsp.smear_layout()
+            on = [t for t in range(16) if m2.word(st, S_.mb(t, _SG.MB_ON)) == _SG.MB_MAGIC]
+            mem = _Mem(lambda a, st=st: m2.word(st, a) or 0)
+            pr = _Prog("run", mem=mem)
+            _SG.stage(pr, S_)
+            words = [S_.INIT, S_.CLOCK, S_.LOWN0, S_.LOWN1, S_.LAGE0, S_.LAGE1]
+            tap["smr_words"] = words
+            tap["smr_model"] = {"tracks": {t: [mem.get(tap["bufs"][t] + 4 * k) for k in range(BLOCK)] for t in on},
+                                "words": [mem.get(w) for w in words],
+                                "state": {t: [mem.get(S_.STATE + 512 * t + 4 * k) for k in range(S_.V.STATE_WORDS)]
+                                          for t in on},
+                                "steps": pr.steps}
+
+        def at_after_smear(r):
+            # ep/stretch: the shared tail's entry, smear.asm's tail: SMEAR's outputs, words and states
+            at_after_smp(r)
+            if "smr_model" in tap and "smr_dsp" not in tap:
+                st = r.state
+                S_ = dsp.smear_layout()
+                m_ = tap["smr_model"]
+                tap["smr_dsp"] = {"tracks": {t: [m2.word(st, tap["bufs"][t] + 4 * k) or 0 for k in range(BLOCK)]
+                                             for t in m_["tracks"]},
+                                  "words": [m2.word(st, w) or 0 for w in tap["smr_words"]],
+                                  "state": {t: [m2.word(st, S_.STATE + 512 * t + 4 * k) or 0
+                                                for k in range(S_.V.STATE_WORDS)] for t in m_["state"]}}
+
         def at_resume(r):
             tap["machine"] = [m2.floats(r.state, tap["bufs"][t], BLOCK) for t in range(16)]
 
@@ -371,7 +410,7 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
             out["setup"].append(("none-arm", b, None))
 
         hooks = {m3.DISPATCH: at_dispatch, dsp.PERC_SW: at_loop, dsp.SMP_SW: at_after_perc,
-                 dsp.PING_SW: at_after_smp,
+                 dsp.SMEAR_SW: at_smear, dsp.PING_SW: at_after_smear,   # ep/stretch: smp -> smear -> the tail
                  LOOP_RESUME: at_resume,
                  m3.AMP_STAGE: amp, AMP_RETURN: amp_ret, SETUP_GUARD: guard,
                  SETUP_TABLE_READ: table_read, SETUP_NONE: none_arm}
@@ -413,6 +452,15 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                "out": [V.bits_f32(x) for x in got.get(t, {}).get("out", [])],
                                "rout": [V.bits_f32(x) for x in got.get(t, {}).get("state", [])[SP.STATE_STRIDE // 4:]],
                                "model_steps": model[t]["steps"]} for t in model})
+        sm, sg = tap.get("smr_model"), tap.get("smr_dsp")
+        out["smr"].append(None if sm is None else {
+            "tracks": {t: {"mismatches": sum(1 for x, y in zip(sm["tracks"][t], (sg or {}).get("tracks", {}).get(t, [])) if x != y)
+                           + (0 if sg and t in sg["tracks"] else BLOCK),
+                           "bits": list((sg or {}).get("tracks", {}).get(t, []))} for t in sm["tracks"]},
+            "words_ok": bool(sg) and sm["words"] == sg["words"],
+            "state_mismatches": sum(sum(1 for x, y in zip(sm["state"][t], (sg or {}).get("state", {}).get(t, [])) if x != y)
+                                    for t in sm["state"]),
+            "steps": sm["steps"]})
         instr += res[2]
         state = r
     return {**out, "ok": True, "blocks": blocks, "instructions": instr, "wall_s": round(wall, 1),
@@ -598,7 +646,7 @@ def main(argv=None):
     p.add_argument("--frame-be", help="a frame as the ColdFire holds it at 0x80005e60 (16-bit BE)")
     p.add_argument("--frames", help="a glob of per-block frames (DSP order), sorted")
     p.add_argument("--no-selmap", action="store_true", help="skip selmap (no WSL)")
-    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,stereo,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mfx2,mnm,frame")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
+    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,stereo,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mfx2,mnm,frame,smear,mstress")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
     p.add_argument("--tag", default="", help="names this run's frame WAVs and report: m5_frame_TAG_*.wav, m5_report_TAG.json")
     a = p.parse_args(argv)
     if a.seconds < 2:
@@ -747,6 +795,18 @@ def main(argv=None):
             del sst
             gc.collect()
 
+        if "smear" in steps:
+            _fast("smear")
+            print("\nstep 3s: SMEAR (ep/stretch; De-Pattern's RIFT machine)")
+            results["3s_smear"] = step_smear(warm(), sound, machines)
+            show(results["3s_smear"])
+            gc.collect()
+        if "mstress" in steps:
+            _fast("mstress")
+            print("\nstep 3t: sixteen SMEAR tracks (ep/stretch)")
+            results["3t_mstress"] = step_mstress(warm(), sound, machines)
+            show(results["3t_mstress"])
+            gc.collect()
         if "smp" in steps:
             _fast("smp")
             print("\nstep 3b: the sample machines")
@@ -2054,6 +2114,130 @@ def smp_words(values: dict | None = None) -> dict:
         slot, lo, top = SM.RECORDS[rec]
         out[slot] = (min(top, max(0, x)) + lo) << 8
     return out
+
+
+# -- ep/stretch: SMEAR (De-Pattern's RIFT v0.16..v0.30 runner parts, type 14 here) ---------------------
+SMR = SM.TYPE_OF["SMEAR"]
+
+
+def smr_words(kn: dict) -> dict:
+    """frame slot -> word for SMEAR: smp_words plus the knobs KN {name: 0..127} on their records"""
+    from dnfw.smear import live as SLV
+    vals = {SM.SMEAR_RECORDS[c]: (round(v * SM.SMEAR_TOPS.get(c, SM.RECORDS[SM.SMEAR_RECORDS[c]][2]) / 127)
+                                  if c != "SAMP" else v)
+            for c, v in {**SLV.DEFAULTS, "SAMP": 4, **kn}.items() if c != "TUNE"}
+    return smp_words(vals)
+
+
+def smr_frame(sound, machines, tracks: dict, trig=()) -> bytes:
+    """TRACKS = {t: knobs}: SMEAR on each; TRIG the tracks triggered"""
+    t0 = 0 if 0 in tracks else None
+    f = base_frame(sound, machines, t0=SMR if t0 == 0 else 0, overrides=smr_words(tracks[0]) if t0 == 0 else None,
+                   trigger=False)
+    for t, kn in tracks.items():
+        if t:
+            f.header(FR.MACHINE, t, SMR)
+        f.header(FR.NOTE, t, 0x3C00)
+        for slot, w in smr_words(kn).items():
+            f.param(t, slot, w)
+    for t in trig:
+        f.trigger(t, masks=(34,))
+    return f.to_bytes()
+
+
+def smr_check(rr) -> dict:
+    blocks = [b for b in rr["smr"] if b is not None]
+    mism = sum(v["mismatches"] for b in blocks for v in b["tracks"].values())
+    words = all(b["words_ok"] for b in blocks)
+    st = sum(b["state_mismatches"] for b in blocks)
+    peak = 0.0
+    for b in blocks:
+        for v in b["tracks"].values():
+            for x in v["bits"]:
+                f_ = V.bits_f32(x)
+                if math.isfinite(f_):
+                    peak = max(peak, abs(f_))
+    fin = all(math.isfinite(V.bits_f32(x)) for b in blocks for v in b["tracks"].values() for x in v["bits"])
+    return {"blocks": len(blocks), "out_mismatches": mism, "words_ok": words, "state_mismatches": st,
+            "peak": peak, "finite": fin, "ok": rr["ok"]}
+
+
+def _route_identity(r):
+    """RIFT v0.30: voice v plays track v, as the unit's allocator leaves a fresh kit (TRK_ROUTE left at zero
+    puts every voice on track 0, so SMEAR's one-voice rule would fade every other SMEAR voice)"""
+    for v in range(0, 16, 2):
+        m2.poke(r.state, SM.TRK_ROUTE + 2 * v, v | (v + 1) << 16)
+
+
+def step_smear(init, sound, machines) -> dict:
+    """ep/stretch (RIFT v0.16..v0.30): SMEAR's stage (smear.asm) against its program run on the DSP's own memory
+    each block (dnfw.smear.stage, itself held to live.Voice by test_smear_stage), bit for bit: the keyframe stretch
+    (BLND 0) slower and faster, PLAY, GRN, FRZ, an empty slot; every output, the stage's words and every voice's
+    state; then the one-voice-a-track rule (two notes on one track: the later one stays), with its control"""
+    res = {}
+    n = 60
+    cases = {
+        "stretch (BLND 0), half speed": ({0: dict(BLND=0, SPD=72)}, {0: (1,)}),
+        "stretch (BLND 0), double speed, a fifth up": ({0: dict(BLND=0, SPD=96)}, {0: (1,)}),
+        "PLAY and GRN": ({0: dict(BLND=64, SPD=90), 1: dict(BLND=127, DENS=100, OVLP=90)}, {0: (1,), 1: (2,)}),
+        "three tracks": ({0: dict(BLND=20), 1: dict(BLND=30), 2: dict(BLND=10)}, {0: (1,), 1: (3,), 2: (5, 30)}),
+        "an empty slot": ({0: dict(BLND=64, SAMP=0)}, {0: (1,)}),
+        "FRZ beside a track playing on": ({0: dict(BLND=0, SPD=90, FRZ=127, DENS=127, OVLP=100), 1: dict(BLND=20, SPD=100)},
+                                          {0: (1,), 1: (2,)}),
+    }
+    for name, (tracks, trigs) in cases.items():
+        rr = run_blocks(init, lambda b, tracks=tracks, trigs=trigs: smr_frame(
+            sound, machines, tracks, trig=tuple(t for t, bs in trigs.items() if b in bs)), n,
+            extra_hooks={m3.DISPATCH: _route_identity})
+        c = smr_check(rr)
+        need = name != "an empty slot"
+        c["ok"] = bool(c["ok"] and c["blocks"] >= n - 2 and c["out_mismatches"] == 0 and c["words_ok"]
+                       and c["state_mismatches"] == 0 and c["finite"] and ((c["peak"] > 1e-3) == need))
+        res[name] = c
+        print(f"    smear {name}: {c}", flush=True)
+    checks = {f"{k}: bit-exact (outputs, words, states), finite, {'sounding' if k != 'an empty slot' else 'silent'}": v["ok"]
+              for k, v in res.items()}
+    from dnfw.smear import stage as SG           # noqa: PLC0415
+    for same in (True, False):
+        def hook(r, same=same):
+            m2.poke(r.state, SM.TRK_ROUTE, 0 if same else 1 << 16)
+        tr = {0: dict(BLND=64, SPD=90), 1: dict(BLND=64, SPD=90)}
+        rr = run_blocks(init, lambda b, tr=tr: smr_frame(sound, machines, tr, trig=(0,) if b == 1 else (1,) if b == 20 else ()),
+                        34, extra_hooks={m3.DISPATCH: hook})
+        c = smr_check(rr)
+        blocks = rr.get("smr", [])
+
+        def pk(v, lo, hi):
+            return max((abs(V.bits_f32(x)) for b in blocks[lo:hi] if b for x in b["tracks"].get(v, {}).get("bits", [])
+                        if math.isfinite(V.bits_f32(x))), default=0.0)
+        c.update({"v0_before": pk(0, 10, 20), "v0_after": pk(0, 21, 34), "v1_after": pk(1, 21, 34)})
+        exact = c["ok"] and c["out_mismatches"] == 0 and c["words_ok"] and c["state_mismatches"] == 0 and c["finite"]
+        key = "MONO: two voices on one track" if same else "MONO (control): two tracks"
+        if same:
+            ok = exact and c["v0_before"] > 1e-3 and c["v0_after"] == 0.0 and c["v1_after"] > 1e-3 and SG.MONO
+        else:
+            ok = exact and c["v0_after"] > 1e-3 and c["v1_after"] > 1e-3
+        res[key] = c
+        print(f"    smear {key}: {c}", flush=True)
+        checks[f"{key}: bit-exact; " + ("the first note gone after the second, the second sounding" if same
+                                         else "both notes still sounding")] = ok
+    return {"ok": all(checks.values()), "checks": checks, "numbers": res}
+
+
+def step_mstress(init, sound, machines) -> dict:
+    """ep/stretch (RIFT v0.16): sixteen SMEAR tracks (stretch, PLAY and GRN), a note on the next track every
+    block: every block returns, every buffer finite, the stage bit-exact to its program"""
+    tracks = {t: dict(BLND=(t * 9) % 128, DENS=110, OVLP=110) for t in range(16)}
+    nb = 24
+    rr = run_blocks(init, lambda b: smr_frame(sound, machines, tracks, trig=(b % 16,) if b >= 1 else ()), nb,
+                    extra_hooks={m3.DISPATCH: _route_identity})
+    c = smr_check(rr)
+    fin = rr["ok"] and all(math.isfinite(x) for blk in rr["buffers"] for t in range(16) for x in blk[t])
+    out = {**c, "buffers_finite": fin, "instructions_per_block": rr.get("instructions", 0) // nb}
+    print(f"    mstress: {out}", flush=True)
+    checks = {"every block returns": bool(rr["ok"]), "every buffer finite": bool(fin),
+              "the stage bit-exact to its program": c["out_mismatches"] == 0 and c["words_ok"] and c["state_mismatches"] == 0}
+    return {"ok": all(checks.values()), "checks": checks, "numbers": out}
 
 
 def smp_series(run, t) -> list[float]:

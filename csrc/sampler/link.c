@@ -767,7 +767,7 @@ static void load_order(void)
     if (L_KIT)
         for (int t = 0; t < 16; t++) {
             int ty = L_TYPE(t), s = smp_samp_of(t);
-            if (ty < 8 || ty > 13 || s < 1 || s > POOL_SLOTS || taken[s - 1])
+            if (ty < 8 || ty > 14 || s < 1 || s > POOL_SLOTS || taken[s - 1])
                 continue;
             taken[s - 1] = 1;
             smp_l_order[n++] = (u8)(s - 1);
@@ -777,7 +777,7 @@ static void load_order(void)
         for (u32 t = 0; t < 16u; t++) {
             int ty = L_TYPE(t);
             u32 tr = L_PTRACK(pat, t);
-            if (ty < 8 || ty > 13 || !tr)
+            if (ty < 8 || ty > 14 || !tr)
                 continue;
             int len = L_PTRACK_LEN(tr);
             for (int step = 0; step < len && step < 64; step++) {
@@ -3472,7 +3472,7 @@ static void snap_slots(void)
 {
     for (u32 b = 0; b < 16; b++) {
         u8 *snd = VOICE_SOUND(b);
-        if (!snd || snd[SOUND_TYPE] < 8 || snd[SOUND_TYPE] > 13)
+        if (!snd || snd[SOUND_TYPE] < 8 || snd[SOUND_TYPE] > 14)   /* ep/stretch: 14 SMEAR */
             continue;
         u16 s = *TARGET_CELL(b, SAMP_SLOT);
         *MIRROR_CELL(b, SAMP_SLOT) = s;
@@ -3509,7 +3509,7 @@ void smp_mod_apply(void *mirror)
         u8 *snd = VOICE_SOUND(b);
         if (!snd)
             continue;
-        if (snd[SOUND_TYPE] < 8 || snd[SOUND_TYPE] > 13)
+        if (snd[SOUND_TYPE] < 8 || snd[SOUND_TYPE] > 14)   /* ep/stretch: 14 SMEAR */
             continue;                           /* not a sample machine */
         u32 set = *TARGET_CELL(b, SAMP_SLOT) >> 8;   /* the sound's or the lock's: 0 OFF, k: slot k - 1 */
         volatile u16 *cell = MIRROR_CELL(b, SAMP_SLOT);

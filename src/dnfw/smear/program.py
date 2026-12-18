@@ -121,7 +121,11 @@ def fetch(p: Prog, d: int, k: int, base: int, fmt: int, t: int, ii: int) -> None
         p.ldi(d, 0, ii)
 
     def i16():
-        p.lsh(12, k, 1)
+        # ep/stretch: a stereo sample (format 2, int16 L R interleaved: quasmod's stereo) is read as its
+        # left channel, 4 bytes a frame; int16 mono 2 (the word at FMT is 2 only for stereo)
+        p.ld(12, fmt)
+        p.iconst(t, 2)
+        p.if_(12, "EQ", t, lambda: p.lsh(12, k, 2), lambda: p.lsh(12, k, 1), kind="i")
         p.iop(t, base, "+", 12)                 # the frame's byte address
         p.iconst(12, -4)
         p.iop(12, t, "AND", 12)

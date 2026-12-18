@@ -56,7 +56,8 @@ class SLayout:
         self.ISTEP = scr + 36                   # the power-on work's next part (while INIT is INIT_BUSY)
         self.LSAVE = scr + 40                   # L0, L3, L5 as found (3 words)
         self.FADE, self.MT, self.MU = scr + 52, scr + 56, scr + 60   # RIFT v0.29: mono (_mono)
-        self.scr_end = scr + 64
+        self.PEND = scr + 64                    # ep/stretch: notes struck on a block the guard left out (bit t)
+        self.scr_end = scr + 68
         self.MBOX, self.STATE, self.QSIN, self.BUFFERS = mbox, state, qsin, buffers
         n = 4 * P.N                             # WIN at TABLES, then the transform's tables; PAIRS apart (loaded)
         fft = FT.Tabs(pairs if pairs is not None else tables + n + FT.T_PAIRS, tables + n + FT.T_TWF,
@@ -153,6 +154,24 @@ def _track(p: Prog, S: SLayout) -> None:
                       ("BASE", MB_BASE), ("FMT", MB_FMT)):
             p.ldi(0, mw, 4)
             p.st(getattr(V, w), 0)
+        if S.COST is not None and not p.run:
+            # ep/stretch: a note the guard left out on an earlier block is this block's (our guard has no
+            # keep_struck, RIFT v0.43's): its bit in PEND makes TRIG 1 once, then is cleared
+            p.ld(0, S.PEND)
+            p.iconst(1, 1)
+            p.ld(9, S.T)
+            _shl_by(p, 1, 9)
+            p.iop(2, 0, "AND", 1)
+
+            def pending():
+                p.iconst(3, 1)
+                p.st(V.TRIG, 3)
+                p.sti(MB_TRIG, 4, 3)            # (the lane and the guard's floor read it from the mailbox)
+                p.iconst(12, -1)
+                p.iop(12, 12, "-", 1)           # ~bit
+                p.iop(0, 0, "AND", 12)
+                p.st(S.PEND, 0)
+            p.ifz(2, "NE", pending)
         p.ld(0, S.CLOCK)
         p.st(V.CLOCK, 0)
         p.ldi(0, MB_TRIG, 4)
@@ -192,7 +211,7 @@ def _track(p: Prog, S: SLayout) -> None:
             p.ldi(9, 0, 5, "this track's last cost")
             p.iconst(10, 0)
             p.iop(9, 9, "MAX", 10)
-            p.iconst(10, G.COST_CAP)
+            p.iconst(10, COST_CAP)
             p.iop(9, 9, "MIN", 10)
             p.lsh(10, 9, -1)
             p.iop(9, 10, "+", 9)                # x 1.5
@@ -206,7 +225,7 @@ def _track(p: Prog, S: SLayout) -> None:
             p.iconst(12, 1)
             p.e("R12 = LSHIFT R12 BY R11;")
             p.iop(10, 10, "AND", 12)
-            p.iconst(11, G.IDLE_FLOOR)
+            p.iconst(11, IDLE_FLOOR)
             p.ifz(10, "NE", lambda: p.iconst(11, SMR_FLOOR))
             p.iop(9, 9, "MAX", 11)
             # RIFT v0.18 (the owner's unit: a VOC note, a burst, then silence until a reboot): a voice
@@ -254,15 +273,14 @@ def _track(p: Prog, S: SLayout) -> None:
             # RIFT v0.34 (the v0.33 re-cut review's R-B3): a note struck this block is kept for the next, as
             # guard.skipped() keeps every other machine's; v0.43 (v0.42's review, G-C1): by the same rule, up to
             # KEEP_MAX blocks in a row (guard.keep_struck), not once
-            from ..perc.program import TRIG_WORD as _TW
-            p.ld(8, _TW)
-            p.lsh(8, 8, -16)
-            p.iop(8, 8, "AND", 10)
-            G.keep_struck(p)
-            if G.FAIR_TURNS:
-                p.ld(8, G.LASTSKIP)             # RIFT v0.35 (the v0.34 review's C3): and its turn, as skipped()'s
+            # ep/stretch: our guard has no keep_struck; the note is kept in PEND (read at the next block)
+            p.ld(8, V.TRIG)
+
+            def keep():
+                p.ld(8, S.PEND)
                 p.iop(8, 8, "OR", 10)
-                p.st(G.LASTSKIP, 8)
+                p.st(S.PEND, 8)
+            p.ifz(8, "NE", keep)
             _zero_out(p, V)
             p.place(done)
         p.ifz(0, "GT", play, lambda: _zero_out(p, V))
@@ -326,6 +344,9 @@ def _track(p: Prog, S: SLayout) -> None:
 
 # RIFT v0.18: a VOC lane's worst block on the unit, cycles: instructions + 0.95 x (4 L2 + 10 DDR)
 # accesses, measured in the runner over a hop (scripts/sharc_waverider_m5.py step smrcost holds it)
+# ep/stretch: RIFT's guard words our guard (dnfw.perc.guard) does not have, at RIFT's values
+COST_CAP = 200_000                 # a slot's cost word read as this at most (RIFT guard.COST_CAP)
+IDLE_FLOOR = 12_000                # a slot no note triggers this block (RIFT v0.27, guard.IDLE_FLOOR)
 SMR_FLOOR = 74_000                 # RIFT v0.28: a SMEAR voice's least cost on its trigger block: GRN at DENS and OVLP 127, 70,438 (rcost), and 5 % (QA's review, C3)
 VOC_PEAK = 270_000
 
@@ -472,7 +493,7 @@ def stage(p: Prog, S: SLayout) -> None:
                 p.seti(1, 9)
                 p.loop_r(15, n // 4, lambda: p.stpost(1, 0))
             p.iconst(0, 0)
-            for w in (S.CLOCK, S.LOWN0, S.LOWN1, S.LAGE0, S.LAGE1):
+            for w in (S.CLOCK, S.LOWN0, S.LOWN1, S.LAGE0, S.LAGE1, S.PEND):
                 p.st(w, 0)
             p.iconst(1, INIT_MAGIC)
             p.st(S.INIT, 1)
@@ -548,7 +569,7 @@ def program(S: SLayout, next_sw: int, prefix: str = "smr") -> str:
     stage(p, S)
     for k, r in enumerate(("L0", "L3", "L5")):
         p.e(f"{r} = DM({S.LSAVE + 4 * k:#x});", "given back")
-    p.e(f"JUMP {next_sw:#x};", "fascia.asm's wr_fsc")
+    p.e(f"JUMP {next_sw:#x};", "ep/stretch: the shared tail (ping.asm's wr_ping)")
     p.emit_subs()
     p.raw(".wr_smr..end:")
     return "\n".join(p.lines) + "\n"

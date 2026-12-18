@@ -89,7 +89,7 @@ wr_pk_else_3.:
       JUMP 0xbe00c4;                         // -> wr_pk_fi_8.
 .GLOBAL wr_pk_else_7.;
 wr_pk_else_7.:
-      R12 = 0xe;
+      R12 = 0xf;
       COMP(R2, R12);
       IF GE JUMP 0xbe00c0;                   // -> wr_pk_else_9.
       R4 = 0x0;
@@ -455,7 +455,7 @@ wr_pk_else_38.:
       R12 = 0x8;
       COMP(R2, R12);
       IF LT JUMP 0xbe035a;                   // -> wr_pk_else_39.
-      R12 = 0xd;
+      R12 = 0xe;
       COMP(R2, R12);
       IF GT JUMP 0xbe035a;                   // -> wr_pk_else_40.
       R14 = 0x1;

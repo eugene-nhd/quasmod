@@ -72,8 +72,10 @@ def test_sample_slides_are_continuous_only():
     or segment controls (taken at the note)"""
     from dnfw.sampler import machines as SM
     choices = {41, 43, 29, 31, 42}
+    smear = SM.TYPE_OF["SMEAR"]
     for t, slots in SL.SAMPLE_SLIDE.items():
-        assert not choices & set(slots), t
+        # ep/stretch: on SMEAR, 41 and 42 are SPD and BLND (knobs); its choices are SAMP 43, WIN 49, FRZ 28
+        assert not ({43, 49, 28} if t == smear else choices) & set(slots), t
         assert 30 in slots                                # LEV: every block, every machine
     at_note = {SM.TYPE_OF["GRID"], SM.TYPE_OF["SLICE"], SM.TYPE_OF["WERP"]}
     for t in at_note:
@@ -109,6 +111,6 @@ def test_md_midnote_table():
 
 def test_header_tables(stock):
     h = SL.c_header(stock)
-    for name in ("sl_perc_bits[34]", "sl_perc_slot[8]", "sl_perc_fx[4]", "sl_samp[6][4]"):
+    for name in ("sl_perc_bits[34]", "sl_perc_slot[8]", "sl_perc_fx[4]", "sl_samp[7][4]"):
         assert name in h, name
     assert "SL_ID_REC" not in h and "SL_RAM_REC" not in h          # v0.635: FLEX's REC trig lock gone

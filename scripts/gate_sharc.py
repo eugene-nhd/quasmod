@@ -37,6 +37,7 @@ def default_steps() -> list[str]:
 GROUPS = (("wipe",), ("stock",), ("mfx",),                 # v0.632: the Monomachine effects in the filter slot (v0.636: RING MOD)
           ("mfx2",),                                       # v0.637: CHORUS .. REVERB ported, post-sum, with their deadline
           ("garbage",), ("stress",), ("chords",), ("smp",), ("stereo",),
+          ("smear", "mstress"),                            # ep/stretch: SMEAR (De-Pattern's RIFT machine)
           ("mnm", "frame"), ("decode", "map", "voice", "guard"), ("link", "rec", "mainrec", "pvmix", "tdm"),
           ("recwhole",))          # v0.39: whole takes with the link at work (about 70 min)
 

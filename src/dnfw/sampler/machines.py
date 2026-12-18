@@ -16,9 +16,9 @@ and default suit it (a DT2 default of "full" on a record whose default is its to
 from __future__ import annotations
 
 FIRST_TYPE = 8
-# types 8..13 (v0.19: SLICE)
-NAMES = ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE")
-SHORT = ("ONE", "WRP", "STRE", "RPI", "GRD", "SLC")
+# types 8..13 (v0.19: SLICE); ep/stretch: 14 SMEAR (De-Pattern's RIFT machine, dnfw.smear, docs/smear.md)
+NAMES = ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE", "SMEAR")
+SHORT = ("ONE", "WRP", "STRE", "RPI", "GRD", "SLC", "SMR")
 TYPE_OF = {n: FIRST_TYPE + k for k, n in enumerate(NAMES)}
 TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
 # v0.635 (owner, 2026-11-20: "ensure that no leftover and unused code is present in regards to
@@ -29,7 +29,8 @@ TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
 RETIRED_TYPE, RETIRED_AS = 17, TYPE_OF["ONESHOT"]
 # quasmod 1.0 (Eugene, 2026-12-17): the Monomachine machines are out too. Their old types (6, 7, 14..16, 18..20,
 # 22..26) load as a ONESHOT with no sample, as FLEX's does (hooks.S smp_load_type tests RETIRED_MASK)
-RETIRED_MNM = (6, 7, 14, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26)
+# ep/stretch: 14 is SMEAR's now
+RETIRED_MNM = (6, 7, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26)
 RETIRED_MD = 5                            # and the Machinedrum's (PERC's type): out of MACHINE SEL, loads as a ONESHOT
 RETIRED_FX = 21                         # quasmod 1.0: the FX machine (dnfw.mfx.fxmachine), with the effects and routing
 RETIRED_TYPES = (RETIRED_MD, RETIRED_TYPE, *RETIRED_MNM, RETIRED_FX)
@@ -50,7 +51,10 @@ RECORDS = {238: (25, 4, 120), 254: (41, 0, 127), 256: (43, 0, 255), 239: (26, 0,
            # the recorder (page 3, v0.15): ARM on TBL1 (0/1), DEST on MOD (0..3), THRES on
            # WAV2, SRC on DRIF, R.LEN on ATK, CHAN on TYPE (0..2), R.STRT on TBL2 -- all default 0
            247: (27, 0, 1), 248: (37, 0, 3), 243: (32, 0, 120), 252: (38, 0, 127), 253: (40, 0, 127),
-           259: (46, 0, 2), 251: (33, 0, 1)}
+           259: (46, 0, 2), 251: (33, 0, 1),
+           # ep/stretch, SMEAR (RIFT v0.16/v0.22): its page 2 (OVLP is 260) and FRZ on OFS1 (0..100,
+           # WaveTone's default 50: OFF); slots 36, 48, 49 and 28 are no other sample machine's
+           245: (36, 0, 127), 261: (48, 0, 127), 262: (49, 0, 127), 246: (28, 0, 100)}
 
 # the eight controls each machine shows, in page order A..H: (record, short, long)
 PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty), D SAMP on top
@@ -73,10 +77,28 @@ PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty),
     "SLICE": ((238, "TUNE", "Tune"), (254, "PLAY", "Play Mode"), (0, "-", "Unused"),
               (256, "SAMP", "Sample Slot"), (257, "SLCE", "Slice Select"), (260, "LEN", "Slice Length"),
               (0, "-", "Unused"), (241, "LEV", "Sample Level")),
+    # ep/stretch: SMEAR (RIFT v0.16, dnfw.smear; docs/smear.md): page 1, then PAGES2's page 2
+    "SMEAR": ((238, "TUNE", "Tune"), (254, "SPD", "Speed"), (255, "BLND", "Blend"),
+              (256, "SAMP", "Sample Slot"), (239, "STRT", "Start"), (258, "SIZE", "Loop Size"),
+              (257, "DENS", "Grain Density"), (241, "LEV", "Sample Level")),
 }
+# RIFT v0.16: a sample machine with a page 2 of its own (else page 2 is page 1 again)
+PAGES2 = {"SMEAR": ((260, "OVLP", "Grain Overlap"), (245, "SPRY", "Grain Spray"), (261, "PRND", "Pitch Random"),
+                    (262, "WIN", "Grain Window"), (246, "FRZ", "Freeze"), (0, "-", "Unused"), (0, "-", "Unused"),
+                    (0, "-", "Unused"))}   # RIFT v0.22: FRZ
+# SMEAR's knobs in the voice's order (dnfw.smear.live.CONTROLS) -> their records
+SMEAR_RECORDS = dict(TUNE=238, SPD=254, BLND=255, SAMP=256, STRT=239, SIZE=258, DENS=257, OVLP=260,
+                     SPRY=245, PRND=261, WIN=262, LEV=241, FRZ=246)
+# RIFT v0.22: FRZ's two choices on its record's 0..100: OFF below FRZ_ON_RAW, ON from it; read as a knob
+# (x 127 / 100, truncated) that is live.FRZ_ON (64) and over exactly from 51
+FRZ_ON_RAW = 51
+WIN_NAMES = ("GAUS", "BHAR", "EXPO", "TRI", "RAMP", "SINC", "RECT")
+# the top each SMEAR knob is read against: SIZE rides LEN's record (0..120, its fine word), as STRT's
+SMEAR_TOPS = {"STRT": 120, "SIZE": 120}
 # how page.c draws each control (v0.15, after the DT2's widgets)
 WIDGETS = {238: "bipolar", 254: "play", 260: "knob", 256: "samp", 239: "knob", 258: "knob",
-           257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars"}
+           257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars",
+           245: "knob", 261: "knob", 262: "knob", 246: "knob"}   # ep/stretch: SMEAR's page 2 (its page 1: all knobs, smp_page.c)
 # what each control's value means here
 TUNE_REC, PLAY_REC, SAMP_REC, LEV_REC = 238, 254, 256, 241
 STRT_REC, LEN_REC, LOOP_REC = 239, 258, 257
@@ -242,11 +264,15 @@ def _zones(n, span):                           # v * n // span: the first v of e
 
 QUANT = (
     # (machines, record, zone starts (raw), the value set for each choice (raw))
-    (ALL, PLAY_REC, (32, 64, 96), (0, 32, 64, 127)),
+    # ep/stretch: SMEAR has no PLAY (its SPD rides the record, a knob)
+    (tuple(n for n in ALL if n != "SMEAR"), PLAY_REC, (32, 64, 96), (0, 32, 64, 127)),
     (("WERP",), MODE_REC, (32, 64, 96), (0, 32, 64, 127)),
     (("WERP", "STRETCH", "REPITCH"), BARS_REC, BARS_STEPS[:3], (0, 25, 50, 75)),
     (("WERP",), SEG_REC, tuple(4 + x for x in SEG_STEPS[:2]), (24, 64, 104)),
     (("GRID",), GRID_REC, (24, 48, 72, 96), (0, 24, 48, 72, 96)),
+    # ep/stretch, SMEAR (RIFT v0.16): WIN, seven windows, one a detent (live: k * 7 >> 7); FRZ (v0.22): OFF, ON
+    (("SMEAR",), 262, _zones(7, 128), tuple(-(-128 * k // 7) + 9 for k in range(7))),
+    (("SMEAR",), 246, (FRZ_ON_RAW,), (0, 100)),
     # (v0.15..v0.21 had the recorder's SRC here: v0.22's recorder is a screen of its own)
 )
 QUANT_STEP = (                                  # (machines, record, raw coarse a choice)

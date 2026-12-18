@@ -388,8 +388,10 @@ def _code_lines(name):
 
 def test_smp_hands_on_to_ping_and_writes_only_saved_registers():
     # v0.13: PERC -> the sample machines -> (v0.26) PING, whose tail restores what PERC saved
+    # ep/stretch: -> SMEAR's stage (smear.asm) -> PING
     lines = _code_lines("smp")
-    assert f"JUMP {dsp.PING_SW:#x};" in lines
+    assert f"JUMP {dsp.SMEAR_SW:#x};" in lines
+    assert f"JUMP {dsp.PING_SW:#x};" in _code_lines("smear")
     import re
     for ln in lines:
         m = re.match(r"(I|M|L|B)(\d+) =", ln)
