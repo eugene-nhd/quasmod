@@ -1,0 +1,81 @@
+# Stereo lanes: native right channels for sample voices (Option B)
+
+Stereo lane, branch `ep/stereo`, started 2026-12-18 (Eugene: "write the plan and start building"). Emulator work
+only; nothing goes to a unit until Eugene asks. Working notes and the history of the decision:
+`../../notes/STEREO.md` in the workspace.
+
+## Why
+
+De-Pattern's stereo (`src/dnfw/sampler/stereo.py`, here as of his ~v0.76-t3; his v0.84-t7 measured the same) wraps
+each stock stage call: it copies the stage's state for the right channel in and out, compares memory to find what
+changed, and detects the body's in-between gain steps from the audio. Measured on the SHARC runner (2026-12-18,
+`scripts/sharc_stereo_cost.py`, estimate = instructions + 4 x L2 + 10 x DDR against the 666,667-cycle frame):
+
+| per voice, % of the frame | whole block | stock chain (+ wrappers) | sample reader |
+|---|---|---|---|
+| mono ONESHOT | 1.1-1.4 | 0.1-0.4 | 1.0-1.1 |
+| stereo ONESHOT, wrappers (kittito's copy) | 13.8-13.9 | 6.7-6.8 | 7.0 |
+| stereo ONESHOT, wrappers (De-Pattern v0.84-t7) | 17.2-18.4 | 8.3-8.5 | 8.3-8.5 |
+
+(t7's mono voice costs ~4.4 % on the same runner: compare the stereo-over-mono extra, ~12.5-14 % in both.) With
+nothing sounding the stock chain already costs 28.8 % of the frame: **every stage runs for all 16 voices every
+block, sounding or not** (traced: each stage call site is hit 16 times a block with one note). So one more lane
+through the stages costs about 28.8 / 16 = **1.8 %**, against ~6.7 % for the wrappers. The Digitakt II works this
+way: its body runs the same stage routines (byte for byte the DN2's) over 32 lanes where the DN2's runs 16 (static
+read of DT2 1.17 section 7; not run).
+
+## The stock voice body (sw 0x1c8ef1 .. its return at 0x1c304d), DN2 1.11
+
+Traced order of one block (`scripts/sharc_body_order.py`; listing with `scripts/sharc_list.py`):
+
+1. **Per-voice set-up**, 16 voices: the filter set-ups (Multimode `0xb82096` at 0x1c9268, R4 = the voice's filter
+   state), base-width (`0xb813e8` at 0x1c929b), `0xb8028c` at 0x1c92b0 (amp), others through a jump table
+   (0x1c91ad). These write this block's parameters into the stages' state blocks.
+2. **The machine renders**, ours (the sampler, PERC) among them: each voice's block. Voice blocks are in DDR
+   (voice 0: 0x804acf90).
+3. **Stage-major passes over all 16 voices**, each a loop `R4 = state + stride v; R12 = R8 = block v; push R9 (32),
+   R2; push the return; CJUMP stage (DB)`, then `I7 += 2`:
+   - `0xb8251b` (0x1c9459, state 0x250020 + 0x14 v, R2 = 4)
+   - the +4 dB step on every block (0x1c9478..0x1c94c5, SIMD, 0x3fcade01) when the voice's flag says so
+   - `0x1cdb56` (0x1c95c9, 0x24fa20 + 0x60 v), `0xb80c39` the DC blocker (0x1c94fd, 0x24f320 + 0x70 v),
+     `0xb8265b` (0x1c95b4, 0x250160 + 0x14 v), `0xb81368` base-width (0x1c959f, 0x2533e0 + 0x20 v): with one note
+     sounding, each was called for all 16 voices.
+4. **The per-voice loop** (from 0x1c9563): the filter type's render through the table at 0x8052dbc0
+   (`docs/waverider-feasibility.md`: Multimode 0xb82342 at 0x1c98af, EQ 0xb81a16, Lowpass 4 0xb80f2e, combs
+   0xb806f5, legacy 0xb81526 + the comb mix), `0x1cdb56` again between x16 and x1/16 (0x1c98d6..0x1c997e), then
+   the amp `0xb80345` (0x1c99cc, 0x2547a0 + 0x2c v). The amp's call pushes more (I7 0x2ffd78 against 0x2ffd80).
+5. **Two per-voice gain ramps** (0x1c99ed, 0x1c9a59: 16 voices each), the **pan stage** (0x1c9ae7, 16 voices,
+   block x L gain and x R gain into each voice's stereo buffer), then the return.
+
+## The design
+
+- **A right lane per stereo voice, run by our code right after stock's amp loop and before the ramps** (a hook at
+  0x1c99ed's loop entry): for each stereo voice, R's block through the same stage sequence the voice's L took this
+  block, each stage called the way the body calls it (the convention above), with **R's own state, kept
+  permanently** (no copy in and out).
+- **R's parameters by running the voice's set-up arms a second time on R's state** (the same frame inputs give the
+  same words), not by comparing memory. To check: that the set-ups read nothing that differs between lanes.
+- **The in-between steps in our code**, read from the body (the +4 dB flag test, x16 / x1/16), not detected.
+- **The ramps, pan, sums and sends**: as De-Pattern's hooks do (R's block into the R side, PAN as balance), with
+  his t5 pan constants (`0x254F74, 0x254F7C, 0x1C`).
+- **The reader takes L and R in one pass** from each 32-bit word (now: L, L again on a new note, R: ~6 % extra).
+- Mono voices and the FM voices: untouched (stock's body as it is).
+
+## Milestones
+
+| | what | done when |
+|---|---|---|
+| B0 | measure | done 2026-12-18 (table above) |
+| B1 | the body mapped | order and convention done (above); per stage: which state words the set-up writes, which the stage keeps |
+| B2 | the hook decided | R lane after the amp loop, set-ups re-run for R (default; FM voices untouched) |
+| B3 | one voice's R lane, native | runner: R = L gives R bit for bit L, every filter type, moving parameters; R silent leaves L; cost ~2 % |
+| B4 | one-pass stereo reader | each channel bit for bit an int16 mono sample of it; cost measured |
+| B5 | N voices, the fallback, pan/sum/sends on voices 0..15 | the runner's stereo checks on G13 (De-Pattern's fixups) |
+| B6 | gate steps in `ship_gate.py`, a full gate | only then a unit build, if Eugene asks |
+
+## Open
+
+- Whether every set-up arm can be re-run on another state block (any that keeps its own smoothing outside R4's
+  block would need a lane of its own).
+- The comb filters' own buffer (De-Pattern's t7 `wr_st_comb` handles its mix).
+- Where the code and R's state go in L2 beside this fork's FR-02 effects code.

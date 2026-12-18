@@ -26,6 +26,7 @@ it and how that was checked. Labels are never reused.
 | O-12 | **Digitakt II screens not merged:** the preset pool and the bank tabs. | Recorded at v0.637. | Not started. |
 | O-13 | **Emulator gap:** on a pattern change while playing, the code that points the live kit at the new pattern's kit does not run in the ColdFire emulator. | `scripts/emu_seq_load.py` sets it as the unit does. | Keep in mind when a check involves pattern changes. |
 | O-14 | **Attribution lines in commits.** `docs/HANDOVER.md` (2026-09-22) records the owner's rule "no attribution lines anywhere"; this line's commits carry `Co-Authored-By` and `Claude-Session` lines, as the sessions' tools ask. | | Ask the owner which holds, and record it here as a D- entry. |
+| O-20 | **Native stereo lanes for sample voices** (Option B, branch `ep/stereo`). | The wrapper stereo costs ~12.5-14 % of the frame a stereo voice over mono (runner, 2026-12-18); a native lane through the stock stages ~1.8 %, the reader ~6 % of it avoidable. Body order and calling convention traced. | B3: one voice's right lane, native, checked bit for bit on the runner. `docs/stereo-lanes.md`. |
 
 ## Closed in this line
 
