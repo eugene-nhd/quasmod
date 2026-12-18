@@ -71,6 +71,7 @@ extern int smp_slices_get(int k, u32 *t);
 extern const u8 *smp_slices(int k, int *n);
 extern int smp_slices_set(int k, const u32 *t, int n);
 extern int smp_slices_live(int k, const u32 *t, int n);
+extern int smp_slices_save(int k, const u32 *t, int n);
 extern int smp_area_ok(void);
 extern const u8 *smp_frames_read(int k, u32 f0, u32 n);   /* v0.62: the sample's own frames (link.c) */
 extern const u8 *smp_slice_page_read(int slot, u32 start, u32 frames, int *channels, u32 bank);
@@ -161,6 +162,7 @@ extern int smp_modal_views(void *canvas);
  * to the +Drive two tenths of a second after the last change */
 static u32 live_at __attribute__((section(".data"))) = 0;
 static int fresh __attribute__((section(".data"))) = 0;       /* an edit not yet sent to the DSP */
+static int unchecked __attribute__((section(".data"))) = 0;   /* live sends since the last checked one */
 u32 slc_live_sends __attribute__((section(".data"))) = 0;
 /* v0.62 (impbox): a slice played (a trig, the keyboard) is picked in the editor: the voices of
  * the editor's track, their notes as the frame last had them */
@@ -948,7 +950,7 @@ static void edit_open(void)
     slc_mid_data = 0;
     mid_pending.count = 0;
     live_at = 0;
-    fresh = 0;
+    fresh = unchecked = 0;
     hold_at = 0;
     erpt_code = 0;
     view_snap();                                /* v0.631: the editor opens on its view, no glide */
@@ -957,8 +959,9 @@ static void edit_open(void)
 
 static void edit_close(void)
 {
-    if (dirty && smp_slices_set(slot, slc_sl, slc_ns) != 0)
+    if ((dirty || unchecked) && smp_slices_set(slot, slc_sl, slc_ns) != 0)  /* the checked send */
         note("COULD NOT SAVE");
+    unchecked = 0;
     erpt_code = 0;
     slc_state = S_OFF;
 }
@@ -1094,20 +1097,23 @@ static void edit_poll(void)
         }
     }
     /* Each edit to the DSP at once (its changed words; the link sends one at a time, a newer
-     * edit joins the one waiting): heard at the next trigger, as on the DT2. The +Drive once the knobs rest; an added or removed slice
-     * (the count changes) is saved at once, the table before the directory. */
+     * edit joins the one waiting): heard at the next trigger, as on the DT2. The +Drive once
+     * the knobs rest, and nothing more to the DSP then (a next turn finds the link free); the
+     * checked send when the editor closes. An added or removed slice (the count changes) is
+     * saved at once, the table before the directory. */
     if (dirty && slot >= 0) {
         if (fresh) {
             if (smp_slices_live(slot, slc_sl, slc_ns) == 0) {
                 fresh = 0;
+                unchecked = 1;
                 slc_live_sends++;
             } else if (smp_slices_set(slot, slc_sl, slc_ns) == 0) {
-                fresh = dirty = 0;
+                fresh = dirty = unchecked = 0;
                 live_at = 0;
                 slc_live_sends++;
             }
         } else if (!fresh && live_at && (int)(FRAMES - live_at) > 300
-                   && smp_slices_set(slot, slc_sl, slc_ns) == 0) {
+                   && smp_slices_save(slot, slc_sl, slc_ns) == 0) {
             dirty = 0;
             live_at = 0;
         }

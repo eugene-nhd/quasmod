@@ -2348,6 +2348,7 @@ int smp_slices_get(int k, u32 *t)
 static int live_k __attribute__((section(".data"))) = -1;     /* a table in RAM and the DSP, not yet on the +Drive */
 static int live_push __attribute__((section(".data"))) = -1;  /* a table to the DSP, the +Drive later */
 static int area_grow __attribute__((section(".data"))) = 0;   /* the image to take the slice area */
+static int area_quiet __attribute__((section(".data"))) = 0;  /* the table due to the +Drive only (the DSP has it) */
 static u32 live_lo __attribute__((section(".data"))) = SLICE_TB;   /* the live table's changed bytes, */
 static u32 live_hi __attribute__((section(".data"))) = 0;          /*   not yet sent */
 static int slices_put(int k, const u32 *t, int n, int live)
@@ -2394,8 +2395,24 @@ int smp_slices_set(int k, const u32 *t, int n)
         live_k = -1;
     live_lo = SLICE_TB;                         /* the whole table goes */
     live_hi = 0;
+    area_quiet = 0;
     area_slot_due = k;                          /* to the +Drive, then the DSP */
     push_entry(k);
+    return 0;
+}
+
+/* the editor's rest: slot K's table (as its live sends left it) to the +Drive only; the
+ * DSP's checked copy when the editor closes (smp_slices_set). A live edit still waiting for
+ * the link goes as before */
+int smp_slices_save(int k, const u32 *t, int n)
+{
+    if (slices_put(k, t, n, 0) != 0)
+        return -1;
+    if (live_k == k)
+        live_k = -1;
+    if (area_slot_due != k)
+        area_quiet = 1;
+    area_slot_due = k;
     return 0;
 }
 
@@ -2452,12 +2469,13 @@ static void edits_poll(void)
             area_grow = 1;                          /*   with the directory, never alone */
             dir_due = 1;
         }
-        if (!smp_pl_busy()) {
+        if (!smp_pl_busy() && !area_quiet) {
             area_push = area_slot_due;              /* the table goes before the entry */
             if (live_push == area_slot_due)
                 live_push = -1;
         }
         area_slot_due = -1;
+        area_quiet = 0;
         smp_pl_changed();                           /* v0.38: the list takes the table too */
     } else if (dir_due) {
         dir_due = 0;
