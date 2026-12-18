@@ -18,6 +18,7 @@ AMP_STOCK = (8, 32, 96, 24)                      # their records' own defaults
 # REL (records 45..48, frame slots 71..74), converted from the preset's old own ATK / DEC / SHP (the same times, SUS 0,
 # REL = DEC: as before, the ladder falls whatever the key does)
 FLT_RECORDS = (45, 46, 47, 48)
+FLT_SET = {"SLOW PAD": {"ATK": 105}}               # set by ear on the unit (Eugene 2026-12-18: 105 "slower")
 
 PRESETS = (
     ("INIT", {}, AMP_STOCK, 1),
@@ -35,8 +36,8 @@ PRESETS = (
     ("MINOR CHORD", dict(TUN1=7, SUB1="5TH", LEV2=90, TUN2=3, FRQ=88, RES=34, DEP=20, DEC=70), (0, 28, 102, 21), 1),
     ("METAL BELL", dict(WAV1="PULS", LEV2=80, TUN2=19, FIN2=23, AM1="ON", SMD="METAL", SNC=90, FRQ=112, RES=20, DEP=10,
                         DEC=60), (0, 33, 0, 30), 0),
-    ("FDBK KICK", dict(WAV1="FDB", LEV1=118, WAV2="TRI", LEV2=110, BND=40, SLI=26, FRQ=58, RES=84, DEP=30, DEC=30,
-                       TRG="ON"), (0, 20, 0, 14), 1),
+    ("FDBK KICK", dict(WAV1="FDB", LEV1=90, WAV2="TRI", LEV2=127, BND=55, SLI=36, FRQ=48, RES=55, DEP=30, DEC=30,
+                       TRG="ON"), (0, 28, 0, 14), 1),          # 2026-12-18, Eugene picked clip E (fatter)
     ("NOISE SNARE", dict(WAV1="TRI", BND=22, SLI=18, NLEV=115, NCOL=24, NFAD=34, FRQ=104, RES=20, DEC=24, TRG="ON"),
      (0, 20, 0, 13), 1),
     ("SELF OSC", dict(LEV1=20, FRQ=20, RES=124, FTRK=32, DEP=40, ATK=62, DEC=90, DRFT=20), (0, 41, 114, 28), 1),
@@ -73,7 +74,8 @@ def fltr(k: int) -> tuple[int, int, int, int]:
     rise = _ktime(p["ATK"], 0.0005, 10.0) if p["ATK"] else 0.0
     dec = min(range(128), key=lambda v: abs(math.log(_tau(v) / fall)))
     atk = min(range(128), key=lambda v: abs(_attack(v) - rise))
-    return atk, dec, 0, dec
+    o = FLT_SET.get(PRESETS[k][0], {})
+    return o.get("ATK", atk), o.get("DEC", dec), o.get("SUS", 0), o.get("REL", dec)
 
 
 def words(k: int) -> dict[str, int]:
