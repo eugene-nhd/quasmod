@@ -457,6 +457,34 @@ def run(args):
         upper_loud, lower_quiet = region(28,44,25,37), region(28,44,41,53)
         upper_quiet, lower_loud = region(53,69,25,37), region(53,69,41,53)
         assert upper_loud > lower_quiet + 24 and lower_loud > upper_quiet + 24, (name, 'stereo lanes', upper_loud,lower_quiet,upper_quiet,lower_loud)
+        if name == 'SLICE':
+            # Eugene 2026-12-18: the last slice's end moved in from the sample's end gets its
+            # own line on this page; only that column changes (no shading: SLCE 0 is NOTE).
+            # Two slices made on the instrument (the slice area's), the second to the end.
+            entry_at, area, cols = sm.MIRROR + 8, sm.MIRROR + 0x50000, sm.MIRROR + 0x5000
+            saved = [m.read(a_, n_) for a_, n_ in ((entry_at, 16), (area, 24), (cols, 2))]
+            entry = bytearray(saved[0])
+            frames = struct.unpack_from('<I', entry, 4)[0]
+            entry[13], entry[14] = 2, entry[14] | 1
+            m.write(entry_at, bytes(entry))
+            half = frames // 2
+            m.write(area, struct.pack('<6I', 0, half, 0, half, frames, half))
+            m.write(cols, bytes([0, half // (frames // 99 + 1)]))
+            redraw()
+            whole = shot(name, 'last-whole', 'Two slices, the last to the sample end')
+            short = half + (frames - half) // 2
+            m.write(area + 16, struct.pack('<I', short))
+            redraw()
+            ended = shot(name, 'last-end', 'The last slice ended short: its end line')
+            for (a_, n_), data in zip(((entry_at, 16), (area, 24), (cols, 2)), saved):
+                m.write(a_, data)
+            redraw()
+            col = short // (frames // 99 + 1)
+            x_end = 25 + col * 95 // 99
+            changed = whole ^ ended
+            assert changed and {x for x, y in changed} == {x_end} and len(changed) >= 8, (
+                'last slice end line', x_end, sorted({x for x, y in changed}), len(changed))
+            report['last_slice_end'] = {'frames': frames, 'end': short, 'x': x_end, 'pixels': len(changed)}
         turn(4, 10); redraw()
         shot(name, 'marker', 'Waveform-page encoder E')
         for phase in range(4):

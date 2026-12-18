@@ -665,6 +665,21 @@ const u8 *smp_slices(int k, int *n)
     return ns ? SLICECOL + SLICE_MAX * k : 0;
 }
 
+int smp_area_ok(void);
+/* slice J's end as an overview column, for the page: -1 if not known (a table that came in
+ * the sample's file: only its starts are kept in RAM) */
+int smp_slice_end_col(int k, int j)
+{
+    if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok || j < 0 || j >= SLICE_MAX || !smp_area_ok())
+        return -1;
+    const u8 *e = DIR + 8 + 16 * k;
+    u32 fr = le32(e + 4);
+    if (!(e[14] & 1) || j >= e[13] || fr < 2)
+        return -1;
+    u32 x = le32(SLAREA + SLICE_TB * (u32)k + 12u * (u32)j + 4u);
+    return x >= fr ? OVERVIEW_W - 1 : (int)(x / (fr / (OVERVIEW_W - 1) + 1u));
+}
+
 static void slices_add(u32 off, u32 bytes, const u8 *buf)
 {
     if (!dir_ok)
