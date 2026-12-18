@@ -135,3 +135,40 @@ footprint: to +0x1fc), so R's EQ column needs what those reads see; both to read
   block would need a lane of its own).
 - The comb filters' own buffer (De-Pattern's t7 `wr_st_comb` handles its mix).
 - Where the code and R's state go in L2 beside this fork's FR-02 effects code.
+
+## B3 result (2026-12-18, SHARC runner)
+
+The mirror lane works for one and two stereo voices (`SLOTS = 2`). What it took beyond the design above:
+
+- **Every call site, not a list of stages**: 36 traced sites (`docs/data/stereo-call-sites.txt`, resolved to their
+  CJUMPs with `docs/data/stereo-body-cjumps.txt`) plus 0x1c9935 and the two type-branch calls 0x1c9b7a/0x1c9b8f.
+- **"On the block" decided at run time** (R8 or R12 is the voice's block), not from a site list.
+- **Table 8's R column is 0x180 bytes**: the Lowpass 4 helper 0xb811f1 writes to +0x160 (past its 0xec stride, into
+  the next voice's words); at 0x140, R's call spilled into R's table-9 column and the base-width diverged.
+- **The zero guard**: R4 = 0 must bypass (a free slot's entry is 0).
+- The data area shrank (no LPOST): 0x21c0 bytes ending at 0x200B7BC0; the code has 22 KB (16 KB used).
+
+Checks (`sharc_waverider_m5.py --steps stereo`, all 14 PASS): R = L bit for bit the mono run in every voice's stereo
+buffer, every track buffer and the main mix, every filter type with the sound moving (the comb types by the mono
+fallback, as before); R silent; R = -L/2; a retrigger; high voices 9 and 15; slot release; the hook ABI (176 cases).
+
+Cost (`scripts/sharc_stereo_cost.py`, % of a frame, extra over silent; kittito's tree with De-Pattern's wrappers in
+brackets):
+
+| | total | chain (body minus sampler) | sampler |
+|---|---|---|---|
+| silent | 67.38 (67.16) | | |
+| 1 mono voice | +1.11 | +0.13 | +0.98 |
+| 1 stereo voice | +13.09 (+13.81) | +6.0 (+6.7) | +6.9 (+7.0) |
+| 2 stereo voices | +26.44 | +11.9 | +13.9 |
+
+So the mirror is correct but barely cheaper than the copy wrappers. Where the R lane's ~6% goes is the wrapper, not
+the R calls: every block call still compares L's block with LLAST three ways (the scale detection), copies LLAST,
+and saves and restores two register frames. Next (B3b): the body's in-between steps (+4 dB at 0x1c948c, x16 / x1/16
+around 0x1c9935) handled at their sites, so the detection and LLAST go; a lighter frame. Then B4, the sampler's R
+read (6.9%, half the stereo cost).
+
+Known: De-Pattern's unit tests for the old wrappers (test_v0647_fr02_stereo ring/slot-reuse/stage-cache,
+test_t8_stereo_hot_state's pinned wrapper hash, test_t8_stereo_lookup's 4 slots) encode the old design and fail;
+they are to be rewritten for this one. Two stray state words differ L/R (table 5 word 0, table 6 word 5) without
+reaching the audio; to explain.

@@ -47,8 +47,8 @@ TABLES = [(0x24EBA0, 0x78), (0x24F320, 0x70), (0x24FA20, 0x60), (0x250020, 0x14)
 if sum(st for _b, st in TABLES) != 0x5EC or TABLES[0][0] + 16 * 0x5EC != 0x254A60:
     raise ValueError("the per-voice chain state tables must tile 0x24eba0..0x254a60")
 # the EQ (table 7) and Lowpass 4 (table 8) reach past their stride (De-Pattern's footprint,
-# sharc_stereo_foot, 2026-11-14): R's column holds the span
-TABLE_BYTES = [max(st, {7: 0x200, 8: 0x140}.get(t, 0)) for t, (_b, st) in enumerate(TABLES)]
+# sharc_stereo_foot, 2026-11-14; LP4 helper 0xb811f1 writes to +0x160, runner 2026-12-18): R's column holds the span
+TABLE_BYTES = [max(st, {7: 0x200, 8: 0x180}.get(t, 0)) for t, (_b, st) in enumerate(TABLES)]
 ROFF = [sum(TABLE_BYTES[:t]) for t in range(len(TABLES))]
 RSLOT_SHIFT = 11
 RSLOT = 1 << RSLOT_SHIFT         # bytes of R's columns a slot
@@ -78,7 +78,11 @@ def _calls() -> list[tuple[int, int, int]]:
                 raise ValueError(f"no CJUMP {tgt:#x} just before {ret:#x}")
             out.append((site, tgt, t[0]))
     out.append((0x1C9935, 0x1CDB56, 2))     # 0x1cdb56 between the body's x16 and x1/16 (De-Pattern's
-    return out                              # EXTRA_SITES; not hit by the trace's sounds)
+                                            # EXTRA_SITES; not hit by the trace's sounds)
+    # the type branches' calls at 0x1c9b7a and 0x1c9b8f (reached from 0x1c9993 and 0x1c99a8; not hit by the
+    # trace's sounds; filter type 3 on the runner): the same routines as at 0x1c959f and 0x1c95b4, same tables
+    out += [(0x1C9B7A, 0xB81368, 9), (0x1C9B8F, 0xB8265B, 4)]
+    return out
 
 
 # 0xb81526: the comb mix (writes a buffer of its own; a gap for now, docs/stereo-lanes.md)
@@ -99,7 +103,7 @@ DIDX = {}
 for _k, (_site, *_r) in enumerate(STAGES):
     if _site in BLOCK_CALLS:
         DIDX[_k] = len(DIDX)
-if len(DIDX) > 16:
+if len(DIDX) > 15:                 # 15: any other call found on the block at run time
     raise ValueError("DMEM holds 16 block calls a slot")
 # Not wrapped: 0xb81526 (sw 0x1c9c08, the comb filters): it writes a buffer of its own that the
 # body then mixes into the block (sw 0x1c9c12..0x1c9c44). L's block changes there in a way no
@@ -390,6 +394,21 @@ def _state_copy(a: _Asm, base: int, i: int) -> None:
     a.e(f"I{i} = R13;")
 
 
+def _voice_block_r3(a: _Asm) -> None:
+    """R3 = the running slot's voice's block (stock's table). Clobbers R12..R14, I1."""
+    a.e(f"R14 = DM({SLOT:#x});")
+    a.e("R12 = LSHIFT R14 BY 2;")
+    a.e(f"R13 = {VOICE:#x};")
+    a.e("R13 = R13 + R12;")
+    a.e("I1 = R13;")
+    a.e("R14 = DM(0, I1);", "the slot's voice")
+    a.e("R12 = LSHIFT R14 BY 2;")
+    a.e(f"R13 = {VOICE_BLOCK:#x};")
+    a.e("R13 = R13 + R12;")
+    a.e("I1 = R13;")
+    a.e("R3 = DM(0, I1);", "the voice's block")
+
+
 def _r_column(a: _Asm, i: int) -> None:
     """I<i> = R's column in the running call's table: RST + SLOT << RSLOT_SHIFT + CUROFF.
     Clobbers R12, R13."""
@@ -538,8 +557,10 @@ def program() -> str:
         a.e(f"R0 = DM({ANY:#x});", "stereo slots in use")
         a.e("R0 = PASS R0;")
         a.jump("EQ", f"wr_st_bypass{k}")
+        a.e("R0 = PASS R4;", "a free slot's entry is 0: R4 = 0 matches none")
+        a.jump("EQ", f"wr_st_bypass{k}")
         for s_ in range(SLOTS):
-            # the slot's voice's L column in this call's table (0 for a free slot; R4 is never 0)
+            # the slot's voice's L column in this call's table (0 for a free slot)
             a.e(f"R0 = DM({laddr(s_, tab):#x});")
             a.e("COMP(R4, R0);")
             a.jump("EQ", f"wr_st_s{k}_{s_}")
@@ -554,9 +575,8 @@ def program() -> str:
         # -- a stereo voice: this call's words, the body's own words L to R, then the generic wrapper --
         a.label(f"wr_st_c{k}")
         a.e(f"DM({SLOT:#x}) = R1;")
-        flags = ((1 if site == FIRST_SITE else 0) | (2 if site == AMP_SITE else 0)
-                 | (4 if site in BLOCK_CALLS else 0))
-        for at, v in ((CURK, DIDX.get(k, 0)), (CURN, SIZES[k] // 4), (CUROFF, OFF[k]), (CURFL, flags)):
+        flags = (1 if site == FIRST_SITE else 0) | (2 if site == AMP_SITE else 0)   # 4: set below, at run time
+        for at, v in ((CURK, DIDX.get(k, 15)), (CURN, SIZES[k] // 4), (CUROFF, OFF[k]), (CURFL, flags)):
             a.e(f"R0 = {v:#x};")
             a.e(f"DM({at:#x}) = R0;")
         if tab in BODY_WORDS:                      # I0 was saved by probe_save; R2 R12 R13 here
@@ -586,6 +606,18 @@ def program() -> str:
     # -- the generic wrapper (the running call's words: CURK CURN CUROFF CURFL CURTL CURTR) --
     a.label("wr_st_gen")
     a.save(SAVE_IN, args_saved=True)
+    # flag 4: this call is on the voice's block (R8 or R12 is it), whatever the site: the block checks run and
+    # R's call gets R's block (a call on the block that the checks miss leaves LLAST behind: R fell to mono)
+    _voice_block_r3(a)
+    a.e(f"R1 = DM({CURFL:#x});")
+    for reg in (8, 12):
+        a.e(f"R0 = DM({SAVE_IN + 4 * reg:#x});")
+        a.e("COMP(R0, R3);")
+        a.jump("NE", f"wr_st_nb{reg}")
+        a.e("R0 = 4;")
+        a.e("R1 = R1 OR R0;")
+        a.label(f"wr_st_nb{reg}")
+    a.e(f"DM({CURFL:#x}) = R1;")
     _flag(a, 2, "wr_st_lcall")                     # a call not on the block: straight to L's call
     _flag(a, 0, "wr_st_notfirst")
     _slot_base(a, MONO, 1, 2)                      # the first block call: no MONO yet this block
@@ -623,17 +655,7 @@ def program() -> str:
     _r_column(a, 1)
     a.e("R0 = I1;")
     a.e(f"DM({RARGS:#x}) = R0;")
-    a.e(f"R14 = DM({SLOT:#x});")
-    a.e("R12 = LSHIFT R14 BY 2;")
-    a.e(f"R13 = {VOICE:#x};")
-    a.e("R13 = R13 + R12;")
-    a.e("I1 = R13;")
-    a.e("R14 = DM(0, I1);", "the slot's voice")
-    a.e("R12 = LSHIFT R14 BY 2;")
-    a.e(f"R13 = {VOICE_BLOCK:#x};")
-    a.e("R13 = R13 + R12;")
-    a.e("I1 = R13;")
-    a.e("R3 = DM(0, I1);", "the voice's block")
+    _voice_block_r3(a)
     _rblk_to_i3(a)
     a.e("R1 = I3;", "R's block")
     for reg, off in ((8, 4), (12, 8)):

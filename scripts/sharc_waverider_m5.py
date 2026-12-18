@@ -737,7 +737,11 @@ def main(argv=None):
             print("\nstep 3st FR-02: stereo samples through stock's chain (stages 2b-4)")
             sst = step_stereo(warm(), sound, machines)
             from sharc_stereo_hook_abi import run_checks as check_stereo_hook_abi
-            abi = check_stereo_hook_abi(dk, stock, m5.stream)
+            try:
+                abi = check_stereo_hook_abi(dk, stock, m5.stream)
+            except (RuntimeError, AssertionError) as e:     # reported, not raised: the step's own checks still show
+                abi = {"passed": False, "error": str(e)}
+                print("     hook ABI check:", e)
             sst["hook_abi"] = abi
             sst["checks"]["FR-02 linked stereo hooks preserve stock processor status"] = abi["passed"]
             sst["ok"] = sst["ok"] and abi["passed"]
