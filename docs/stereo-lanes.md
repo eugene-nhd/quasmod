@@ -80,6 +80,43 @@ decided by the same flags** (B3's real work: the body's per-voice decisions for 
 and the stage-major loops' flag tests). Calls whose words are pure parameters (the set-ups) can be replaced by a copy
 of those words.
 
+## The per-voice state, and the mirror design (B3, traced 2026-12-18)
+
+**Every voice's chain state is one region, `0x24eba0..0x254a60`: 13 tables end to end, 16 voices each, 1,516
+(0x5ec) bytes a voice** (the strides add up exactly; `scripts/sharc_call_sites.py`,
+`docs/data/stereo-call-sites.txt`, traced at each callee's entry, all six filter types and a type change):
+
+| table | stride | routines that take it as R4 |
+|---|---|---|
+| 0x24eba0 | 0x78 | `0xb827d8` (on a filter type change) |
+| 0x24f320 | 0x70 | DC blocker `0xb80c39`; `0xb80b93` (type change) |
+| 0x24fa20 | 0x60 | `0x1cdb56` |
+| 0x250020 | 0x14 | `0xb8251b` |
+| 0x250160 | 0x14 | `0xb8265b` |
+| 0x2502a0 | 0x30 | set-ups `0xb809cb`, `0xb8088b` |
+| 0x2505a0 | 0xcc | Multimode: set-up `0xb82096`, `0xb81d6d`, render `0xb82342` |
+| 0x251260 | 0x12c | EQ: `0xb81b45`, `0xb81c8d`, render `0xb81a16` |
+| 0x252520 | 0xec | Lowpass 4: `0xb81144`, `0xb811f1`, render `0xb80f2e` |
+| 0x2533e0 | 0x20 | base-width: set-up `0xb813e8`, `0xb8135a`, `0xb81368` |
+| 0x2535e0 | 0x48 | combs: `0xb80607`, `0xb805d8`, render `0xb806f5` |
+| 0x253a60 | 0xd4 | comb mix / legacy: `0xb81734`, `0xb818c7`, `0xb81526` |
+| 0x2547a0 | 0x2c | amp: set-up `0xb8028c`, render `0xb80345` |
+
+(then `0x254a60`, the voices' block pointers). Every body call into this region has R4 = table + stride x voice +
+an offset, and the stage renders have R8 = R12 = that voice's block.
+
+**B3's design, refined from B2:** instead of re-implementing the body's decisions (which helper calls happen
+depends on note starts, filter type changes and value changes; the body is the authority), **every body call whose
+R4 falls in a stereo voice's columns is made a second time, right after L's, on R's own column** (R4' = R's base +
+table offset + the same offset; R8/R12 = R's block where they were the voice's block). R's state is permanent and
+evolves exactly as L's does: no copy in or out, no comparison, no detection. Left for explicit code: the body's
+own writes into the region (`0xb8251b`, `0xb8265b`, `0x1cdb56` +0x0/+0x4, Multimode +0x28; the block of moves at
+0x1c96d8..0x1c9714 on a type change), the +4 dB step and x16 / x1/16 on the block (their flag tests read), the comb
+mix (0x1c9c12..0x1c9c44). A new stereo note starts R's column as a copy of L's (once).
+
+Open from this trace: `0xb82440`'s R4 (0x940580) is outside the region; the EQ reads past its stride (De-Pattern's
+footprint: to +0x1fc), so R's EQ column needs what those reads see; both to read before code.
+
 ## Milestones
 
 | | what | done when |
