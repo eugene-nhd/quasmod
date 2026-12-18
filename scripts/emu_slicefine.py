@@ -8,7 +8,7 @@ slot 0 with four even slices; the active track a SLICE track on it, SLCE at NOTE
 What it checks (each a key of "facts"):
 
 1. live: an edit (START turned) goes to the DSP at the next pass, from RAM, the +Drive's
-   table untouched; a second turn 10 ms later waits for the 20 ms spacing, then goes; the
+   table untouched; a second turn goes at the next pass too (its changed words only); the
    +Drive's table is the editor's only once the knobs rest (0.2 s);
 2. FUNC + END: the end lands on a zero crossing (its frame and the one before of opposite sign),
    the next slice's start with it (linked); END turned without FUNC: no snap (negative control);
@@ -232,15 +232,15 @@ def run(cx):
         call("smp_boot")
     disk_while = disk_table()
     t1 = struct.unpack(">I", m.read(NOW, 4))[0]
-    knob(5, 1)                                  # a second step, 10 ms after the send: held back, then sent
+    knob(5, 1)                                  # a second step: sent at the next pass, its changed words
     turned2 = sl()
-    m.write(NOW, struct.pack(">I", (t0 + 10) & 0xFFFFFFFF))   # (the periods above may have run the clock)
+    clock(10)
     ui_pass()
     held = long("slc_live_sends") - sends0
-    m.write(NOW, struct.pack(">I", (t0 + 35) & 0xFFFFFFFF))
-    ui_pass()
-    for _ in range(600):
+    dsp_periods2 = None
+    for p_ in range(600):
         if long("smp_lstate") == 4 and all(pool.get(SM.SLICE_AREA // 4 + j) == turned2[j] for j in range(12)):
+            dsp_periods2 = p_ + 1
             break
         period()
         call("smp_boot")
@@ -259,13 +259,13 @@ def run(cx):
     call("smp_slices_get", 0, buf)
     got = list(struct.unpack(">12I", m.read(buf, 48)))
     dsp_area = [pool.get(SM.SLICE_AREA // 4 + j) for j in range(12)]
-    print("live edit: DSP has it", dsp_periods, "periods after the turn's pass; the clock ran", t1 - t0,
+    print("live edit: DSP has it", dsp_periods, "then", dsp_periods2, "periods after the turn's pass; the clock ran", t1 - t0,
           "ticks; early", early, "held", held, "turning", sends_turning, "disk kept", disk_while == disk0,
           disk_while2 == disk0, "dsp2", dsp2 == turned2, "got", got == turned2, dsp_area == turned2,
           "disk", disk_table() == turned2, "sends", long("slc_live_sends") - sends0, flush=True)
-    facts["1 live: to the DSP at once (20 ms apart), the +Drive untouched while turning, its table after the rest"] = (
+    facts["1 live: to the DSP at once, each turn, the +Drive untouched while turning, its table after the rest"] = (
         after_turn[0] > table[0] and early == 1 and dsp_periods is not None
-        and disk_while == disk0 and held == 1 and dsp2 == turned2 and disk_while2 == disk0
+        and disk_while == disk0 and held == 2 and dsp_periods2 is not None and dsp2 == turned2 and disk_while2 == disk0
         and sends_turning == 2 and long("slc_live_sends") - sends0 == 2
         and got == turned2 and dsp_area == turned2 and disk_table() == turned2)
 

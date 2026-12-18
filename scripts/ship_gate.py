@@ -3868,8 +3868,8 @@ def main() -> int:
                   "microtuning: each project's tuning record (ColdFire)", [tr_cmd, sorted(EMU_ENV.items())], tr_body)
 
         # v0.62: the slice editor's requests (impbox; scripts/emu_slicefine.py, the +Drive and the
-        # DSP played by Python): an edit goes to the DSP at once, from RAM (20 ms apart while
-        # turning), the +Drive 0.2 s after the knobs rest; FUNC + END lands on a zero crossing, the linked start with it
+        # DSP played by Python): an edit goes to the DSP at once, from RAM (its changed words),
+        # the +Drive 0.2 s after the knobs rest; FUNC + END lands on a zero crossing, the linked start with it
         # (END alone: no snap); ZOOM to a view of 128..255 frames, the view's own frames read and
         # drawn as the sample's lowest and highest per column (zoom 0: none read); a note on the
         # editor's track picks its slice (another track's, or SLCE fixed: nothing); NO keeps it all

@@ -157,11 +157,10 @@ static void forget_pages(void)
 extern int smp_overlay_dirty;
 extern int smp_modal_views(void *canvas);
 /* v0.62 (impbox): the edit plays as it is made, without YES. Eugene 2026-12-17: at once to the
- * DSP (at most every 20 ms), so a retrigger while turning plays the new point, as on the DT2;
+ * DSP, so a retrigger while turning plays the new point, as on the DT2;
  * to the +Drive two tenths of a second after the last change */
 static u32 live_at __attribute__((section(".data"))) = 0;
 static int fresh __attribute__((section(".data"))) = 0;       /* an edit not yet sent to the DSP */
-static u32 sent_at __attribute__((section(".data"))) = 0;     /* FRAMES at the last live send */
 u32 slc_live_sends __attribute__((section(".data"))) = 0;
 /* v0.62 (impbox): a slice played (a trig, the keyboard) is picked in the editor: the voices of
  * the editor's track, their notes as the frame last had them */
@@ -1094,14 +1093,13 @@ static void edit_poll(void)
             visn = previous_span;
         }
     }
-    /* Each edit to the DSP at once, at most every 20 ms while turning: heard at the next
-     * trigger, as on the DT2. The +Drive once the knobs rest; an added or removed slice
+    /* Each edit to the DSP at once (its changed words; the link sends one at a time, a newer
+     * edit joins the one waiting): heard at the next trigger, as on the DT2. The +Drive once the knobs rest; an added or removed slice
      * (the count changes) is saved at once, the table before the directory. */
     if (dirty && slot >= 0) {
-        if (fresh && FRAMES - sent_at >= 30u) {
+        if (fresh) {
             if (smp_slices_live(slot, slc_sl, slc_ns) == 0) {
                 fresh = 0;
-                sent_at = FRAMES;
                 slc_live_sends++;
             } else if (smp_slices_set(slot, slc_sl, slc_ns) == 0) {
                 fresh = dirty = 0;

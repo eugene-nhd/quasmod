@@ -755,6 +755,9 @@ u32 smp_head_min __attribute__((section(".data"))) = 0;     /* a recording's slo
 u32 smp_heads __attribute__((section(".data"))) = 0;        /* heads that checked out (the gate) */
 static int area_due __attribute__((section(".data"))) = 0;      /* the slice area loads at the end */
 static int area_push __attribute__((section(".data"))) = -1;    /* one slot's table to the DSP */
+static u32 area_lo __attribute__((section(".data"))) = 0;       /* its bytes to send (a live edit: the changed ones) */
+static u32 area_hi __attribute__((section(".data"))) = SLICE_TB;
+static int l_live __attribute__((section(".data"))) = 0;        /* this send a live edit's: in once sent, no check */
 static int l_area_read __attribute__((section(".data"))) = 0;   /* K_AREA from the +Drive (else from the copy) */
 int smp_area_ok(void);
 static int l_kind __attribute__((section(".data"))) = K_BLANK;
@@ -1022,7 +1025,10 @@ static int next_range(void)
         l_kind = K_AREA;
         l_area_read = 0;
         l_off = SLICE_AREA + SLICE_TB * (u32)area_push;
-        l_end = l_off + SLICE_TB;
+        l_end = l_off + area_hi;
+        l_off += area_lo;
+        area_lo = 0;
+        area_hi = SLICE_TB;
         area_push = -1;
         return 1;
     }
@@ -1393,6 +1399,12 @@ static void load_poll(void)
         if (fold_at < l_chunk_bytes) fold_slot(4096u);
         if (!job_sent())
             return;
+        if (l_live) {                           /* a live slice edit: in once sent, as the DT2's sample */
+            l_live = 0;                         /*   sends; the checked table follows at the knobs' rest */
+            l_off += l_chunk_bytes;
+            smp_lstate = l_off < l_end || next_range() ? L_READ : L_DONE;
+            return;
+        }
         if (!l_since) {                         /* a few periods for the last packets to land */
             l_since = periods | 1;
             return;
@@ -2336,6 +2348,8 @@ int smp_slices_get(int k, u32 *t)
 static int live_k __attribute__((section(".data"))) = -1;     /* a table in RAM and the DSP, not yet on the +Drive */
 static int live_push __attribute__((section(".data"))) = -1;  /* a table to the DSP, the +Drive later */
 static int area_grow __attribute__((section(".data"))) = 0;   /* the image to take the slice area */
+static u32 live_lo __attribute__((section(".data"))) = SLICE_TB;   /* the live table's changed bytes, */
+static u32 live_hi __attribute__((section(".data"))) = 0;          /*   not yet sent */
 static int slices_put(int k, const u32 *t, int n, int live)
 {
     if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok || n < 0 || n > SLICE_MAX || !smp_area_ok()
@@ -2348,10 +2362,14 @@ static int slices_put(int k, const u32 *t, int n, int live)
     if (live && (!same || (live_k >= 0 && live_k != k)))
         return 1;
     u8 *tb = SLAREA + SLICE_TB * (u32)k;
-    for (u32 j = 0; j < SLICE_TB; j++)
-        tb[j] = 0;
-    for (int j = 0; j < 3 * n; j++)
-        put_le32(tb + 4 * j, t[j] > fr ? fr : t[j]);
+    for (u32 j = 0; j < SLICE_TB / 4u; j++) {   /* the words that change: a live edit sends only those */
+        u32 w = (int)j < 3 * n ? (t[j] > fr ? fr : t[j]) : 0u;
+        if (le32(tb + 4 * j) != w) {
+            put_le32(tb + 4 * j, w);
+            if (4u * j < live_lo) live_lo = 4u * j;
+            if (4u * j + 4u > live_hi) live_hi = 4u * j + 4u;
+        }
+    }
     if (!same) {                                /* the directory only when its entry changes */
         e[13] = (u8)n;
         e[14] = f;
@@ -2374,9 +2392,34 @@ int smp_slices_set(int k, const u32 *t, int n)
         return -1;
     if (live_k == k)
         live_k = -1;
+    live_lo = SLICE_TB;                         /* the whole table goes */
+    live_hi = 0;
     area_slot_due = k;                          /* to the +Drive, then the DSP */
     push_entry(k);
     return 0;
+}
+
+/* a live edit's changed words to the DSP, started at once (the same UI pass) when the link is free */
+static void live_kick(void)
+{
+    if (live_push < 0 || area_push >= 0 || push_slot >= 0 || !fast_on || sstate || smp_pl_busy()
+        || (smp_lstate != L_DONE && smp_lstate != L_IDLE))
+        return;
+    if (live_hi > live_lo) {
+        area_push = live_push;
+        area_lo = live_lo;
+        area_hi = live_hi;
+        l_entry = -1;
+        l_slot = POOL_SLOTS + 1;
+        smp_lstate = next_range() ? L_READ : L_DONE;
+        if (smp_lstate == L_READ && l_kind == K_AREA) {
+            l_live = 1;
+            load_poll();                        /* its packets out from the next period */
+        }
+    }
+    live_push = -1;
+    live_lo = SLICE_TB;
+    live_hi = 0;
 }
 
 /* the editor's live edit: slot K's slices to the DSP now, heard at the next trigger (the
@@ -2385,8 +2428,10 @@ int smp_slices_set(int k, const u32 *t, int n)
 int smp_slices_live(int k, const u32 *t, int n)
 {
     int r = slices_put(k, t, n, 1);
-    if (r == 0)
+    if (r == 0) {
         live_k = live_push = k;
+        live_kick();
+    }
     return r;
 }
 
@@ -2443,10 +2488,9 @@ static void edits_poll(void)
     }
     if (smp_pl_busy())                              /* v0.38: a switch: nothing of the old pool */
         return;                                     /*   goes to the DSP */
-    if (live_push >= 0 && area_push < 0) {          /* a live edit: from RAM, no +Drive first */
-        area_push = live_push;
-        push_entry(live_push);
-        live_push = -1;
+    if (live_push >= 0 && area_push < 0 && push_slot < 0 && fast_on) {
+        live_kick();                            /* a live edit that found the link busy */
+        return;
     }
     if (push_slot < 0)                              /* v0.29: the next one waiting */
         for (int k = 0; k < 128; k++)
