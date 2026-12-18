@@ -7,9 +7,9 @@ slot 0 with four even slices; the active track a SLICE track on it, SLCE at NOTE
 
 What it checks (each a key of "facts"):
 
-1. live: an edit (START turned) is not sent while the knobs move (the next pass, the clock
-   unmoved), then, 0.2 s after, sent: the DSP's slice area and the +Drive's table are the editor's,
-   and once only;
+1. live: an edit (START turned) goes to the DSP at the next pass, from RAM, the +Drive's
+   table untouched; a second turn 10 ms later waits for the 20 ms spacing, then goes; the
+   +Drive's table is the editor's only once the knobs rest (0.2 s);
 2. FUNC + END: the end lands on a zero crossing (its frame and the one before of opposite sign),
    the next slice's start with it (linked); END turned without FUNC: no snap (negative control);
 3. deep zoom: ZOOM all the way: the view 128 frames at most a 2nd of that (zmax), the view's own
@@ -210,27 +210,64 @@ def run(cx):
                      ((0x78400, 126), (0x79400, 126), (0x7A400, 8192), (0x7C400, 8192)))
     caches_before_zoom = signed_caches()
 
-    # 1. live
+    # 1. live (Eugene, 2026-12-17: a retrigger while turning plays the new point, as on the
+    # DT2): the turn goes to the DSP at once, from RAM, the +Drive untouched; the +Drive's
+    # table only after the knobs rest, then once
     sends0 = long("slc_live_sends")
+    sec = SM.SLICE_AREA // 512
+    def disk_table():
+        return list(struct.unpack("<12I", disk.get(STORE_SECTOR + 1 + sec, bytes(512))[:48]))
+    disk0 = disk_table()
     knob(5, 3)                                  # START of slice 1, three steps on
     after_turn = sl()
     ui_pass()
+    t0 = struct.unpack(">I", m.read(NOW, 4))[0]   # the send's FRAMES
     early = long("slc_live_sends") - sends0
+    dsp_periods = None
+    for p_ in range(600):
+        if long("smp_lstate") == 4 and all(pool.get(SM.SLICE_AREA // 4 + j) == after_turn[j] for j in range(12)):
+            dsp_periods = p_ + 1
+            break
+        period()
+        call("smp_boot")
+    disk_while = disk_table()
+    t1 = struct.unpack(">I", m.read(NOW, 4))[0]
+    knob(5, 1)                                  # a second step, 10 ms after the send: held back, then sent
+    turned2 = sl()
+    m.write(NOW, struct.pack(">I", (t0 + 10) & 0xFFFFFFFF))   # (the periods above may have run the clock)
+    ui_pass()
+    held = long("slc_live_sends") - sends0
+    m.write(NOW, struct.pack(">I", (t0 + 35) & 0xFFFFFFFF))
+    ui_pass()
+    for _ in range(600):
+        if long("smp_lstate") == 4 and all(pool.get(SM.SLICE_AREA // 4 + j) == turned2[j] for j in range(12)):
+            break
+        period()
+        call("smp_boot")
+    dsp2 = [pool.get(SM.SLICE_AREA // 4 + j) for j in range(12)]
+    disk_while2 = disk_table()
+    sends_turning = long("slc_live_sends") - sends0
     clock(500)
     for _ in range(2):
         ui_pass()
     for _ in range(600):
         period()
         call("smp_boot")
-        if long("smp_lstate") == 4 and all(pool.get(SM.SLICE_AREA // 4 + j) == after_turn[j] for j in range(12)):
+        if long("smp_lstate") == 4 and disk_table() == turned2:
             break
     m.write(buf, bytes(48))
     call("smp_slices_get", 0, buf)
     got = list(struct.unpack(">12I", m.read(buf, 48)))
     dsp_area = [pool.get(SM.SLICE_AREA // 4 + j) for j in range(12)]
-    facts["1 live: not sent while turning; 0.2 s after, the DSP's and the +Drive's table the editor's, once"] = (
-        after_turn[0] > table[0] and early == 0 and long("slc_live_sends") - sends0 == 1
-        and got == after_turn and dsp_area == after_turn)
+    print("live edit: DSP has it", dsp_periods, "periods after the turn's pass; the clock ran", t1 - t0,
+          "ticks; early", early, "held", held, "turning", sends_turning, "disk kept", disk_while == disk0,
+          disk_while2 == disk0, "dsp2", dsp2 == turned2, "got", got == turned2, dsp_area == turned2,
+          "disk", disk_table() == turned2, "sends", long("slc_live_sends") - sends0, flush=True)
+    facts["1 live: to the DSP at once (20 ms apart), the +Drive untouched while turning, its table after the rest"] = (
+        after_turn[0] > table[0] and early == 1 and dsp_periods is not None
+        and disk_while == disk0 and held == 1 and dsp2 == turned2 and disk_while2 == disk0
+        and sends_turning == 2 and long("slc_live_sends") - sends0 == 2
+        and got == turned2 and dsp_area == turned2 and disk_table() == turned2)
 
     # 2. FUNC + END: a zero crossing, the next start with it; without FUNC no snap
     snaps0 = long("slc_snaps")

@@ -70,6 +70,7 @@ extern int smp_slice_grid(int slot, u32 frames, u32 *out, int count, int snap);
 extern int smp_slices_get(int k, u32 *t);
 extern const u8 *smp_slices(int k, int *n);
 extern int smp_slices_set(int k, const u32 *t, int n);
+extern int smp_slices_live(int k, const u32 *t, int n);
 extern int smp_area_ok(void);
 extern const u8 *smp_frames_read(int k, u32 f0, u32 n);   /* v0.62: the sample's own frames (link.c) */
 extern const u8 *smp_slice_page_read(int slot, u32 start, u32 frames, int *channels, u32 bank);
@@ -155,9 +156,12 @@ static void forget_pages(void)
 }
 extern int smp_overlay_dirty;
 extern int smp_modal_views(void *canvas);
-/* v0.62 (impbox): the edit plays as it is made: two tenths of a second after the last change it
- * goes to the DSP (and the +Drive), so a trig or a key plays the slice as edited without YES */
+/* v0.62 (impbox): the edit plays as it is made, without YES. Eugene 2026-12-17: at once to the
+ * DSP (at most every 20 ms), so a retrigger while turning plays the new point, as on the DT2;
+ * to the +Drive two tenths of a second after the last change */
 static u32 live_at __attribute__((section(".data"))) = 0;
+static int fresh __attribute__((section(".data"))) = 0;       /* an edit not yet sent to the DSP */
+static u32 sent_at __attribute__((section(".data"))) = 0;     /* FRAMES at the last live send */
 u32 slc_live_sends __attribute__((section(".data"))) = 0;
 /* v0.62 (impbox): a slice played (a trig, the keyboard) is picked in the editor: the voices of
  * the editor's track, their notes as the frame last had them */
@@ -184,6 +188,11 @@ static int vpx(int v, int half)
 u32 slc_view0 __attribute__((section(".data"))) = 0;        /* the view's first frame (v0.62: the gate reads it) */
 #define view0 slc_view0
 static int dirty __attribute__((section(".data"))) = 0;
+static void touched(void)                       /* an edit: to the DSP, then the +Drive */
+{
+    dirty = fresh = 1;
+    live_at = FRAMES | 1u;
+}
 /* BUG-01: sixteen target spans per octave; the view drawn is the one set, at the next UI pass
  * (no glide: the waveform moves with the knob, as stock's screens do). Geometry and all 126 waveform columns advance together. The padded PCM window
  * avoids disk reads between adjacent detents. */
@@ -940,6 +949,7 @@ static void edit_open(void)
     slc_mid_data = 0;
     mid_pending.count = 0;
     live_at = 0;
+    fresh = 0;
     hold_at = 0;
     erpt_code = 0;
     view_snap();                                /* v0.631: the editor opens on its view, no glide */
@@ -1084,12 +1094,25 @@ static void edit_poll(void)
             visn = previous_span;
         }
     }
-    /* the edit to the DSP (and the +Drive) once the knobs rest */
-    if (dirty && live_at && (int)(FRAMES - live_at) > 300 && slot >= 0
-        && smp_slices_set(slot, slc_sl, slc_ns) == 0) {
-        dirty = 0;
-        live_at = 0;
-        slc_live_sends++;
+    /* Each edit to the DSP at once, at most every 20 ms while turning: heard at the next
+     * trigger, as on the DT2. The +Drive once the knobs rest; an added or removed slice
+     * (the count changes) is saved at once, the table before the directory. */
+    if (dirty && slot >= 0) {
+        if (fresh && FRAMES - sent_at >= 30u) {
+            if (smp_slices_live(slot, slc_sl, slc_ns) == 0) {
+                fresh = 0;
+                sent_at = FRAMES;
+                slc_live_sends++;
+            } else if (smp_slices_set(slot, slc_sl, slc_ns) == 0) {
+                fresh = dirty = 0;
+                live_at = 0;
+                slc_live_sends++;
+            }
+        } else if (!fresh && live_at && (int)(FRAMES - live_at) > 300
+                   && smp_slices_set(slot, slc_sl, slc_ns) == 0) {
+            dirty = 0;
+            live_at = 0;
+        }
     }
     /* a slice played on the editor's track, SLCE at NOTE: picked. (A voice whose note did not
      * change -- the same note again on the same voice -- is the same slice: nothing to pick) */
@@ -1283,8 +1306,7 @@ static void edit_knob(int idx, int d)
             *l = *s + lo;
             slc_focus_point = 0;
             follow_view();
-            dirty = 1;
-            live_at = FRAMES | 1u;
+            touched();
             return;
         }
         map_until = FRAMES + 1500u;
@@ -1307,8 +1329,7 @@ static void edit_knob(int idx, int d)
     default: return;
     }
     view0 = slc_keep(view0, view_n(), slc_nfr, s[slc_focus_point]);   /* the point turned stays in view */
-    dirty = 1;
-    live_at = FRAMES | 1u;
+    touched();
 }
 
 /* v0.26: FUNC + YES plays the current slice while held (the recorder's preview, after the
@@ -1384,8 +1405,7 @@ static void edit_key(u32 code, int chord)
         added[0] = added[2] = start;
         added[1] = end;
         slc_ns++;
-        dirty = 1;
-        live_at = FRAMES | 1u;
+        touched();
         follow_view();
     } else if (code == K_LEFT && fn) {
         if (!slc_ns)
@@ -1400,8 +1420,7 @@ static void edit_key(u32 code, int chord)
             slc_cur--;
         if (slc_ns)
             follow_view();
-        dirty = 1;
-        live_at = FRAMES | 1u;
+        touched();
     } else if (code == K_LEFT || code == K_RIGHT) {
         pick_step(code);
         erpt_code = code;                       /* v0.631: held, it goes on (edit_poll) */

@@ -512,9 +512,28 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         sent_at = len(dsp["cmds"])
         order = []
         area = SM.SLICE_AREA // 4
+        # Eugene 2026-12-17: a power cut after any pass of the save. The +Drive as it would
+        # power on: a header that checks out against its directory, and the slot's count 0
+        # (as before) or 3 with the table already there: never the new count over the old table.
+        cuts = [dict(disk)]
+
+        def as_powered_on(d):
+            h = struct.unpack(">5I", d.get(STORE_SECTOR, bytes(512))[:20])
+            dir_ = b"".join(d.get(STORE_SECTOR + 1 + k, bytes(512)) for k in range(SM.DATA_OFFSET // 512))
+            if h[0] != 0x444E3251 or h[4] != (~h[0] ^ h[2] ^ h[3]) & 0xFFFFFFFF or adler3(dir_) != h[3]:
+                return "header"
+            n_ = dir_[8 + 13]
+            t_ = list(struct.unpack("<9I", d.get(STORE_SECTOR + 1 + SM.SLICE_AREA // 512, bytes(512))[:36]))
+            if n_ == 0:
+                return "old"
+            if n_ == 3 and t_ == table and h[2] >= SM.SLICE_AREA + 36:
+                return "new"
+            return f"count {n_} table {t_[:3]} bytes {h[2]:#x}"
         for _ in range(3000):
             period()
             call("smp_boot")
+            if disk != cuts[-1]:
+                cuts.append(dict(disk))
             got_area = all(pool.get(area + j) == table[j] for j in range(9))
             e = pool.get((8 + 12) // 4, 0)
             if got_area and "area" not in order:
@@ -533,9 +552,12 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                    back=back, disk_table=list(struct.unpack("<9I", on_disk)),
                    entry_word=hex(pool.get((8 + 12) // 4, 0)), routing_changed=route.get("changed", 0))
         near = all(any(abs(o - h) <= 400 for o in ons) for h in hits)
+        states = [as_powered_on(c) for c in cuts]
+        out["power_cuts"] = states
+        cut_ok = states[0] == "old" and states[-1] == "new" and all(x in ("old", "new") for x in states)
         out["ok"] = (loaded and an == 2 and near and len(ons) == 4 and set_rc == 0
                      and order == ["area", "entry"] and back_n == 3 and back == table
-                     and out["disk_table"] == table and not route.get("changed"))
+                     and out["disk_table"] == table and not route.get("changed") and cut_ok)
     elif scenario == "stereo":
         # stereo (v0.54-t1's field reports, docs/stereo-assessment.md): a stereo sample (format 2,
         # int16 L R) on the +Drive beside a mono one, as after a power cycle. Hits 0 and 2 are on

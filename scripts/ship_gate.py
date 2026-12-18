@@ -3868,8 +3868,8 @@ def main() -> int:
                   "microtuning: each project's tuning record (ColdFire)", [tr_cmd, sorted(EMU_ENV.items())], tr_body)
 
         # v0.62: the slice editor's requests (impbox; scripts/emu_slicefine.py, the +Drive and the
-        # DSP played by Python): an edit goes to the DSP and the +Drive 0.2 s after the knobs rest
-        # (not while they move); FUNC + END lands on a zero crossing, the linked start with it
+        # DSP played by Python): an edit goes to the DSP at once, from RAM (20 ms apart while
+        # turning), the +Drive 0.2 s after the knobs rest; FUNC + END lands on a zero crossing, the linked start with it
         # (END alone: no snap); ZOOM to a view of 128..255 frames, the view's own frames read and
         # drawn as the sample's lowest and highest per column (zoom 0: none read); a note on the
         # editor's track picks its slice (another track's, or SLCE fixed: nothing); NO keeps it all
@@ -3905,7 +3905,7 @@ def main() -> int:
                 if missing := sorted(required.difference(facts)):
                     return False, f"Missing slice editor cases: {missing}"
                 good = r.get("ok") is True and all(facts.values())
-                return good, ("the slice editor: live edits 0.2 s after the knobs rest, FUNC + END on a zero "
+                return good, ("the slice editor: live edits to the DSP at once, the +Drive after the knobs rest, FUNC + END on a zero "
                               "crossing, the view's own frames at deep zoom, a played slice picked, the view's glide, held arrows, all kept" if good else
                               json.dumps({k: v for k, v in facts.items() if not v})[:600] + f" {r.get('detail')}"[:300])
             later("slicefine", "SLICE editor: live edits, zero-crossing snap, deep zoom, a played slice picked (ColdFire)",

@@ -2331,32 +2331,63 @@ int smp_slices_get(int k, u32 *t)
     return (int)ns;
 }
 
-/* slot K's slices from T (N of them, sorted by start): kept in the slice area, on the
- * +Drive and in the DSP (the table first, then the entry that points at it) */
-int smp_slices_set(int k, const u32 *t, int n)
+/* slot K's slices from T (N of them, sorted by start) into the slice area in RAM. LIVE: only
+ * if the slot's entry (count, flag) stays as it is -> 1 if not (then it is saved first) */
+static int live_k __attribute__((section(".data"))) = -1;     /* a table in RAM and the DSP, not yet on the +Drive */
+static int live_push __attribute__((section(".data"))) = -1;  /* a table to the DSP, the +Drive later */
+static int area_grow __attribute__((section(".data"))) = 0;   /* the image to take the slice area */
+static int slices_put(int k, const u32 *t, int n, int live)
 {
     if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok || n < 0 || n > SLICE_MAX || !smp_area_ok()
         || !smp_frames(k))
         return -1;
     u32 fr = smp_frames(k);
+    u8 *e = ENTRY(k);
+    u8 f = (u8)(n ? e[14] | 1u : e[14] & ~1u);
+    int same = e[13] == (u8)n && e[14] == f;
+    if (live && (!same || (live_k >= 0 && live_k != k)))
+        return 1;
     u8 *tb = SLAREA + SLICE_TB * (u32)k;
     for (u32 j = 0; j < SLICE_TB; j++)
         tb[j] = 0;
     for (int j = 0; j < 3 * n; j++)
         put_le32(tb + 4 * j, t[j] > fr ? fr : t[j]);
-    u8 *e = ENTRY(k);
-    e[13] = (u8)n;
-    e[14] = (u8)(n ? e[14] | 1u : e[14] & ~1u);
+    if (!same) {                                /* the directory only when its entry changes */
+        e[13] = (u8)n;
+        e[14] = f;
+        dir_due = 1;
+    }
     for (int j = 0; j < SLICE_MAX; j++)
         SLICECOL[SLICE_MAX * k + j] = 0;
     for (int j = 0; j < n; j++) {
         u32 st = t[3 * j];
         SLICECOL[SLICE_MAX * k + j] = (u8)(st >= fr ? OVERVIEW_W - 1 : st / (fr / (OVERVIEW_W - 1) + 1u));
     }
+    return 0;
+}
+
+/* slot K's slices: kept in the slice area, on the +Drive (the table, then the directory if
+ * its entry changed) and in the DSP (the table first, then the entry that points at it) */
+int smp_slices_set(int k, const u32 *t, int n)
+{
+    if (slices_put(k, t, n, 0) != 0)
+        return -1;
+    if (live_k == k)
+        live_k = -1;
     area_slot_due = k;                          /* to the +Drive, then the DSP */
-    dir_due = 1;
     push_entry(k);
     return 0;
+}
+
+/* the editor's live edit: slot K's slices to the DSP now, heard at the next trigger (the
+ * DT2's); the +Drive when smp_slices_set follows, once the knobs rest. -> 0, or 1 if the
+ * count changes (smp_slices_set then), -1 if refused */
+int smp_slices_live(int k, const u32 *t, int n)
+{
+    int r = slices_put(k, t, n, 1);
+    if (r == 0)
+        live_k = live_push = k;
+    return r;
 }
 
 /* the directory to the +Drive, and a changed entry to the DSP, once nothing else runs */
@@ -2364,9 +2395,30 @@ static void edits_poll(void)
 {
     if (sstate || (smp_lstate != L_DONE && smp_lstate != L_IDLE))
         return;
-    if (dir_due) {
+    if (live_k >= 0 && smp_pl_busy()) {         /* a switch: the editor's table saved first */
+        area_slot_due = live_k;
+        live_k = -1;
+    }
+    if (area_slot_due >= 0) {                       /* v0.23: the slot's table's sectors, before the directory */
+        u32 a0 = (SLICE_AREA + SLICE_TB * (u32)area_slot_due) & ~511u;
+        u32 a1 = (SLICE_AREA + SLICE_TB * (u32)(area_slot_due + 1) + 511u) & ~511u;
+        image_write(a0, a1 - a0, SLAREA + (a0 - SLICE_AREA));
+        if (smp_hi < SLICE_AREA + SLAREA_BYTES) {   /* the header (its checksum is the directory's) */
+            area_grow = 1;                          /*   with the directory, never alone */
+            dir_due = 1;
+        }
+        if (!smp_pl_busy()) {
+            area_push = area_slot_due;              /* the table goes before the entry */
+            if (live_push == area_slot_due)
+                live_push = -1;
+        }
+        area_slot_due = -1;
+        smp_pl_changed();                           /* v0.38: the list takes the table too */
+    } else if (dir_due) {
         dir_due = 0;
         u32 bytes = smp_hi;
+        if (area_grow && bytes < SLICE_AREA + SLAREA_BYTES)
+            bytes = SLICE_AREA + SLAREA_BYTES;
         for (u32 k = 0; k < POOL_SLOTS; k++) {          /* the image runs to its last recording */
             if (!is_recording(k))
                 continue;
@@ -2379,29 +2431,23 @@ static void edits_poll(void)
             bytes = DIR_BYTES;
         if (image_write(0, DIR_BYTES, DIR) == 0 && header_write(bytes) == 0) {
             smp_hi = bytes;
+            area_grow = 0;
             smp_pl_changed();                       /* v0.38: into the project's list, at once */
         }
         return;
-    }
-    if (meta_due && meta_ok && le32(DIR + META_PTR) == META_PTR_MAGIC) {   /* v0.46: the long names */
+    } else if (meta_due && meta_ok && le32(DIR + META_PTR) == META_PTR_MAGIC) {   /* v0.46: the long names */
         meta_due = 0;
         u32 mo = le32(DIR + META_PTR + 4), mn = (le32(DIR + META_PTR + 8) + 511u) & ~511u;
         image_write(mo, mn, META);
         return;
     }
-    if (area_slot_due >= 0) {                       /* v0.23: the slot's table's sectors */
-        u32 a0 = (SLICE_AREA + SLICE_TB * (u32)area_slot_due) & ~511u;
-        u32 a1 = (SLICE_AREA + SLICE_TB * (u32)(area_slot_due + 1) + 511u) & ~511u;
-        image_write(a0, a1 - a0, SLAREA + (a0 - SLICE_AREA));
-        if (smp_hi < SLICE_AREA + SLAREA_BYTES && header_write(SLICE_AREA + SLAREA_BYTES) == 0)
-            smp_hi = SLICE_AREA + SLAREA_BYTES;
-        if (!smp_pl_busy())
-            area_push = area_slot_due;              /* the table goes before the entry */
-        area_slot_due = -1;
-        smp_pl_changed();                           /* v0.38: the list takes the table too */
-    }
     if (smp_pl_busy())                              /* v0.38: a switch: nothing of the old pool */
         return;                                     /*   goes to the DSP */
+    if (live_push >= 0 && area_push < 0) {          /* a live edit: from RAM, no +Drive first */
+        area_push = live_push;
+        push_entry(live_push);
+        live_push = -1;
+    }
     if (push_slot < 0)                              /* v0.29: the next one waiting */
         for (int k = 0; k < 128; k++)
             if (push_more[k >> 5] & (1u << (k & 31))) {
@@ -3108,7 +3154,7 @@ int smp_pl_idle(int force)
 {
     extern int rec_busy(void), smp_fl_p_busy(void), smp_fl_v_busy(void);
     int quiet = smp_tables != 1 && (smp_lstate == L_DONE || smp_lstate == L_IDLE) && !sstate
-                && !dir_due && area_slot_due < 0 && lp_k < 0 && !smp_fl_p_busy() && !smp_fl_v_busy();
+                && !dir_due && area_slot_due < 0 && live_k < 0 && lp_k < 0 && !smp_fl_p_busy() && !smp_fl_v_busy();
     if (quiet && (force || !rec_busy()))
         return 1;
     if (!force)
@@ -3127,7 +3173,7 @@ int smp_pl_idle(int force)
 
 int smp_pl_list_ok(void)                        /* the pool's state whole on the +Drive and in RAM */
 {
-    return !dir_due && area_slot_due < 0 && !sstate;
+    return !dir_due && area_slot_due < 0 && live_k < 0 && !sstate;
 }
 
 int smp_pl_bad_any(void) { return (pl_bad[0] | pl_bad[1] | pl_bad[2] | pl_bad[3]) != 0; }
