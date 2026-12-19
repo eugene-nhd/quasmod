@@ -2554,12 +2554,16 @@ def recorder(p: Prog, L: Layout) -> None:
         # side's; staged as the take stores it, int16 L in the low half and R in the high (format 2)
         p.ldpost(3, 2)
         p.ldpost(4, 4)
-        p.ld(5, C["rpk"])
         for r in (3, 4):
             p.fop(r, r, "*", 9)
             p.fop(r, r, "MIN", 13)
             p.fop(r, r, "MAX", 14)
-            peak(r)
+        p.ld(5, C["rpk"])                     # the louder side: MAX(MAX(L, R), -MIN(L, R)), |L| and |R|'s
+        p.fop(7, 3, "MAX", 4)                 # larger exactly (a negation is exact), one less than two peaks
+        p.fop(6, 3, "MIN", 4)
+        p.fop(6, 10, "-", 6)
+        p.fop(6, 6, "MAX", 7)
+        p.fop(5, 5, "MAX", 6)
         p.st(C["rpk"], 5)
         p.fconst(12, 32768.0)
         p.fop(3, 3, "*", 12)
@@ -2569,8 +2573,7 @@ def recorder(p: Prog, L: Layout) -> None:
         p.iconst(12, 0xFFFF)
         p.iop(7, 7, "AND", 12)
         p.lsh(8, 8, 16)
-        p.ipass(12, 8)
-        p.iop(7, 12, "+", 7)
+        p.iop(7, 7, "OR", 8)                  # (an OR: no R8..R15 first operand, so no copy)
         p.stpost(1, 7)
     p.ld(7, C["rchan"])
     p.iconst(12, SM.REC_CHAN_STEREO)

@@ -553,9 +553,12 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
             room = PVMIX_L2_LOAD - at
             pv = pvmix_object()
-            if room - len(code) < 64 or PVMIX_ROOM - len(pv) < 64:
+            # (stereo lane, 2026-12-19) smp.asm's last instruction is a branch; the hardware rules want 36
+            # parcels (72 bytes) of valid code after it, and its zero padding stays aligned only while it is
+            # 72 bytes or more (62 bytes ran misaligned into pvmix: hwrules BRANCH-12)
+            if room - len(code) < 72 or PVMIX_ROOM - len(pv) < 64:
                 raise DspError(f"smp.asm ({len(code)} bytes) or pvmix.asm ({len(pv)}) leaves fewer than "
-                               "64 bytes of its room")
+                               "72 (smp) or 64 (pvmix) bytes of its room")
             out.append((what, at, code + bytes(room - len(code)) + pv + bytes(PVMIX_ROOM - len(pv))))
             continue
         if span - len(code) < 64:
