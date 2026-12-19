@@ -150,3 +150,4 @@ The December 2 M4 run passed 89 checks. The added matrix suites covered 55 effec
 | --- | --- | --- |
 | G-80 | `slicefine`, `link16`, `unit` | The emulated OLED follows a fresh voice and hides stale and foreign positions. The long editor opens before analysis completes. A +Drive load survives preview cancellation and replacement with every byte intact. Native PCM and dense position controls cover the arithmetic. |
 | G-81 | Parallel dispatch | `scripts/gate_parallel.py` assigns resources to isolated jobs. `test/test_t29_gate.py` checks membership, accounting, same-run routing coverage and nested failures. Fresh full verdict and exact image required. |
+| G-82 | `l2save` | `scripts/emu_l1.py` (the sound chip's request task in the SHARC emulator) and `scripts/emu_l2_save.py` (both chips): a take saved over the second link, every byte; copied while it records; a wrong bit, no ready edge, a dead link: that window the old way, given up after three. |

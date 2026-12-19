@@ -428,6 +428,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("fineswap", "STRT/LEN/LOOP fine records swapped in and out (ColdFire)"),
        ("fineknob", "STRT's knob against stock's fine FREQ (ColdFire)"),
        ("link16", "sample link (ColdFire)"),
+       ("l2save", "a take saved over the second link (both chips)"),   # the drive lane's L2 (csrc/sampler/l2save.c)
        ("pools", "per-project pools (ColdFire)"),
        ("erase", "ERASE MOD DATA (ColdFire)"),
        ("engine", "engine + LOAD/SAVE"),
@@ -1299,6 +1300,26 @@ def main() -> int:
                                  "exact, none clipped; an all-zero take stays zero (norm)" if "norm" in scen else "")
                               if good else out[-800:])
             later("link16", "sample link (ColdFire)", "sample link (ColdFire)", [l16_cmd, sorted(EMU_ENV.items())], l16_body)
+
+            # the drive lane's L2: a take saved over the second link (DSPI1 <- SPI1, the DT2's request 4), the sound
+            # chip's request task run by the SHARC emulator (scripts/emu_l1.py), then both chips together
+            # (scripts/emu_l2_save.py: the take, copied while recording, a wrong bit, no ready edge, a dead link)
+            l2_env = dict(EMU_ENV, DNFW_SELAS=os.environ.get("DNFW_SELAS", ""))
+            l1_cmd = [a.venv, "-u", "scripts/emu_l1.py"]
+            l2_cmd = [a.venv, "-u", "scripts/emu_l2_save.py", a.build]
+
+            def l2_body(tdir):
+                rc1, out1 = run("l2save sound chip", l1_cmd, logs, env=l2_env, trace=tdir)
+                rc2, out2 = run("l2save both chips", l2_cmd, logs, env=l2_env, trace=tdir)
+                good = (rc1 == 0 and rc2 == 0 and out1.rstrip().endswith("all passed")
+                        and out2.rstrip().endswith("all passed") and "FAIL" not in out1 + out2)
+                n = out2.count("\nok    ") + out2.startswith("ok    ")
+                return good, (f"the sound chip's request task (emu_l1) and both chips (emu_l2_save, {n} checks): every byte "
+                              "of a take over the second link, also while it records; a wrong bit, no ready edge or a "
+                              "dead link: that window the old way, given up after three" if good
+                              else (out1[-400:] + out2[-800:]))
+            later("l2save", "a take saved over the second link (both chips)", "a take saved over the second link (both chips)",
+                  [l1_cmd, l2_cmd, sorted(l2_env.items())], l2_body)
 
             # 6p. v0.38: per-project sample pools (csrc/sampler/pools.c, docs/project-pools.md;
             # scripts/emu_pools.py): the OS's own LOAD, NEW and SAVE AS through the build's

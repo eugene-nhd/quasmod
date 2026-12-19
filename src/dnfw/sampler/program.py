@@ -18,6 +18,7 @@ from ..perc import machines as PM
 from ..perc import program as PP
 from ..perc.dsl import Prog, s32
 from . import fastlink
+from . import l1probe
 from . import machines as SM
 
 V = dict(on=0, mach=1, pos=2, frac=3, lo=4, hi=5, loop=6, mode=7, base=8, frames=9, rate=10,
@@ -2220,6 +2221,9 @@ def recorder(p: Prog, L: Layout) -> None:
         p.ld(2, cmd + 4)                      # the fast link's receiver (dnfw.sampler.fastlink)
         p.iconst(12, SM.CMD_LINK)
         p.if_(2, "EQ", 12, lambda: fastlink.command(p, cmd, LK), kind="i")
+        p.ld(2, cmd + 4)                      # the second link: ARM, look (dnfw.sampler.l1probe)
+        p.iconst(12, SM.CMD_L1)
+        p.if_(2, "EQ", 12, lambda: l1probe.command(p, cmd, LK), kind="i")
         p.ld(2, cmd + 4)
         p.iconst(12, SM.CMD_PROBE)
 
