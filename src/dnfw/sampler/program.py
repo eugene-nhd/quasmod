@@ -3369,6 +3369,7 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
     probe(p, L)
     tdm_tx(p, L)
     stereo_rblk_clear(p)
+    stereo_budget_start(p)
     p.iconst(0, 0)
     p.st(PP.MNM_SCRATCH + PP.SMP_I, 0)
     top = p.label("slot")
@@ -3929,6 +3930,44 @@ def stereo_rblk_clear(p: Prog) -> None:
     p.ifz(0, "NE", clear)
 
 
+def stereo_budget_start(p: Prog) -> None:
+    """stereo lane: the block's budget for new stereo slots, the guard's SPARE (0, not measured: unlimited).
+    Clobbers R0."""
+    if not SM.STEREO:
+        return
+    from ..perc import guard as G
+    p.ld(0, G.SPARE)
+    p.ifz(0, "EQ", lambda: p.iconst(0, ST.BUDGET_UNKNOWN))
+    p.st(ST.BUDGET, 0)
+
+
+def _claim_at_start(p: Prog, L: Layout) -> None:
+    """stereo lane: a stereo voice without a slot claims one only in its note's first block (its trigger bit) and only
+    if the block's budget holds CLAIM_NEED; a claim takes CLAIM_COST from it. Past the cap or the budget the note
+    plays its mix to its end: never a change of width inside a note. Clobbers what _assign does, and R0, R1, R9, R12."""
+    def budget():
+        def claim():
+            _assign(p, L)
+
+            def charge():
+                p.ld(0, ST.BUDGET)
+                p.iconst(12, ST.CLAIM_COST)
+                p.iop(0, 0, "-", 12)
+                p.st(ST.BUDGET, 0)
+            p.ld(0, ST.STSL)
+            p.ifz(0, "GE", charge)
+        p.ld(0, ST.BUDGET)
+        p.iconst(12, ST.CLAIM_NEED)
+        p.if_(0, "GE", 12, claim, kind="i")
+    p.ld(0, PP.TRIG_WORD)
+    p.lsh(0, 0, -16)
+    p.iconst(1, 1)
+    p.ld(9, L.C["t"])
+    PP._shift_by(p, 1, 9)
+    p.iop(0, 0, "AND", 1)
+    p.ifz(0, "NE", budget)
+
+
 def stereo_free_t(p: Prog, L: Layout) -> None:
     """voice t is no sample machine now: its stereo slot, if any, free"""
     if not SM.STEREO:
@@ -4060,8 +4099,8 @@ def stereo_voice(p: Prog, L: Layout) -> None:
     def after_first():                            # pass 0 ran: what next (3, 4 or 5)
         def stereo():
             p.ld(0, ST.STSL)
-            p.ifz(0, "LT", lambda: _assign(p, L))
-            setp(3)                               # past the cap: the mix it read stands
+            p.ifz(0, "LT", lambda: _claim_at_start(p, L))   # stereo lane: first block, within the budget
+            setp(3)                               # past the cap or the budget: the mix it read stands
 
             def have():
                 setp(4)

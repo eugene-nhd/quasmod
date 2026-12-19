@@ -116,7 +116,8 @@ if len(DIDX) > 15:                 # 15: any other call found on the block at ru
 # block on entry with what the last wrapper left (LLAST) and scales R the same.
 CONSTS = (0x3FCADE01, 0x41800000, 0x3D800000)     # +4 dB (sw 0x1c948c), 16.0, 1/16
 GAIN = CONSTS[0]
-SLOTS = 2                        # stereo voices at most (stereo lanes B3: Eugene, 2026-12-17: 1-2 stereo tracks)
+SLOTS = 4                        # stereo voices at most (stereo lane, 2026-12-19: Eugene, raise it, with the budget below;
+                                 # 4 is what the hot tables hold; B3: 2, Eugene 2026-12-17: 1-2 stereo tracks)
 BLOCK = 32                       # samples a block
 
 # FR-02 placement: preserves this fork's FX code; this relocation awaits the M4 gate.
@@ -252,6 +253,17 @@ def frame_status(at: int) -> int:
 
 
 assert SAVE_SUM + 4 * len(SAVED) <= TAIL and TAIL + 4 * SLOTS <= DMEM
+# stereo lane (2026-12-19, owner: "raise the limit, assuming we have a way to handle DSP overload"): a stereo note takes
+# a slot only in its first block and only if the time left covers its R pass; else it plays its mix (mono) to its end.
+# BUDGET: at each block's start the guard's SPARE (the last frame's time after its busy stretch, perc.guard.frame_spare;
+# 0, not measured: no limit), less CLAIM_COST for each slot taken this block. CLAIM_NEED: what a claim must find left,
+# the R pass's cost (the runner's estimate for one stereo voice, B4: +8.05 % of a frame, 53.7k cycles, rounded up) and a
+# margin of a sixteenth of a frame. To tune from the unit's load readings.
+BUDGET = HOT_L1 + 0x360
+CLAIM_COST = 60_000
+CLAIM_NEED = CLAIM_COST + 666_667 // 16
+BUDGET_UNKNOWN = 0x3FFFFFFF
+assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and BUDGET + 4 <= TAIL
 
 
 def laddr(slot: int, t: int) -> int:

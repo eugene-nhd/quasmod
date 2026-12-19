@@ -256,6 +256,7 @@ class Harness:
         if getattr(self, "stereo", False):           # stereo stage 2b: the voice through stereo_voice
             from ..perc.dsl import Prog
             P.stereo_rblk_clear(Prog("run", mem=self.mem))  # the real program's frame-start clear
+            P.stereo_budget_start(Prog("run", mem=self.mem))  # ... and its stereo budget (stereo lane)
             p, _ = P.run_stereo_voice(self.L, t, mtype, self.mem)
         else:
             p, _ = P.run_voice(self.L, None, t, mtype, mem=self.mem)
