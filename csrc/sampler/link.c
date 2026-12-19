@@ -1502,6 +1502,15 @@ static u32 s_tries __attribute__((section(".data"))) = 0;
 static u32 s_frames __attribute__((section(".data"))) = 0;
 static u32 s_peak __attribute__((section(".data"))) = 0;      /* v0.25: for the normalising */
 static u32 s_place __attribute__((section(".data"))) = 0;
+/* Eugene 2026-12-18 (the wait after a recording): a take is copied to the +Drive while it
+ * records, whole 64 KB windows of the frames the DSP has made (sstate 5 between them), so
+ * at its end only the rest is left. Only into the free room the take records into: nothing
+ * on the +Drive points there until the directory is written, after all the frames, as
+ * before. s_ov..s_ov_end: those frames' overview, read back once the length is known */
+static int s_live __attribute__((section(".data"))) = 0;
+static u32 s_live_at __attribute__((section(".data"))) = 0;
+static u32 s_ov __attribute__((section(".data"))) = 0;
+static u32 s_ov_end __attribute__((section(".data"))) = 0;
 
 /* v0.33: where the recorder's save is (the recorder's NORMALIZING waits on it): a value that
  * changes while it moves, 0 when none runs */
@@ -1602,10 +1611,49 @@ u32 smp_rec_place(int dest, u32 *room)
     return best;
 }
 
+static void save_window(void);
+
+static void stream_stop(void)                   /* the copy while recording given up */
+{
+    s_live = 0;
+    if (sstate == 5 || sstate == 2) {
+        rx_dest = 0;
+        sstate = 0;
+    }
+}
+
+/* from rec.c while a take records into slot SLOT at OFF: FRAMES of it made so far */
+void smp_stream_recording(int slot, u32 off, u32 frames)
+{
+    if (!s_live) {
+        if (sstate || up_bytes || !store_ok() || slot < 0 || slot >= POOL_SLOTS - 1 || off >= REC_BYTES
+            || (off & 511u) || smp_pl_busy() || (smp_lstate != L_DONE && smp_lstate != L_IDLE))
+            return;                             /* (then all of it after its end, as before) */
+        s_live = 1;
+        s_slot = (u32)slot;
+        s_place = off;
+        s_frames = (REC_BYTES - off) / 2u;      /* (peak_add's bound until the length is known) */
+        s_off = REC_OFFSET + off;
+        s_peak = 0;
+        sstate = 5;
+    }
+    if (s_slot != (u32)slot || s_place != off)
+        return;
+    s_live_at = FRAMES;
+    u32 made = frames * 2u < REC_BYTES - off ? frames * 2u : REC_BYTES - off;
+    s_end = REC_OFFSET + off + (made & ~(CHUNK - 1u));     /* whole windows only */
+    if (sstate == 5 && s_off < s_end)
+        save_window();
+}
+
 /* from rec.c when a recording is done: into slot SLOT, its frames at OFF bytes into the
  * recordings' area, FRAMES of them */
 void smp_save_recording(int slot, u32 off, u32 frames)
 {
+    int keep = s_live && s_slot == (u32)slot && s_place == off;
+    u32 copied = s_off, peak = s_peak;
+    if (s_live)
+        stream_stop();
     if (!store_ok() || frames == 0 || sstate || slot < 0 || slot >= POOL_SLOTS - 1 || off >= REC_BYTES)
         return;
     if (frames > (REC_BYTES - off) / 2u)
@@ -1636,6 +1684,15 @@ void smp_save_recording(int slot, u32 off, u32 frames)
     smp_saved = 0;
     s_peak = 0;
     sstate = 1;
+    if (keep && copied >= s_end)                /* (at least the last window after its end) */
+        copied -= CHUNK;
+    if (keep && copied > s_off && copied < s_end) {    /* copied while it recorded: the rest */
+        s_peak = peak;
+        s_ov = s_off;
+        s_ov_end = copied;
+        s_off = copied;
+        sstate = 6;
+    }
 }
 
 /* v0.25: the largest |frame| of the recording in the window BUF (bytes [OFF, OFF + BYTES) of
@@ -1698,7 +1755,7 @@ static void norm_chunk(void)
 
 int smp_norm_state(void)                        /* 1 normalising, 0 not */
 {
-    return sstate >= 3;
+    return sstate == 3 || sstate == 4;
 }
 
 int smp_work_pct(void)                          /* how far the save, or the normalising, is */
@@ -1744,6 +1801,21 @@ static int window_whole(void)
 
 static void save_poll(void)
 {
+    if (s_live && FRAMES - s_live_at > 3000u)   /* no word from the recorder for 2 s */
+        stream_stop();
+    if (sstate == 6) {                          /* the frames copied while it recorded: */
+        u32 n = s_ov_end - s_ov;                /*   their overview, from the +Drive */
+        if (n > CHUNK)
+            n = CHUNK;
+        if (image_read(s_ov, n, STAGE(1)) == 0)
+            overview_add(s_ov, n, STAGE(1));
+        s_ov += n;
+        if (s_ov >= s_ov_end)
+            sstate = 1;                         /* then the rest, and the directory, as before */
+        return;
+    }
+    if (sstate == 5)
+        return;
     if (sstate == 3) {                          /* v0.25: normalising the +Drive's copy */
         if (s_off < s_end) {
             norm_chunk();
@@ -1788,6 +1860,10 @@ static void save_poll(void)
                 save_window();
                 return;
             }
+            if (s_live) {                       /* still recording: the next window when made */
+                sstate = 5;
+                return;
+            }
             /* the slot's directory entry and name, into the image's directory page */
             u8 *e = ENTRY(s_slot);
             put_le32(e, SMP_POOL_DDR + REC_OFFSET + s_place);
@@ -1821,6 +1897,10 @@ static void save_poll(void)
             if (++s_tries > 3) {
                 rx_dest = 0;
                 sstate = 0;
+                if (s_live) {                                /* while recording: all after its end */
+                    s_live = 0;
+                    return;
+                }
                 smp_saved = -1;                              /* the link back is not there */
                 return;
             }
@@ -3278,7 +3358,8 @@ int smp_pl_idle(int force)
     if (sstate) {
         rx_dest = 0;
         sstate = 0;
-        smp_saved = -1;
+        smp_saved = s_live ? smp_saved : -1;
+        s_live = 0;
     }
     if (smp_tables != 1 && smp_lstate != L_DONE && smp_lstate != L_IDLE) {
         job_data = 0;

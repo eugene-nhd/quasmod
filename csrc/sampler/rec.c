@@ -429,6 +429,9 @@ void rec_poll(void)
                 rec_wave_reset();
             rec_wave_add(rec_frames, rec_peak);
             was_recording = 1;
+            extern void smp_stream_recording(int slot, u32 off, u32 frames);
+            if (rec_taken >= 0)                 /* copied to the +Drive as it records */
+                smp_stream_recording(rec_taken, rec_off, rec_frames);
         }
         else if (was_recording) {
             was_recording = 0;
