@@ -405,6 +405,8 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        # 0.648-t27 (owner, 2026-12-13: the Digitakt II's SLICES trig mode)
        ("slicemode", "T28 TRIG MODE SLICES: menu, keys, PAGE, lights, live-recorded locks, same-frame overlap (ColdFire)"),
        ("digitakt-src-turns", "Digitakt SRC encoder response and REPITCH parameters (ColdFire)"),
+       # stereo lane (Eugene, 2026-12-19: per track STEREO / MONO, FUNC + D pushed, only on a sample machine's SRC page)
+       ("sttoggle", "FUNC + D: a sample track's STEREO / MONO, only on its SRC page (ColdFire)"),
        ("samplerdisplay", "Digitakt machine SRC pages and stereo slice editor (ColdFire)"),
        ("sample-ui", "sample transpose badge and file preview actions (ColdFire)"),
        ("sample-picker", "bank A sample picker, held trigs and multi-select manager through the panel (ColdFire)"),
@@ -4206,6 +4208,25 @@ def main() -> int:
 
         later("digitakt-src-turns", src_turns_name, src_turns_name,
               [src_turns_cmd, [sha], sorted(ui_env.items())], src_turns_body)
+
+        sttoggle_name = "FUNC + D: a sample track's STEREO / MONO, only on its SRC page (ColdFire)"
+        sttoggle_dir = work / "sttoggle"
+        sttoggle_cmd = [ui_python, "-u", "scripts/emu_stereo_toggle.py",
+                        "--stock", work / "stock_section_3_MAIN_OS.bin", "--main", bdir / "section_3_MAIN_OS.bin",
+                        "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--snapshot", snap, "--out", sttoggle_dir]
+
+        def sttoggle_body(tdir):
+            rc, out = run("STEREO-MONO toggle", sttoggle_cmd, logs, env=ui_env, trace=tdir)
+            report_file = sttoggle_dir / "stereo-toggle.json"
+            if rc or not report_file.is_file():
+                return False, out[-1200:]
+            report = json.loads(report_file.read_text())
+            main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
+            checks = report.get("checks", {})
+            return (report.get("passed") is True and len(checks) >= 10 and all(checks.values())
+                    and report.get("main_sha256") == main_hash), out[-1200:]
+
+        later("sttoggle", sttoggle_name, sttoggle_name, [sttoggle_cmd, [sha], sorted(ui_env.items())], sttoggle_body)
 
         t8_encoder_dir = work / "t8-encoders"
         t8_encoder_cmd = [ui_python, "-u", "scripts/emu_t8_encoders.py",

@@ -2439,6 +2439,66 @@ void smp_fb_draw(void *c, int samp)
     if (smp_fb_menu) fb_actions_draw(c, marked);
 }
 
+/* stereo lane (2026-12-19, Eugene): the track's STEREO / MONO (rec.c, FUNC + SAMP's knob pushed; machines.ST_REC).
+ * On the SRC page, while the slot's sample is stereo: in C's dotted box two rings (stereo) or one (mono); C itself
+ * stays without a control (the DT2's hidden Crossfade is there). For a second after a toggle, a box saying which. */
+#define KIT_NOW (*(volatile u32 *)0x800052A0u)
+u32 smp_st_msg_at __attribute__((section(".data"))) = 0;    /* the time of the last toggle (0: none) */
+int smp_st_msg_mono __attribute__((section(".data"))) = 0;
+
+int smp_st_mono(int track)                      /* the track's sound is set MONO */
+{
+    if (track < 0 || track > 15 || !KIT_NOW)
+        return 0;
+    volatile u16 *w = (volatile u16 *)(KIT_NOW + 52u + 1163u * (u32)track + 0x14u + 2u * SMP_ST_SLOT);
+    return (*w >> 8) >= SMP_ST_TOP;
+}
+
+int smp_src_on_screen(int track)                /* TRACK's SRC page (1 or 2) is what the screen last drew */
+{
+    u32 now = *(volatile u32 *)0x4058E8D4u;
+    return smp_list_view && lst_seen_draw == wr_draws && list_trk == track && now - lst_seen_at < 3000u;
+}
+
+static void ring(void *c, int cx, int cy)       /* a 5 x 5 ring */
+{
+    for (int k = -1; k <= 1; k++) {
+        on(c, cx + k, cy - 2); on(c, cx + k, cy + 2);
+        on(c, cx - 2, cy + k); on(c, cx + 2, cy + k);
+    }
+}
+
+static void st_mark(void *c, int x, int y, int compact, int slot)
+{
+    extern int smp_slot_fmt(int k);
+    if (slot <= 0 || smp_slot_fmt(slot - 1) != 2)
+        return;
+    int cx = x + 12, cy = y + (compact ? 4 : 8);
+    if (smp_st_mono(UI_TRACK))
+        ring(c, cx, cy);
+    else {
+        ring(c, cx - 2, cy);
+        ring(c, cx + 2, cy);
+    }
+}
+
+static void st_message(void *c)
+{
+    u32 now = *(volatile u32 *)0x4058E8D4u;
+    if (!smp_st_msg_at)
+        return;
+    if ((int)(now - smp_st_msg_at) > 1500) {    /* a second: the clock counts 1,500 a second; signed: the time is
+                                                 * stored | 1 (0: none), a tick past an even now */
+        smp_st_msg_at = 0;
+        smp_overlay_dirty = 1;                  /* once more, without it */
+        return;
+    }
+    ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, 37, 23, 91, 39, 0);
+    box(c, 38, 24, 90, 38, 0);
+    LABEL(c, 64, 29, "%s", smp_st_msg_mono ? "MONO" : "STEREO");
+    smp_overlay_dirty = 1;                      /* drawn again until the second is up */
+}
+
 void smp_page_draw(void *view, void *c, int kind, int wave)
 {
     u32 ids[8];
@@ -2456,7 +2516,10 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
             cell(c, view, kind, ids[i], CELL_X(i & 3), i < 4 ? TOP_Y : BOT_Y, 1, 0);
         }
         cell_i = -1;
+        if (!ids[2])
+            st_mark(c, CELL_X(2), TOP_Y, 0, slot);
         sample_list(view, slot, kind);
+        st_message(c);
         return;
     }
     /* page 2: the top row, unlabelled, raised a little; the waveform; the bottom labels */
@@ -2566,7 +2629,10 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
     for (int i = 4; i < 8; i++)
         if (ids[i] && locked(view, ids[i]))
             invert(c, CELL_X(i - 4) - 1, 0, CELL_X(i - 4) + 24, 6);
+    if (!ids[2])
+        st_mark(c, CELL_X(2), 42, 1, slot);
     sample_list(view, slot, kind);
+    st_message(c);
 }
 
 /* v0.22: the RECORDER, the DT2's SAMPLING screen as the DN2 has room for it, over the

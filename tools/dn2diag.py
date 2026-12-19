@@ -145,7 +145,7 @@ def guard_names() -> dict[int, str]:
     for base, k in ((G.COST_PERC, "COST_PERC"), (G.COST_SMP, "COST_SMP"), (G.OWED_AGES, "OWED_AGES")):
         for t in range(16):
             names[base + 4 * t] = f"{k}[{t + 1}]"
-    for k in ("BUDGET", "NEWRES", "STMASK", "FBMASK", "CLAIMS", "REFUSED"):
+    for k in ("BUDGET", "NEWRES", "STMASK", "FBMASK", "CLAIMS", "REFUSED", "STOFF"):
         names[getattr(ST, k)] = "ST." + k
     return names
 
@@ -221,6 +221,8 @@ def say_guard(link: Link, seconds: float) -> None:
     print(f"    in stereo:              {_voices(seen['STMASK'])}")
     print(f"    a stereo note in mono:  {_voices(seen['FBMASK'])}")
     print(f"    cut for time (struck):  {_voices(seen['STRUCK'])}")
+    if ST.STOFF in last:
+        print(f"    set MONO (FUNC + D):    {_voices(last[ST.STOFF] & 0xFFFF)}")
     ages = {t + 1: last.get(G.OWED_AGES + 4 * t, 0) for t in range(16) if last.get(G.OWED_AGES + 4 * t, 0)}
     print(f"  late notes: each voice's last one, the blocks it waited: {ages or 'none since power-on'} (at most "
           f"{G.OWED_LIFE}; a note that would wait longer is dropped)")

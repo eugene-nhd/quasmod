@@ -274,7 +274,10 @@ assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and TAIL + 4 * SLOTS <= DMEM
 # the R pass's cost (the runner's estimate for one stereo voice, B4: +8.05 % of a frame, 53.7k cycles, rounded up) and a
 # margin of a sixteenth of a frame. To tune from the unit's load readings.
 BUDGET = HOT_L1 + 0x360
-CLAIM_COST = 60_000
+# 1.0-t957 on the unit (2026-12-19, readout during 8 looping stereo tracks): a voice in stereo cost 22,161..25,840 cycles,
+# one started mono 20,081..21,449 (COST_SMP): the R side adds ~1-5k since B4 reads both channels in one pass, not the
+# runner's pre-B4 53.7k. With 60k, 96 of 112 stereo notes in 30 s played mono. About twice the largest measured.
+CLAIM_COST = 12_000
 CLAIM_NEED = CLAIM_COST + 666_667 // 16
 BUDGET_UNKNOWN = 0x3FFFFFFF
 # stereo lane (2026-12-19, t956 on the unit: 8 looping stereo tracks, 195 notes left out in 30 s while SPARE held 16 %):
@@ -287,6 +290,7 @@ STMASK = HOT_L1 + 0x368         # bit t: voice t holds a stereo slot (readout)
 FBMASK = HOT_L1 + 0x36C         # bit t: voice t's last stereo note started mono: budget, room or every slot taken (readout)
 CLAIMS = HOT_L1 + 0x370         # stereo notes that took a slot, cumulative (readout)
 REFUSED = HOT_L1 + 0x374        # stereo notes that started mono, cumulative (readout)
+STOFF = HOT_L1 + 0x378          # bit t: voice t's sound is set MONO (machines.ST_REC at its top): no claim (readout)
 STATUS_WIN = BUDGET              # the readout's window 6: BUDGET .. 16 words (machines.GUARD_WIN_*)
 
 

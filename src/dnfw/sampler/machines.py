@@ -97,6 +97,14 @@ PLAY_MODES = ("REV", "REVL", "FWDL", "FWD")        # PLAY 0..127 in four, FWD at
 GRIDS = (4, 8, 16, 32, 64)                         # GRID 0..120 in five
 LEV_UNITY = 100                                    # LEV 100 plays the sample at its level
 
+# stereo lane (2026-12-19, Eugene): each track's STEREO / MONO, toggled by FUNC + SAMP's knob (D) pushed on a sample
+# machine's SRC page (rec.c), saved with the sound. Record 246 (OFS1, frame slot 28): WaveTone's, never on a sample
+# machine's page (Waverider's MPOS, the drum machines' AMF, both on their own tracks only). MONO only at its top (100):
+# its default 50 (the sample machines' commit sets it, rec.c) and 0 (a frame that never held it) are stereo. The DT2
+# keeps its C (encoder C, the dotted box) for a hidden Crossfade (OS 1.17's tables), so C stays free.
+ST_REC, ST_SLOT, ST_TOP = 246, 28, 100
+ST_ON_VALUE, ST_MONO_VALUE = 0x3200, 0x6400        # as setValue takes them (value << 8)
+
 # -- the sample pool, in the DSP's DDR (docs/sampler.md) -------------------------------------
 POOL_MAGIC = 0x31504D53                    # 'SMP1'
 POOL_SLOTS = 128

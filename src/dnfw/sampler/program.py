@@ -2433,7 +2433,7 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.ld(6, cmd + 12)             # of the pool: its offset, its frames; from 0
                 p.iconst(12, SM.DATA_OFFSET)
                 p.iop(6, 6, "MAX", 12)
-                p.iconst(12, SM.POOL_BYTES - PREVIEW_BYTES)
+                p.iconst(12, SM.POOL_BYTES - 2 * PREVIEW_BYTES)   # stereo lane: room for a stereo one's
                 p.iop(6, 6, "MIN", 12)
                 p.iconst(12, -2)
                 p.iop(6, 6, "AND", 12)
@@ -2447,7 +2447,11 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.iconst(8, 0)                # the window: [0, count)
                 p.ipass(9, 7)
                 if SM.STEREO:
-                    p.iconst(5, SM.FMT_I16)   # (the ColdFire sends a stereo sample's preview mixed down)
+                    p.iconst(5, SM.FMT_I16)   # (the ColdFire sends a stereo sample's preview mixed down,
+                    p.ld(12, cmd + 20)        # stereo lane: or as it is, L R, with PV_STEREO in the last word)
+                    p.iconst(13, PV_STEREO)
+                    p.iop(12, 12, "AND", 13)
+                    p.ifz(12, "NE", lambda: p.iconst(5, SM.FMT_I16S))
             p.iconst(12, PREVIEW_AT)
             p.if_(5, "EQ", 12, at_offset, of_slot, kind="i")
             def align_mono():
@@ -2484,7 +2488,9 @@ def recorder(p: Prog, L: Layout) -> None:
             p.st(C["pva"], 6)
             p.st(C["pvn"], 9)
             p.st(C["pvl0"], 6)                # v0.30: where it starts again if it loops
-            p.ld(8, cmd + 20)                 # (the command's last word: nonzero, loop)
+            p.ld(8, cmd + 20)                 # (the command's last word: bit 0, loop; stereo lane: bit 1 PV_STEREO)
+            p.iconst(12, 1)
+            p.iop(8, 8, "AND", 12)
             p.ifz(8, "NE", lambda: (p.iconst(12, PV_LOOP), p.iop(9, 9, "OR", 12)))
             p.st(C["pvln"], 9)
         p.if_(2, "EQ", 12, preview, kind="i")
@@ -3533,7 +3539,8 @@ PVMIX_SAVE = (0, 1, 2, 3, 12, 13)
 
 PV_LOOP = 1 << 30                           # v0.30: pvln's loop bit
 PREVIEW_AT = 0xFFFF                         # v0.33: CMD_PREVIEW's slot word for +DRIVE's preview
-PREVIEW_BYTES = 10 * 48000 * 2              # its longest: the DT2's ten seconds, int16 mono
+PREVIEW_BYTES = 10 * 48000 * 2              # its longest: the DT2's ten seconds, int16 mono (a stereo one: twice)
+PV_STEREO = 2                               # stereo lane: CMD_PREVIEW's last word, +DRIVE's preview sent as it is (L R)
 
 
 def pvmix(p: Prog, L: Layout) -> None:
@@ -3987,7 +3994,7 @@ def stereo_rblk_clear(p: Prog) -> None:
 
 def stereo_budget_start(p: Prog) -> None:
     """stereo lane: the block's budget for new stereo slots, the guard's SPARE (0, not measured: unlimited); NEWRES a
-    FLOOR_SMP for each new note of the block (TRIG_EFF's bits). Clobbers R0..R3, R12."""
+    FLOOR_SMP for each new note of the block (TRIG_EFF's bits); STOFF the voices set MONO. Clobbers R0..R5, R12, I1."""
     if not SM.STEREO:
         return
     from ..perc import guard as G
@@ -4005,6 +4012,21 @@ def stereo_budget_start(p: Prog) -> None:
         p.lsh(2, 2, -1)
     p.loop(ST.STCTR, 16, bit)
     p.st(ST.NEWRES, 1)
+    # STOFF: the voices whose sound is set MONO (FUNC + D, machines.ST_REC at its top); a set voice claims no slot
+    p.iconst(2, 0)
+    p.iconst(3, 0)
+    p.iconst(5, 1)
+
+    def off():
+        PP.half(p, 4, PM.frame_offset(SM.ST_SLOT), 3)
+        p.lsh(4, 4, -8)
+        p.iconst(12, SM.ST_TOP)
+        p.if_(4, "GE", 12, lambda: p.iop(2, 2, "OR", 5), kind="i")
+        p.iconst(12, 146)
+        p.iop(3, 12, "+", 3)
+        p.lsh(5, 5, 1)
+    p.loop(ST.STCTR, 16, off)
+    p.st(ST.STOFF, 2)
 
 
 def _st_mark(p: Prog, L: Layout, word: int, on: bool) -> None:
@@ -4074,13 +4096,17 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
         p.ld(0, ST.BUDGET)
         p.iconst(12, ST.CLAIM_NEED)
         p.if_(0, "GE", 12, room, refuse, kind="i")
+    def asked():                                   # stereo lane: its sound not set MONO (FUNC + D)
+        p.ld(0, ST.STOFF)
+        p.iop(0, 0, "AND", 1)
+        p.ifz(0, "EQ", budget)
     p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)
     p.ld(9, L.C["t"])
     PP._shift_by(p, 1, 9)
     p.iop(0, 0, "AND", 1)
-    p.ifz(0, "NE", budget)
+    p.ifz(0, "NE", asked)
 
 
 def stereo_free_t(p: Prog, L: Layout) -> None:

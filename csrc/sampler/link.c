@@ -1272,6 +1272,12 @@ static u32 pv_bytes __attribute__((section(".data"))) = 0;
  * each chunk read at twice its size and summed down to it in place */
 static int pv_st __attribute__((section(".data"))) = 0;
 static u32 pv_sbytes __attribute__((section(".data"))) = 0;     /* its frames' bytes on the +Drive, by sector */
+/* stereo lane (2026-12-19, Eugene: "i'd want the +Drive to preview in stereo"): a stereo sample previews as it is, L R,
+ * twice the bytes (PREVIEW_BYTES x 2 at most: ten seconds still), read and sent unmixed, the command's last word's bit 1
+ * telling the DSP (program.py PV_STEREO). Only where the pool has room for twice the bytes; else as before, summed */
+static int pv_wide __attribute__((section(".data"))) = 0;
+static u32 pv_frames __attribute__((section(".data"))) = 0;    /* the frames the DSP plays */
+#define PV_STEREO 2u
 int smp_pv_state __attribute__((section(".data"))) = 0;  /* 0 none, 1 asked, 2 loading, 3 playing */
 
 /* Fold the slot checksum during the transfer. Commit the running value
@@ -2849,17 +2855,31 @@ int smp_lib_preview(int k)                       /* -> 0: asked; -1: not now */
     int fmt = smp_lib_used(k) ? smp_lib_fmt(k) : 0;
     if (!smp_lib_used(k) || !(fmt == 1 || (STEREO && fmt == 2)) || smp_tables == 1 || !dir_ok || smp_pl_busy())
         return -1;                              /* int16 (the DSP's preview reads int16; v0.637: stereo summed) */
-    u32 b = smp_lib_frames(k) * 2u;
-    if (b > PREVIEW_BYTES)
-        b = PREVIEW_BYTES;
-    b = (b + 511u) & ~511u;
-    u32 off = pool_room(b);
-    if (!off || off > POOL_BYTES - PREVIEW_BYTES)
+    u32 fr = smp_lib_frames(k), b = 0, off = 0;
+    int wide = 0;
+    if (STEREO && fmt == 2) {                   /* stereo lane: as it is, if there is room for it */
+        b = fr * 4u;
+        if (b > 2u * PREVIEW_BYTES)
+            b = 2u * PREVIEW_BYTES;
+        b = (b + 511u) & ~511u;
+        off = pool_room(b);
+        wide = off && off <= POOL_BYTES - 2u * PREVIEW_BYTES;
+    }
+    if (!wide) {
+        b = fr * 2u;
+        if (b > PREVIEW_BYTES)
+            b = PREVIEW_BYTES;
+        b = (b + 511u) & ~511u;
+        off = pool_room(b);
+    }
+    if (!off || off > POOL_BYTES - 2u * PREVIEW_BYTES)
         return -1;                              /* (the DSP holds a preview below that: the review) */
     pv_k = k;
     pv_off = off;
     pv_bytes = b;
-    pv_st = fmt == 2;
+    pv_wide = wide;
+    pv_frames = wide ? (fr < PREVIEW_BYTES / 2u ? fr : PREVIEW_BYTES / 2u) : b / 2u;
+    pv_st = fmt == 2 && !wide;
     pv_sbytes = (smp_lib_frames(k) * 4u + 511u) & ~511u;
     smp_pv_state = 1;
     return 0;
@@ -2889,7 +2909,7 @@ static void pv_poll(void)
         smp_lib_preview_stop();                     /* abort a refused tail as well */
     if (smp_pv_state == 2 && (pv_task || l_kind != K_PREVIEW || smp_lstate == L_DONE || smp_lstate == L_IDLE
                           || l_off - pv_off >= (pv_bytes < PV_START ? pv_bytes : PV_START))) {
-        smp_command(CMD_PREVIEW, PREVIEW_AT, pv_off, (pv_bytes / 2u), 0);
+        smp_command(CMD_PREVIEW, PREVIEW_AT, pv_off, pv_frames, pv_wide ? PV_STEREO : 0u);
         smp_pv_state = 3;
     }
 }

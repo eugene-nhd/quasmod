@@ -683,6 +683,15 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
         if (ps)
             SET_VALUE(ps, SMP_LEN_ID, 0x7800u, track, 0, 0, 1);
     }
+    /* stereo lane (2026-12-19): a track that becomes a sample machine starts STEREO (machines.ST_REC at its default,
+     * whatever the machine before left there), and a sample machine changed to another keeps its setting */
+    if (track < 16 && KIT && SOUND_TYPE(track) == (int)type && was != (int)type && SAMP_MACHINE((int)type)
+        && !SAMP_MACHINE(was)) {
+        u32 owner = UI_OWNER();
+        u32 ps = owner ? PARAM_SET(owner, SMP_ST_ID, track) : 0;
+        if (ps)
+            SET_VALUE(ps, SMP_ST_ID, SMP_ST_ON, track, 0, 0, 0);
+    }
     /* v0.33: a Monomachine machine starts as its own (dnfw.mnm DEFAULTS: SID on a square
      * wave), not at the shared records' defaults (the owner: SID silent at first, on MIX) */
     int mi = track < 16 && KIT && SOUND_TYPE(track) == (int)type && was != (int)type ? mnm_index((int)type - 4) : -1;
@@ -1720,6 +1729,31 @@ u32 smp_knob_at __attribute__((section(".data"))) = 0;
 u32 smp_knob_seq __attribute__((section(".data"))) = 0;     /* 0.648-t3: one more each knob event (fmt.c, FUNC + DTIM) */
 int smp_knob_code __attribute__((section(".data"))) = 0;     /* v0.48: which knob (1..8: A..H), its value shown */
 
+/* stereo lane: FUNC + SAMP's knob pushed (smp_ui_pop): where it is ours, and what it does */
+static int st_eaten __attribute__((section(".data"))) = 0;   /* its push taken: its repeats and release too */
+static int st_toggle_here(void)
+{
+    extern int slc_visible(void), tn_visible(void), smp_src_on_screen(int track);
+    extern int smp_lst_open;
+    int track = (int)UI_TRACK_NOW;
+    return track < 16 && KIT && SAMP_MACHINE(SOUND_TYPE(track)) && !rec_overlay && !smp_fb_open && !smp_lst_open
+        && !slc_visible() && !tn_visible() && !smp_question_up() && smp_src_on_screen(track);
+}
+static void st_toggle(int track)
+{
+    extern int smp_st_mono(int track), smp_st_msg_mono;
+    extern u32 smp_st_msg_at;
+    int mono = smp_st_mono(track);
+    u32 owner = UI_OWNER();
+    u32 ps = owner ? PARAM_SET(owner, SMP_ST_ID, (u32)track) : 0;
+    if (!ps)
+        return;
+    SET_VALUE(ps, SMP_ST_ID, mono ? SMP_ST_ON : SMP_ST_MONO, (u32)track, 0, 0, 0);
+    smp_st_msg_mono = smp_st_mono(track);
+    smp_st_msg_at = *(volatile u32 *)0x4058E8D4u | 1u;
+    smp_overlay_dirty = 1;
+}
+
 u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock receive returns it */
 {
     u8 *it = (u8 *)UI_POP(queue);
@@ -1801,6 +1835,24 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
             smp_overlay_dirty = 1;
         }
         smp_func_held = down;
+    }
+    /* stereo lane (2026-12-19, Eugene: "only apply to the sample machines and perhaps only on the SRC page"): FUNC +
+     * SAMP's knob (D) pushed toggles the track's STEREO / MONO (machines.ST_REC, saved with the sound), and only on a
+     * sample machine's SRC page (1 or 2) with no list, browser, menu, question, SLICE or TUNE window over it. There
+     * the push and its release are ours (stock never sees them); anywhere else, untouched. */
+    if (it[0] == IT_KEY && code == K_ENC_A + 3) {
+        if (st_eaten) {
+            if (!down)
+                st_eaten = 0;
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
+        if (down && smp_func_held && !(flags & F_REPEAT) && st_toggle_here()) {
+            st_toggle((int)UI_TRACK_NOW);
+            st_eaten = 1;
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
     }
     if (it[0] == IT_KEY && !down && code == rpt_code)
         rpt_code = 0;                           /* v0.27: the held arrow let go */

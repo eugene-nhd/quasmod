@@ -488,6 +488,8 @@ def smp_c_header() -> str:
             f"#define SMP_REPITCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('REPITCH')}\n"
             f"#define SMP_BARS_ID {_smp.BARS_REC}\n#define SMP_SEG_ID {_smp.SEG_REC}\n"
             f"#define SMP_MODE_ID {_smp.MODE_REC}\n"
+            f"#define SMP_ST_ID {_smp.ST_REC}\n#define SMP_ST_SLOT {_smp.ST_SLOT}\n#define SMP_ST_TOP {_smp.ST_TOP}\n"
+            f"#define SMP_ST_ON {_smp.ST_ON_VALUE:#x}u\n#define SMP_ST_MONO {_smp.ST_MONO_VALUE:#x}u\n"
             f"static const unsigned short smp_rec_ids[8] = {{{', '.join(str(r) for r in SMP_REC_IDS)}}};\n"
             f"#define SMP_RSRC_ID {_smp.RSRC_REC}\n#define SMP_RCHAN_ID {_smp.RCHAN_REC}\n"
             f"#define SMP_RTHR_ID {_smp.RTHR_REC}\n#define SMP_RDST_ID {_smp.RDST_REC}\n"

@@ -2976,11 +2976,15 @@ def step_rec(init, sound, machines, blocks) -> dict:
 
     # v0.33: +DRIVE's preview, at an offset into the pool (PREVIEW_AT): 4,800 frames at 64 KB
     # in; then one past the pool's end and too long, held to its last ten seconds' room
+    # stereo lane: the room for a stereo one's (twice the bytes) kept below the end; and a stereo one (the last
+    # word PV_STEREO): a frame a word
     pv_at = {}
-    for name, (off, fr) in (("at", (0x10000, 4800)), ("clamped", (0x7FFFFFF0, 0x7FFFFFFF))):
-        def at_dispatch_p(r, off=off, fr=fr, seen={"b": 0}):
+    for name, (off, fr, last) in (("at", (0x10000, 4800, SM.REC_FRAMES)), ("clamped", (0x7FFFFFF0, 0x7FFFFFFF, SM.REC_FRAMES)),
+                                  ("stereo", (0x10000, 4800, SP.PV_STEREO))):
+        def at_dispatch_p(r, off=off, fr=fr, last=last, seen={"b": 0}):
             if seen["b"] == 1:
-                command(r, 9, SM.CMD_PREVIEW, src=SP.PREVIEW_AT, chan=off, thres=fr)
+                command(r, 9, SM.CMD_PREVIEW, src=SP.PREVIEW_AT, chan=off, thres=fr,
+                        dest=0 if last == SM.REC_FRAMES else -SM.REC_FIRST, frames=last)
             seen["b"] += 1
 
         def frames_p(b):
@@ -3169,10 +3173,12 @@ def step_rec(init, sound, machines, blocks) -> dict:
         "v0.25: PREVIEW of frames [11, 101): from frame 10 (on a word), 45 words, for pvmix":
             ok1 and pv1 == (words[0] + 20, 45),
         "v0.33: PREVIEW at an offset (+DRIVE's): 4,800 frames at 64 KB in, 2,400 words; past the "
-        "pool's end and too long: held to the last ten seconds' room, ten seconds":
+        "pool's end and too long: held below the end by a stereo one's room (stereo lane: twice ten seconds' "
+        "mono), ten seconds; marked stereo (PV_STEREO), 4,800 words":
             pv_at.get("at") == (dsp.SMP_POOL_DDR + 0x10000, 2400, dsp.SMP_POOL_DDR + 0x10000)
-            and pv_at.get("clamped") == (dsp.SMP_POOL_DDR + SM.POOL_BYTES - SP.PREVIEW_BYTES,
-                                         SP.PREVIEW_BYTES // 4, dsp.SMP_POOL_DDR + SM.POOL_BYTES - SP.PREVIEW_BYTES),
+            and pv_at.get("clamped") == (dsp.SMP_POOL_DDR + SM.POOL_BYTES - 2 * SP.PREVIEW_BYTES,
+                                         SP.PREVIEW_BYTES // 4, dsp.SMP_POOL_DDR + SM.POOL_BYTES - 2 * SP.PREVIEW_BYTES)
+            and pv_at.get("stereo") == (dsp.SMP_POOL_DDR + 0x10000, 4800, dsp.SMP_POOL_DDR + 0x10000),
         "SAMP 124 plays the recording back": ok1 and len(back) == play * BLOCK and V.peak(back) > 0.3,
         "TRK6, MONO L: track 6's bucket's left (the voices' routing elsewhere), back to its level, "
         "into SAMP 125 at 8 MB into the recordings' area (within 2 LSB)":
