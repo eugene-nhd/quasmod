@@ -1103,6 +1103,8 @@ _Static_assert(META_PTR + 12u <= CMD_OFFSET, "the meta pointer lies before the c
 int smp_meta_ok __attribute__((section(".data"))) = 0;
 #define meta_ok smp_meta_ok
 
+static int meta_create(void);
+
 static void meta_read(void)
 {
     meta_ok = 0;
@@ -1136,7 +1138,7 @@ const char *smp_long_name(int k)
     if (k < 0 || k >= POOL_SLOTS)
         return "";
     const char *sh = smp_name(k);
-    if (!meta_ok)
+    if (!meta_ok || le32(DIR + META_PTR) != META_PTR_MAGIC)  /* (a table left from the pool before: not ours) */
         return sh;
     const char *ln = (const char *)meta_slot(k) + 4;
     if (!ln[0])
@@ -2002,7 +2004,7 @@ void smp_name_set(int k, const char *name)
     char st[8];
     stem7(name, st);
     smp_rename(k, st[0] ? st : name);
-    if (meta_ok && k < POOL_SLOTS) {
+    if (meta_create() && k < POOL_SLOTS) {
         u8 *m = (u8 *)meta_slot(k);
         u32 j = 0;
         for (; j < META_NAME_BYTES - 1 && name[j]; j++)
@@ -2748,6 +2750,39 @@ static u32 pool_room(u32 bytes)
     return 0;
 }
 
+/* (stereo lane, 2026-12-19; owner: the pool list showed "STEREO-" for stereo-test-LlowRhigh) a pool the import page
+ * never wrote has no long-name table, so a +Drive load or a name from the naming screen kept only the 7-character
+ * short name. Make an empty one (as the page's: SMET, version 1, no folders, every slot in none) in free room of the
+ * pool's image, the directory pointing at it; the image's length (smp_hi, the header at the next idle save) covers it,
+ * so meta_read takes it at the next start. A pointer already there that did not read back is left alone. 1: made */
+static int meta_create(void)
+{
+    if (!dir_ok)
+        return 0;
+    if (le32(DIR + META_PTR) == META_PTR_MAGIC)  /* this pool's own table: as read (a project switch keeps */
+        return meta_ok;                         /* meta_ok from the pool before, so the pointer decides) */
+    u32 n = (META_BYTES + 511u) & ~511u;
+    u32 at = pool_room(n);
+    if (!at)
+        return 0;
+    for (u32 j = 0; j < n; j++)
+        META[j] = 0;
+    put_le32(META, META_MAGIC);
+    put_le32(META + 4, 1);
+    for (u32 k = 0; k < POOL_SLOTS; k++)
+        META[12 + META_FOLDERS * META_FOLDER_BYTES + META_SLOT_BYTES * k] = 0xFF;
+    if (image_write(at, n, META) != 0)
+        return 0;
+    put_le32(DIR + META_PTR, META_PTR_MAGIC);
+    put_le32(DIR + META_PTR + 4, at);
+    put_le32(DIR + META_PTR + 8, META_BYTES);
+    if (smp_hi < at + n)
+        smp_hi = at + n;
+    dir_due = 1;
+    meta_ok = 1;
+    return 1;
+}
+
 static int lib_target_reserved(int slot)
 {
     if (lp_into(slot))
@@ -2979,7 +3014,7 @@ static void lp_poll(void)
     smp_rename(lp_slot, st);
     if (le32(DIR + 4) < (u32)lp_slot + 1)
         put_le32(DIR + 4, (u32)lp_slot + 1);
-    if (meta_ok) {                                   /* its long name; in no folder */
+    if (meta_create()) {                             /* its long name; in no folder (a table made if none) */
         u8 *m = (u8 *)meta_slot(lp_slot);
         const char *ln = smp_lib_name(lp_k);
         m[0] = 0xFF;

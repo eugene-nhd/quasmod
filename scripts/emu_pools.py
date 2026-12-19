@@ -17,7 +17,9 @@ What it checks, in order (each a key of the result's "facts"):
    the legacy list (the image's directory, byte for byte) and the superblock, and not one
    sector of the pool image;
 2. LOAD of a project without a list (7): the legacy pool, nothing sent but entries;
-3. a pool change in 7 (LOAD TO PROJECT of a library sample): 7's own list, at once;
+3. a pool change in 7 (LOAD TO PROJECT of a library sample): 7's own list, at once; 3b (stereo lane)
+   the image has no long-name table: the load makes one holding the sample's whole name (7b: read back
+   after the power cycle);
 4. LOAD 9 (no list): the legacy pool (7's new sample silent), then a change in 9: one
    slot emptied, a second library sample loaded -- placed clear of 7's sample (another
    project's extent is never reused);
@@ -384,6 +386,30 @@ def run(cx):
         and dsp_pool().get(3) == "LIBX ON" and l7[1][3] != 0)
     x_ent = entries(image_dir())[3]
     known[x_ent[0]] = libx
+    # stereo lane (2026-12-19; owner: the pool list showed "STEREO-" for stereo-test-LlowRhigh): this image is
+    # v0.37's, without the import page's long-name table; LOAD TO PROJECT makes one (link.c meta_create): the
+    # directory points at it, it lies clear of the directory, every sample and the recordings' area, inside the
+    # image's length, and holds the library's whole name for slot 3, in no folder; the other slots none
+    d3 = image_dir()
+    mg, mo, mn = struct.unpack_from("<III", d3, SM.META_PTR)
+    mr = (mn + 511) & ~511
+    tbl = on_disk(STORE_SECTOR + 1 + mo // 512, mr // 512) if mg == SM.META_PTR_MAGIC and mo % 512 == 0 and mr else b""
+    slot0 = 12 + SM.META_FOLDERS * SM.META_FOLDER_BYTES
+
+    def mname(t, k):
+        return t[slot0 + SM.META_SLOT_BYTES * k + 4:slot0 + SM.META_SLOT_BYTES * (k + 1)].split(b"\0")[0]
+    hdr_bytes = struct.unpack(">5I", disk[STORE_SECTOR][:20])[2]
+    ext3 = [(e[0] - base, e[0] - base + 2 * e[1]) for e in entries(d3) if e[0] >= base + SM.DATA_OFFSET and e[1]]
+    facts["3b (stereo lane) no long-name table before: LOAD TO PROJECT makes one, the library's whole name in it, "
+          "clear of every sample, inside the image"] = (
+        mg == SM.META_PTR_MAGIC and mn == SM.META_BYTES and len(tbl) == mr
+        and struct.unpack_from("<I", tbl, 0)[0] == SM.META_MAGIC and mname(tbl, 3) == b"LIBX ONE"
+        and tbl[slot0 + SM.META_SLOT_BYTES * 3] == 0xFF and all(mname(tbl, k) == b"" for k in (0, 1, 2))
+        and mo >= SM.DATA_OFFSET and not (mo < SM.REC_END and mo + mr > SM.REC_OFFSET)
+        and all(not (mo < z and lo < mo + mr) for lo, z in ext3) and hdr_bytes >= mo + mr
+        and i32("smp_meta_ok") == 1)
+    notes["3b"] = {"table": [hex(mg), hex(mo), mn], "header_bytes": hex(hdr_bytes), "extents": [[hex(a), hex(z)] for a, z in ext3],
+                   "slot3": mname(tbl, 3).decode("latin-1") if tbl else None, "meta_ok": i32("smp_meta_ok")}
     notes["3"] = {"list7": pool_names(l7[0]) if l7 else None, "x_entry": [hex(v) for v in x_ent],
                   "sum3": l7[1][3] if l7 else None}
 
@@ -475,6 +501,12 @@ def run(cx):
     first = {}
     case = power_cycle(7)
     notes["7"] = {"case": case, "dsp": dsp_pool()}
+    # stereo lane: the table step 3 made is read back at power-on (meta_read), slot 3's whole name in the
+    # ColdFire's copy, which the lists show (smp_long_name)
+    mcopy = m.read(SM.MIRROR + 0x80000 + slot0 + SM.META_SLOT_BYTES * 3 + 4, 9)
+    facts["7b (stereo lane) after a power cycle the long-name table step 3 made reads back: LIBX ONE"] = (
+        i32("smp_meta_ok") == 1 and mcopy == b"LIBX ONE\0")
+    notes["7b"] = {"meta_ok": i32("smp_meta_ok"), "slot3": mcopy.hex()}
     order = list(m.read(syms["smp_l_order"], 4))
     r9 = switch(os_load, 9)
     facts["7 a power cycle: 7's pool loads (its kit's sample first); 9's change kept"] = (
