@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 
 from ..perc import program as PP
-from ..perc.dsl import Mem, flt
+from ..perc.dsl import Mem, bits, flt
 from . import machines as VM
 from . import program as P
 
@@ -27,12 +27,19 @@ class Dsp:
         self.fill = fill
         self.mem = Mem(self._read)
         self.steps = 0
+        self.fenv: dict = {}                     # 2026-12-19: the stock FLTR envelope each track's record holds
 
     def _read(self, a: int) -> int:
         if PP.BUFFERS <= a < PP.BUFFERS + 64:
             return BUF0 + 32 * (a - PP.BUFFERS)
         if a in self.frame:
             return self.frame[a]
+        k = a - (P.DN2_FENV + 4 * P.DN2_FENV_V)
+        if 0 <= k < 16 * P.DN2_FENV_STRIDE and k % P.DN2_FENV_STRIDE == 0 and k // P.DN2_FENV_STRIDE in self.fenv:
+            return bits(-self.fenv[k // P.DN2_FENV_STRIDE].v)
+        for base, name in ((P.DN2_ATTACK, "attack"), (P.DN2_FALL, "fall")):
+            if base <= a < base + 512:
+                return bits(_tables()[name][(a - base) // 4])
         return self.fill(a) if self.fill else 0
 
     def half(self, off: int, v: int) -> None:
@@ -51,6 +58,13 @@ class Dsp:
         self.half(P.VEL_OFFSET + 2 * t, vel << 8)    # 0: none sent (full level)
         self.frame[PP.TRIG_WORD] = 1 << (16 + t) if trig else 0
         self.frame[PP.TRIG_WORD + 4] = 1 << t if off else 0
+        fk = {**FL0, **(fl or {})} if fl is not None else FL0
+        env = self.fenv.setdefault(t, _dn2env())         # the stock code's tick, before ours reads it
+        if trig:
+            env.gate(True, fk.get("RST", 0) > 0)
+        elif off:
+            env.gate(False)
+        env.advance(P.BDT, fk["ATK"], fk["DEC"], fk["SUS"], fk["REL"], fk.get("DEL", 0))
         p, _ = P.run_voice(self.L, self._read, t, self.mem)
         self.steps = p.steps
         return [flt(self.mem.get(BUF0 + 128 * t + 4 * k)) for k in range(P.BLOCK)]
@@ -58,6 +72,16 @@ class Dsp:
     def state(self, t: int, name: str, raw: bool = False):
         w = self.mem.get(self.L.slot(t) + 4 * P.SW[name])
         return w if raw else flt(w)
+
+
+def _tables():
+    from vasynth.env import dn2_tables
+    return dn2_tables()
+
+
+def _dn2env():
+    from vasynth.env import Dn2Env
+    return Dn2Env()
 
 
 # 2026-12-15: the FLTR page's envelope the ladder follows (ATK DEC SUS REL, 0..127); the tests' usual one

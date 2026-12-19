@@ -105,17 +105,20 @@ def test_the_ladder_follows_the_fltr_envelope(fl):
 
 
 def test_the_fltr_envelope_holds_its_sustain_and_falls_when_let_go():
+    """2026-12-19: the DN2's own envelope (its record, as the bench plays it): a trig's block sets it, the next rises"""
     d = B.Dsp()
     fl = dict(ATK=0, DEC=10, SUS=64, REL=10)
     seen = []
     for b in range(500):
         d.block(0, B.words(DEP=40), 48.0, b == 0, b == 300, 0, fl)
         seen.append(d.state(0, "ev"))
-    assert seen[0] == 1.0 and abs(seen[290] - 64 / 127) < 1e-3 and seen[499] < 0.02 and int(d.state(0, "stage", True)) == 3
+    assert seen[0] == 0.0 and seen[1] == 1.0 and abs(seen[290] - 64 / 127) < 1e-3 and seen[499] < 0.02
+    assert d.fenv[0].stage == 3
 
 
 def test_fltr_del_holds_the_attack_back_and_rset_restarts_it():
-    """2026-12-19: DEL waits (8: 57 ms, 86 blocks) before the attack; RSET on starts a trig's attack from 0, off from where it is"""
+    """2026-12-19: DEL waits (8: 256 samples, 8 blocks, the DN2's table) before the attack (8: 90 blocks); RSET on starts a
+    trig's attack from 0, off from where it is"""
     def run(rst):
         d, seen = B.Dsp(), []
         fl = dict(ATK=8, DEC=60, SUS=127, REL=40, DEL=8, RST=rst)
@@ -124,8 +127,8 @@ def test_fltr_del_holds_the_attack_back_and_rset_restarts_it():
             seen.append(d.state(0, "ev"))
         return seen
     on, off = run(1), run(0)
-    assert on[80] == 0.0 and on[100] > 0.0 and on[240] == 1.0
-    assert on[251] == 0.0 and on[330] < 0.5 and off[251] == 1.0 and off[330] == 1.0
+    assert on[8] == 0.0 and 0.0 < on[10] < 0.1 and 0.3 < on[50] < 0.7 and on[120] == 1.0
+    assert on[251] == 0.0 and 0.0 < on[300] < 0.6 and off[251] == 1.0 and off[330] == 1.0
 
 
 def test_a_note_let_go_is_not_one_to_slide_from():

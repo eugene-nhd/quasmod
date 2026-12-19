@@ -790,8 +790,11 @@ def noise_controls(p: Prog) -> None:
 
 def cutoff(p: Prog) -> None:
     """the ladder's envelope, its cutoff and vasynth.ladder.coeffs"""
-    ld(p, 8, "stage")
-    p.ifz(8, "NE", lambda: envelope(p))
+    if USE_DN2_FENV:
+        envelope(p)                              # (the DN2's: its own stage, every block)
+    else:
+        ld(p, 8, "stage")
+        p.ifz(8, "NE", lambda: envelope(p))
     knob(p, 4, "FRQ")
     kmul(p, 4, math.log2(1000.0) / 127.0)
     kadd(p, 4, math.log2(20.0))
@@ -982,8 +985,46 @@ def _fall_f4(p: Prog) -> None:
     exp2(p)
 
 
+# 2026-12-19: the DN2's own FLTR envelope (its firmware, notes/VA-ON-T18.md): stock code keeps one 0x30-byte record a
+# track at DM 0x2502a0 + 0x30 t, its word 6 minus the level (-1 full), every track's, ours too. The ladder reads it, so it
+# follows the FLTR page exactly (DEL, RSET, the trig, the attack's line, decay to SUS, release); DEP stays ours.
+# The three tables its knobs index (vasynth.env.Dn2Env), for ENV2: attack, decay / release, delay
+DN2_FENV, DN2_FENV_STRIDE, DN2_FENV_V = 0x2502A0, 0x30, 6
+DN2_ATTACK, DN2_FALL, DN2_DELAY = 0x26AD80, 0x26AF80, 0x26B180
+USE_DN2_FENV = True                              # False: envelope_own (our copy of it)
+
+
 def envelope(p: Prog) -> None:
-    """vasynth.env.FltrEnv.advance: stage 1 rises (a line) to 1, 2 falls to SUS, 3 (let go) falls to 0"""
+    """ev = the DN2's FLTR envelope's level on this track (vasynth.env.Dn2Env). Clobbers R0, R12, R13, I1"""
+    if not USE_DN2_FENV:
+        envelope_own(p)
+        return
+    ld(p, 9, "t")
+    p.lsh(12, 9, 5)
+    p.lsh(13, 9, 4)
+    p.iop(12, 12, "+", 13)                       # 48 t
+    p.iconst(13, DN2_FENV + 4 * DN2_FENV_V)
+    p.iop(0, 12, "+", 13)
+    p.seti(1, 0)
+    p.ldi(5, 0, 1)
+    kmul(p, 5, -1.0)
+    st(p, "ev", 5)
+
+
+def dn2_table(p: Prog, d: int, base: int, x: int) -> None:
+    """Fd = the DN2 table at BASE's entry for the knob in Fx (0..127, to the nearest). Clobbers Fx, R0, R12, I1"""
+    clamp(p, x, 0.0, 127.0)
+    kadd(p, x, 0.5)
+    p.trunc(0, x)
+    p.lsh(0, 0, 2)
+    p.iconst(12, base)
+    p.iop(0, 12, "+", 0)
+    p.seti(1, 0)
+    p.ldi(d, 0, 1)
+
+
+def envelope_own(p: Prog) -> None:
+    """(kept to switch back: our own copy, before 2026-12-19) vasynth.env.FltrEnv.advance: stage 1 rises (a line) to 1, 2 falls to SUS, 3 (let go) falls to 0"""
     def rise():
         fltr(p, 4, FL_DEL)                       # 2026-12-19: DEL (its law: the attack's [Guessing]): the attack waits
         p.fconst(5, ATK_B)
@@ -1048,39 +1089,30 @@ def envelope(p: Prog) -> None:
 
 
 def env2(p: Prog) -> None:
-    """2026-12-18, ENV2 (vasynth.voice env2: FltrEnv with SUS 0, never let go): stage 1 rises (a line, ATK x 1.27 on the
-    FLTR attack's law) to 1, then falls (DEC on its decay's law) to 0; then e2m = its value x DEP / 64 and e2d its
-    destination (DST2's index)"""
+    """2026-12-19, ENV2 on the DN2's FLTR law and tables (vasynth.env.Dn2Env, SUS 0, never let go; it rises from its
+    trig's block): stage 1 rises by the attack table's step (ATK2 x 1.27) to 1, then falls by DEC2's factor to 0; then
+    e2m = its value x DEP / 64 and e2d its destination (DST2's index)"""
     def rise():
         knob(p, 4, "ATK2")
         kmul(p, 4, 127.0 / 100.0)
-        p.fconst(5, ATK_B)
-        p.fop(5, 5, "*", 4)
-        kadd(p, 5, ATK_A)
-        p.fop(5, 5, "*", 4)
-        p.fop(5, 5, "*", 4)                      # the attack's time
-        p.fconst(12, BDT)
+        dn2_table(p, 6, DN2_ATTACK, 4)           # -1/N
+        ld(p, 4, "e2v")
+        p.fop(4, 4, "-", 6)
+        p.fconst(12, 1.0)
 
         def top():
             p.iconst(0, 2)
             st(p, "e2st", 0)
             p.fconst(0, 1.0)
             st(p, "e2v", 0)
-
-        def going():
-            recip(p, 6, 5, 7)
-            kmul(p, 6, BDT)
-            ld(p, 4, "e2v")
-            p.fop(4, 4, "+", 6)
-            p.fconst(12, 1.0)
-            p.if_(4, "GE", 12, top, lambda: st(p, "e2v", 4))
-        p.if_(5, "LE", 12, top, going)
+        p.if_(4, "GE", 12, top, lambda: st(p, "e2v", 4))
 
     def fall():
         knob(p, 4, "DEC2")
-        _fall_f4(p)
+        dn2_table(p, 6, DN2_FALL, 4)             # -c
         ld(p, 5, "e2v")
-        _under(p)
+        p.fop(5, 5, "*", 6)
+        kmul(p, 5, -1.0)
         st(p, "e2v", 5)
     ld(p, 8, "e2st")                             # 0 idle (no note yet), 1 rising (note_on sets it), 2 falling
     p.iconst(12, 1)
