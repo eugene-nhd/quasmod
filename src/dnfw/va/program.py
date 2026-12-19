@@ -342,6 +342,11 @@ def note_on(p: Prog) -> None:
     p.if_(5, "GT", 12, lambda: p.ipass(9, 8))
     st(p, "gl", 9)
     p.ifz(9, "EQ", lambda: st(p, "cur", 4))
+
+    def e2_zero():                               # 2026-12-18: a new note's ENV2 rises from 0 (a legato one: from where it is)
+        p.fconst(5, 0.0)
+        st(p, "e2v", 5)
+    p.ifz(8, "EQ", e2_zero)                      # (R8: the gate before this note)
     p.iconst(0, 1)
     st(p, "gate", 0)
     st(p, "stage", 0)
