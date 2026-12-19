@@ -2464,10 +2464,18 @@ int smp_src_on_screen(int track)                /* TRACK's SRC page (1 or 2) is 
  * DT2's Crossfade one day): MONO, at the title bar's right end, dark on its light bar, only on a track set MONO
  * (FUNC + D) whose sample is stereo: the one case where the track plays other than the file */
 int smp_st_tags __attribute__((section(".data"))) = 0;   /* tags drawn (the gate reads it) */
-static void st_tag(void *c, int slot)
+static u32 st_tag_at __attribute__((section(".data"))) = 0;      /* the draw (wr_draws + 1) whose page asked for it */
+static void st_tag(void *c, int slot)           /* the page asks: the stock title bar is drawn after it */
 {
     extern int smp_slot_fmt(int k);
-    if (slot <= 0 || smp_slot_fmt(slot - 1) != 2 || !smp_st_mono(UI_TRACK))
+    (void)c;
+    if (slot > 0 && smp_slot_fmt(slot - 1) == 2 && smp_st_mono(UI_TRACK))
+        st_tag_at = wr_draws + 1u;
+}
+
+void smp_st_tag_draw(void *c)                   /* page.c, after the stock screen: over its title bar */
+{
+    if (st_tag_at != wr_draws + 1u)
         return;
     ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, 104, 55, 125, 62, 0);   /* y from the bottom: the */
     LABEL(c, 115, 56, "%s", "MONO");            /* title bar is 54..63 (picker_title's text at 56) */

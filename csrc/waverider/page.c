@@ -207,8 +207,11 @@ void wr_screen(void *screen, void *canvas)
         smp_fb_draw(canvas, smp_samp_of(UI_TRACK));
     else if (smp_list_on_screen())                /* v0.25: the sample list, over the title bar too */
         smp_list_draw(canvas);
-    else
+    else {
+        extern void smp_st_tag_draw(void *canvas);
+        smp_st_tag_draw(canvas);                /* stereo lane: a sample track set MONO, its title bar's tag */
         tn_kb_draw(canvas);                     /* KB SETUP's H slot, when KB SETUP is on top */
+    }
 }
 
 /* the UI loop's redraw test, as stock (and the names kept current, once a loop; and
