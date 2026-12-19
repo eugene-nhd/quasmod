@@ -2115,16 +2115,21 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                 w[i] = max(0, min(0x7F00, base[i] + d)) & 0xFF00
         return {**w, **smp_words({SM.TUNE_REC: 60 + 3 * (b % 5)})}
 
-    def fb_of(cf, trig=(1,), busy=0):
+    def fb_of(cf, trig=(1,), busy=0, pans=None):
         # BUSY = V > 0 (v0.76-t3, NiKo on t2: stereo goes mono, and the sampler can fall silent,
         # when a stereo note lands on voices 9..16): the frame's records are per voice (the
         # ColdFire allocates voices), so the note is put on record V: ONESHOT there with the moving
         # words, record 0 MIDI, the same filter type
+        def panned(f):                      # De-Pattern's v0.76-t5 (stereo lane: ported): PAN (frame index 89) per record
+            for v_, w_ in (pans or {}).items():
+                f.param(v_, 89, w_)
+            return f
+
         def fb(b):
             if not busy:
                 f = base_frame(sound, machines, t0=ONE, overrides=moving(b), trigger=b in trig)
                 f.header(FR.FILTER, 0, FR.FILTER_TO_DSP[cf])
-                return f.to_bytes()
+                return panned(f).to_bytes()
             f = base_frame(sound, machines, t0=4, others={busy: ONE})
             f.sound(busy, sound)                     # the sound's own words (level, pan...), as track 0 has
             for slot, w in {**machines.get(1, {}), TUN1: TUN1_ZERO, **moving(b)}.items():
@@ -2133,11 +2138,11 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             if b in trig:
                 f.trigger(busy)
             f.header(FR.FILTER, busy, FR.FILTER_TO_DSP[cf])
-            return f.to_bytes()
+            return panned(f).to_bytes()
         return fb
 
-    def run(words, fmt, cf=0, trig=(1,), frames=None, busy=0):
-        fb = fb_of(cf, trig, busy)
+    def run(words, fmt, cf=0, trig=(1,), frames=None, busy=0, pans=None):
+        fb = fb_of(cf, trig, busy, pans)
         nfr = len(kpcm) if frames is None else frames
         tb, mix = [], []
         done = []
@@ -2277,6 +2282,19 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
         runs[f"hi{hv}_mono"] = run(mono(kpcm), SM.FMT_I16, busy=hv)
         runs[f"hi{hv}_mono_r"] = run(mono(rpcm), SM.FMT_I16, busy=hv)
         runs[f"hi{hv}_half"] = run(st(kpcm, rpcm), SM.FMT_I16S, busy=hv)
+    # De-Pattern's v0.76-t5 per-voice PAN fact (stereo lane, 2026-12-19: ported, as his gate has it): a stereo
+    # note on frame records 0, 4, 8, 12 (the voices this runner carries to the pan stage), its PAN hard left and
+    # hard right, every other voice at centre: every voice's stereo buffer R side is the mono R sample's on the
+    # same voice and pan, bit for bit, and the note sounds on the side it is panned to. Negative control: the
+    # pan hook's old R gain (PAN_GR0, PAN_STRIDE = 0x254F90, 0x38: another voice's gain) fails it
+    pv = {}
+    pv_voices = [int(x) for x in os.environ.get("ST_PV_VOICES", "").split(",") if x] or [0, 4, 8, 12]
+    for v in pv_voices:
+        for pn, pw in (("L", 0x0000), ("R", 0x7F00)):
+            pans = {u: 0x4000 for u in range(16)}
+            pans[v] = pw
+            pv[(v, pn)] = (run(mono(rpcm), SM.FMT_I16, busy=v, pans=pans),
+                           run(st(kpcm, rpcm), SM.FMT_I16S, busy=v, pans=pans))
     # every filter type (FR.FILTER_NAMES), R = L against mono: the stereo pass, or for the comb
     # filters (0xb81526, not wrapped) the fallback to mono, leaves every track buffer as mono's
     for cf in range(1, len(FR.FILTER_NAMES)):
@@ -2311,6 +2329,26 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                                                                      for p_, q in zip(x[32:64], z[32:64]) if p_ != q),
                        "same_words_differing": {b: sum(1 for x, y in zip(runs[b].get("sbuf", []), runs[a].get("sbuf", []))
                                                        for p_, q in zip(x, y) if p_ != q) for a, b in pairs}}
+    pv_where = {}
+
+    def pv_ok(v, pn):
+        # (the frame's record v is not voice v at the pan stage, so every voice's R side is compared, and the
+        # voice where the note sounds is found)
+        mr, hh = pv[(v, pn)]
+        if not (mr["ok"] and hh["ok"]) or len(hh["sbuf"]) != blocks or len(mr["sbuf"]) != blocks:
+            return False
+        rs = lambda r, u: [w[u * 64 + 32 + i] for w in r["sbuf"] for i in range(32)]   # noqa: E731
+        ls = lambda r, u: [w[u * 64 + i] for w in r["sbuf"] for i in range(32)]        # noqa: E731
+        pk = lambda xs: max((abs(flt(x)) for x in xs if flt(x) == flt(x) and abs(flt(x)) < 1e6), default=0.0)   # noqa: E731
+        side = rs if pn == "R" else ls
+        loud = [pk(side(mr, u)) for u in range(16)]
+        u = max(range(16), key=lambda k: loud[k])
+        pv_where[f"{v}{pn}"] = u
+        return loud[u] > 0.00002 and all(rs(hh, k) == rs(mr, k) for k in range(16))
+    pv_bad = sorted(f"{v}{pn}" for (v, pn) in pv if not pv_ok(v, pn))
+    n["pan_voices_failing"] = pv_bad
+    n["pan_voice_of_record"] = pv_where
+
     def hi_ok(hv):
         hm, hr, hh = runs[f"hi{hv}_mono"], runs[f"hi{hv}_mono_r"], runs[f"hi{hv}_half"]
         if not (hm["ok"] and hr["ok"] and hh["ok"]):
@@ -2325,6 +2363,10 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                 and all(x[32:64] == y[32:64] for blk_h, blk_r in zip(hh["tb"], hr["tb"])
                         for x, y in [(blk_h[t * 64:t * 64 + 64], blk_r[t * 64:t * 64 + 64]) for t in range(16)]))
     checks = {
+        "v0.76-t5 (De-Pattern's, ported): a stereo note on frame records 0, 4, 8 and 12, its PAN hard left and "
+        "hard right, every other voice at centre: every voice's stereo buffer R side is the mono R sample's on "
+        "that voice and pan, bit for bit, and the note sounds on the side it is panned to":
+            bool(pv) and not pv_bad,
         "v0.76-t3: a stereo note on a high voice (" + ", ".join(map(str, HIGH_VOICES)) + "): its L and R each the "
         "mono sample of that channel, bit for bit, in the sampler and in every track buffer (L halves the "
         "mono run's, R halves the R run's), and every voice's block after the pan stage the mono run's "
