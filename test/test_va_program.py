@@ -35,7 +35,7 @@ CASES = {
     "feedback": (dict(WAV1="FDB", LEV1=118, WAV2="TRI", LEV2=110, FRQ=58, RES=84), {0: 36}, -60),
     "bend": (dict(BND=40, SLI=60), FIRST, -55), "slide": (dict(SLI=50), {0: 48, 20: 60}, -50),
     "retrigger": (dict(TRG=1, SUB1="1OCT"), {0: 48, 17: 55}, -50),
-    "pluck": (dict(FRQ=50, RES=90, DEP=40, FTRK=32), {0: 36, 25: 48}, -50),
+    "pluck": (dict(FRQ=50, RES=90, DEP=40, FTRK=32), {0: 36, 25: 48}, -48),   # (2026-12-18: -49.96; the fall stops at 0 a block apart)
     # 2026-12-18: KTRK and ENV2 (its destinations: pitch, a level, a pulse width, the cutoff, drift; rising, falling)
     "ktrk fix2": (dict(WAV2="SAW", LEV2=100, TUN2=7, KTRK="FIX2"), {0: 36, 25: 55}, -50),
     "ktrk fix": (dict(KTRK="FIX", TUN1=5), {0: 36, 25: 60}, -50),

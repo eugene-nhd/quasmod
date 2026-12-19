@@ -928,7 +928,7 @@ def _rate(p: Prog, c: str, lo: float, hi: float) -> None:
 # ATK DEC SUS REL, frame slots 71..74), as the A4's ENVF moves both its filters; DEP stays the ladder's amount. Our own
 # ATK DEC SHP are no longer read (3 slots for later). vasynth.env.FltrEnv, its closed forms (stock's AMP law, measured)
 FL_ATK, FL_DEC, FL_SUS, FL_REL = 71, 72, 73, 74
-from .machines import TAU_Q, TAU_KNEE, TAU_SLOPE, TAU_AT_KNEE, ATK_A, ATK_B   # noqa: E402 (the times' laws)
+from .machines import TAU_Q, TAU_KNEE, TAU_SLOPE, TAU_AT_KNEE, ATK_A, ATK_B, FALL_UNDER   # noqa: E402 (the times' laws)
 
 
 def fltr(p: Prog, d: int, slot: int) -> None:
@@ -938,6 +938,15 @@ def fltr(p: Prog, d: int, slot: int) -> None:
     p.iconst(12, -8)
     p.float_(d, d, 12)
     clamp(p, d, 0.0, 127.0)
+
+
+def _under(p: Prog) -> None:
+    """F5 = (F5 + FALL_UNDER) F0 - FALL_UNDER, stopped at 0 (2026-12-18: the DN2's FLTR fall, aimed below 0). Clobbers R12, F6"""
+    kadd(p, 5, FALL_UNDER)
+    p.fop(5, 5, "*", 0)
+    kadd(p, 5, -FALL_UNDER)
+    p.fconst(6, 0.0)
+    p.fop(5, 5, "MAX", 6)
 
 
 def _fall(p: Prog, slot: int) -> None:
@@ -995,21 +1004,25 @@ def envelope(p: Prog) -> None:
             p.if_(4, "GE", 12, top, lambda: st(p, "ev", 4))
         p.if_(5, "LE", 12, top, going)
 
-    def hold():
+    def hold():                                  # 2026-12-18: toward SUS - FALL_UNDER (1 - SUS), stopped at SUS
         fltr(p, 4, FL_SUS)
         kmul(p, 4, 1.0 / 127.0)
         p.fpass(6, 4)
         _fall(p, FL_DEC)                         # (F0; F6 kept)
+        p.fpass(7, 6)
+        kmul(p, 7, 1.0 + FALL_UNDER)
+        kadd(p, 7, -FALL_UNDER)                  # the target
         ld(p, 5, "ev")
-        p.fop(5, 5, "-", 6)
+        p.fop(5, 5, "-", 7)
         p.fop(5, 5, "*", 0)
-        p.fop(5, 5, "+", 6)
+        p.fop(5, 5, "+", 7)
+        p.fop(5, 5, "MAX", 6)
         st(p, "ev", 5)
 
-    def release():
+    def release():                               # toward -FALL_UNDER, stopped at 0
         _fall(p, FL_REL)
         ld(p, 5, "ev")
-        p.fop(5, 5, "*", 0)
+        _under(p)
         st(p, "ev", 5)
     ld(p, 8, "stage")
     p.iconst(12, 2)
@@ -1049,7 +1062,7 @@ def env2(p: Prog) -> None:
         knob(p, 4, "DEC2")
         _fall_f4(p)
         ld(p, 5, "e2v")
-        p.fop(5, 5, "*", 0)
+        _under(p)
         st(p, "e2v", 5)
     ld(p, 8, "e2st")                             # 0 idle (no note yet), 1 rising (note_on sets it), 2 falling
     p.iconst(12, 1)

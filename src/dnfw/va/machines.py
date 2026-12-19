@@ -119,7 +119,11 @@ LONG_NAMES = {
 SPARE: tuple[str, ...] = ()
 # the FLTR envelope's times (dnfw.va.program envelope, vasynth.env): log2 of the 1/e time a quadratic in the knob up
 # to TAU_KNEE, then a line; the attack's time A^2 (a + b A) seconds
-TAU_Q = (-9.966, 0.34702, -0.003621)
+# 2026-12-18: decay and release measured on Eugene's unit (the DN2's filter, DEC 60): the value runs toward -FALL_UNDER
+# (below SUS: SUS - FALL_UNDER (1 - SUS)) with its 1/e time, and stops at SUS (0): 1.0 s at 60, closed at 1.35 s. The law's
+# shape kept (stock's AMP), moved to 1.0 s at 60 (was 0.57); other values [Guessing]
+TAU_Q = (-9.1402, 0.34702, -0.003621)
+FALL_UNDER = 0.35
 TAU_KNEE, TAU_SLOPE = 44.0, 0.0551
 TAU_AT_KNEE = TAU_Q[0] + TAU_Q[1] * TAU_KNEE + TAU_Q[2] * TAU_KNEE * TAU_KNEE
 # 2026-12-18: the attack's constants measured on Eugene's unit (the DN2's own filter on the FLTR envelope, ATK 30 60 90
