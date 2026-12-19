@@ -3443,7 +3443,7 @@ PREVIEW_BYTES = 10 * 48000 * 2              # its longest: the DT2's ten seconds
 
 def pvmix(p: Prog, L: Layout) -> None:
     """MIX_BUF += frames [pva, pva + 2 min(pvn, 16)) of the preview (int16 pairs, the low
-    half first) at a quarter level (v0.47; half from v0.37), on L and R alike; pva and pvn move on. Uses R0..R3,
+    half first) at an eighth (ep/rec; a quarter v0.47; half from v0.37), on L and R alike; pva and pvn move on. Uses R0..R3,
     R12, R13, I1."""
     C = L.C
     # v0.37: first the whole mix, as the master mix call takes it, to the recorder's MAIN tap
@@ -3499,8 +3499,14 @@ def pvmix(p: Prog, L: Layout) -> None:
                 # over where it sat from v0.37 to v0.39 (the owner: "too loud again", "blown
                 # out"; L2: the +DRIVE preview "roughly 12 dB louder" than the sample on a
                 # track). A take's preview peaks at -12 dBFS again, as on v0.37..v0.39
-                p.iconst(12, -33)
-                p.float_(3, 3, 12)            # int16 / 131072
+                # ep/rec (Eugene, 2026-12-18: TRIM's and the slice editor's previews still louder
+                # than the same sample on a ONESHOT track; "the record editor preview should be the
+                # same loudness as +drive browser and slice editor - which should be the same
+                # loudness when played outside the editors"): an eighth (-18 dB), int16 / 262144:
+                # 6 dB under v0.47, as L2's ~12 dB over at a half put a track. Estimated, by ear
+                # on the unit; the DT2's own preview level not found
+                p.iconst(12, -34)
+                p.float_(3, 3, 12)            # int16 / 262144
                 p.float_(2, 2, 12)
                 p.lsh(12, 1, 3)
                 p.iconst(13, SM.MIX_BUF)
@@ -3521,8 +3527,8 @@ def pvmix(p: Prog, L: Layout) -> None:
                 p.lsh(3, 2, 16)               # L (the low half) on top
                 p.iconst(12, 0xFFFF0000 - (1 << 32))
                 p.iop(2, 2, "AND", 12)        # R, on top
-                p.iconst(12, -33)
-                p.float_(3, 3, 12)            # int16 / 131072, as a mono preview's
+                p.iconst(12, -34)
+                p.float_(3, 3, 12)            # int16 / 262144, as a mono preview's (ep/rec)
                 p.float_(2, 2, 12)
                 p.lsh(12, 1, 2)
                 p.iconst(13, SM.MIX_BUF)
