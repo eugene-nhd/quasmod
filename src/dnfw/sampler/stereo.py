@@ -167,7 +167,15 @@ SAVE_SUM = HOT_L1 + 0x300       # the sum hooks' register save
 RING_CUR = HOT_L1 + 0x358       # right ring-filter state address during a pass
 INJ_SLOT = HOT_L1 + 0x35C       # stereo slot of the target of the current injection
 TAIL = HOT_L1 + 0x370           # [slot]: previous post-chain L or R block had nonzero output
-DMEM = HOT_L1 + 0x380           # [slot][stage]: the last scale recognised (0 none, j: CONSTS[j - 1])
+DMEM = HOT_L1 + 0x380           # [slot][stage]: the last scale recognised (0 none, j: CONSTS[j - 1]); unused since B3b
+# B4 (stereo lanes): one pass reads both channels (render's machines: ONESHOT, REPITCH, GRID); in DMEM's old place
+DUAL = HOT_L1 + 0x380           # 1: this pass may read both channels (the voice holds a slot)
+DUSED = HOT_L1 + 0x384          # 1: render read both channels this pass (no R pass follows)
+DXR = HOT_L1 + 0x388            # R's 96 kHz pair (the x, y of render's L)
+DYR = HOT_L1 + 0x38C
+DL = HOT_L1 + 0x390             # L's decimated sample, held while R's is made
+DROUT = HOT_L1 + 0x394          # R's next output word (RBLK[slot])
+DRDEC = HOT_L1 + 0x398          # R's decimator words (RDEC[slot])
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
 RBLK = DATA_L2 + 0x680           # [slot]: R's block, 32 float32
 LAMP = DATA_L2 + 0x880           # [slot]: L's block as the amp left it (the post-amp ramps, below)

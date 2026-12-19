@@ -186,3 +186,30 @@ Profiled (one block, one stereo voice, `builds/wip/stereo-lanes-b3/prof.py`): th
 sampler's R read: ~23,600 instructions and ~2,900 extra DDR accesses a block, far more than its 32 frames need (it
 reruns the voice and copies its words). That is B4. Also: every voice pays ~3,500 instructions at the 39 sites'
 entries when any stereo voice is in use (~0.5%).
+
+## B4 (2026-12-18): one pass reads both channels (render's machines: ONESHOT, REPITCH, GRID, WERP)
+
+A voice holding a stereo slot no longer runs twice. `render()` reads each stereo frame once and makes both sides:
+each tap's value is 2 x its half (exactly what the weighted reader gave for that side: (L + R)/2 + L - R in 17-bit
+floats), each side accumulated against the same coefficient in the same order (`_tick(dual=True)`, F7 and F2), both
+floored the DT2's way; L through the voice's decimator, R through its own (RDEC[slot]); the same level, end fade and
+note fade-in, each one step a sample for both; L to the voice's block, R to RBLK[slot] (a retrigger's second pass
+adds, as L's). `dec_reset` clears R's decimator with L's. `stereo_voice` turns this on for a pass that holds a slot
+(STSL >= 0 at pass 0, or the "L again" pass of a new note) and, when render used it, ends there: no R pass, no
+copies of the voice's words. STRETCH, SLICE and the other machines keep the two passes.
+
+To fit the sampler's 31 KB, `voice()` now places `render()` once (it placed it twice: WERP's call and the rest's,
+the same code): 7,307 instructions.
+
+Checks: all 14 stereo checks PASS (R = L and R = -L/2 bit-exact against the mono reads of each side, retrigger, high
+voices, every filter type); the sampler step's model comparison (every rendered track's buffer and state, every block)
+PASS; the sampler unit tests (183) PASS. Two sampler-step checks fail for reasons outside this change (see the base
+run, below).
+
+Cost (% of a frame over silent): 1 stereo voice **+8.05** (B3b +11.84; De-Pattern's +13.81), 2 voices +16.35.
+The sampler's part of a stereo voice: +4.3 (B3b +6.9).
+
+The two failing sampler-step checks fail identically on the commit before B4 (2dda3aa0, run 2026-12-18): "ONESHOT
+plays KICK as the DT2's reader does" (its reference model, `../dt2s117/research/tools/models_reader.py`, is not in
+this workspace: the error defaults to 1.0) and "PERC beside them is bit-exact" (8 blocks, output exact, 8 state
+words differing): both before this change, not from it.

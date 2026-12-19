@@ -317,15 +317,12 @@ def voice(p: Prog, L: Layout, t: int | None = None) -> None:
         p.iconst(12, SM.TYPE_OF["REPITCH"])
         # REPITCH: the region in BARS, no TUNE, no note (as the DT2's)
         p.if_(0, "EQ", 12, lambda: (p.ld(4, C["sr"]), p.st(C["rate"], 4)), kind="i")
+        # STRETCH its own reader; every other machine (WERP included) render(): one copy of it (B4: it was
+        # placed twice, WERP's and the rest's, the same code)
         v(p, 0, "mach")
-        p.iconst(12, SM.TYPE_OF["WERP"])
+        p.iconst(12, SM.TYPE_OF["STRETCH"])
         p.e("COMP(R0, R12);")
-
-        def not_werp():
-            p.iconst(12, SM.TYPE_OF["STRETCH"])
-            p.e("COMP(R0, R12);")
-            p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), lambda: render(p, L))
-        p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render(p, L), not_werp)
+        p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), lambda: render(p, L))
     p.loop(C["lp"], 2, a_pass)
 
 
@@ -879,6 +876,25 @@ def region(p: Prog, L: Layout) -> None:
     p._branch(lambda: s32(p.r[4]) - s32(p.r[5]) < 0, "LT", go, None)
 
 
+def fetch_dual(p: Prog, d: int, k: int) -> None:
+    """B4: frame k of a stereo sample (fmt I16S, R10 its base): Fd = L / 32768, F13 = R / 32768 (each the
+    same value the weighted reader gives for that side: (L + R)/2 + L - R, exact in 17 bits, is 2 L).
+    Clobbers R12, I1."""
+    p.lsh(12, k, 2)
+    p.ipass(13, 10)
+    p.iop(12, 13, "+", 12)
+    p.seti(1, 12)
+    p.ldi(d, 0, 1)
+    p.iconst(12, 0xFFFF0000 - (1 << 32))
+    p.iop(13, d, "AND", 12)          # R on top
+    p.lsh(d, d, 16)                  # L on top
+    p.iconst(12, -32)
+    p.float_(d, d, 12)               # L / 65536
+    p.float_(13, 13, 12)             # R / 65536
+    p.fop(d, d, "+", d)              # L / 32768, exact
+    p.fop(13, 13, "+", 13)
+
+
 def fetch(p: Prog, d: int, k: int, *, fmt_loaded: bool = False) -> None:
     """Fd = the latched sample's frame Rk (R10 = its base): a float32, or (fmt 1) an
     int16 / 32768, read as the half of its 32-bit word. Clobbers R8, R12, R13, I1.
@@ -955,6 +971,14 @@ def window(p: Prog, L: Layout) -> None:
     p.st(C["c"], 4)
 
 
+def tick_dual(p: Prog, L: Layout, word: str, rword: int) -> None:
+    """B4: tick() for both channels of a stereo sample, from one read of each frame: L into C[word], R into
+    RWORD (an address), each as tick() makes it from its own side. Clobbers what tick() does."""
+    p.call("tick2", lambda: _tick(p, L, dual=True))
+    p.st(L.C[word], 7)
+    p.st(rword, 2)
+
+
 def tick(p: Prog, L: Layout, word: str) -> None:
     """One 96 kHz sample of the DT2's reader into C[word]: the six taps from pos (forward:
     s[pos..pos+5]; backward: s[pos-5..pos]) wrapping inside the window, against the
@@ -964,7 +988,9 @@ def tick(p: Prog, L: Layout, word: str) -> None:
     p.st(L.C[word], 7)
 
 
-def _tick(p: Prog, L: Layout) -> None:
+def _tick(p: Prog, L: Layout, dual: bool = False) -> None:
+    """DUAL (B4): a stereo sample's two sides at once, L in F7 and R in F2 (frac's register is free once the
+    row is found), each tap's coefficient applied to both in tick()'s order."""
     C = L.C
     v(p, 2, "frac")
     p.fconst(12, 256.0)
@@ -991,12 +1017,26 @@ def _tick(p: Prog, L: Layout) -> None:
     v(p, 0, "mode")
     p.iconst(12, 2)
 
-    def fwd():
-        for k in range(POLY_TAPS):
-            fetch(p, 0, 9, fmt_loaded=True)
-            p.ldi(1, k, 3)
+    if dual:
+        p.fconst(2, 0.0)
+
+    def tap(c):
+        if dual:
+            fetch_dual(p, 0, 9)
+            p.ldi(1, c, 3)
             p.fop(0, 0, "*", 1)
             p.fop(7, 7, "+", 0)
+            p.fop(13, 13, "*", 1)
+            p.fop(2, 2, "+", 13)
+        else:
+            fetch(p, 0, 9, fmt_loaded=True)
+            p.ldi(1, c, 3)
+            p.fop(0, 0, "*", 1)
+            p.fop(7, 7, "+", 0)
+
+    def fwd():
+        for k in range(POLY_TAPS):
+            tap(k)
             if k < POLY_TAPS - 1:
                 p.iconst(12, 1)
                 p.iop(9, 12, "+", 9)
@@ -1004,10 +1044,7 @@ def _tick(p: Prog, L: Layout) -> None:
 
     def rev():
         for k in range(POLY_TAPS):
-            fetch(p, 0, 9, fmt_loaded=True)
-            p.ldi(1, POLY_TAPS - 1 - k, 3)
-            p.fop(0, 0, "*", 1)
-            p.fop(7, 7, "+", 0)
+            tap(POLY_TAPS - 1 - k)
             if k < POLY_TAPS - 1:
                 p.iconst(12, -1)
                 p.iop(9, 12, "+", 9)
@@ -1092,13 +1129,42 @@ def _tick(p: Prog, L: Layout) -> None:
                 p.fop(5, 5, "*", 6)
                 p.fop(7, 7, "+", 5)
 
+        def i16s_dual():                 # B4: both sides from each word, each tap's coefficient on both
+            p.lsh(12, 11, 2)
+            p.iop(12, 10, "+", 12)
+            p.seti(1, 12)
+            p.iconst(8, -32)
+            p.iconst(14, 0xFFFF0000 - (1 << 32))
+            for k in range(POLY_TAPS):
+                p.ldpost(5, 1)
+                p.iop(6, 5, "AND", 14)   # R on top
+                p.lsh(5, 5, 16)          # L on top
+                p.float_(5, 5, 8)
+                p.float_(6, 6, 8)
+                p.fop(5, 5, "+", 5)      # L / 32768, exact
+                p.fop(6, 6, "+", 6)
+                p.ldi(0, k, 3)
+                p.fop(5, 5, "*", 0)
+                p.fop(7, 7, "+", 5)
+                p.fop(6, 6, "*", 0)
+                p.fop(2, 2, "+", 6)
+
         def nonzero():
             p.iconst(12, SM.FMT_I16S)
             p.if_(8, "EQ", 12, i16s, i16, kind="i")
-        p.ifz(8, "NE", nonzero if SM.STEREO else i16, f32)
+        if dual:
+            i16s_dual()
+        else:
+            p.ifz(8, "NE", nonzero if SM.STEREO else i16, f32)
     p.ifz(13, "EQ", fast, slow)
     # the DT2's MAC keeps the sum's whole 16-bit steps, toward -inf: floor(32768 y) / 32768
     _floor16(p, 0, 1)
+    if dual:                                 # R's the same way, through F7; L back in F7
+        p.fpass(11, 7)
+        p.fpass(7, 2)
+        _floor16(p, 0, 1)
+        p.fpass(2, 7)
+        p.fpass(7, 11)
 
 
 # Temporary storage for a single render, between the 16 relatch records and
@@ -1291,6 +1357,16 @@ def dec_reset(p: Prog, L: Layout) -> None:
     p.iconst(0, 0)
     for k in range(DEC_WORDS):
         p.sti(k, 5, 0)
+    if SM.STEREO:                            # B4: a pass reading both sides resets R's decimator with L's
+        def r_too():
+            p.ld(12, ST.DRDEC)
+            p.seti(5, 12)
+            p.iconst(0, 0)
+            for k in range(DEC_WORDS):
+                p.sti(k, 5, 0)
+            dec_at(p, L)
+        p.ld(0, ST.DUAL)
+        p.ifz(0, "NE", r_too)
 
 
 def dec_at(p: Prog, L: Layout) -> None:
@@ -1374,8 +1450,89 @@ def render(p: Prog, L: Layout) -> None:
         p.iconst(12, PHASE_TICKS)
         p.seti(1, 12)                         # decimate, faded and out preserve I1
         p.loop_r(4, 32, lambda: sample(True))
-    p.call("batch_i16", lambda: _batch_i16(p, L))
-    p.ifz(8, "NE", cached, lambda: p.loop_r(4, 32, lambda: sample(False)))
+
+    def sample_dual():                        # B4: both sides, each as its own pass made it
+        for word, rword in (("x", ST.DXR), ("y", ST.DYR)):
+            v(p, 0, "on")
+
+            def play(word=word, rword=rword):
+                tick_dual(p, L, word, rword)
+                advance(p, L)
+
+            p.ifz(0, "NE", play, lambda word=word, rword=rword: (p.fconst(0, 0.0), p.st(C[word], 0),
+                                                                   p.st(rword, 0)))
+        decimate(p, L, "x", "y", 0)
+        p.st(ST.DL, 0)
+        p.ld(12, ST.DRDEC)
+        p.seti(5, 12)
+        decimate(p, L, "xr", "yr", 0)         # R's decimator (its own twelve words)
+        dec_at(p, L)
+        p.ld(3, C["tmp"])
+        p.fop(0, 0, "*", 3)                   # R
+        p.ld(1, ST.DL)
+        p.fop(1, 1, "*", 3)                   # L
+        v(p, 5, "fade")
+
+        def ramp():                           # faded(), one step for both
+            v(p, 6, "fg")
+            p.fop(1, 1, "*", 6)
+            p.fop(0, 0, "*", 6)
+            p.fconst(12, 1.0 / 31.0)
+            p.fop(6, 6, "-", 12)
+            p.fconst(12, 0.0)
+            p.fop(6, 6, "MAX", 12)
+            vs(p, "fg", 6)
+        p.ifz(5, "NE", ramp)
+        v(p, 5, "fin")
+
+        def fade_in():
+            v(p, 6, "fig")
+            p.fop(1, 1, "*", 6)
+            p.fop(0, 0, "*", 6)
+            p.fconst(12, 1.0 / 31.0)
+            p.fop(6, 6, "+", 12)
+            p.fconst(12, 1.0)
+            p.fop(6, 6, "MIN", 12)
+            vs(p, "fig", 6)
+        p.ifz(5, "NE", fade_in)
+        out(p, L, 1)
+        p.ld(12, ST.DROUT)                    # R's word, as out() writes L's
+        p.seti(1, 12)
+        p.ld(13, C["add"])
+        p.ifz(13, "NE", lambda: (p.ldi(13, 0, 1), p.fop(0, 0, "+", 13)))
+        p.sti(0, 1, 0)
+        p.iconst(13, 4)
+        p.iop(12, 12, "+", 13)
+        p.st(ST.DROUT, 12)
+
+    def plain():
+        p.loop_r(4, 32, lambda: sample(False))
+    if SM.STEREO:
+        C.setdefault("xr", ST.DXR)
+        C.setdefault("yr", ST.DYR)
+
+        def maybe_dual():
+            def dual():
+                p.iconst(0, 1)
+                p.st(ST.DUSED, 0)
+                p.ld(12, ST.STSL)             # R's block, from its first word (each render: a retrigger's two)
+                p.lsh(12, 12, 7)
+                p.iconst(11, ST.RBLK)
+                p.iop(12, 11, "+", 12)
+                p.st(ST.DROUT, 12)
+                p.loop_r(4, 32, sample_dual)
+            p.ld(0, ST.DUAL)
+
+            def fmt_ok():
+                v(p, 0, "fmt")
+                p.iconst(12, SM.FMT_I16S)
+                p.if_(0, "EQ", 12, dual, plain, kind="i")
+            p.ifz(0, "NE", fmt_ok, plain)
+        p.call("batch_i16", lambda: _batch_i16(p, L))
+        p.ifz(8, "NE", cached, maybe_dual)
+    else:
+        p.call("batch_i16", lambda: _batch_i16(p, L))
+        p.ifz(8, "NE", cached, plain)
     p.iconst(0, 0)
     vs(p, "fin", 0)
     v(p, 0, "fade")
@@ -3813,10 +3970,24 @@ def stereo_voice(p: Prog, L: Layout) -> None:
     p.iconst(0, 1)
     p.st(ST.STMIX, 0)
 
+    def dual_on():                                # B4: render may read both sides into the slot
+        p.iconst(0, 1)
+        p.st(ST.DUAL, 0)
+        p.ld(12, ST.STSL)
+        p.iconst(11, DEC_STRIDE)
+        p.mul_ssi(12, 12, 11)
+        p.iconst(11, ST.RDEC)
+        p.iop(12, 11, "+", 12)
+        p.st(ST.DRDEC, 12)
+    p.iconst(0, 0)
+    p.st(ST.DUAL, 0)
+    p.st(ST.DUSED, 0)
+
     def l_only():                                 # a slot already: L from the left channel
         _weights(p, 1.0, -1.0)
         p.iconst(0, 0)
         p.st(ST.STMIX, 0)
+        dual_on()
     p.ld(0, ST.STSL)
     p.ifz(0, "GE", l_only)
     p.iconst(0, 0)
@@ -3868,6 +4039,12 @@ def stereo_voice(p: Prog, L: Layout) -> None:
     def after():
         state_i2()
 
+        def dual_done():                          # B4: R's block and decimator made in the pass
+            p.iconst(0, 0)
+            p.st(ST.DUSED, 0)
+            p.st(ST.DUAL, 0)
+            setp(3)
+
         def not_r():
             p.ld(0, ST.STPASS)
             p.ifz(0, "EQ", after_first)
@@ -3880,6 +4057,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
             def again():
                 _own(p, L, ST.SNAP_PRE, back=True)
                 _weights(p, 1.0, -1.0)
+                dual_on()
                 setp(1)
             p.if_(0, "EQ", 12, again, kind="i")
             p.ld(0, ST.STPASS)
@@ -3897,9 +4075,14 @@ def stereo_voice(p: Prog, L: Layout) -> None:
                 p.st(ST.STBUF, 12)
                 setp(2)
             p.if_(0, "EQ", 12, r_setup, kind="i")
-        p.ld(0, ST.STPASS)
-        p.iconst(12, 2)
-        p.if_(0, "EQ", 12, r_done, not_r, kind="i")
+        def plain_after():
+            p.iconst(0, 0)
+            p.st(ST.DUAL, 0)
+            p.ld(0, ST.STPASS)
+            p.iconst(12, 2)
+            p.if_(0, "EQ", 12, r_done, not_r, kind="i")
+        p.ld(0, ST.DUSED)
+        p.ifz(0, "NE", dual_done, plain_after)
 
     # one copy of voice(): at most three passes through it (L, L again, R)
     top = p.label("stp")
