@@ -67,9 +67,9 @@ def _attack(v: float) -> float:
 # each preset's FLTR envelope (ATK DEC SUS REL, 0..127): 2026-12-15 its old own envelope's times on the FLTR envelope's
 # law (SUS 0, REL = DEC); 2026-12-18 frozen here, as ENV2 took those knobs' records; SLOW PAD's ATK by ear (Eugene)
 FLTR = {"INIT": (0, 17, 0, 17), "ACID BASS": (0, 10, 0, 10), "SUB BASS": (0, 12, 0, 12), "DRIVE BASS": (0, 12, 0, 12),
-        "SYNC LEAD": (0, 17, 0, 17), "SOFT SYNC": (0, 17, 0, 17), "SLOW PAD": (105, 53, 0, 53),
+        "SYNC LEAD": (0, 17, 0, 17), "SOFT SYNC": (0, 17, 0, 17), "SLOW PAD": (28, 53, 0, 53),
         "PWM STRINGS": (0, 17, 0, 17), "MINOR CHORD": (0, 20, 0, 20), "METAL BELL": (0, 15, 0, 15),
-        "FDBK KICK": (0, 5, 0, 5), "NOISE SNARE": (0, 3, 0, 3), "SELF OSC": (34, 32, 0, 32)}
+        "FDBK KICK": (0, 5, 0, 5), "NOISE SNARE": (0, 3, 0, 3), "SELF OSC": (8, 32, 0, 32)}
 
 
 def fltr(k: int) -> tuple[int, int, int, int]:

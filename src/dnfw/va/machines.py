@@ -122,7 +122,9 @@ SPARE: tuple[str, ...] = ()
 TAU_Q = (-9.966, 0.34702, -0.003621)
 TAU_KNEE, TAU_SLOPE = 44.0, 0.0551
 TAU_AT_KNEE = TAU_Q[0] + TAU_Q[1] * TAU_KNEE + TAU_Q[2] * TAU_KNEE * TAU_KNEE
-ATK_A, ATK_B = 4.163e-5, 3.673e-7
+# 2026-12-18: the attack's constants measured on Eugene's unit (the DN2's own filter on the FLTR envelope, ATK 30 60 90
+# 110: 1.0 5.5 15 24.5 s, one shape stretched; was stock's AMP attack, 20..30x quicker). 127: 36 s
+ATK_A, ATK_B = 8.038e-4, 1.1457e-5
 BOX = {"METAL": "METL"}   # a choice's name in its box: four characters
 
 # FM Tone's records (page 0) on slots 50..64, which a WaveTone sound has none of: this sound owns them
