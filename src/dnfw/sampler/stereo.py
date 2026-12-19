@@ -213,7 +213,11 @@ SUM_PRE_SITE, SUM_PRE_STOCK = 0x1C2512, "R4 = 0x413a068e;"     # the instruction
 # at PAN_GR0 + PAN_STRIDE v, its step a sample at PAN_STEP_R + PAN_STRIDE v (first sample: the
 # gain as it stands). The hook is on the instruction that leaves SIMD after the loop before it.
 PAN_SITE, PAN_STOCK = 0x1C9AD2, "BIT CLR MODE1 0x200000;"
-PAN_GR0, PAN_STEP_R, PAN_STRIDE = 0x254F90, 0x254F98, 0x38
+# De-Pattern's v0.76-t5 (firmware/ 6259c865): 0x1c apart from 0x254f74 (stock's loop steps I4 by a post-modify of 7
+# normal words). 0x38 from 0x254f90 (t1..t4, and kittito's copy until 2026-12-18) gave voice v voice 2v+1's R gain
+# and, for v >= 8, a word past the 16 gains (zero): R silent on voices 9..16 on units (NiKo's report). A runner without
+# De-Pattern's G13 steps that instruction wrongly, so emulator checks at centre pan pass either way.
+PAN_GR0, PAN_STEP_R, PAN_STRIDE = 0x254F74, 0x254F7C, 0x1C
 STEREO_PTR, STEREO_BUF = 0x258EE8, 0x257EE8
 PANRED = HOT_L1 + 0x4C          # 1: the pan hook sent an R side to PANTMP this block
 PANTMP = HOT_L1 + 0x80          # 32 words: stock's own R side of a stereo voice (L x the R gain), dropped
@@ -870,9 +874,10 @@ def _pan_hook(a: _Asm) -> None:
             a.e("F0 = F2 * F0;")
             a.e("DM(I3, M6) = F0;")
         _loop(a, f"wr_st_pn_s{sl}", BLOCK, one)
-        # the R gain and its step: the voice's words (PAN_STRIDE apart: 64 v - 8 v)
-        a.e("R12 = LSHIFT R14 BY 6;")
-        a.e("R13 = LSHIFT R14 BY 3;")
+        # the R gain and its step: the voice's words (PAN_STRIDE apart: 32 v - 4 v)
+        assert PAN_STRIDE == 0x1C
+        a.e("R12 = LSHIFT R14 BY 5;")
+        a.e("R13 = LSHIFT R14 BY 2;")
         a.e("R12 = R12 - R13;")
         a.e(f"R13 = {PAN_GR0:#x};")
         a.e("R13 = R13 + R12;")
