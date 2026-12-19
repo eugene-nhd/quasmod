@@ -1647,6 +1647,17 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         out.update(res)
         out["ok"] = bool(res["ok"]) and not route.get("changed")
         out["routing_changed"] = route.get("changed", 0)
+    elif scenario == "trimwave":
+        # ep/rec: TRIM's waveform by the slice editor's code, on a real take: scripts/emu_trimwave.py
+        sys.path.insert(0, str(HERE))
+        import emu_trimwave                     # noqa: PLC0415
+        res = emu_trimwave.run({"machine": machine, "call": call, "long": long, "period": period,
+                                "disk": disk, "syms": syms, "SL": SL, "SM": SM, "base": base,
+                                "returned_d0": returned_d0, "scratch": SENTINEL + 0x3400,
+                                "png_dir": os.environ.get("TRIMWAVE_PNG")})
+        disk.clear()
+        out.update(res)
+        out["ok"] = bool(res["ok"]) and not route.get("changed")
     elif scenario == "tune":
         # v0.61: microtuning's record per project (csrc/sampler/tune.c): scripts/emu_tune.py
         sys.path.insert(0, str(HERE))

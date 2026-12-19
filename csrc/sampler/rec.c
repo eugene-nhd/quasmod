@@ -449,6 +449,14 @@ void rec_poll(void)
             }
         }
     }
+    /* ep/rec: TRIM's waveform reads, every pass, as the slice editor's (slice.c slc_trim_poll) */
+    if (rec_overlay && rec_phase == PH_TRIM && trim_slot >= 0 && trim_n) {
+        extern int smp_analysis(int *);
+        extern int smp_analysis_slot(void);
+        extern void slc_trim_poll(int, u32, u32, u32);
+        if (smp_analysis(0) == 2 && smp_analysis_slot() == trim_slot)
+            slc_trim_poll(trim_slot, trim_n, trim_span ? trim_pos : 0u, trim_span ? trim_span : trim_n);
+    }
     if (rec_phase == PH_WORK && smp_saved == 0) {
         /* v0.33: a save that has stopped moving for 20 s: the RECORDER again, not
          * NORMALIZING for good. Only when it does not move: a long take's save takes long

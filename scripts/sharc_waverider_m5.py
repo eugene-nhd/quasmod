@@ -3188,8 +3188,8 @@ def step_pvmix(snap, m2mach, m5: Image, stock: Image) -> dict:
             for k in range(min(left, 32)):
                 for side, half in ((0, pairs[k] & 0xFFFF), (32, pairs[k] >> 16)):
                     a = struct.unpack("<f", struct.pack("<I", mix_in[side + k]))[0]
-                    exp[side + k] = struct.unpack("<I", struct.pack("<f", f32(a + f32(s16(half) / 131072.0))))[0]
-            checks[f"{name}: the model's mix is each frame's L on the L side and R on the R side, a quarter level"] = want == exp
+                    exp[side + k] = struct.unpack("<I", struct.pack("<f", f32(a + f32(s16(half) / 262144.0))))[0]   # ep/rec: an eighth
+            checks[f"{name}: the model's mix is each frame's L on the L side and R on the R side, an eighth level"] = want == exp
         if mon is not None and left == 0:
             hears = mon[0] == 1 and mon[1] == 0 and mon[2] in (1, 2)
             checks[f"{name}: the model's mix {'is the mix + the input' if hears else 'untouched'}"] = (

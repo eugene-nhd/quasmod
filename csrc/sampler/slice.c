@@ -757,11 +757,10 @@ static void editor_cursor(void *c)
     invert_band(c, x, x, 8, 46);
 }
 
-static void edit_draw(void *c)
+/* the waveform's 126 columns for the view (slot, slc_nfr, vis0, visn), DY rows above the editor's
+ * (ep/rec: TRIM draws its own with it, through slc_trim_wave) */
+static void wave_draw(void *c, int dy)
 {
-    clear(c, 0, 0, 127, 63);
-    if (!visn) view_snap();
-    editor_labels(c, gliding() || (int)(map_until - FRAMES) > 0);
     /* the waveform */
     /* v0.40: the waveform only when the read is this sample's, done (else HIRES may hold
      * another slot's: TRIM's, or a read that failed) */
@@ -771,7 +770,7 @@ static void edit_draw(void *c)
     const signed char *stereo = smp_stereo_overview(slot);
     const u8 *outline = !analysed && smp_background_edit(slot) ? smp_overview(slot) : 0;
     int two = stereo || (!analysed && smp_slot_fmt(slot) == 2);
-    int yc = 27, h = 19;
+    int yc = 27 + dy, h = 19;
     u32 v = visn;
     extern int smp_wave_scale(void);
     vpeak = 1;
@@ -805,7 +804,7 @@ static void edit_draw(void *c)
                     if (slc_mid_data[side*2][bin] < lo) lo = slc_mid_data[side*2][bin];
                     if (slc_mid_data[side*2+1][bin] > hi) hi = slc_mid_data[side*2+1][bin];
                 }
-                int half = two ? 9 : h, center = two ? (side ? 17 : 37) : yc;
+                int half = two ? 9 : h, center = two ? (side ? 17 : 37) + dy : yc;
                 vline(c, x, center + vpx(lo << 8, half), center + vpx(hi << 8, half), 0);
             }
             continue;
@@ -820,7 +819,7 @@ static void edit_draw(void *c)
                     slc_cache_bounds(stereo + plane * SLC_STEREO_COLUMNS, stereo + (plane + 1) * SLC_STEREO_COLUMNS,
                                      slc_nfr, SLC_STEREO_COLUMNS, vis0, v, (u32)(x - 1), &lo, &hi);
                 }
-                int center = plane ? 17 : 37;
+                int center = (plane ? 17 : 37) + dy;
                 vline(c, x, center + vpx(lo << 8, 9), center + vpx(hi << 8, 9), 0);
             }
             continue;
@@ -833,6 +832,14 @@ static void edit_draw(void *c)
         slc_wave_bounds(low, high, slc_nfr, vis0, v, (u32)k, &lo, &hi);
         vline(c, x, yc + vpx(lo << 8, h), yc + vpx(hi << 8, h), 0);
     }
+}
+
+static void edit_draw(void *c)
+{
+    clear(c, 0, 0, 127, 63);
+    if (!visn) view_snap();
+    editor_labels(c, gliding() || (int)(map_until - FRAMES) > 0);
+    wave_draw(c, 0);
     box(c, 0, 6, 127, 48);
     if (slc_ns) {
         const u32 *selected = slc_sl + 3 * slc_cur;
@@ -857,6 +864,97 @@ static void edit_draw(void *c)
         popup(c, 24, 26, 103, 38);
         LABEL(c, 64, 29, "%s", msg);
     }
+}
+
+/* ep/rec (Eugene, 2026-12-18: "should the record editor not share similar code to slice editor"):
+ * TRIM's waveform by this editor's own code: the same detail (the analysis's peaks, the mid-zoom
+ * window refilled around the view, the view's own frames close in), the same hold of the last
+ * close view while the next one's frames come in, the same columns. The view, the slot and the
+ * height (TRIM's FUNC + F) are TRIM's, put in place of the editor's for the call and back after.
+ * The caches hold one slot's at a time: TRIM's once it draws, the editor's again at edit_open.
+ * With the editor open (the recorder over it), TRIM leaves them be and draws from the peaks. */
+static int wv_trim __attribute__((section(".data"))) = 0;       /* the caches are TRIM's slot's */
+static int wv_trim_slot __attribute__((section(".data"))) = -1;
+static u32 wv_trim_nfr __attribute__((section(".data"))) = 0;
+static u32 trim_d0 __attribute__((section(".data"))) = 0;       /* the view TRIM drew last */
+static u32 trim_dn __attribute__((section(".data"))) = 0;
+static u32 trim_hold __attribute__((section(".data"))) = 0;
+
+static void wave_forget(void)
+{
+    fv_slot = 0xFFFFFFFFu;
+    fv_n = 0;
+    forget_pages();
+    slc_mid_data = 0;
+    mid_pending.count = 0;
+}
+
+static void wv_swap(int *s, u32 *n, u32 *a, u32 *b, int *g)
+{
+    int ts = slot; slot = *s; *s = ts;
+    u32 tn = slc_nfr; slc_nfr = *n; *n = tn;
+    u32 ta = vis0; vis0 = *a; *a = ta;
+    u32 tb = visn; visn = *b; *b = tb;
+    int tg = vgain; vgain = *g; *g = tg;
+}
+
+/* TRIM's reads for slot S (NFR frames), view [FIRST, FIRST + SPAN): every UI pass while TRIM shows
+ * the take (rec.c rec_poll), as edit_poll's for the editor: the mid-zoom window, the view's frames */
+void slc_trim_poll(int s, u32 nfr, u32 first, u32 span)
+{
+    if (slc_state == S_EDIT)                    /* the editor's caches: left be */
+        return;
+    if (!wv_trim || wv_trim_slot != s || wv_trim_nfr != nfr) {
+        wave_forget();
+        wv_trim = 1;
+        wv_trim_slot = s;
+        wv_trim_nfr = nfr;
+        trim_dn = 0;
+    }
+    int g = vgain;
+    wv_swap(&s, &nfr, &first, &span, &g);
+    mid_poll();
+    if (fine_view())
+        smp_overlay_dirty = 1;
+    wv_swap(&s, &nfr, &first, &span, &g);
+}
+
+/* TRIM's waveform, height GAIN (1..100), in TRIM's box (centre row 30). -> the view drawn, in *D0
+ * and *DN: the one asked for, or for a tenth of a second at most the one before while the new
+ * one's frames are read (edit_poll's hold) */
+void slc_trim_wave(void *c, int s, u32 nfr, u32 first, u32 span, int gain, u32 *d0, u32 *dn)
+{
+    int own = slc_state != S_EDIT && wv_trim && wv_trim_slot == s && wv_trim_nfr == nfr;
+    u32 v0 = first, vn = span;
+    wv_swap(&s, &nfr, &v0, &vn, &gain);
+    signed char (*mid)[SLC_MID_COLUMNS] = slc_mid_data;
+    u32 fslot = fv_slot;
+    if (own) {
+        if (visn > FINE_MAX || fine_ready() || !trim_dn)
+            trim_hold = 0;
+        else {
+            if (!trim_hold)
+                trim_hold = FRAMES | 1u;
+            if ((int)(FRAMES - trim_hold) < 150) {
+                vis0 = trim_d0;
+                visn = trim_dn;
+            }
+        }
+    } else {                                    /* not TRIM's caches: the analysis's peaks only */
+        slc_mid_data = 0;
+        fv_slot = 0xFFFFFFFFu;
+    }
+    wave_draw(c, 3);
+    *d0 = vis0;
+    *dn = visn;
+    if (own) {
+        trim_d0 = vis0;
+        trim_dn = visn;
+    } else {
+        slc_mid_data = mid;
+        fv_slot = fslot;
+    }
+    wv_swap(&s, &nfr, &v0, &vn, &gain);
 }
 
 /* Keep the mode dispatch in executable branches. A five-entry inline
@@ -939,6 +1037,7 @@ static void edit_open(void)
     forget_pages();
     slc_mid_data = 0;
     mid_pending.count = 0;
+    wv_trim = 0;                                /* ep/rec: the caches are the editor's again */
     live_at = 0;
     hold_at = 0;
     erpt_code = 0;
@@ -1687,7 +1786,7 @@ u32 slc_keynotes(u32 kbd, u32 *vec, u32 k)
  * the slice editor's port (docs: dn2mod-v0633-plan.md 1a) */
 void slc_sample_replaced(int k)
 {
-    if (k >= 0 && k != slot) return;
+    if (k >= 0 && k != (wv_trim ? wv_trim_slot : slot)) return;   /* ep/rec: or TRIM's */
     forget_pages();
     slc_mid_data = 0;
     mid_pending.count = 0;

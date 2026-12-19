@@ -2636,28 +2636,15 @@ static void wave(void *c, int slot, int x0, int x1, int yc, int h, u32 s, u32 e,
  * equivalent native mono rasters for the signed extrema in the sample cache. */
 extern int trim_gain;
 extern u32 trim_pos, trim_span;
-extern int smp_wave_view(int, u32, u32, const signed char **, const signed char **,
-                         u32 *, u32 *, u32 *);
-extern void slc_dt2_wave_mono(void *, void *, const int [126][2], int, int, int, int);
+/* ep/rec: the waveform by the slice editor's code (slice.c) */
+extern void slc_trim_wave(void *, int, u32, u32, u32, int, u32 *, u32 *);
+extern int smp_analysis(int *);
+extern int smp_analysis_slot(void);
 extern int rec_pv_frame(void);
 #define TRIM_RECT ((void (*)(void *, int, int, int, int, int))0x40114954u)
 #define TRIM_BORDER ((void (*)(void *, int, int, int, int, int))0x40114626u)
 #define TRIM_LINE ((void (*)(void *, int, int, int, int))0x40113edcu)
 int trim_head_x __attribute__((section(".data"))) = -1;
-
-static int trim_bins[126][2] __attribute__((section(".data")));
-static int trim_cached_slot __attribute__((section(".data"))) = -1;
-static int trim_peak __attribute__((section(".data"))) = 1;
-static u32 trim_cached_start __attribute__((section(".data")));
-static u32 trim_cached_span __attribute__((section(".data")));
-static int trim_cached_fine __attribute__((section(".data"))) = 0;
-
-/* A loader can replace and analyse a slot entirely between two redraws. */
-void smp_trim_view_replaced(int slot)
-{
-    if (slot < 0 || trim_cached_slot == slot)
-        trim_cached_slot = -1;
-}
 
 static int trim_marker_x(u32 frame, u32 first, u32 span)
 {
@@ -2667,43 +2654,6 @@ static int trim_marker_x(u32 frame, u32 first, u32 span)
         return distance - span > (span - 1u) / 126u ? 127 : 126;
     int x = (int)slc_ratio(frame - first, span, 126);
     return x > 0 ? x : 1;
-}
-
-static int trim_signed_view(void)
-{
-    const signed char *low, *high;
-    u32 cache_start, frames, columns;
-    u32 span = trim_span ? trim_span : trim_n;
-    if (!span) span = 1;
-    int got = smp_wave_view(trim_slot, trim_pos, span, &low, &high,
-                            &cache_start, &frames, &columns);
-    if (!got) {
-        trim_cached_slot = -1;
-        return 0;
-    }
-    /* ep/rec: while a close view's finer read runs (2), the take's analysed peaks are drawn at
-     * the new view at once, then the finer read's when it ends. Until then the last picture
-     * was kept until the read ended, and ZOOM and POS lagged by seconds (smp_wave_view). The
-     * same view, already drawn from the finer read, is not redrawn coarser. */
-    if (got == 2 && trim_cached_slot == trim_slot && trim_cached_start == trim_pos &&
-        trim_cached_span == span && trim_cached_fine)
-        return 1;
-    if (trim_pos < cache_start || trim_pos - cache_start >= frames) return 0;
-    trim_peak = 1;
-    for (u32 x = 0; x < SLC_WAVE_COLUMNS; x++) {
-        int lo, hi;
-        slc_cache_bounds(low, high, frames, columns, trim_pos - cache_start,
-                         span, x, &lo, &hi);
-        trim_bins[x][0] = hi;
-        trim_bins[x][1] = lo;
-        if (hi > trim_peak) trim_peak = hi;
-        if (-lo > trim_peak) trim_peak = -lo;
-    }
-    trim_cached_slot = trim_slot;
-    trim_cached_start = trim_pos;
-    trim_cached_span = span;
-    trim_cached_fine = got == 1;
-    return 1;
 }
 
 /* ep/rec: TRIM's two bars as the Digitakt II 1.17 lays them out (40022730): the top bar
@@ -2746,14 +2696,15 @@ static void trim_bars(void *c)
 static void trim_draw(void *c)
 {
     u32 first = 0, span = trim_n;
-    if (trim_signed_view()) {
-        first = trim_cached_start;
-        span = trim_cached_span;
+    if (trim_n && trim_slot >= 0 && smp_analysis(0) == 2 && smp_analysis_slot() == trim_slot) {
+        /* ep/rec: the take read: drawn as the slice editor draws (its detail, its hold, its
+         * columns), then the trim's region lit over it and the box */
+        slc_trim_wave(c, trim_slot, trim_n, trim_span ? trim_pos : 0u,
+                      trim_span ? trim_span : trim_n, trim_gain, &first, &span);
         int left = trim_marker_x(trim_s, first, span);
         int right = trim_marker_x(trim_e, first, span);
         TRIM_RECT(c, left, 8, right < left ? left : right, 52, -1);
         TRIM_BORDER(c, 0, 9, 127, 51, 1);
-        slc_dt2_wave_mono(0, c, trim_bins, 1, 30, trim_gain * 2, trim_peak);
     } else if (smp_overview(trim_slot)) {
         /* An immediate overview remains available during the initial analysis. */
         TRIM_BORDER(c, 0, 9, 127, 51, 1);
