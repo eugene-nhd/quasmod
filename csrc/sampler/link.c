@@ -83,6 +83,8 @@ typedef unsigned char u8;
 #endif
 #define FRAME_BYTES(f) ((u32)(f) == 1u ? 2u : 4u)
 #define FMT_MAX (STEREO ? 2u : 1u)
+/* stereo lane: an entry's frames in bytes (a stereo recording is format 2, 4 bytes a frame) */
+#define ENTRY_BYTES(e) (le32((e) + 4) * FRAME_BYTES((e)[12]))
 /* v0.22: recordings go into [REC_OFFSET, REC_END) of the pool (96..128 MB), wherever there
  * is room, and into any slot (rec.c's DEST): a directory entry whose frames lie there is a
  * recording, kept on the +Drive and kept when the host tool sends a new image. Yours are
@@ -1519,7 +1521,7 @@ int smp_area_ok(void)
     for (u32 k = 0; k < POOL_SLOTS; k++) {
         if (!is_recording(k))
             continue;
-        u32 a = le32(ENTRY(k)) - SMP_POOL_DDR, b = a + le32(ENTRY(k) + 4) * 2u;
+        u32 a = le32(ENTRY(k)) - SMP_POOL_DDR, b = a + ENTRY_BYTES(ENTRY(k));
         if (b > SLICE_AREA && a < SLICE_AREA + SLAREA_BYTES)
             return 0;
     }
@@ -1547,7 +1549,7 @@ u32 smp_rec_place(int dest, u32 *room)
             if (c == dest || !is_recording((u32)c))
                 continue;
             const u8 *e = ENTRY(c);
-            s = (le32(e) - SMP_POOL_DDR - REC_OFFSET + le32(e + 4) * 2u + 511u) & ~511u;
+            s = (le32(e) - SMP_POOL_DDR - REC_OFFSET + ENTRY_BYTES(e) + 511u) & ~511u;
         }
         if (s >= REC_BYTES)
             continue;
@@ -1557,7 +1559,7 @@ u32 smp_rec_place(int dest, u32 *room)
             if (k == dest || !is_recording((u32)k))
                 continue;
             const u8 *e = ENTRY(k);
-            u32 a = le32(e) - SMP_POOL_DDR - REC_OFFSET, b = a + le32(e + 4) * 2u;
+            u32 a = le32(e) - SMP_POOL_DDR - REC_OFFSET, b = a + ENTRY_BYTES(e);
             if (a <= s && s < b)
                 inside = 1;
             if (a >= s && a < next)
@@ -1579,6 +1581,9 @@ u32 smp_rec_place(int dest, u32 *room)
 
 static void save_window(void);
 
+extern u32 rec_take_fmt;                        /* stereo lane: the take's format (rec.c), 1 or 2 */
+static u32 s_fb __attribute__((section(".data"))) = 2;    /* .. its bytes a frame */
+
 static void stream_stop(void)                   /* the copy while recording given up */
 {
     s_live = 0;
@@ -1598,7 +1603,8 @@ void smp_stream_recording(int slot, u32 off, u32 frames)
         s_live = 1;
         s_slot = (u32)slot;
         s_place = off;
-        s_frames = (REC_BYTES - off) / 2u;      /* (peak_add's bound until the length is known) */
+        s_fb = FRAME_BYTES(rec_take_fmt);
+        s_frames = (REC_BYTES - off) / s_fb;    /* (peak_add's bound until the length is known) */
         s_off = REC_OFFSET + off;
         s_peak = 0;
         sstate = 5;
@@ -1606,7 +1612,7 @@ void smp_stream_recording(int slot, u32 off, u32 frames)
     if (s_slot != (u32)slot || s_place != off)
         return;
     s_live_at = FRAMES;
-    u32 made = frames * 2u < REC_BYTES - off ? frames * 2u : REC_BYTES - off;
+    u32 made = frames * s_fb < REC_BYTES - off ? frames * s_fb : REC_BYTES - off;
     s_end = REC_OFFSET + off + (made & ~(CHUNK - 1u));     /* whole windows only */
     if (sstate == 5 && s_off < s_end)
         save_window();
@@ -1622,13 +1628,14 @@ void smp_save_recording(int slot, u32 off, u32 frames)
         stream_stop();
     if (!store_ok() || frames == 0 || sstate || slot < 0 || slot >= POOL_SLOTS - 1 || off >= REC_BYTES)
         return;
-    if (frames > (REC_BYTES - off) / 2u)
-        frames = (REC_BYTES - off) / 2u;
+    s_fb = FRAME_BYTES(rec_take_fmt);
+    if (frames > (REC_BYTES - off) / s_fb)
+        frames = (REC_BYTES - off) / s_fb;
     s_slot = (u32)slot;
     s_place = off;
     s_frames = frames;
     s_off = REC_OFFSET + off;
-    s_end = s_off + ((frames * 2u + 511u) & ~511u);
+    s_end = s_off + ((frames * s_fb + 511u) & ~511u);
     /* v0.22: the slot's entry first (as the DSP already has it), so the frames read back
      * draw the slot's own waveform (overview_add), and none of an older one's is left */
     if (!dir_ok) {                                   /* no image yet: an empty pool */
@@ -1644,7 +1651,7 @@ void smp_save_recording(int slot, u32 off, u32 frames)
     put_le32(e, SMP_POOL_DDR + REC_OFFSET + off);
     put_le32(e + 4, frames);
     put_le32(e + 8, 0x3F800000u);                    /* rate 1.0 */
-    put_le32(e + 12, 1);                             /* int16 */
+    put_le32(e + 12, s_fb == 4u ? 2u : 1u);          /* int16 (stereo lane: 2, int16 L R) */
     for (u32 j = 0; j < OVERVIEW_W; j++)
         OVERVIEW[OVERVIEW_W * (u32)slot + j] = 0;
     smp_saved = 0;
@@ -1665,7 +1672,7 @@ void smp_save_recording(int slot, u32 off, u32 frames)
  * the pool), for the normalising after the save */
 static void peak_add(u32 off, u32 bytes, const u8 *buf)
 {
-    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * 2u;
+    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * s_fb;
     u32 a = lo > off ? lo : off, b = hi < off + bytes ? hi : off + bytes;
     for (u32 x = a & ~1u; x + 1 < b; x += 2) {
         int v = (short)(buf[x - off] | buf[x - off + 1] << 8);
@@ -1690,7 +1697,7 @@ static void peak_add(u32 off, u32 bytes, const u8 *buf)
 #define NORM_PEAK 32767u
 static void norm_chunk(void)
 {
-    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * 2u;
+    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * s_fb;
     u32 n = s_end - s_off;
     if (n > CHUNK)
         n = CHUNK;
@@ -1849,7 +1856,7 @@ static void save_poll(void)
             put_le32(e, SMP_POOL_DDR + REC_OFFSET + s_place);
             put_le32(e + 4, s_frames);
             put_le32(e + 8, 0x3F800000u);                    /* rate 1.0 */
-            put_le32(e + 12, 1);                             /* int16 */
+            put_le32(e + 12, s_fb == 4u ? 2u : 1u);          /* int16 (stereo lane: 2, int16 L R) */
             u8 *nm = NAME(s_slot);                           /* REC + the slot, as SAMP shows it */
             u32 sn = s_slot + 1;
             nm[0] = 'R'; nm[1] = 'E'; nm[2] = 'C';
@@ -2485,7 +2492,7 @@ static void edits_poll(void)
         for (u32 k = 0; k < POOL_SLOTS; k++) {          /* the image runs to its last recording */
             if (!is_recording(k))
                 continue;
-            u32 a = le32(ENTRY(k)) - SMP_POOL_DDR + le32(ENTRY(k) + 4) * 2u;
+            u32 a = le32(ENTRY(k)) - SMP_POOL_DDR + ENTRY_BYTES(ENTRY(k));
             if (a > bytes)
                 bytes = a;
         }
@@ -3480,9 +3487,9 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
             if (!is_recording(k))
                 continue;
             const u8 *e = ENTRY(k);
-            u32 a = le32(e), f = le32(e + 4);
-            if (a - SMP_POOL_DDR + f * 2u > bytes)
-                bytes = a - SMP_POOL_DDR + f * 2u;
+            u32 a = le32(e), f = ENTRY_BYTES(e);
+            if (a - SMP_POOL_DDR + f > bytes)
+                bytes = a - SMP_POOL_DDR + f;
         }
         bytes = (bytes + 511u) & ~511u;
         if (bytes > POOL_BYTES)

@@ -185,10 +185,18 @@ int rec_visible(void)
 /* the DSP's source and channel: v0.33, SRC (IN, MAIN, TRK1..16: the DSP's 0, 1, 2 + t) and
  * CHAN (L+R, L, R) apart, as the DT2's newer OS */
 int rec_chan __attribute__((section(".data"))) = 0;
+/* stereo lane: CHAN 3 is STEREO ("L R", the DT2's): the DSP records L and R apart, format 2, a frame
+ * 4 bytes; rec_take_fmt is the running take's format (1 int16, 2 int16 L R), for its save */
+#define REC_CHAN_STEREO 3
+u32 rec_take_fmt __attribute__((section(".data"))) = 1;
 static void src_of(int s, u32 *src, u32 *chan)
 {
     *src = (u32)(s < 0 ? 0 : s);
-    *chan = (u32)(rec_chan < 0 ? 0 : rec_chan > 2 ? 2 : rec_chan);
+    *chan = (u32)(rec_chan < 0 ? 0 : rec_chan > REC_CHAN_STEREO ? REC_CHAN_STEREO : rec_chan);
+}
+u32 rec_frame_bytes(void)                       /* the chosen CHAN's: 4 STEREO, else 2 */
+{
+    return rec_chan == REC_CHAN_STEREO ? 4u : 2u;
 }
 
 /* the frames R.LEN asks for: MAX the most the DSP records (66 s), else that many sixteenth
@@ -281,6 +289,7 @@ static void send(int cmd)
             return;
         rec_taken = rec_dest;
         rec_off = place;
+        rec_take_fmt = chan == REC_CHAN_STEREO ? 2u : 1u;
         extern void smp_count_cover(int k);
         smp_count_cover(rec_dest);              /* v0.38: so the DSP plays it as it records */
     }
@@ -289,8 +298,8 @@ static void send(int cmd)
         /* v0.41: never past the room found (v0.22..v0.40 sent R.LEN alone, and the DSP stops
          * only at the area's end: a long take in a fragmented area ran into the recording
          * after it, in the DSP's RAM, until the next power-on) */
-        if (len > rec_room / 2u)
-            len = (rec_room / 2u) & ~31u;
+        if (len > rec_room / rec_frame_bytes())  /* (stereo lane: a frame's bytes) */
+            len = (rec_room / rec_frame_bytes()) & ~31u;
     }
     /* (v0.631: no buffer takes, no Q.REC, no take GAIN: FLEX is out, docs/flex-removal.md) */
     u32 m = rec_mon ? MON_BIT : 0u;             /* v0.59 MON */
@@ -543,7 +552,7 @@ __attribute__((optimize("no-jump-tables"))) static void knob(int index, int delt
     if (index == 1)
         rec_src = clamp(rec_src + rec_choice_step(1, delta), 0, SMP_REC_SOURCES - 1);
     else if (index == 2) {
-        rec_chan = clamp(rec_chan + rec_choice_step(2, delta), 0, 2);   /* v0.33: CHAN */
+        rec_chan = clamp(rec_chan + rec_choice_step(2, delta), 0, REC_CHAN_STEREO);   /* v0.33: CHAN; 3 STEREO */
         mon_known = 0;
     } else if (index == 4)
         rec_thres = clamp(rec_thres + delta, 0, 120);

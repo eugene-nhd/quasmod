@@ -2894,7 +2894,7 @@ void rec_screen_draw(void *c)
         int cy0 = 41, cy1 = 47;
         for (int k = 0; k < 2; k++) {
             int x0 = 6 + 8 * k, x1 = x0 + 6;
-            int lit = ch == 0 || ch == k + 1;   /* L+R, or this side */
+            int lit = ch == 0 || ch == 3 || ch == k + 1;   /* L+R, STEREO, or this side */
             if (lit) {
                 fill(c, x0, cy0, x1, cy1);
                 glyph(c, x0 + 2, cy0 + 1, k ? 'R' : 'L', 0);
@@ -2903,6 +2903,10 @@ void rec_screen_draw(void *c)
                 glyph(c, x0 + 2, cy0 + 1, k ? 'R' : 'L', 1);
             }
         }
+        /* stereo lane: L+R (one mono take) is the two cells joined, STEREO (3, the DT2's "L R") the
+         * two apart, both lit */
+        if (ch == 0)
+            fill(c, 13, cy0, 13, cy1);
     }
 
     /* the RECORD box: what YES does, or what the recorder is doing */
@@ -2932,7 +2936,8 @@ void rec_screen_draw(void *c)
         glyph(c, bx0 + 14, by0 + 16, 'S', 0);
         LABEL(c, cx + 11, by0 + 16, "%s", state == 3 ? "AGAIN" : "RECORD");
         /* v0.48: three lines inside the box (rows 24..28, 30..34, 38..42): the third sat on the border */
-        u32 secs = rec_room / 96000u;           /* int16 at 48 kHz */
+        extern u32 rec_frame_bytes(void);
+        u32 secs = rec_room / (48000u * rec_frame_bytes());   /* int16 at 48 kHz (STEREO: L R) */
         LABEL(c, cx, by0 + 8, "%d S FREE", (int)(secs > 999 ? 999 : secs));
         if (as_done >= 0 && rec_saved_slot >= 0)
             LABEL(c, cx, by0 + 2, "%d ON TRK %d", rec_saved_slot + 1, as_done + 1);
