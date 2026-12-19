@@ -56,6 +56,12 @@ extern int smp_lstate;                  /* link.c: 0 idle, 4 done, else loading 
 extern const char *smp_name(int k);
 extern const u8 *smp_overview(int k);    /* 100 column peaks, 0..255 (link.c, v0.16) */
 extern const u8 *smp_slices(int k, int *n);   /* v0.19: SLICE's starts as columns (link.c) */
+extern int smp_slice_end_col(int k, int j);   /* and an edited slice's end (-1: not known) */
+static int end_x(int k, int j, int next, int x0, int w)  /* slice J's end on the strip, else NEXT */
+{
+    int e = k < 0 ? -1 : smp_slice_end_col(k, j);
+    return e < 0 ? next : x0 + e * (w - 1) / (100 - 1);
+}
 
 static void on(void *c, int x, int y) { SET_PIXEL(c, x, y, 1); }
 
@@ -673,6 +679,16 @@ static void waveform(void *c, int slot, int x0, int cy)
         return;
     }
     const u8 *ov = slot >= 1 ? smp_overview(slot - 1) : 0;
+    /* Eugene 2026-12-18 (the first picture shorter, then the scan's taller): as the DT2's
+     * SourcePageView (1.17 4010eebc: its waveform record not ready -> 4010f008, a line), a
+     * sample whose scan is still to come shows the centre line only, then its one picture.
+     * The overview (every 16th frame: its peaks short) only where no scan comes. */
+    extern int smp_analysis(int *pct), smp_analysis_slot(void);
+    int fmt = slot >= 1 ? smp_slot_fmt(slot - 1) : 0;
+    if (ov && (fmt == 1 || fmt == 2) && !(smp_analysis_slot() == slot - 1 && smp_analysis(0) < 0)) {
+        hline(c, x0, x0 + SRC_WAVE_COLUMNS - 1, cy, 0);           /* solid, colour 1 (DT2 40112660) */
+        return;
+    }
     if (!ov) {
         hline(c, x0, x0 + SRC_WAVE_COLUMNS - 1, cy, 1);
         if (smp_lst_open || smp_fb_open)        /* the list over it: the line only, no text cut in half */
@@ -2463,18 +2479,23 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         int s = smp_slice_number(value(view, SMP_SLICE_ID, 0));
         int len = (value(view, SMP_SLEN_ID, 0) >> 1) + 1;
 #define SLICE_X(j) ((j) >= n ? x0 + w - 1 : col ? x0 + col[j] * (w - 1) / (100 - 1) : x0 + (j) * w / n)
+        /* Eugene 2026-12-18: a slice's own end where it is known (edited on the instrument),
+         * else the next start, the last's the sample's end */
+#define END_X(j) end_x(col ? slot - 1 : -1, (j), SLICE_X((j) + 1), x0, w)
         if (n > 0 && slot >= 1 && smp_overview(slot - 1)) {     /* (nothing to slice: OFF, EMPTY) */
             if (s > 0) {
                 int first = (s > n ? n : s) - 1, end = first + len > n ? n : first + len;
-                int a = SLICE_X(first), b = SLICE_X(end);
+                int a = SLICE_X(first), b = END_X(end - 1);
                 for (int x = a; x <= b; x++)
                     for (int y = cy - 16; y < cy + 16; y++)
                         if (((x + y) & 1) == 0)
                             on(c, x, y);
             }
             for (int j = 0; j < n; j++) {
-                int x = SLICE_X(j);
+                int x = SLICE_X(j), xe = END_X(j);
                 marker(c, x, cy, 0);
+                if (xe != SLICE_X(j + 1) && xe != x)  /* an end not at the next start: its own line */
+                    marker(c, xe, cy, 0);
             }
 
             /* v0.27: the slice playing now (where the voice reads), a bar over and under it
@@ -2483,7 +2504,7 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
             if (ph >= 0) {
                 int xp = x0 + (int)((unsigned)ph * (unsigned)(w - 2) / POS_ONE);
                 for (int j = 0; j < n; j++) {
-                    int a = SLICE_X(j), b = SLICE_X(j + 1);
+                    int a = SLICE_X(j), b = END_X(j);
                     if (xp >= a && (xp < b || j == n - 1)) {
                         for (int x = a + 1; x < b; x++)
                             for (int y = 0; y < 2; y++) {
@@ -2496,6 +2517,7 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
             }
         }
 #undef SLICE_X
+#undef END_X
     } else if (kind != SMP_WERP_KIND) {
         int a = pos_x(view, SMP_STRT_ID, w), b = a + pos_x(view, SMP_LEN_ID, w);
         if (a < w) marker(c, x0 + a, cy, 0);

@@ -633,8 +633,38 @@ const u8 *smp_slices(int k, int *n)
     return ns ? SLICECOL + SLICE_MAX * k : 0;
 }
 
+int smp_area_ok(void);
+/* slice J's end as an overview column, for the page: -1 if not known yet. A table made on the
+ * instrument is in the slice area; one that came in the sample's file (only its starts kept in
+ * RAM, SLICECOL) is read once from the +Drive for the slot the page shows (fe_poll) */
+static int fe_k __attribute__((section(".data"))) = -1;          /* the slot fe_col holds, */
+static u32 fe_addr __attribute__((section(".data"))) = 0;        /*   its frames' address and count */
+static u32 fe_fr __attribute__((section(".data"))) = 0;
+static int fe_want __attribute__((section(".data"))) = -1;       /* a slot to read */
+static u8 fe_col[SLICE_MAX] __attribute__((section(".data")));
+int smp_slice_end_col(int k, int j)
+{
+    if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok || j < 0 || j >= SLICE_MAX)
+        return -1;
+    const u8 *e = DIR + 8 + 16 * k;
+    u32 fr = le32(e + 4);
+    if (j >= e[13] || fr < 2)
+        return -1;
+    if (e[14] & 1) {
+        if (!smp_area_ok())
+            return -1;
+        u32 x = le32(SLAREA + SLICE_TB * (u32)k + 12u * (u32)j + 4u);
+        return x >= fr ? OVERVIEW_W - 1 : (int)(x / (fr / (OVERVIEW_W - 1) + 1u));
+    }
+    if (fe_k == k && fe_addr == le32(e) && fe_fr == fr)
+        return fe_col[j] == 0xFF ? -1 : fe_col[j];
+    fe_want = k;
+    return -1;
+}
+
 static void slices_add(u32 off, u32 bytes, const u8 *buf)
 {
+    fe_k = -1;                                  /* frames loaded: the page's file ends read again */
     if (!dir_ok)
         return;
     for (int k = 0; k < POOL_SLOTS; k++) {
@@ -723,6 +753,9 @@ u32 smp_head_min __attribute__((section(".data"))) = 0;     /* a recording's slo
 u32 smp_heads __attribute__((section(".data"))) = 0;        /* heads that checked out (the gate) */
 static int area_due __attribute__((section(".data"))) = 0;      /* the slice area loads at the end */
 static int area_push __attribute__((section(".data"))) = -1;    /* one slot's table to the DSP */
+static u32 area_lo __attribute__((section(".data"))) = 0;       /* its bytes to send (a live edit: the changed ones) */
+static u32 area_hi __attribute__((section(".data"))) = SLICE_TB;
+static int l_live __attribute__((section(".data"))) = 0;        /* this send a live edit's: in once sent, no check */
 static int l_area_read __attribute__((section(".data"))) = 0;   /* K_AREA from the +Drive (else from the copy) */
 int smp_area_ok(void);
 static int l_kind __attribute__((section(".data"))) = K_BLANK;
@@ -990,7 +1023,10 @@ static int next_range(void)
         l_kind = K_AREA;
         l_area_read = 0;
         l_off = SLICE_AREA + SLICE_TB * (u32)area_push;
-        l_end = l_off + SLICE_TB;
+        l_end = l_off + area_hi;
+        l_off += area_lo;
+        area_lo = 0;
+        area_hi = SLICE_TB;
         area_push = -1;
         return 1;
     }
@@ -1361,6 +1397,12 @@ static void load_poll(void)
         if (fold_at < l_chunk_bytes) fold_slot(4096u);
         if (!job_sent())
             return;
+        if (l_live) {                           /* a live slice edit: in once sent, as the DT2's sample */
+            l_live = 0;                         /*   sends; the checked table follows at the knobs' rest */
+            l_off += l_chunk_bytes;
+            smp_lstate = l_off < l_end || next_range() ? L_READ : L_DONE;
+            return;
+        }
         if (!l_since) {                         /* a few periods for the last packets to land */
             l_since = periods | 1;
             return;
@@ -1428,6 +1470,15 @@ static u32 s_tries __attribute__((section(".data"))) = 0;
 static u32 s_frames __attribute__((section(".data"))) = 0;
 static u32 s_peak __attribute__((section(".data"))) = 0;      /* v0.25: for the normalising */
 static u32 s_place __attribute__((section(".data"))) = 0;
+/* Eugene 2026-12-18 (the wait after a recording): a take is copied to the +Drive while it
+ * records, whole 64 KB windows of the frames the DSP has made (sstate 5 between them), so
+ * at its end only the rest is left. Only into the free room the take records into: nothing
+ * on the +Drive points there until the directory is written, after all the frames, as
+ * before. s_ov..s_ov_end: those frames' overview, read back once the length is known */
+static int s_live __attribute__((section(".data"))) = 0;
+static u32 s_live_at __attribute__((section(".data"))) = 0;
+static u32 s_ov __attribute__((section(".data"))) = 0;
+static u32 s_ov_end __attribute__((section(".data"))) = 0;
 
 /* v0.33: where the recorder's save is (the recorder's NORMALIZING waits on it): a value that
  * changes while it moves, 0 when none runs */
@@ -1528,10 +1579,49 @@ u32 smp_rec_place(int dest, u32 *room)
     return best;
 }
 
+static void save_window(void);
+
+static void stream_stop(void)                   /* the copy while recording given up */
+{
+    s_live = 0;
+    if (sstate == 5 || sstate == 2) {
+        rx_dest = 0;
+        sstate = 0;
+    }
+}
+
+/* from rec.c while a take records into slot SLOT at OFF: FRAMES of it made so far */
+void smp_stream_recording(int slot, u32 off, u32 frames)
+{
+    if (!s_live) {
+        if (sstate || up_bytes || !store_ok() || slot < 0 || slot >= POOL_SLOTS - 1 || off >= REC_BYTES
+            || (off & 511u) || smp_pl_busy() || (smp_lstate != L_DONE && smp_lstate != L_IDLE))
+            return;                             /* (then all of it after its end, as before) */
+        s_live = 1;
+        s_slot = (u32)slot;
+        s_place = off;
+        s_frames = (REC_BYTES - off) / 2u;      /* (peak_add's bound until the length is known) */
+        s_off = REC_OFFSET + off;
+        s_peak = 0;
+        sstate = 5;
+    }
+    if (s_slot != (u32)slot || s_place != off)
+        return;
+    s_live_at = FRAMES;
+    u32 made = frames * 2u < REC_BYTES - off ? frames * 2u : REC_BYTES - off;
+    s_end = REC_OFFSET + off + (made & ~(CHUNK - 1u));     /* whole windows only */
+    if (sstate == 5 && s_off < s_end)
+        save_window();
+}
+
 /* from rec.c when a recording is done: into slot SLOT, its frames at OFF bytes into the
  * recordings' area, FRAMES of them */
 void smp_save_recording(int slot, u32 off, u32 frames)
 {
+    int keep = s_live && s_slot == (u32)slot && s_place == off;
+    u32 copied = s_off, peak = s_peak;
+    if (s_live)
+        stream_stop();
     if (!store_ok() || frames == 0 || sstate || slot < 0 || slot >= POOL_SLOTS - 1 || off >= REC_BYTES)
         return;
     if (frames > (REC_BYTES - off) / 2u)
@@ -1562,6 +1652,15 @@ void smp_save_recording(int slot, u32 off, u32 frames)
     smp_saved = 0;
     s_peak = 0;
     sstate = 1;
+    if (keep && copied >= s_end)                /* (at least the last window after its end) */
+        copied -= CHUNK;
+    if (keep && copied > s_off && copied < s_end) {    /* copied while it recorded: the rest */
+        s_peak = peak;
+        s_ov = s_off;
+        s_ov_end = copied;
+        s_off = copied;
+        sstate = 6;
+    }
 }
 
 /* v0.25: the largest |frame| of the recording in the window BUF (bytes [OFF, OFF + BYTES) of
@@ -1624,7 +1723,7 @@ static void norm_chunk(void)
 
 int smp_norm_state(void)                        /* 1 normalising, 0 not */
 {
-    return sstate >= 3;
+    return sstate == 3 || sstate == 4;
 }
 
 int smp_work_pct(void)                          /* how far the save, or the normalising, is */
@@ -1670,6 +1769,21 @@ static int window_whole(void)
 
 static void save_poll(void)
 {
+    if (s_live && FRAMES - s_live_at > 3000u)   /* no word from the recorder for 2 s */
+        stream_stop();
+    if (sstate == 6) {                          /* the frames copied while it recorded: */
+        u32 n = s_ov_end - s_ov;                /*   their overview, from the +Drive */
+        if (n > CHUNK)
+            n = CHUNK;
+        if (image_read(s_ov, n, STAGE(1)) == 0)
+            overview_add(s_ov, n, STAGE(1));
+        s_ov += n;
+        if (s_ov >= s_ov_end)
+            sstate = 1;                         /* then the rest, and the directory, as before */
+        return;
+    }
+    if (sstate == 5)
+        return;
     if (sstate == 3) {                          /* v0.25: normalising the +Drive's copy */
         if (s_off < s_end) {
             norm_chunk();
@@ -1714,6 +1828,10 @@ static void save_poll(void)
                 save_window();
                 return;
             }
+            if (s_live) {                       /* still recording: the next window when made */
+                sstate = 5;
+                return;
+            }
             /* the slot's directory entry and name, into the image's directory page */
             u8 *e = ENTRY(s_slot);
             put_le32(e, SMP_POOL_DDR + REC_OFFSET + s_place);
@@ -1747,6 +1865,10 @@ static void save_poll(void)
             if (++s_tries > 3) {
                 rx_dest = 0;
                 sstate = 0;
+                if (s_live) {                                /* while recording: all after its end */
+                    s_live = 0;
+                    return;
+                }
                 smp_saved = -1;                              /* the link back is not there */
                 return;
             }
@@ -2299,32 +2421,113 @@ int smp_slices_get(int k, u32 *t)
     return (int)ns;
 }
 
-/* slot K's slices from T (N of them, sorted by start): kept in the slice area, on the
- * +Drive and in the DSP (the table first, then the entry that points at it) */
-int smp_slices_set(int k, const u32 *t, int n)
+/* slot K's slices from T (N of them, sorted by start) into the slice area in RAM. LIVE: only
+ * if the slot's entry (count, flag) stays as it is -> 1 if not (then it is saved first) */
+static int live_k __attribute__((section(".data"))) = -1;     /* a table in RAM and the DSP, not yet on the +Drive */
+static int live_push __attribute__((section(".data"))) = -1;  /* a table to the DSP, the +Drive later */
+static int area_grow __attribute__((section(".data"))) = 0;   /* the image to take the slice area */
+static int area_quiet __attribute__((section(".data"))) = 0;  /* the table due to the +Drive only (the DSP has it) */
+static u32 live_lo __attribute__((section(".data"))) = SLICE_TB;   /* the live table's changed bytes, */
+static u32 live_hi __attribute__((section(".data"))) = 0;          /*   not yet sent */
+static int slices_put(int k, const u32 *t, int n, int live)
 {
     if (k < 0 || k >= POOL_SLOTS - 1 || !dir_ok || n < 0 || n > SLICE_MAX || !smp_area_ok()
         || !smp_frames(k))
         return -1;
     u32 fr = smp_frames(k);
-    u8 *tb = SLAREA + SLICE_TB * (u32)k;
-    for (u32 j = 0; j < SLICE_TB; j++)
-        tb[j] = 0;
-    for (int j = 0; j < 3 * n; j++)
-        put_le32(tb + 4 * j, t[j] > fr ? fr : t[j]);
     u8 *e = ENTRY(k);
-    e[13] = (u8)n;
-    e[14] = (u8)(n ? e[14] | 1u : e[14] & ~1u);
+    u8 f = (u8)(n ? e[14] | 1u : e[14] & ~1u);
+    int same = e[13] == (u8)n && e[14] == f;
+    if (live && (!same || (live_k >= 0 && live_k != k)))
+        return 1;
+    u8 *tb = SLAREA + SLICE_TB * (u32)k;
+    for (u32 j = 0; j < SLICE_TB / 4u; j++) {   /* the words that change: a live edit sends only those */
+        u32 w = (int)j < 3 * n ? (t[j] > fr ? fr : t[j]) : 0u;
+        if (le32(tb + 4 * j) != w) {
+            put_le32(tb + 4 * j, w);
+            if (4u * j < live_lo) live_lo = 4u * j;
+            if (4u * j + 4u > live_hi) live_hi = 4u * j + 4u;
+        }
+    }
+    if (!same) {                                /* the directory only when its entry changes */
+        e[13] = (u8)n;
+        e[14] = f;
+        dir_due = 1;
+    }
     for (int j = 0; j < SLICE_MAX; j++)
         SLICECOL[SLICE_MAX * k + j] = 0;
     for (int j = 0; j < n; j++) {
         u32 st = t[3 * j];
         SLICECOL[SLICE_MAX * k + j] = (u8)(st >= fr ? OVERVIEW_W - 1 : st / (fr / (OVERVIEW_W - 1) + 1u));
     }
+    return 0;
+}
+
+/* slot K's slices: kept in the slice area, on the +Drive (the table, then the directory if
+ * its entry changed) and in the DSP (the table first, then the entry that points at it) */
+int smp_slices_set(int k, const u32 *t, int n)
+{
+    if (slices_put(k, t, n, 0) != 0)
+        return -1;
+    if (live_k == k)
+        live_k = -1;
+    live_lo = SLICE_TB;                         /* the whole table goes */
+    live_hi = 0;
+    area_quiet = 0;
     area_slot_due = k;                          /* to the +Drive, then the DSP */
-    dir_due = 1;
     push_entry(k);
     return 0;
+}
+
+/* the editor's rest: slot K's table (as its live sends left it) to the +Drive only; the
+ * DSP's checked copy when the editor closes (smp_slices_set). A live edit still waiting for
+ * the link goes as before */
+int smp_slices_save(int k, const u32 *t, int n)
+{
+    if (slices_put(k, t, n, 0) != 0)
+        return -1;
+    if (live_k == k)
+        live_k = -1;
+    if (area_slot_due != k)
+        area_quiet = 1;
+    area_slot_due = k;
+    return 0;
+}
+
+/* a live edit's changed words to the DSP, started at once (the same UI pass) when the link is free */
+static void live_kick(void)
+{
+    if (live_push < 0 || area_push >= 0 || push_slot >= 0 || !fast_on || sstate || smp_pl_busy()
+        || (smp_lstate != L_DONE && smp_lstate != L_IDLE))
+        return;
+    if (live_hi > live_lo) {
+        area_push = live_push;
+        area_lo = live_lo;
+        area_hi = live_hi;
+        l_entry = -1;
+        l_slot = POOL_SLOTS + 1;
+        smp_lstate = next_range() ? L_READ : L_DONE;
+        if (smp_lstate == L_READ && l_kind == K_AREA) {
+            l_live = 1;
+            load_poll();                        /* its packets out from the next period */
+        }
+    }
+    live_push = -1;
+    live_lo = SLICE_TB;
+    live_hi = 0;
+}
+
+/* the editor's live edit: slot K's slices to the DSP now, heard at the next trigger (the
+ * DT2's); the +Drive when smp_slices_set follows, once the knobs rest. -> 0, or 1 if the
+ * count changes (smp_slices_set then), -1 if refused */
+int smp_slices_live(int k, const u32 *t, int n)
+{
+    int r = slices_put(k, t, n, 1);
+    if (r == 0) {
+        live_k = live_push = k;
+        live_kick();
+    }
+    return r;
 }
 
 /* the directory to the +Drive, and a changed entry to the DSP, once nothing else runs */
@@ -2332,9 +2535,31 @@ static void edits_poll(void)
 {
     if (sstate || (smp_lstate != L_DONE && smp_lstate != L_IDLE))
         return;
-    if (dir_due) {
+    if (live_k >= 0 && smp_pl_busy()) {         /* a switch: the editor's table saved first */
+        area_slot_due = live_k;
+        live_k = -1;
+    }
+    if (area_slot_due >= 0) {                       /* v0.23: the slot's table's sectors, before the directory */
+        u32 a0 = (SLICE_AREA + SLICE_TB * (u32)area_slot_due) & ~511u;
+        u32 a1 = (SLICE_AREA + SLICE_TB * (u32)(area_slot_due + 1) + 511u) & ~511u;
+        image_write(a0, a1 - a0, SLAREA + (a0 - SLICE_AREA));
+        if (smp_hi < SLICE_AREA + SLAREA_BYTES) {   /* the header (its checksum is the directory's) */
+            area_grow = 1;                          /*   with the directory, never alone */
+            dir_due = 1;
+        }
+        if (!smp_pl_busy() && !area_quiet) {
+            area_push = area_slot_due;              /* the table goes before the entry */
+            if (live_push == area_slot_due)
+                live_push = -1;
+        }
+        area_slot_due = -1;
+        area_quiet = 0;
+        smp_pl_changed();                           /* v0.38: the list takes the table too */
+    } else if (dir_due) {
         dir_due = 0;
         u32 bytes = smp_hi;
+        if (area_grow && bytes < SLICE_AREA + SLAREA_BYTES)
+            bytes = SLICE_AREA + SLAREA_BYTES;
         for (u32 k = 0; k < POOL_SLOTS; k++) {          /* the image runs to its last recording */
             if (!is_recording(k))
                 continue;
@@ -2347,29 +2572,22 @@ static void edits_poll(void)
             bytes = DIR_BYTES;
         if (image_write(0, DIR_BYTES, DIR) == 0 && header_write(bytes) == 0) {
             smp_hi = bytes;
+            area_grow = 0;
             smp_pl_changed();                       /* v0.38: into the project's list, at once */
         }
         return;
-    }
-    if (meta_due && meta_ok && le32(DIR + META_PTR) == META_PTR_MAGIC) {   /* v0.46: the long names */
+    } else if (meta_due && meta_ok && le32(DIR + META_PTR) == META_PTR_MAGIC) {   /* v0.46: the long names */
         meta_due = 0;
         u32 mo = le32(DIR + META_PTR + 4), mn = (le32(DIR + META_PTR + 8) + 511u) & ~511u;
         image_write(mo, mn, META);
         return;
     }
-    if (area_slot_due >= 0) {                       /* v0.23: the slot's table's sectors */
-        u32 a0 = (SLICE_AREA + SLICE_TB * (u32)area_slot_due) & ~511u;
-        u32 a1 = (SLICE_AREA + SLICE_TB * (u32)(area_slot_due + 1) + 511u) & ~511u;
-        image_write(a0, a1 - a0, SLAREA + (a0 - SLICE_AREA));
-        if (smp_hi < SLICE_AREA + SLAREA_BYTES && header_write(SLICE_AREA + SLAREA_BYTES) == 0)
-            smp_hi = SLICE_AREA + SLAREA_BYTES;
-        if (!smp_pl_busy())
-            area_push = area_slot_due;              /* the table goes before the entry */
-        area_slot_due = -1;
-        smp_pl_changed();                           /* v0.38: the list takes the table too */
-    }
     if (smp_pl_busy())                              /* v0.38: a switch: nothing of the old pool */
         return;                                     /*   goes to the DSP */
+    if (live_push >= 0 && area_push < 0 && push_slot < 0 && fast_on) {
+        live_kick();                            /* a live edit that found the link busy */
+        return;
+    }
     if (push_slot < 0)                              /* v0.29: the next one waiting */
         for (int k = 0; k < 128; k++)
             if (push_more[k >> 5] & (1u << (k & 31))) {
@@ -2965,6 +3183,29 @@ static void rs_poll(void)
 }
 
 /* from the UI loop (page.c's wr_poll), every pass */
+/* the file's table for fe_want, read only, when no save or upload is writing */
+static void fe_poll(void)
+{
+    if (fe_want < 0 || sstate || up_bytes || !store_ok())   /* (one small read: the link's state is no matter) */
+        return;
+    int k = fe_want;
+    fe_want = -1;
+    const u8 *e = DIR + 8 + 16 * k;
+    u32 ns, fr = le32(e + 4), t = slice_table(e, &ns);
+    u32 a0 = t & ~511u, a1 = (t + 12u * ns + 511u) & ~511u;
+    u8 *b = STAGE(3) + CHUNK - 2048u;           /* (the analysis' buffer: used within a call only) */
+    int ok = ns && a1 - a0 <= 2048u && image_read(a0, a1 - a0, b) == 0;
+    for (u32 j = 0; j < SLICE_MAX; j++) {
+        u32 x = ok && j < ns ? le32(b + (t - a0) + 12u * j + 4u) : 0xFFFFFFFFu;
+        fe_col[j] = x == 0xFFFFFFFFu ? 0xFF : (u8)(x >= fr ? OVERVIEW_W - 1 : x / (fr / (OVERVIEW_W - 1) + 1u));
+    }
+    fe_k = k;
+    fe_addr = le32(e);
+    fe_fr = fr;
+    extern int smp_overlay_dirty;
+    smp_overlay_dirty = 1;
+}
+
 void smp_boot(void)
 {
     if (!smp_booted && BLK_READY) {
@@ -3007,6 +3248,7 @@ void smp_boot(void)
     lp_poll();                                          /* v0.31: LOAD TO PROJECT */
     rs_poll();                                          /* v0.46: a recording into +DRIVE > RECORDED */
     analyse_poll();
+    fe_poll();                                          /* the page's slice ends, from a file's table */
 }
 
 /* -- v0.38: what pools.c (per-project pools) needs of the pool here ---------------------------- */
@@ -3076,7 +3318,7 @@ int smp_pl_idle(int force)
 {
     extern int rec_busy(void), smp_fl_p_busy(void), smp_fl_v_busy(void);
     int quiet = smp_tables != 1 && (smp_lstate == L_DONE || smp_lstate == L_IDLE) && !sstate
-                && !dir_due && area_slot_due < 0 && lp_k < 0 && !smp_fl_p_busy() && !smp_fl_v_busy();
+                && !dir_due && area_slot_due < 0 && live_k < 0 && lp_k < 0 && !smp_fl_p_busy() && !smp_fl_v_busy();
     if (quiet && (force || !rec_busy()))
         return 1;
     if (!force)
@@ -3084,7 +3326,8 @@ int smp_pl_idle(int force)
     if (sstate) {
         rx_dest = 0;
         sstate = 0;
-        smp_saved = -1;
+        smp_saved = s_live ? smp_saved : -1;
+        s_live = 0;
     }
     if (smp_tables != 1 && smp_lstate != L_DONE && smp_lstate != L_IDLE) {
         job_data = 0;
@@ -3095,7 +3338,7 @@ int smp_pl_idle(int force)
 
 int smp_pl_list_ok(void)                        /* the pool's state whole on the +Drive and in RAM */
 {
-    return !dir_due && area_slot_due < 0 && !sstate;
+    return !dir_due && area_slot_due < 0 && live_k < 0 && !sstate;
 }
 
 int smp_pl_bad_any(void) { return (pl_bad[0] | pl_bad[1] | pl_bad[2] | pl_bad[3]) != 0; }

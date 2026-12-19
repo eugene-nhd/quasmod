@@ -512,9 +512,28 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         sent_at = len(dsp["cmds"])
         order = []
         area = SM.SLICE_AREA // 4
+        # Eugene 2026-12-17: a power cut after any pass of the save. The +Drive as it would
+        # power on: a header that checks out against its directory, and the slot's count 0
+        # (as before) or 3 with the table already there: never the new count over the old table.
+        cuts = [dict(disk)]
+
+        def as_powered_on(d):
+            h = struct.unpack(">5I", d.get(STORE_SECTOR, bytes(512))[:20])
+            dir_ = b"".join(d.get(STORE_SECTOR + 1 + k, bytes(512)) for k in range(SM.DATA_OFFSET // 512))
+            if h[0] != 0x444E3251 or h[4] != (~h[0] ^ h[2] ^ h[3]) & 0xFFFFFFFF or adler3(dir_) != h[3]:
+                return "header"
+            n_ = dir_[8 + 13]
+            t_ = list(struct.unpack("<9I", d.get(STORE_SECTOR + 1 + SM.SLICE_AREA // 512, bytes(512))[:36]))
+            if n_ == 0:
+                return "old"
+            if n_ == 3 and t_ == table and h[2] >= SM.SLICE_AREA + 36:
+                return "new"
+            return f"count {n_} table {t_[:3]} bytes {h[2]:#x}"
         for _ in range(3000):
             period()
             call("smp_boot")
+            if disk != cuts[-1]:
+                cuts.append(dict(disk))
             got_area = all(pool.get(area + j) == table[j] for j in range(9))
             e = pool.get((8 + 12) // 4, 0)
             if got_area and "area" not in order:
@@ -533,9 +552,12 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                    back=back, disk_table=list(struct.unpack("<9I", on_disk)),
                    entry_word=hex(pool.get((8 + 12) // 4, 0)), routing_changed=route.get("changed", 0))
         near = all(any(abs(o - h) <= 400 for o in ons) for h in hits)
+        states = [as_powered_on(c) for c in cuts]
+        out["power_cuts"] = states
+        cut_ok = states[0] == "old" and states[-1] == "new" and all(x in ("old", "new") for x in states)
         out["ok"] = (loaded and an == 2 and near and len(ons) == 4 and set_rc == 0
                      and order == ["area", "entry"] and back_n == 3 and back == table
-                     and out["disk_table"] == table and not route.get("changed"))
+                     and out["disk_table"] == table and not route.get("changed") and cut_ok)
     elif scenario == "stereo":
         # stereo (v0.54-t1's field reports, docs/stereo-assessment.md): a stereo sample (format 2,
         # int16 L R) on the +Drive beside a mono one, as after a power cycle. Hits 0 and 2 are on
@@ -1870,6 +1892,129 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                      and entry[1] == 3000 and entry[3] == 1 and hdr[:4] == b"DN2Q"
                      and name == b"REC041" and count >= slot + 1
                      and not route.get("changed"))
+    elif scenario == "stream":
+        # Eugene 2026-12-18 (the wait after a recording): a take is copied to the +Drive while it
+        # records (smp_stream_recording, each period, as rec.c calls it), so at its end only the
+        # rest is left. The same take saved both ways: the +Drive's frames exact (normalised) and
+        # the same, the same overview, fewer periods after its end; frames past what the DSP has
+        # made are garbage, so a read too early shows. A power cut after any period leaves the
+        # directory as it was (the slot empty, every other entry the same) or the whole take.
+        status_out()
+        for _ in range(BOOT_WAIT):
+            period()
+            call("smp_boot")
+            if long("smp_booted") == 2:
+                break
+        srng = random.Random(7)
+        nfr, pk = 100_000, 8000
+        fr = [srng.randrange(-pk, pk + 1) for _ in range(nfr)]
+        fr[999] = -pk
+        g = (32767 << 16) // pk
+        gi, gf = g >> 16, g & 0xFFFF
+        def scale(v):
+            w = v * gi + ((v * gf) >> 16)
+            return max(-32768, min(32767, w))
+        raw_b = struct.pack(f"<{nfr}h", *fr)
+        norm_b = struct.pack(f"<{nfr}h", *(scale(v) for v in fr))
+        nsec = (nfr * 2 + 511) // 512
+        def sectors(b_):
+            b_ = b_ + bytes(nsec * 512 - len(b_))
+            return [b_[512 * k:512 * k + 512] for k in range(nsec)]
+        raw_s, norm_s = sectors(raw_b), sectors(norm_b)
+
+        def directory(d_):
+            return b"".join(d_.get(STORE_SECTOR + 1 + k, bytes(512)) for k in range(8))
+        res = {}
+        # free room, as the recorder's smp_rec_place finds it: no sample's frames there
+        ram_ = machine.read(SM.MIRROR, 8 + 16 * SM.POOL_SLOTS)
+        used = []
+        for k in range(SM.POOL_SLOTS):
+            a_, n_, _r, f_ = struct.unpack_from("<IIII", ram_, 8 + 16 * k)
+            if a_ >= base and n_:
+                used.append((a_ - base, a_ - base + n_ * (4 if f_ & 0xFF == 2 else 2)))
+        free = [pl for pl in range(0, 32 << 20, 1 << 20)
+                if not any(lo_ < SM.REC_OFFSET + pl + (1 << 20) and hi_ > SM.REC_OFFSET + pl for lo_, hi_ in used)]
+        slots_free = [k for k in range(SM.POOL_SLOTS - 1) if not any(ram_[8 + 16 * k:24 + 16 * k])]
+        out["stream_room"] = {"places_mb": [p_ >> 20 for p_ in free[:2]], "slots": slots_free[:2]}
+        for mode, slot, place in (("stream", slots_free[0], free[0]), ("whole", slots_free[1], free[1])):
+            off = SM.REC_OFFSET + place
+            first = STORE_SECTOR + 1 + off // 512
+            for k in range(nfr // 2 + 0x4000):
+                pool[off // 4 + k] = 0xDEADBEEF        # not made yet
+            dir0 = directory(disk)
+            ram0 = machine.read(SM.MIRROR, 8 + 16 * SM.POOL_SLOTS)   # (the unit's own: a first write brings it)
+            snaps, w0 = [], io["writes"]
+            made = 0
+            while made < nfr:                          # 32 frames a period: 96 KB/s of the link's 170
+                step = min(32, nfr - made)
+                for k in range(made // 2, (made + step) // 2):
+                    pool[off // 4 + k] = (fr[2 * k] & 0xFFFF) | (fr[2 * k + 1] & 0xFFFF) << 16
+                made += step
+                period()
+                if mode == "stream":
+                    call("smp_stream_recording", slot, place, made)
+                call("smp_boot")
+                if io["writes"] != w0:
+                    w0 = io["writes"]
+                    snaps.append(dict(disk))
+            before_end = sum(1 for k in range(nsec) if disk.get(first + k) is not None)
+            call("smp_save_recording", slot, place, nfr)
+            after = 0
+            while after < 30000:
+                period()
+                call("smp_boot")
+                after += 1
+                if io["writes"] != w0:
+                    w0 = io["writes"]
+                    snaps.append(dict(disk))
+                if long("smp_saved"):
+                    break
+            for _ in range(200):
+                period()
+                call("smp_boot")
+            ram_end = machine.read(SM.MIRROR, 8 + 16 * SM.POOL_SLOTS)   # (what the directory write commits)
+            got = [disk.get(first + k, bytes(512)) for k in range(nsec)]
+            got_tail = b"".join(got)[:nfr * 2]
+            cuts = {"old": 0, "new": 0, "bad": []}
+            for i_, d_ in enumerate(snaps):
+                dd = directory(d_)
+                same_others = all(dd[8 + 16 * k:24 + 16 * k] in (dir0[8 + 16 * k:24 + 16 * k], ram0[8 + 16 * k:24 + 16 * k],
+                                                                  ram_end[8 + 16 * k:24 + 16 * k])
+                                  for k in range(SM.POOL_SLOTS) if k != slot)
+                e_ = dd[8 + 16 * slot:24 + 16 * slot]
+                if e_ == dir0[8 + 16 * slot:24 + 16 * slot]:
+                    if same_others:
+                        cuts["old"] += 1
+                    else:
+                        cuts["bad"].append(i_)
+                    continue
+                ent = struct.unpack("<IIII", e_)
+                tail_ = nfr * 2 - 512 * (nsec - 1)       # (past the take's last frame: the pool's)
+                whole = all(d_.get(first + k, bytes(512))[:512 if k < nsec - 1 else tail_]
+                            in (raw_s[k][:512 if k < nsec - 1 else tail_], norm_s[k][:512 if k < nsec - 1 else tail_])
+                            for k in range(nsec))
+                if ent[1] == nfr and ent[0] == base + off and whole and same_others:
+                    cuts["new"] += 1
+                else:
+                    odd = [k for k in range(nsec) if d_.get(first + k, bytes(512))[:64] not in (raw_s[k][:64], norm_s[k][:64])]
+                    diff_ = [(k, dir0[8 + 16 * k:24 + 16 * k].hex(), ram0[8 + 16 * k:24 + 16 * k].hex(), dd[8 + 16 * k:24 + 16 * k].hex())
+                             for k in range(SM.POOL_SLOTS) if k != slot
+                             and dd[8 + 16 * k:24 + 16 * k] not in (dir0[8 + 16 * k:24 + 16 * k], ram0[8 + 16 * k:24 + 16 * k],
+                                                                   ram_end[8 + 16 * k:24 + 16 * k])]
+                    cuts["bad"].append((i_, ent[1], ent[0] == base + off, same_others, odd[:3], len(odd), diff_[:3]))
+            ov = machine.read(SM.MIRROR + 0x1000 + 100 * slot, 100)
+            res[mode] = {"saved": struct.unpack(">i", machine.read(syms["smp_saved"], 4))[0],
+                         "exact": got_tail == norm_b, "sectors_before_end": before_end,
+                         "periods_after_end": after, "overview": ov.hex(), "overview_set": any(ov),
+                         "cuts_old": cuts["old"], "cuts_new": cuts["new"], "cuts_bad": cuts["bad"][:5]}
+        out["stream"] = {m_: {k: v for k, v in r_.items() if k != "overview"} for m_, r_ in res.items()}
+        st_, wh_ = res["stream"], res["whole"]
+        out["stream_same_overview"] = st_["overview"] == wh_["overview"]
+        out["ok"] = bool(all(r_["saved"] == 1 and r_["exact"] and r_["overview_set"] and not r_["cuts_bad"]
+                             and r_["cuts_new"] > 0 and r_["cuts_old"] > 0 for r_ in res.values())
+                         and st_["overview"] == wh_["overview"]
+                         and st_["sectors_before_end"] >= 256 and wh_["sectors_before_end"] == 0
+                         and st_["periods_after_end"] * 2 < wh_["periods_after_end"])
     elif scenario == "norm":
         status_out()
         for _ in range(BOOT_WAIT):                    # past the boot's RAM check

@@ -1246,6 +1246,8 @@ def main() -> int:
                 scen += ("nest",)               # v0.40: folders inside folders over the link, power cuts
             if "smp_rs_done" in lay:
                 scen += ("recstore",)           # v0.46: a recording into +DRIVE > RECORDED: exact, power cuts, no room
+            if "smp_stream_recording" in lay:
+                scen += ("stream",)            # Eugene 2026-12-18: a take copied while it records
             if "smp_saved" in lay:
                 scen += ("norm",)              # v0.41: takes normalised to full scale (last: it leaves takes in the pool)
             # v0.31: "dead" (every packet lost: the RAM check's four seconds, then seven tries
@@ -1274,7 +1276,7 @@ def main() -> int:
 
             def l16_body(tdir):
                 rc, out = run("link16", l16_cmd, logs, env=EMU_ENV, trace=tdir)
-                oks = re.findall(r"link16 (save|fast|dead|high|lowram|slices|lib|live|nest|recstore|norm): .*\"ok\": (true|false)", out)
+                oks = re.findall(r"link16 (save|fast|dead|high|lowram|slices|lib|live|nest|recstore|stream|norm): .*\"ok\": (true|false)", out)
                 good = rc == 0 and len(oks) == len(scen) and all(v == "true" for _, v in oks)
                 return good, ("save, fast (a lost packet resent); every byte loaded and saved; the frame's routing words stock's in "
                               "every period; v0.22: the RAM check first, past 128 MB loaded only when it "
@@ -1290,6 +1292,9 @@ def main() -> int:
                                  "its name, the slot marked as that sample, a power cut after any pass leaves no entry or "
                                  "all of it, a slot changed mid-copy stops it, no room writes nothing (recstore)"
                                  if "recstore" in scen else "")
+                              + ("; a take copied to the +Drive while it records: exact, the same overview as a whole "
+                                 "save, under half the wait after its end, a power cut after any write leaves the "
+                                 "directory as it was or the whole take (stream)" if "stream" in scen else "")
                               + ("; v0.41: takes at 4,000, 32,000 and 10 (-70 dBFS) normalised to full scale, every frame "
                                  "exact, none clipped; an all-zero take stays zero (norm)" if "norm" in scen else "")
                               if good else out[-800:])
@@ -3879,8 +3884,8 @@ def main() -> int:
                   "microtuning: each project's tuning record (ColdFire)", [tr_cmd, sorted(EMU_ENV.items())], tr_body)
 
         # v0.62: the slice editor's requests (impbox; scripts/emu_slicefine.py, the +Drive and the
-        # DSP played by Python): an edit goes to the DSP and the +Drive 0.2 s after the knobs rest
-        # (not while they move); FUNC + END lands on a zero crossing, the linked start with it
+        # DSP played by Python): an edit goes to the DSP at once, from RAM (its changed words),
+        # the +Drive 0.2 s after the knobs rest; FUNC + END lands on a zero crossing, the linked start with it
         # (END alone: no snap); ZOOM to a view of 128..255 frames, the view's own frames read and
         # drawn as the sample's lowest and highest per column (zoom 0: none read); a note on the
         # editor's track picks its slice (another track's, or SLCE fixed: nothing); NO keeps it all
@@ -3916,7 +3921,7 @@ def main() -> int:
                 if missing := sorted(required.difference(facts)):
                     return False, f"Missing slice editor cases: {missing}"
                 good = r.get("ok") is True and all(facts.values())
-                return good, ("the slice editor: live edits 0.2 s after the knobs rest, FUNC + END on a zero "
+                return good, ("the slice editor: live edits to the DSP at once, the +Drive after the knobs rest, FUNC + END on a zero "
                               "crossing, the view's own frames at deep zoom, a played slice picked, the view's glide, held arrows, all kept" if good else
                               json.dumps({k: v for k, v in facts.items() if not v})[:600] + f" {r.get('detail')}"[:300])
             later("slicefine", "SLICE editor: live edits, zero-crossing snap, deep zoom, a played slice picked (ColdFire)",
@@ -4274,6 +4279,10 @@ def main() -> int:
             machines = {frame["machine"] for frame in report["frames"]}
             if machines != {"ONESHOT", "WERP", "STRETCH", "REPITCH", "SLICE", "GRID"}:
                 return False, f"Incomplete SRC display coverage: {sorted(machines)}"
+            if not report.get("last_slice_end") or not report.get("last_slice_end_file"):   # Eugene 2026-12-18
+                return False, "Missing the SRC page's last slice end line checks"
+            if not report.get("scan_wait"):                 # Eugene 2026-12-18: the DT2's line before the scan
+                return False, "Missing the SRC page's line-before-the-scan check"
             reference = report.get("slice_reference", {})
             if (any(reference.get(tag) != tag for tag in ("footer", "linked", "free"))
                     or reference.get("opening_position") != 0
