@@ -818,9 +818,13 @@ contiguous types, 8..13 and 17, and every table that was indexed by `type - 8` g
 
 impbox (Discord, 2026-11-10) asked for four things in EDIT SLICE POINTS; `slice.c` and `link.c`.
 
-- **Live edits.** A slice's key plays the edit without YES: 0.2 s after the knobs rest
-  (`live_at`, 300 UI ticks), `edit_poll` sends the table with `smp_slices_set`
-  (`slc_live_sends` counts them). YES / NO still close the editor as before.
+- **Live edits.** A slice's key plays the edit without YES. Eugene, 2026-12-17: at once, so a
+  retrigger while turning plays the new point, as on the DT2. `edit_poll` sends the table from RAM
+  with `smp_slices_live`: only the table's changed words, not the unchanged entry (`slc_live_sends`
+  counts the sends; the link takes one at a time, a newer edit joins the one waiting);
+  the +Drive gets it with `smp_slices_set` 0.2 s after the knobs rest (`live_at`, 300 ticks).
+  An added or removed slice (the count changes) is saved at once. The +Drive order: the table,
+  then the directory only if the slot's entry changed, the header with the directory. YES / NO still close the editor as before.
 - **Playing a slice selects it.** A note on a voice of the editor's track whose SLCE is NOTE
   (below 2) picks slice `(note - 24) mod n`, the DSP's own pick (`slc_follows`). The note is read
   from the frame (CTL_FRAME), so the keyboard, the trig keys and the sequencer all count. Limit:
@@ -840,8 +844,7 @@ impbox (Discord, 2026-11-10) asked for four things in EDIT SLICE POINTS; `slice.
 
 **Gate:** `slicefine` (`scripts/emu_slicefine.py`, a link16 scenario with the +Drive played by
 Python: a 100-frame-period tone, 120,000 frames, 4 slices): the editor opens on the four slices;
-a change is not sent while turning, and is sent once 0.2 s after, the DSP's and the +Drive's table
-then the editor's; FUNC + END lands on a zero crossing (the next slice's start with it), END alone
+a change reaches the DSP at the next pass with the +Drive untouched, a second one too, and the +Drive's table is the editor's only after the 0.2 s rest; FUNC + END lands on a zero crossing (the next slice's start with it), END alone
 does not snap; the deepest zoom reads its own frames and each column is the sample's lowest and
 highest there, zoom 0 reads nothing; a note on the track's voice picks `(note - 24) mod 4`, another
 track's note or a fixed SLCE picks nothing; NO closes with the table kept, on the +Drive too;

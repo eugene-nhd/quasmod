@@ -432,6 +432,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("fineswap", "STRT/LEN/LOOP fine records swapped in and out (ColdFire)"),
        ("fineknob", "STRT's knob against stock's fine FREQ (ColdFire)"),
        ("link16", "sample link (ColdFire)"),
+       ("l2save", "a take saved over the second link (both chips)"),   # the drive lane's L2 (csrc/sampler/l2save.c)
        ("pools", "per-project pools (ColdFire)"),
        ("erase", "ERASE MOD DATA (ColdFire)"),
        ("engine", "engine + LOAD/SAVE"),
@@ -1250,6 +1251,8 @@ def main() -> int:
                 scen += ("nest",)               # v0.40: folders inside folders over the link, power cuts
             if "smp_rs_done" in lay:
                 scen += ("recstore",)           # v0.46: a recording into +DRIVE > RECORDED: exact, power cuts, no room
+            if "smp_stream_recording" in lay:
+                scen += ("stream",)            # Eugene 2026-12-18: a take copied while it records
             if "smp_saved" in lay:
                 scen += ("norm",)              # v0.41: takes normalised to full scale (last: it leaves takes in the pool)
             # v0.31: "dead" (every packet lost: the RAM check's four seconds, then seven tries
@@ -1278,7 +1281,7 @@ def main() -> int:
 
             def l16_body(tdir):
                 rc, out = run("link16", l16_cmd, logs, env=EMU_ENV, trace=tdir)
-                oks = re.findall(r"link16 (save|fast|dead|high|lowram|slices|lib|live|nest|recstore|norm): .*\"ok\": (true|false)", out)
+                oks = re.findall(r"link16 (save|fast|dead|high|lowram|slices|lib|live|nest|recstore|stream|norm): .*\"ok\": (true|false)", out)
                 good = rc == 0 and len(oks) == len(scen) and all(v == "true" for _, v in oks)
                 return good, ("save, fast (a lost packet resent); every byte loaded and saved; the frame's routing words stock's in "
                               "every period; v0.22: the RAM check first, past 128 MB loaded only when it "
@@ -1294,10 +1297,33 @@ def main() -> int:
                                  "its name, the slot marked as that sample, a power cut after any pass leaves no entry or "
                                  "all of it, a slot changed mid-copy stops it, no room writes nothing (recstore)"
                                  if "recstore" in scen else "")
+                              + ("; a take copied to the +Drive while it records: exact, the same overview as a whole "
+                                 "save, under half the wait after its end, a power cut after any write leaves the "
+                                 "directory as it was or the whole take (stream)" if "stream" in scen else "")
                               + ("; v0.41: takes at 4,000, 32,000 and 10 (-70 dBFS) normalised to full scale, every frame "
                                  "exact, none clipped; an all-zero take stays zero (norm)" if "norm" in scen else "")
                               if good else out[-800:])
             later("link16", "sample link (ColdFire)", "sample link (ColdFire)", [l16_cmd, sorted(EMU_ENV.items())], l16_body)
+
+            # the drive lane's L2: a take saved over the second link (DSPI1 <- SPI1, the DT2's request 4), the sound
+            # chip's request task run by the SHARC emulator (scripts/emu_l1.py), then both chips together
+            # (scripts/emu_l2_save.py: the take, copied while recording, a wrong bit, no ready edge, a dead link)
+            l2_env = dict(EMU_ENV, DNFW_SELAS=os.environ.get("DNFW_SELAS", ""))
+            l1_cmd = [a.venv, "-u", "scripts/emu_l1.py"]
+            l2_cmd = [a.venv, "-u", "scripts/emu_l2_save.py", a.build]
+
+            def l2_body(tdir):
+                rc1, out1 = run("l2save sound chip", l1_cmd, logs, env=l2_env, trace=tdir)
+                rc2, out2 = run("l2save both chips", l2_cmd, logs, env=l2_env, trace=tdir)
+                good = (rc1 == 0 and rc2 == 0 and out1.rstrip().endswith("all passed")
+                        and out2.rstrip().endswith("all passed") and "FAIL" not in out1 + out2)
+                n = out2.count("\nok    ") + out2.startswith("ok    ")
+                return good, (f"the sound chip's request task (emu_l1) and both chips (emu_l2_save, {n} checks): every byte "
+                              "of a take over the second link, also while it records; a wrong bit, no ready edge or a "
+                              "dead link: that window the old way, given up after three" if good
+                              else (out1[-400:] + out2[-800:]))
+            later("l2save", "a take saved over the second link (both chips)", "a take saved over the second link (both chips)",
+                  [l1_cmd, l2_cmd, sorted(l2_env.items())], l2_body)
 
             # 6p. v0.38: per-project sample pools (csrc/sampler/pools.c, docs/project-pools.md;
             # scripts/emu_pools.py): the OS's own LOAD, NEW and SAVE AS through the build's
@@ -3948,8 +3974,8 @@ def main() -> int:
                   "microtuning: each project's tuning record (ColdFire)", [tr_cmd, sorted(EMU_ENV.items())], tr_body)
 
         # v0.62: the slice editor's requests (impbox; scripts/emu_slicefine.py, the +Drive and the
-        # DSP played by Python): an edit goes to the DSP and the +Drive 0.2 s after the knobs rest
-        # (not while they move); FUNC + END lands on a zero crossing, the linked start with it
+        # DSP played by Python): an edit goes to the DSP at once, from RAM (its changed words),
+        # the +Drive 0.2 s after the knobs rest; FUNC + END lands on a zero crossing, the linked start with it
         # (END alone: no snap); ZOOM to a view of 128..255 frames, the view's own frames read and
         # drawn as the sample's lowest and highest per column (zoom 0: none read); a note on the
         # editor's track picks its slice (another track's, or SLCE fixed: nothing); NO keeps it all
@@ -3985,7 +4011,7 @@ def main() -> int:
                 if missing := sorted(required.difference(facts)):
                     return False, f"Missing slice editor cases: {missing}"
                 good = r.get("ok") is True and all(facts.values())
-                return good, ("the slice editor: live edits 0.2 s after the knobs rest, FUNC + END on a zero "
+                return good, ("the slice editor: live edits to the DSP at once, the +Drive after the knobs rest, FUNC + END on a zero "
                               "crossing, the view's own frames at deep zoom, a played slice picked, the view's glide, held arrows, all kept" if good else
                               json.dumps({k: v for k, v in facts.items() if not v})[:600] + f" {r.get('detail')}"[:300])
             later("slicefine", "SLICE editor: live edits, zero-crossing snap, deep zoom, a played slice picked (ColdFire)",
@@ -4343,6 +4369,10 @@ def main() -> int:
             machines = {frame["machine"] for frame in report["frames"]}
             if machines != {"ONESHOT", "WERP", "STRETCH", "REPITCH", "SLICE", "GRID"}:
                 return False, f"Incomplete SRC display coverage: {sorted(machines)}"
+            if not report.get("last_slice_end") or not report.get("last_slice_end_file"):   # Eugene 2026-12-18
+                return False, "Missing the SRC page's last slice end line checks"
+            if not report.get("scan_wait"):                 # Eugene 2026-12-18: the DT2's line before the scan
+                return False, "Missing the SRC page's line-before-the-scan check"
             reference = report.get("slice_reference", {})
             if (any(reference.get(tag) != tag for tag in ("footer", "linked", "free"))
                     or reference.get("opening_position") != 0

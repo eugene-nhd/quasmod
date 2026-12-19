@@ -450,13 +450,89 @@ def run(args):
                 assert compare != after, (name, 'controls did not follow the parameter fixtures')
             compare = after
         for addr, data in initial_words.items(): m.write(addr, data)
-        keypress(2); redraw()
+        if 'scan_wait' not in report:
+            # Eugene 2026-12-18, as the DT2's SourcePageView: until the sample's scan is in, the
+            # strip is its centre line only (no shorter first picture). The +Drive held unready
+            # the first time the page opens, so no scan can run, and the slot's length moved by 64
+            # frames, so the finished scan no longer matches it (as a newly chosen sample's).
+            ready_flag = 0x4461B68C
+            previous_ready = m.read(ready_flag, 4)
+            length_at = sm.MIRROR + 8 + 4
+            previous_length = m.read(length_at, 4)
+            m.write(ready_flag, bytes(4))
+            m.write(length_at, struct.pack('<I', struct.unpack('<I', previous_length)[0] - 64))
+            keypress(2); redraw()
+            waiting = shot(name, 'wave-wait', 'Before the scan: the centre line only')
+            m.write(length_at, previous_length)
+            m.write(ready_flag, previous_ready)
+            keypress(2); redraw(); keypress(2); redraw()   # out and back: the page with the scan in
+        else:
+            waiting = None
+            keypress(2); redraw()
         wave = shot(name, 'wave', 'Stereo waveform page')
+        if waiting is not None:
+            in_strip = lambda px: {(x, y) for x, y in px if 25 <= x <= 120 and 20 <= y <= 58}
+            before, after = in_strip(waiting), in_strip(wave)
+            full = [y for y in range(20, 59) if sum((x, y) in before for x in range(25, 121)) >= 90]
+            report['scan_wait'] = {'pixels': len(before), 'waveform_pixels': len(after), 'line_rows': full}
+            assert len(full) == 1 and len(before) * 2 < len(after), ('the line before the scan', report['scan_wait'])
         assert first != wave
         region = lambda x1, x2, y1, y2: sum((x,y) in wave for x in range(x1,x2) for y in range(y1,y2))
         upper_loud, lower_quiet = region(28,44,25,37), region(28,44,41,53)
         upper_quiet, lower_loud = region(53,69,25,37), region(53,69,41,53)
         assert upper_loud > lower_quiet + 24 and lower_loud > upper_quiet + 24, (name, 'stereo lanes', upper_loud,lower_quiet,upper_quiet,lower_loud)
+        if name == 'SLICE':
+            # Eugene 2026-12-18: the last slice's end moved in from the sample's end gets its
+            # own line on this page; only that column changes (no shading: SLCE 0 is NOTE).
+            # Two slices made on the instrument (the slice area's), the second to the end.
+            entry_at, area, cols = sm.MIRROR + 8, sm.MIRROR + 0x50000, sm.MIRROR + 0x5000
+            saved = [m.read(a_, n_) for a_, n_ in ((entry_at, 16), (area, 24), (cols, 2))]
+            entry = bytearray(saved[0])
+            frames = struct.unpack_from('<I', entry, 4)[0]
+            entry[13], entry[14] = 2, entry[14] | 1
+            m.write(entry_at, bytes(entry))
+            half = frames // 2
+            m.write(area, struct.pack('<6I', 0, half, 0, half, frames, half))
+            m.write(cols, bytes([0, half // (frames // 99 + 1)]))
+            redraw()
+            whole = shot(name, 'last-whole', 'Two slices, the last to the sample end')
+            short = half + (frames - half) // 2
+            m.write(area + 16, struct.pack('<I', short))
+            redraw()
+            ended = shot(name, 'last-end', 'The last slice ended short: its end line')
+            for (a_, n_), data in zip(((entry_at, 16), (area, 24), (cols, 2)), saved):
+                m.write(a_, data)
+            redraw()
+            col = short // (frames // 99 + 1)
+            x_end = 25 + col * 95 // 99
+            changed = whole ^ ended
+            assert changed and {x for x, y in changed} == {x_end} and len(changed) >= 8, (
+                'last slice end line', x_end, sorted({x for x, y in changed}), len(changed))
+            report['last_slice_end'] = {'frames': frames, 'end': short, 'x': x_end, 'pixels': len(changed)}
+            # The same from a table that came in the sample's file (the DT2's: after its frames,
+            # on a word): only its starts are in RAM; the end is read once from the +Drive.
+            m.write(entry_at, bytes(entry))            # the area's, both to the end: as 'whole'
+            m.write(area + 16, struct.pack('<I', frames))
+            m.write(cols, bytes([0, half // (frames // 99 + 1)]))
+            filed = bytearray(entry)
+            filed[14] &= ~1
+            fb = 4 if filed[12] == 2 else 2
+            t = (struct.unpack_from('<I', filed, 0)[0] - dsp.SMP_POOL_DDR + frames * fb + 3) & ~3
+            table = struct.pack('<6I', 0, half, 0, half, short, half)
+            grown = bytearray(image[:t].ljust(t, b'\0') + table)
+            grown += bytes(-len(grown) % 512)
+            image = bytes(grown)
+            m.write(entry_at, bytes(filed))
+            redraw(); redraw()
+            from_file = shot(name, 'last-end-file', "A file's slice table: the last end's line")
+            for (a_, n_), data in zip(((entry_at, 16), (area, 24), (cols, 2)), saved):
+                m.write(a_, data)
+            redraw()
+            changed_file = whole ^ from_file
+            report['last_slice_end_file'] = {'x': x_end, 'columns': sorted({x for x, y in changed_file}),
+                                             'pixels': len(changed_file)}
+            assert changed_file and {x for x, y in changed_file} == {x_end} and len(changed_file) >= 8, (
+                "a file's last slice end line", report['last_slice_end_file'])
         turn(4, 10); redraw()
         shot(name, 'marker', 'Waveform-page encoder E')
         for phase in range(4):

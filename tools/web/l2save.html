@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Saving over the second link (L2)</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.5 system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.4rem;margin:0 0 .5rem}
+button,select{font:inherit;padding:.4rem .8rem;max-width:100%}
+#log{white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace;border:1px solid #8886;border-radius:6px;padding:.8rem;min-height:8rem}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}
+</style></head><body>
+<h1>Saving over the second link (L2)</h1>
+<p>Works only with the test firmware that shows version 1.0-t990. Use Chrome, and close Transfer and Overbridge.
+The firmware saves recordings over the second link (on at power-on, each 2 KB piece checked against the sum the sound chip sends after it).
+<b>Show the counts</b> after a save says how many pieces came over it and how long they took. <b>Old way</b>,
+<b>Second link</b> and <b>Second link, no check</b> switch between them (and clear the counts), so you can time the
+same recording each way. Click <b>Copy the report</b> and paste it to Claude.</p>
+<div class="row"><label>To <select id="out"></select></label><label>From <select id="inp"></select></label></div>
+<div class="row"><button id="ports">Find the Digitone</button><button id="show" disabled>Show the counts</button>
+<button id="on" disabled>Second link</button><button id="fast" disabled>Second link, no check</button>
+<button id="off" disabled>Old way</button><button id="copy">Copy the report</button></div>
+<div id="log"></div>
+<script id="core">
+/* kept free of the page so a test can run it under node (test/test_l2save.py) */
+const L2 = (() => {
+  const HEADER = [0xF0, 0x00, 0x20, 0x3C, 0x7D, 0x01];
+  const CMD = 33;                                              /* csrc/sampler/l2save.c */
+  const WHY = ["-", "the sound chip did not open SPI1 or start its task", "no answer to ARM",
+               "a 2 KB piece got no answer in 100 ms", "-", "-", "a 2 KB piece's sum was wrong", "-",
+               "the save task did not finish in 5 s", "the save was cut"];
+  function pack7(d) {
+    const out = [];
+    for (let i = 0; i < d.length; i += 7) {
+      const g = d.slice(i, i + 7); let h = 0;
+      g.forEach((b, k) => { if (b & 0x80) h |= 1 << (6 - k); });
+      out.push(h, ...g.map(b => b & 0x7F));
+    }
+    return out;
+  }
+  function unpack7(d) {
+    const out = []; let i = 0;
+    while (i < d.length) { const h = d[i++]; for (let k = 1; k < 8 && i < d.length; k++) out.push(d[i++] | ((h << k) & 0x80)); }
+    return out;
+  }
+  const request = (seq, cmd, payload = []) => [...HEADER, ...pack7([seq >> 8 & 255, seq & 255, cmd, ...payload]), 0xF7];
+  function parse(sx) {
+    sx = Array.from(sx);
+    if (sx.length < 8 || HEADER.some((b, k) => sx[k] !== b) || sx[sx.length - 1] !== 0xF7) return null;
+    const m = unpack7(sx.slice(HEADER.length, -1));
+    return m.length < 4 ? null : { seq: m[0] << 8 | m[1], cmd: m[2], status: m[3], payload: m.slice(4) };
+  }
+  const words = p => Array.from({ length: p.length >> 2 }, (_, k) => (p[4 * k] << 24 | p[4 * k + 1] << 16 | p[4 * k + 2] << 8 | p[4 * k + 3]) >>> 0);
+  function report(p) {
+    const w = words(p);
+    if (w.length < 20) return "a short answer: is this the 1.0-t990 firmware?";
+    const [on, up, ok, back, bad, why, pieces, all, slow, check] = w, kb = ok * 64;
+    return [`second link ${on ? "on" : "off (the old way)"}${on ? (check ? ", each 2 KB piece's sum checked" : ", no check") : ""}; `
+            + `${up === 1 ? "open" : (up | 0) < 0 ? "given up until power-off" : "not opened yet"}`,
+            `pieces of 64 KB over the second link: ${ok}; fetched the old way instead: ${back}; of them with wrong sums: ${bad}`,
+            `last reason for the old way: ${WHY[why] || why}`,
+            ok ? `time for the ${ok} pieces: ${(all / 1e6).toFixed(2)} s in all (${(kb / 1024 / (all / 1e6)).toFixed(2)} MB/s); `
+                 + `2 KB requests answered: ${pieces}, the slowest ${(slow / 1000).toFixed(2)} ms`
+               : "no piece came over the second link yet",
+            times(w)].filter(x => x !== null).join("\n");
+  }
+  function times(w) {                                          /* where a piece's time goes */
+    const n = w[6], t = w.slice(10, 15), m = w.slice(15, 20);
+    if (!n) return null;
+    const NAME = ["request out", "sound chip's turn", "answer in", "noticed", "copy and sum"];
+    return "time a piece, average (longest): " + NAME.map((x, k) => `${x} ${(t[k] / n / 1000).toFixed(3)} ms `
+           + `(${(m[k] / 1000).toFixed(2)})`).join(", ");
+  }
+  return { request, parse, report };
+})();
+if (typeof module !== "undefined") module.exports = L2;
+</script>
+<script>
+let midi = null, seq = 0, waiting = null;
+const $ = id => document.getElementById(id);
+function log(t) { $("log").textContent += t + "\n"; }
+function fill() {
+  for (const [id, ports] of [["out", midi.outputs], ["inp", midi.inputs]]) {
+    const keep = $(id).value; $(id).textContent = "";
+    for (const p of ports.values()) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; $(id).append(o); }
+    const o = [...$(id).options]; const w = o.find(x => x.value === keep) || o.find(x => /digitone/i.test(x.textContent)); if (w) $(id).value = w.value;
+  }
+  $("show").disabled = $("on").disabled = $("fast").disabled = $("off").disabled = !$("out").value || !$("inp").value;
+}
+$("ports").onclick = async () => {
+  try {
+    if (!navigator.requestMIDIAccess) throw new Error("This browser can't talk to USB MIDI. Use Chrome.");
+    if (!midi) { midi = await navigator.requestMIDIAccess({ sysex: true }); midi.onstatechange = fill; }
+    fill();
+    if ($("show").disabled) log("No MIDI ports found. Check the cable and that USB CONFIG is USB MIDI.");
+  } catch (e) { log(e.message); }
+};
+function ask(payload, what) {
+  const out = midi.outputs.get($("out").value), inp = midi.inputs.get($("inp").value);
+  inp.onmidimessage = e => { const r = L2.parse(e.data); if (r && waiting && r.seq === waiting.seq && r.cmd === (CMDX | 0x80)) { const w = waiting; waiting = null; clearTimeout(w.t); w.ok(r); } };
+  return new Promise((ok, no) => {
+    seq = seq + 1 & 0xFFFF;
+    waiting = { seq, ok, t: setTimeout(() => { waiting = null; no(new Error("no answer from the instrument")); }, 2000) };
+    out.send(L2.request(seq, CMDX, payload));
+  }).then(r => log(`${new Date().toLocaleTimeString()} ${what}\n${r.status ? "refused" : L2.report(r.payload)}\n`), e => log(e.message));
+}
+const CMDX = 33;
+$("show").onclick = () => ask([0], "counts");
+$("on").onclick = () => ask([1, 1, 1], "second link on, checked, counts cleared");
+$("fast").onclick = () => ask([1, 1, 0], "second link on, no check, counts cleared");
+$("off").onclick = () => ask([1, 0], "old way on, counts cleared");
+$("copy").onclick = async () => { await navigator.clipboard.writeText($("log").textContent); $("copy").textContent = "Copied"; };
+</script>
+</body></html>

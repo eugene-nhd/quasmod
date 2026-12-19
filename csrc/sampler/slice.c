@@ -70,6 +70,8 @@ extern int smp_slice_grid(int slot, u32 frames, u32 *out, int count, int snap);
 extern int smp_slices_get(int k, u32 *t);
 extern const u8 *smp_slices(int k, int *n);
 extern int smp_slices_set(int k, const u32 *t, int n);
+extern int smp_slices_live(int k, const u32 *t, int n);
+extern int smp_slices_save(int k, const u32 *t, int n);
 extern int smp_area_ok(void);
 extern const u8 *smp_frames_read(int k, u32 f0, u32 n);   /* v0.62: the sample's own frames (link.c) */
 extern const u8 *smp_slice_page_read(int slot, u32 start, u32 frames, int *channels, u32 bank);
@@ -155,9 +157,12 @@ static void forget_pages(void)
 }
 extern int smp_overlay_dirty;
 extern int smp_modal_views(void *canvas);
-/* v0.62 (impbox): the edit plays as it is made: two tenths of a second after the last change it
- * goes to the DSP (and the +Drive), so a trig or a key plays the slice as edited without YES */
+/* v0.62 (impbox): the edit plays as it is made, without YES. Eugene 2026-12-17: at once to the
+ * DSP, so a retrigger while turning plays the new point, as on the DT2;
+ * to the +Drive two tenths of a second after the last change */
 static u32 live_at __attribute__((section(".data"))) = 0;
+static int fresh __attribute__((section(".data"))) = 0;       /* an edit not yet sent to the DSP */
+static int unchecked __attribute__((section(".data"))) = 0;   /* live sends since the last checked one */
 u32 slc_live_sends __attribute__((section(".data"))) = 0;
 /* v0.62 (impbox): a slice played (a trig, the keyboard) is picked in the editor: the voices of
  * the editor's track, their notes as the frame last had them */
@@ -184,6 +189,11 @@ static int vpx(int v, int half)
 u32 slc_view0 __attribute__((section(".data"))) = 0;        /* the view's first frame (v0.62: the gate reads it) */
 #define view0 slc_view0
 static int dirty __attribute__((section(".data"))) = 0;
+static void touched(void)                       /* an edit: to the DSP, then the +Drive */
+{
+    dirty = fresh = 1;
+    live_at = FRAMES | 1u;
+}
 /* BUG-01: sixteen target spans per octave; the view drawn is the one set, at the next UI pass
  * (no glide: the waveform moves with the knob, as stock's screens do). Geometry and all 126 waveform columns advance together. The padded PCM window
  * avoids disk reads between adjacent detents. */
@@ -757,11 +767,10 @@ static void editor_cursor(void *c)
     invert_band(c, x, x, 8, 46);
 }
 
-static void edit_draw(void *c)
+/* the waveform's 126 columns for the view (slot, slc_nfr, vis0, visn), DY rows above the editor's
+ * (ep/rec: TRIM draws its own with it, through slc_trim_wave) */
+static void wave_draw(void *c, int dy)
 {
-    clear(c, 0, 0, 127, 63);
-    if (!visn) view_snap();
-    editor_labels(c, gliding() || (int)(map_until - FRAMES) > 0);
     /* the waveform */
     /* v0.40: the waveform only when the read is this sample's, done (else HIRES may hold
      * another slot's: TRIM's, or a read that failed) */
@@ -771,7 +780,7 @@ static void edit_draw(void *c)
     const signed char *stereo = smp_stereo_overview(slot);
     const u8 *outline = !analysed && smp_background_edit(slot) ? smp_overview(slot) : 0;
     int two = stereo || (!analysed && smp_slot_fmt(slot) == 2);
-    int yc = 27, h = 19;
+    int yc = 27 + dy, h = 19;
     u32 v = visn;
     extern int smp_wave_scale(void);
     vpeak = 1;
@@ -805,7 +814,7 @@ static void edit_draw(void *c)
                     if (slc_mid_data[side*2][bin] < lo) lo = slc_mid_data[side*2][bin];
                     if (slc_mid_data[side*2+1][bin] > hi) hi = slc_mid_data[side*2+1][bin];
                 }
-                int half = two ? 9 : h, center = two ? (side ? 17 : 37) : yc;
+                int half = two ? 9 : h, center = two ? (side ? 17 : 37) + dy : yc;
                 vline(c, x, center + vpx(lo << 8, half), center + vpx(hi << 8, half), 0);
             }
             continue;
@@ -820,7 +829,7 @@ static void edit_draw(void *c)
                     slc_cache_bounds(stereo + plane * SLC_STEREO_COLUMNS, stereo + (plane + 1) * SLC_STEREO_COLUMNS,
                                      slc_nfr, SLC_STEREO_COLUMNS, vis0, v, (u32)(x - 1), &lo, &hi);
                 }
-                int center = plane ? 17 : 37;
+                int center = (plane ? 17 : 37) + dy;
                 vline(c, x, center + vpx(lo << 8, 9), center + vpx(hi << 8, 9), 0);
             }
             continue;
@@ -833,6 +842,14 @@ static void edit_draw(void *c)
         slc_wave_bounds(low, high, slc_nfr, vis0, v, (u32)k, &lo, &hi);
         vline(c, x, yc + vpx(lo << 8, h), yc + vpx(hi << 8, h), 0);
     }
+}
+
+static void edit_draw(void *c)
+{
+    clear(c, 0, 0, 127, 63);
+    if (!visn) view_snap();
+    editor_labels(c, gliding() || (int)(map_until - FRAMES) > 0);
+    wave_draw(c, 0);
     box(c, 0, 6, 127, 48);
     if (slc_ns) {
         const u32 *selected = slc_sl + 3 * slc_cur;
@@ -857,6 +874,97 @@ static void edit_draw(void *c)
         popup(c, 24, 26, 103, 38);
         LABEL(c, 64, 29, "%s", msg);
     }
+}
+
+/* ep/rec (Eugene, 2026-12-18: "should the record editor not share similar code to slice editor"):
+ * TRIM's waveform by this editor's own code: the same detail (the analysis's peaks, the mid-zoom
+ * window refilled around the view, the view's own frames close in), the same hold of the last
+ * close view while the next one's frames come in, the same columns. The view, the slot and the
+ * height (TRIM's FUNC + F) are TRIM's, put in place of the editor's for the call and back after.
+ * The caches hold one slot's at a time: TRIM's once it draws, the editor's again at edit_open.
+ * With the editor open (the recorder over it), TRIM leaves them be and draws from the peaks. */
+static int wv_trim __attribute__((section(".data"))) = 0;       /* the caches are TRIM's slot's */
+static int wv_trim_slot __attribute__((section(".data"))) = -1;
+static u32 wv_trim_nfr __attribute__((section(".data"))) = 0;
+static u32 trim_d0 __attribute__((section(".data"))) = 0;       /* the view TRIM drew last */
+static u32 trim_dn __attribute__((section(".data"))) = 0;
+static u32 trim_hold __attribute__((section(".data"))) = 0;
+
+static void wave_forget(void)
+{
+    fv_slot = 0xFFFFFFFFu;
+    fv_n = 0;
+    forget_pages();
+    slc_mid_data = 0;
+    mid_pending.count = 0;
+}
+
+static void wv_swap(int *s, u32 *n, u32 *a, u32 *b, int *g)
+{
+    int ts = slot; slot = *s; *s = ts;
+    u32 tn = slc_nfr; slc_nfr = *n; *n = tn;
+    u32 ta = vis0; vis0 = *a; *a = ta;
+    u32 tb = visn; visn = *b; *b = tb;
+    int tg = vgain; vgain = *g; *g = tg;
+}
+
+/* TRIM's reads for slot S (NFR frames), view [FIRST, FIRST + SPAN): every UI pass while TRIM shows
+ * the take (rec.c rec_poll), as edit_poll's for the editor: the mid-zoom window, the view's frames */
+void slc_trim_poll(int s, u32 nfr, u32 first, u32 span)
+{
+    if (slc_state == S_EDIT)                    /* the editor's caches: left be */
+        return;
+    if (!wv_trim || wv_trim_slot != s || wv_trim_nfr != nfr) {
+        wave_forget();
+        wv_trim = 1;
+        wv_trim_slot = s;
+        wv_trim_nfr = nfr;
+        trim_dn = 0;
+    }
+    int g = vgain;
+    wv_swap(&s, &nfr, &first, &span, &g);
+    mid_poll();
+    if (fine_view())
+        smp_overlay_dirty = 1;
+    wv_swap(&s, &nfr, &first, &span, &g);
+}
+
+/* TRIM's waveform, height GAIN (1..100), in TRIM's box (centre row 30). -> the view drawn, in *D0
+ * and *DN: the one asked for, or for a tenth of a second at most the one before while the new
+ * one's frames are read (edit_poll's hold) */
+void slc_trim_wave(void *c, int s, u32 nfr, u32 first, u32 span, int gain, u32 *d0, u32 *dn)
+{
+    int own = slc_state != S_EDIT && wv_trim && wv_trim_slot == s && wv_trim_nfr == nfr;
+    u32 v0 = first, vn = span;
+    wv_swap(&s, &nfr, &v0, &vn, &gain);
+    signed char (*mid)[SLC_MID_COLUMNS] = slc_mid_data;
+    u32 fslot = fv_slot;
+    if (own) {
+        if (visn > FINE_MAX || fine_ready() || !trim_dn)
+            trim_hold = 0;
+        else {
+            if (!trim_hold)
+                trim_hold = FRAMES | 1u;
+            if ((int)(FRAMES - trim_hold) < 150) {
+                vis0 = trim_d0;
+                visn = trim_dn;
+            }
+        }
+    } else {                                    /* not TRIM's caches: the analysis's peaks only */
+        slc_mid_data = 0;
+        fv_slot = 0xFFFFFFFFu;
+    }
+    wave_draw(c, 3);
+    *d0 = vis0;
+    *dn = visn;
+    if (own) {
+        trim_d0 = vis0;
+        trim_dn = visn;
+    } else {
+        slc_mid_data = mid;
+        fv_slot = fslot;
+    }
+    wv_swap(&s, &nfr, &v0, &vn, &gain);
 }
 
 /* Keep the mode dispatch in executable branches. A five-entry inline
@@ -939,7 +1047,9 @@ static void edit_open(void)
     forget_pages();
     slc_mid_data = 0;
     mid_pending.count = 0;
+    wv_trim = 0;                                /* ep/rec: the caches are the editor's again */
     live_at = 0;
+    fresh = unchecked = 0;
     hold_at = 0;
     erpt_code = 0;
     view_snap();                                /* v0.631: the editor opens on its view, no glide */
@@ -948,8 +1058,9 @@ static void edit_open(void)
 
 static void edit_close(void)
 {
-    if (dirty && smp_slices_set(slot, slc_sl, slc_ns) != 0)
+    if ((dirty || unchecked) && smp_slices_set(slot, slc_sl, slc_ns) != 0)  /* the checked send */
         note("COULD NOT SAVE");
+    unchecked = 0;
     erpt_code = 0;
     slc_state = S_OFF;
 }
@@ -1084,12 +1195,27 @@ static void edit_poll(void)
             visn = previous_span;
         }
     }
-    /* the edit to the DSP (and the +Drive) once the knobs rest */
-    if (dirty && live_at && (int)(FRAMES - live_at) > 300 && slot >= 0
-        && smp_slices_set(slot, slc_sl, slc_ns) == 0) {
-        dirty = 0;
-        live_at = 0;
-        slc_live_sends++;
+    /* Each edit to the DSP at once (its changed words; the link sends one at a time, a newer
+     * edit joins the one waiting): heard at the next trigger, as on the DT2. The +Drive once
+     * the knobs rest, and nothing more to the DSP then (a next turn finds the link free); the
+     * checked send when the editor closes. An added or removed slice (the count changes) is
+     * saved at once, the table before the directory. */
+    if (dirty && slot >= 0) {
+        if (fresh) {
+            if (smp_slices_live(slot, slc_sl, slc_ns) == 0) {
+                fresh = 0;
+                unchecked = 1;
+                slc_live_sends++;
+            } else if (smp_slices_set(slot, slc_sl, slc_ns) == 0) {
+                fresh = dirty = unchecked = 0;
+                live_at = 0;
+                slc_live_sends++;
+            }
+        } else if (!fresh && live_at && (int)(FRAMES - live_at) > 300
+                   && smp_slices_save(slot, slc_sl, slc_ns) == 0) {
+            dirty = 0;
+            live_at = 0;
+        }
     }
     /* a slice played on the editor's track, SLCE at NOTE: picked. (A voice whose note did not
      * change -- the same note again on the same voice -- is the same slice: nothing to pick) */
@@ -1283,8 +1409,7 @@ static void edit_knob(int idx, int d)
             *l = *s + lo;
             slc_focus_point = 0;
             follow_view();
-            dirty = 1;
-            live_at = FRAMES | 1u;
+            touched();
             return;
         }
         map_until = FRAMES + 1500u;
@@ -1307,8 +1432,7 @@ static void edit_knob(int idx, int d)
     default: return;
     }
     view0 = slc_keep(view0, view_n(), slc_nfr, s[slc_focus_point]);   /* the point turned stays in view */
-    dirty = 1;
-    live_at = FRAMES | 1u;
+    touched();
 }
 
 /* v0.26: FUNC + YES plays the current slice while held (the recorder's preview, after the
@@ -1384,8 +1508,7 @@ static void edit_key(u32 code, int chord)
         added[0] = added[2] = start;
         added[1] = end;
         slc_ns++;
-        dirty = 1;
-        live_at = FRAMES | 1u;
+        touched();
         follow_view();
     } else if (code == K_LEFT && fn) {
         if (!slc_ns)
@@ -1400,8 +1523,7 @@ static void edit_key(u32 code, int chord)
             slc_cur--;
         if (slc_ns)
             follow_view();
-        dirty = 1;
-        live_at = FRAMES | 1u;
+        touched();
     } else if (code == K_LEFT || code == K_RIGHT) {
         pick_step(code);
         erpt_code = code;                       /* v0.631: held, it goes on (edit_poll) */
@@ -1687,7 +1809,7 @@ u32 slc_keynotes(u32 kbd, u32 *vec, u32 k)
  * the slice editor's port (docs: dn2mod-v0633-plan.md 1a) */
 void slc_sample_replaced(int k)
 {
-    if (k >= 0 && k != slot) return;
+    if (k >= 0 && k != (wv_trim ? wv_trim_slot : slot)) return;   /* ep/rec: or TRIM's */
     forget_pages();
     slc_mid_data = 0;
     mid_pending.count = 0;

@@ -237,6 +237,14 @@ MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
 # span's tail, zeros at every power-on
 LP0_L2_LOAD, LP0_L2_SPAN = 0x200E8000, 0x800
 LP0_SW = 0xB80000 + (LP0_L2_LOAD - 0x20000000) // 2          # 0xbf4000
+# the second link (drive lane): l1.asm (l1_cmd, its request task: csrc/l1, dnfw.sampler.l1probe), after lp0's span
+L1_L2_LOAD, L1_L2_SPAN = 0x200E8800, 0x1000                 # 4 KB
+L1_SW = 0xB80000 + (L1_L2_LOAD - 0x20000000) // 2            # 0xbf4400
+# the second link: the PB_00 pin callback (stock, called with SPI1's handle at 0x2c0078 never set by stock) JUMPs
+# to l1.asm's second entry, the DT2's 0x1c7f16 (end the transfer, wake the request task)
+PB0_SITE_SW = 0x1CA6A7
+PB0_SITE_STOCK = bytes.fromhex("04102c007800")              # R4 = DM(0x2c0078), loader byte order
+PB0_SW = L1_SW + 3
 # v0.26: RESONATOR and CZ are gone (their types are the Monomachine machines', in PERC's
 # voice: docs/mnm.md); their L1 code and scratch are zeros, their DDR the Monomachine's:
 # its scratch (the decimator's buffers), then 16 slots' own state, 2 KB each
@@ -376,7 +384,7 @@ def objects() -> dict[str, bytes]:
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "ping",
-                         "pvmix", "pvmix_jump", "lp0", "smear")}   # ep/stretch: SMEAR's stage   # quasmod 1.0: no effects (mfx2*) and no filter map
+                         "pvmix", "pvmix_jump", "lp0", "l1", "pb0_jump", "smear")}   # ep/stretch: SMEAR's stage   # quasmod 1.0: no effects (mfx2*) and no filter map
 
 
 def pvmix_object() -> bytes:
@@ -582,7 +590,8 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
     out = []
     for what, name, at, span in (("perc.asm (wr_perc), in L2", "perc", PERC_L2_LOAD, PERC_L2_SPAN),
                                  ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
-                                 ("lp0.asm (lp0_cmd, the fast link's receiver), in L2", "lp0", LP0_L2_LOAD, LP0_L2_SPAN)):
+                                 ("lp0.asm (lp0_cmd, the fast link's receiver), in L2", "lp0", LP0_L2_LOAD, LP0_L2_SPAN),
+                                 ("l1.asm (l1_cmd, the second link's request task), in L2", "l1", L1_L2_LOAD, L1_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
             room = PVMIX_L2_LOAD - at
@@ -742,7 +751,11 @@ def placements() -> list[dict]:
             {"what": f"patch: the driver's call of 0x1c9d3f at sw {PVMIX_SITE_SW:#x} -> JUMP {PVMIX_SW:#x} "
                      "(the recorder's preview, then the same call)",
              "load_address": f"{sw_to_load(PVMIX_SITE_SW):#010x}", "bytes": len(PVMIX_SITE_STOCK),
-             "stock": PVMIX_SITE_STOCK.hex(), "new": (obj["pvmix_jump"] + PVMIX_SITE_STOCK[6:]).hex()}]
+             "stock": PVMIX_SITE_STOCK.hex(), "new": (obj["pvmix_jump"] + PVMIX_SITE_STOCK[6:]).hex()},
+            {"what": f"patch (the second link): the PB_00 pin callback at sw {PB0_SITE_SW:#x} -> JUMP {PB0_SW:#x} "
+                     "(the DT2's: end the transfer, wake the request task)",
+             "load_address": f"{sw_to_load(PB0_SITE_SW):#010x}", "bytes": 6,
+             "stock": PB0_SITE_STOCK.hex(), "new": obj["pb0_jump"].hex()}]
     return out
 
 
@@ -870,6 +883,8 @@ def section7(stock: bytes) -> bytes:
         raise DspError("BUG-04: the stock SPORT return at 0x1c9fdb must be MODIFY(I7, 2) (NW)")
     if len(obj["pvmix_jump"]) != 6:
         raise DspError("the preview's JUMP is not one 48-bit instruction")
+    if len(obj["pb0_jump"]) != 6 or bootstream.read_span(stock, sw_to_load(PB0_SITE_SW), 6) != PB0_SITE_STOCK:
+        raise DspError("sw 0x1ca6a7 is not the stock `R4 = DM(0x2c0078)`, or its JUMP is not one 48-bit instruction")
     if len(obj["emark_jump"]) != len(CALL_SITE_STOCK):
         raise DspError(f"the entry-mark JUMP is {len(obj['emark_jump'])} bytes, not {len(CALL_SITE_STOCK)}")
     lookup = struct.unpack("<8I", bootstream.read_span(stock, dm_to_load(LOOKUP_DM), 32))
@@ -895,6 +910,7 @@ def section7(stock: bytes) -> bytes:
     bootstream.write_span(out, sw_to_load(CALL_SITE_SW), obj["emark_jump"])
     bootstream.write_span(out, sw_to_load(OUTPUT_SITE_SW), obj["output_jump"])
     bootstream.write_span(out, sw_to_load(PVMIX_SITE_SW), obj["pvmix_jump"])
+    bootstream.write_span(out, sw_to_load(PB0_SITE_SW), obj["pb0_jump"])
     if _smp_types.STEREO:  # FR-02: assert every stock hook before patching
         for site, stock_call, ours in stereo_jumps():
             at = sw_to_load(site)

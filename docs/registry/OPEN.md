@@ -64,3 +64,4 @@ O-15 is closed by owner decision D-41. The sample picker exposes bank A only.
 |---|---|---|---|
 | O-18 | Long recording latency on the physical DN2 | The ColdFire and DSP use checked TDM. T29 shortens the first preview and opens the long editor during the scan. No verified alternative bus. | Time the owner's 40-second +Drive recording and check moving and looped cursors on the unit. |
 | O-19 | **Resolved** · T29 full gate duration | The fresh T29 run took 20,226.2 seconds versus 45,598.7 seconds for T28. | [T29 results](../CHANGELOG-0.648-t29.md#verification-and-limits) |
+| O-20 | **Resolved** · Previews louder than a track (Eugene, 2026-12-18) | Every preview (TRIM, +DRIVE, the slice editor) shares one level in `pvmix`; ep/rec lowered it 6 dB to int16 / 262144. On the unit (rec-6, Eugene 2026-12-18): "level sounds good". | The DT2's own preview level still not read. |
