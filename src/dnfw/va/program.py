@@ -343,14 +343,15 @@ def note_on(p: Prog) -> None:
     st(p, "gl", 9)
     p.ifz(9, "EQ", lambda: st(p, "cur", 4))
 
-    def e2_zero():                               # 2026-12-18: a new note's ENV2 rises from 0 (a legato one: from where it is)
-        p.fconst(5, 0.0)
-        st(p, "e2v", 5)
-    p.ifz(8, "EQ", e2_zero)                      # (R8: the gate before this note)
     p.iconst(0, 1)
+
+    def e2_new():                                # 2026-12-18: a new note's ENV2 rises from 0; a legato one leaves it
+        p.fconst(5, 0.0)                         # alone, so it keeps falling (va-env2: a legato line never decayed)
+        st(p, "e2v", 5)
+        st(p, "e2st", 0)                         # (R0 = 1: rising)
+    p.ifz(8, "EQ", e2_new)                       # (R8: the gate before this note)
     st(p, "gate", 0)
     st(p, "stage", 0)
-    st(p, "e2st", 0)                             # (R0 = 1) ENV2 rises again, from where it is
     p.fconst(0, 0.0)
     st(p, "ea", 0)
     st(p, "nft", 0)

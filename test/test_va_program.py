@@ -44,6 +44,7 @@ CASES = {
     "env2 pw1": (dict(WAV1="PULS", DST2="PW1", DEP2=50, DEC2=30), FIRST, -50),
     "env2 lev2": (dict(WAV2="TRI", DST2="LEV2", DEP2=63, ATK2=60, DEC2=60), FIRST, -50),
     "env2 frq": (dict(FRQ=40, RES=60, DST2="FRQ", DEP2=50, DEC2=35), {0: 36, 25: 48}, -50),
+    "env2 legato": (dict(WAV1="PULS", DST2="PW1", DEP2=50, ATK2=20, DEC2=30), {0: 48, 12: 55, 24: 60}, -50),   # (tied: keeps falling)
     # (ENV2 on DRFT is not compared: the bench gives the prototype no drift numbers, the program draws its own)
     "self-oscillation": (dict(FRQ=80, RES=127, LEV1=10), {0: 36}, -42),
     "all of it": (dict(WAV1="TPUL", WAV2="SAW", LEV2=90, SUB1="1OCT", SUB2="5TH", PWM1=40, PWM2=50, SMD="METAL", AM1=1, AM2=1,
