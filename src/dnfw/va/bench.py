@@ -37,6 +37,10 @@ class Dsp:
         k = a - (P.DN2_FENV + 4 * P.DN2_FENV_V)
         if 0 <= k < 16 * P.DN2_FENV_STRIDE and k % P.DN2_FENV_STRIDE == 0 and k // P.DN2_FENV_STRIDE in self.fenv:
             return bits(-self.fenv[k // P.DN2_FENV_STRIDE].v)
+        k = a - P.DN2_FENV                       # its stage word: 3 waiting, 2 rising, 1 decay / sustain, 0 release
+        if 0 <= k < 16 * P.DN2_FENV_STRIDE and k % P.DN2_FENV_STRIDE == 0 and k // P.DN2_FENV_STRIDE in self.fenv:
+            e = self.fenv[k // P.DN2_FENV_STRIDE]
+            return {1: 3 if e.waiting else 2, 2: 1}.get(e.stage, 0)
         for base, name in ((P.DN2_ATTACK, "attack"), (P.DN2_FALL, "fall")):
             if base <= a < base + 512:
                 return bits(_tables()[name][(a - base) // 4])

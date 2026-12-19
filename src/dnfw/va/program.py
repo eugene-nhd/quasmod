@@ -1935,6 +1935,16 @@ def prep(p: Prog, L: Layout) -> None:
     p.ldi(4, 0, 1)
     p.iconst(12, PP.MNM_QUIET_BLOCKS)
     p.if_(4, "GE", 12, lambda: p.ifz(0, "EQ", lambda: p.iconst(2, 1)), kind="i")
+    if USE_DN2_FENV:                             # 2026-12-19 (Eugene, va-batch2: DEL 40+ often silent): never while the
+        p.lsh(12, 9, 5)                          # DN2's FLTR envelope waits (DEL) or rises: the ladder is shut, the
+        p.lsh(13, 9, 4)                          # voice quiet, and it would rest before its filter opened
+        p.iop(12, 12, "+", 13)
+        p.iconst(13, DN2_FENV)
+        p.iop(12, 13, "+", 12)
+        p.seti(1, 12)
+        p.ldi(4, 0, 1)                           # its stage: 3 waiting, 2 rising, 1 decay / sustain, 0 release
+        p.iconst(12, 2)
+        p.if_(4, "GE", 12, lambda: p.iconst(2, 0), kind="i")
 
     def rest():
         ld(p, 0, "sbase")                        # (a sound that has died is not one to slide from)

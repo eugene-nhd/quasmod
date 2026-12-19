@@ -131,6 +131,23 @@ def test_fltr_del_holds_the_attack_back_and_rset_restarts_it():
     assert on[251] == 0.0 and 0.0 < on[300] < 0.6 and off[251] == 1.0 and off[330] == 1.0
 
 
+def test_a_voice_does_not_rest_while_the_fltr_envelope_waits():
+    """2026-12-19 (Eugene, va-batch2: DEL 40+ often silent): quiet long enough to rest (PERC's count) while the DN2's
+    envelope waits: it keeps playing, and sounds as the filter opens (the bench's count stays high, so the test keeps the
+    rise long); in release it rests"""
+    from dnfw.perc import program as PPm
+    rests = PPm.MNM_SCRATCH + PPm.RESTS_OFF
+    d = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
+    fl = dict(ATK=30, DEC=60, SUS=127, REL=40, DEL=40, RST=1)
+    out = []
+    for b in range(200):
+        out.append(max(abs(x) for x in d.block(0, B.words(FRQ=20, DEP=60), 48.0, b == 0, False, 0, fl)))
+    assert max(out[180:]) > 0.0
+    d2 = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
+    seen = [max(abs(x) for x in d2.block(0, B.words(FRQ=20, DEP=60), 48.0, b == 0, b == 10, 0, fl)) for b in range(200)]
+    assert max(seen[150:]) == 0.0
+
+
 def test_a_note_let_go_is_not_one_to_slide_from():
     v = panel(SLI=100)
     tied, _ = B.play(lambda b: v, {0: 36, 20: 60}, 30)
