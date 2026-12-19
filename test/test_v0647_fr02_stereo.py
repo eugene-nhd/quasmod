@@ -95,7 +95,7 @@ def test_FR_02_memory_ranges_preserve_fx_routing_and_sample_bank_a():
     assert max(layout.C.values()) + 4 <= P.RELATCH
     for word in ("pvsm", "pvsk", "pvsl"):
         assert SM.REC_MON < layout.C[word] < P.RELATCH
-    assert ST.LPOST + ST.SLOTS * ST.SLOT_STRIDE <= ST.DATA_L2 + ST.DATA_BYTES
+    assert ST.RST + ST.SLOTS * ST.SLOT_STRIDE <= ST.RARGS and ST.RARGS + 16 <= ST.DATA_L2 + ST.DATA_BYTES
 
 
 def test_FR_02_render_never_writes_sample_pool_or_fx_routing_record():

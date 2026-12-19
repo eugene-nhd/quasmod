@@ -97,6 +97,7 @@ def render_case(memory, selected, length, count, note):
     fixes = grid.interp.Fixups()
     for block in range(blocks):
         put(grid.pp.TRIG_WORD, 1 << 16 if block == 0 else 0)
+        put(grid.guard.TRIG_EFF, 1 << 16 if block == 0 else 0)   # stereo lane (owed notes): as the front door builds it
         cpu.state.pc_sw = grid.dsp.SMP_SW
         end = grid.interp.run(cpu, 100_000, fixes, stop_at=(grid.dsp.PING_SW,))
         if end[0] != "stop":

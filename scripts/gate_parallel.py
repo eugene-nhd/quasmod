@@ -10,7 +10,7 @@ ORDER = (
     "fxload-sampler", "fxload-route", "fxload-xmix", "fxload-mdly", "fxload-dynamix",
     "fxload-longchain", "fxload-xmdly", "fxload-xdynamix", "slicemode", "samplerdisplay",
     "drive", "sample-picker", "fuzz", "fineknob", "trigsamp", "slides", "seqload",
-    "jump", "erase", "t8-encoders", "sample-ui", "digitakt-src-turns", "delayctrl",
+    "jump", "erase", "t8-encoders", "sample-ui", "digitakt-src-turns", "sttoggle", "delayctrl",
     "samp-live-lock", "dtimplay", "slice-length-panel", "slicefine", "slice", "stload",
     "lpq", "drivenav", "pools", "link16", "alloc", "samplist", "dsp-upload", "depack",
     "dtim-github", "link16-dead",

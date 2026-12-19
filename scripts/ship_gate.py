@@ -405,6 +405,8 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        # 0.648-t27 (owner, 2026-12-13: the Digitakt II's SLICES trig mode)
        ("slicemode", "T28 TRIG MODE SLICES: menu, keys, PAGE, lights, live-recorded locks, same-frame overlap (ColdFire)"),
        ("digitakt-src-turns", "Digitakt SRC encoder response and REPITCH parameters (ColdFire)"),
+       # stereo lane (Eugene, 2026-12-19: per track STEREO / MONO, FUNC + D pushed, only on a sample machine's SRC page)
+       ("sttoggle", "FUNC + D: a sample track's STEREO / MONO, only on its SRC page (ColdFire)"),
        ("samplerdisplay", "Digitakt machine SRC pages and stereo slice editor (ColdFire)"),
        ("sample-ui", "sample transpose badge and file preview actions (ColdFire)"),
        ("sample-picker", "bank A sample picker, held trigs and multi-select manager through the panel (ColdFire)"),
@@ -1391,10 +1393,15 @@ def main() -> int:
             ov, src = hex(lay["rec_overlay"]), hex(lay["rec_src"])
             # v0.59: then C (MON) on and off, each time the next command's channel word read
             mon, sch = hex(lay["rec_mon"]), hex(lay["rec_sent_chan"])
+            # stereo lane: then, opened again, B to STEREO (12 detents: three choices on, CHAN 3, "L R"),
+            # C on (a MONITOR command: its channel word's bits 0..1 are 3), C off, B back to L+R
+            rch = hex(lay["rec_chan"])
             steps = (f"wait:5,png:p0,mem:{ov}:4,press:17,wait:3,tap:49,wait:3,release:17,"
                      f"wait:30,mem:{ov}:4,png:a1,spin:0:3,wait:5,mem:{src}:4,spin:0:9,wait:5,mem:{src}:4,png:a2,"
                      f"spin:2:3,wait:10,mem:{mon}:4,mem:{sch}:4,png:m1,spin:2:-3,wait:10,mem:{mon}:4,mem:{sch}:4,no,"
-                     f"wait:30,mem:{ov}:4,png:a3,wait:5,png:a4")
+                     f"wait:30,mem:{ov}:4,png:a3,wait:5,png:a4,"
+                     f"press:17,wait:3,tap:49,wait:3,release:17,wait:30,png:s0,spin:1:12,wait:5,mem:{rch}:4,png:s1,"
+                     f"spin:2:3,wait:10,mem:{sch}:4,spin:2:-3,wait:10,spin:1:-12,wait:5,mem:{rch}:4,png:s2,no,wait:30")
             js = work / "recorder.json"
             rec_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT,
                                        "--build", bdir, "--snapshot", snap, "--steps", steps,
@@ -1412,13 +1419,19 @@ def main() -> int:
                     mons = [int(m[k], 16) for k in (mon, f"{mon}@6")]      # v0.59: C on, then off
                     chans = [int(m[k], 16) >> 30 & 1 for k in (sch, f"{sch}@7")]   # MON's bit in the next command
                     shots = [pathlib.Path(r["screens"][n]).read_bytes() for n in ("p0", "a2", "a4", "m1")]
+                    st = [int(m[k], 16) for k in (rch, f"{rch}@11")]              # stereo lane: B to 3, back to 0
+                    st_sent = int(m[f"{sch}@10"], 16) & 3                         # the MONITOR's channel: STEREO
+                    sshots = [pathlib.Path(r["screens"][n]).read_bytes() for n in ("s0", "s1", "s2")]
                     good = (seen == [0, 1, 0] and srcs == [0, 3] and mons == [1, 0] and chans == [1, 0]
                             and not r["setter_writes"] and r["screen_frames"] > 0
-                            and shots[1] != shots[0] and shots[1] != shots[2] and shots[3] != shots[1])
+                            and shots[1] != shots[0] and shots[1] != shots[2] and shots[3] != shots[1]
+                            and st == [3, 0] and st_sent == 3 and sshots[1] != sshots[0] and sshots[2] != sshots[1])
                     why = (f"overlay {seen}, src {srcs}, MON {mons}, its bit sent {chans}, setter writes "
-                           f"{len(r['setter_writes'])}, frames {r['screen_frames']}")
+                           f"{len(r['setter_writes'])}, frames {r['screen_frames']}; STEREO: CHAN {st}, sent {st_sent}, "
+                           f"screens differ {sshots[1] != sshots[0]} {sshots[2] != sshots[1]}")
                 return good, ("FUNC+VOICE opens it, knob A moves SRC four detents a choice (3: none, 12: three; v0.41) with no write to the sound, "
                  "C turns MON on and off, the next command carrying it (v0.59), NO closes it, "
+                 "B to STEREO (\"L R\") and back, the next command's channel 3 (stereo lane), "
                  "the screen drawn throughout"
                               if good else why)
             later("recorder", "recorder screen (ColdFire)", "recorder screen (ColdFire)", [rec_cmd, sorted(EMU_ENV.items())], rec_body)
@@ -4195,6 +4208,25 @@ def main() -> int:
 
         later("digitakt-src-turns", src_turns_name, src_turns_name,
               [src_turns_cmd, [sha], sorted(ui_env.items())], src_turns_body)
+
+        sttoggle_name = "FUNC + D: a sample track's STEREO / MONO, only on its SRC page (ColdFire)"
+        sttoggle_dir = work / "sttoggle"
+        sttoggle_cmd = [ui_python, "-u", "scripts/emu_stereo_toggle.py",
+                        "--stock", work / "stock_section_3_MAIN_OS.bin", "--main", bdir / "section_3_MAIN_OS.bin",
+                        "--layout", ROOT / "src/dnfw/mods/waverider_code.json", "--snapshot", snap, "--out", sttoggle_dir]
+
+        def sttoggle_body(tdir):
+            rc, out = run("STEREO-MONO toggle", sttoggle_cmd, logs, env=ui_env, trace=tdir)
+            report_file = sttoggle_dir / "stereo-toggle.json"
+            if rc or not report_file.is_file():
+                return False, out[-1200:]
+            report = json.loads(report_file.read_text())
+            main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
+            checks = report.get("checks", {})
+            return (report.get("passed") is True and len(checks) >= 11 and all(checks.values())
+                    and report.get("main_sha256") == main_hash), out[-1200:]
+
+        later("sttoggle", sttoggle_name, sttoggle_name, [sttoggle_cmd, [sha], sorted(ui_env.items())], sttoggle_body)
 
         t8_encoder_dir = work / "t8-encoders"
         t8_encoder_cmd = [ui_python, "-u", "scripts/emu_t8_encoders.py",

@@ -94,7 +94,8 @@ def compile_page(header: str, *, base: int) -> tuple[bytes, dict[str, int], int]
             defines[name] = hex(getattr(SM, name)) + "u"
         for name in ("REC_FIRST", "REC_SLOTS", "REC_SLOT_SHIFT", "CMD_SEND", "CMD_VERIFY", "CMD_PROBE", "CMD_PREVIEW", "CMD_SCAN", "CMD_LINK",
                      "RX_WORDS", "TX_WORDS", "CMD_WORDS",
-                     "RETIRED_TYPE", "RETIRED_AS", "RETIRED_MASK"):    # v0.635: FLEX's old type, LOADed as a ONESHOT (hooks.S)
+                     "RETIRED_TYPE", "RETIRED_AS", "RETIRED_MASK",
+                     "GUARD_WIN_WORDS", "GUARD_WINS", "GUARD_WIN_UNIT"):    # v0.635: FLEX's old type, LOADed as a ONESHOT (hooks.S)
             defines[name] = int(getattr(SM, name))
         import os
         if os.environ.get("DNFW_SMP_STORE_TEST"):

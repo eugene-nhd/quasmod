@@ -25,7 +25,24 @@ def test_hot_state_is_zero_loaded_and_disjoint_from_active_effects():
     assert S.SAVE_IN + 29*4 <= S.SAVE_OUT
     assert S.SAVE_OUT + 29*4 <= S.SAVE_SUM
     assert S.SAVE_SUM + 20*4 <= S.RING_CUR
-    assert S.DMEM + 4*S.SLOTS*16 <= S.SUM_STATUS
+    assert S.BUDGET + 4 <= S.SUM_STATUS             # stereo lane: the per-slot lists moved to SLOT_L1 (below)
+
+
+def test_slot_lists_are_zero_loaded_sized_by_slots_and_untouched_by_other_code():
+    """stereo lane (2026-12-19): VOICE, DUP, MONO, LADDR, TAIL, DMEM in the L1 the effects left (quasmod 4a), one list
+    each of SLOTS entries; boot-zeroed (ping.asm's span), clear of the hot words, RING MOD's old scratch and state, and
+    no address of it in the shared tail's code (ping.asm restores registers and rejoins the chain, nothing else)"""
+    lo, hi = S.SLOT_L1, S.SLOT_L1 + S.SLOT_BYTES
+    assert (S.VOICE, S.DUP, S.MONO, S.LADDR) == (lo, lo + 4*S.SLOTS, lo + 8*S.SLOTS, lo + 12*S.SLOTS)
+    assert S.TAIL == S.LADDR + 4*S.SLOTS*len(S.TABLES) and S.DMEM == S.TAIL + 4*S.SLOTS and hi == S.DMEM + 64*S.SLOTS
+    assert S.HOT_L1 + S.HOT_BYTES <= dsp.MFX_SCRATCH_DM + 0x100 <= lo and hi <= dsp.MFX_STATE_DM
+    chunks = [(a-dsp.LOAD_ALIAS, data) for _,a,data in dsp.spans()]
+    containing = [(a,data) for a,data in chunks if a <= lo and hi <= a+len(data)]
+    assert len(containing) == 1 and containing[0][1][lo-containing[0][0]:hi-containing[0][0]] == bytes(S.SLOT_BYTES)
+    import re
+    from pathlib import Path
+    ping = (Path(__file__).resolve().parents[1] / "csrc/waverider/sharc/ping.asm").read_text()
+    assert not [a for a in re.findall(r"0x[0-9a-fA-F]+", ping) if lo <= int(a, 16) < hi]
 
 
 @pytest.mark.parametrize("address", [dsp.MFX2_MISC_DM, dsp.MFX_SCRATCH_DM-4])

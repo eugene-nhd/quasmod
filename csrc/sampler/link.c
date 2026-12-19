@@ -51,6 +51,9 @@
  *                status 1 if it is not empty or not there (lib.c, with 16..23)
  *  27 ENTRY   u8 slot -> v0.35: its 16-byte pool entry (base, frames, rate, format word, little
  *                endian), its 8-byte short name, u32 the pool's DSP address
+ *  37 GUARDW  u8 window -> stereo lane (De-Pattern's v0.97): u32 periods since the DSP last sent it (0xFFFFFFFF
+ *                never), then its 16 words: windows 0..4 the DSP's guard (GUARD + 64 window; dnfw.perc.guard),
+ *                5 the owed notes' words (guard.OWED_L1); read only
  *
  * Nothing here writes anything but its own RAM, the eMMC region above and the TDM slots
  * above. It never writes the frame (CTL_FRAME): test_sources checks the C for it.
@@ -83,6 +86,8 @@ typedef unsigned char u8;
 #endif
 #define FRAME_BYTES(f) ((u32)(f) == 1u ? 2u : 4u)
 #define FMT_MAX (STEREO ? 2u : 1u)
+/* stereo lane: an entry's frames in bytes (a stereo recording is format 2, 4 bytes a frame) */
+#define ENTRY_BYTES(e) (le32((e) + 4) * FRAME_BYTES((e)[12]))
 /* v0.22: recordings go into [REC_OFFSET, REC_END) of the pool (96..128 MB), wherever there
  * is room, and into any slot (rec.c's DEST): a directory entry whose frames lie there is a
  * recording, kept on the +Drive and kept when the host tool sends a new image. Yours are
@@ -96,7 +101,7 @@ _Static_assert(SMP_MIRROR_BYTES >= 0x10000u + 3u * 0x10000u, "the stages fit in 
 #define TDM_TX(h) ((volatile u32 *)(0x4E6E0100u + ((u32)(h) << 11)))
 #define TDM_RX(h) ((volatile u32 *)(0x4E6DF100u + ((u32)(h) << 11)))
 
-#define PROTO 7                                 /* v0.40: FOLDER IN (30), TREE (31): folders in folders; v0.35: DROP (26); v0.31: the library (16..23); v0.22: 400 MB, the recordings' area a hole */
+#define PROTO 8                                 /* stereo lane: GUARDW (37); v0.40: FOLDER IN (30), TREE (31): folders in folders; v0.35: DROP (26); v0.31: the library (16..23); v0.22: 400 MB, the recordings' area a hole */
 #define BLK_READ  ((int (*)(u32, u32, void *))0x4012C59Au)          /* (sector, bytes, buf) -> 0 ok */
 #define BLK_WRITE ((int (*)(u32, u32, const void *))0x4012C780u)
 #define BLK_READY (*(volatile u32 *)0x4461B68Cu)                    /* the device is up */
@@ -320,6 +325,24 @@ volatile u32 smp_blown_at __attribute__((section(".data"))) = 0;      /* periods
 volatile u32 smp_late_blocks __attribute__((section(".data"))) = 0;
 static u32 scan_seq __attribute__((section(".data"))) = 0;           /* the last SCAN's sequence (SysEx 25) */
 
+/* stereo lane (De-Pattern's v0.97 readout): the guard's words, a window of GUARD_WIN_WORDS from each idle packet
+ * (units GUARD_WIN_UNIT..), kept as last heard, for SysEx 37 GUARDW. Read only: nothing here or on the DSP acts on them */
+static u32 smp_gwin[GUARD_WINS * GUARD_WIN_WORDS] __attribute__((section(".data")));
+static u32 smp_gwin_at[GUARD_WINS] __attribute__((section(".data")));   /* periods | 1 when heard; 0 never */
+
+/* (through explicit pointers: indexing the units by 2 k let the compiler pick a 68020 scaled
+ * index the ColdFire cannot execute) */
+static void __attribute__((noinline)) gwin_in(u32 w, const u16 *u)
+{
+    u32 *g = smp_gwin + w * GUARD_WIN_WORDS;
+    for (u32 k = 0; k < GUARD_WIN_WORDS; k++) {
+        u32 lo = *u++;
+        u32 hi = *u++;
+        *g++ = lo | hi << 16;
+    }
+    smp_gwin_at[w] = periods | 1u;
+}
+
 int smp_dsp_load(void)
 {
     if (!smp_load_seen || (periods | 1u) - smp_load_seen > 1500u)
@@ -498,6 +521,8 @@ void smp_tdm(u32 h)
             smp_blown_where = v[21];
             smp_blown_at = periods | 1u;
         }
+        if (v[GUARD_WIN_UNIT] < GUARD_WINS)     /* stereo lane: a window of the guard's words */
+            gwin_in(v[GUARD_WIN_UNIT], v + GUARD_WIN_UNIT + 1);
         return;
     }
     if (v[0] != TX_MAGIC)
@@ -1101,6 +1126,8 @@ _Static_assert(META_PTR + 12u <= CMD_OFFSET, "the meta pointer lies before the c
 int smp_meta_ok __attribute__((section(".data"))) = 0;
 #define meta_ok smp_meta_ok
 
+static int meta_create(void);
+
 static void meta_read(void)
 {
     meta_ok = 0;
@@ -1134,7 +1161,7 @@ const char *smp_long_name(int k)
     if (k < 0 || k >= POOL_SLOTS)
         return "";
     const char *sh = smp_name(k);
-    if (!meta_ok)
+    if (!meta_ok || le32(DIR + META_PTR) != META_PTR_MAGIC)  /* (a table left from the pool before: not ours) */
         return sh;
     const char *ln = (const char *)meta_slot(k) + 4;
     if (!ln[0])
@@ -1245,6 +1272,12 @@ static u32 pv_bytes __attribute__((section(".data"))) = 0;
  * each chunk read at twice its size and summed down to it in place */
 static int pv_st __attribute__((section(".data"))) = 0;
 static u32 pv_sbytes __attribute__((section(".data"))) = 0;     /* its frames' bytes on the +Drive, by sector */
+/* stereo lane (2026-12-19, Eugene: "i'd want the +Drive to preview in stereo"): a stereo sample previews as it is, L R,
+ * twice the bytes (PREVIEW_BYTES x 2 at most: ten seconds still), read and sent unmixed, the command's last word's bit 1
+ * telling the DSP (program.py PV_STEREO). Only where the pool has room for twice the bytes; else as before, summed */
+static int pv_wide __attribute__((section(".data"))) = 0;
+static u32 pv_frames __attribute__((section(".data"))) = 0;    /* the frames the DSP plays */
+#define PV_STEREO 2u
 int smp_pv_state __attribute__((section(".data"))) = 0;  /* 0 none, 1 asked, 2 loading, 3 playing */
 
 /* Fold the slot checksum during the transfer. Commit the running value
@@ -1519,7 +1552,7 @@ int smp_area_ok(void)
     for (u32 k = 0; k < POOL_SLOTS; k++) {
         if (!is_recording(k))
             continue;
-        u32 a = le32(ENTRY(k)) - SMP_POOL_DDR, b = a + le32(ENTRY(k) + 4) * 2u;
+        u32 a = le32(ENTRY(k)) - SMP_POOL_DDR, b = a + ENTRY_BYTES(ENTRY(k));
         if (b > SLICE_AREA && a < SLICE_AREA + SLAREA_BYTES)
             return 0;
     }
@@ -1547,7 +1580,7 @@ u32 smp_rec_place(int dest, u32 *room)
             if (c == dest || !is_recording((u32)c))
                 continue;
             const u8 *e = ENTRY(c);
-            s = (le32(e) - SMP_POOL_DDR - REC_OFFSET + le32(e + 4) * 2u + 511u) & ~511u;
+            s = (le32(e) - SMP_POOL_DDR - REC_OFFSET + ENTRY_BYTES(e) + 511u) & ~511u;
         }
         if (s >= REC_BYTES)
             continue;
@@ -1557,7 +1590,7 @@ u32 smp_rec_place(int dest, u32 *room)
             if (k == dest || !is_recording((u32)k))
                 continue;
             const u8 *e = ENTRY(k);
-            u32 a = le32(e) - SMP_POOL_DDR - REC_OFFSET, b = a + le32(e + 4) * 2u;
+            u32 a = le32(e) - SMP_POOL_DDR - REC_OFFSET, b = a + ENTRY_BYTES(e);
             if (a <= s && s < b)
                 inside = 1;
             if (a >= s && a < next)
@@ -1579,6 +1612,9 @@ u32 smp_rec_place(int dest, u32 *room)
 
 static void save_window(void);
 
+extern u32 rec_take_fmt;                        /* stereo lane: the take's format (rec.c), 1 or 2 */
+static u32 s_fb __attribute__((section(".data"))) = 2;    /* .. its bytes a frame */
+
 static void stream_stop(void)                   /* the copy while recording given up */
 {
     s_live = 0;
@@ -1598,7 +1634,8 @@ void smp_stream_recording(int slot, u32 off, u32 frames)
         s_live = 1;
         s_slot = (u32)slot;
         s_place = off;
-        s_frames = (REC_BYTES - off) / 2u;      /* (peak_add's bound until the length is known) */
+        s_fb = FRAME_BYTES(rec_take_fmt);
+        s_frames = (REC_BYTES - off) / s_fb;    /* (peak_add's bound until the length is known) */
         s_off = REC_OFFSET + off;
         s_peak = 0;
         sstate = 5;
@@ -1606,7 +1643,7 @@ void smp_stream_recording(int slot, u32 off, u32 frames)
     if (s_slot != (u32)slot || s_place != off)
         return;
     s_live_at = FRAMES;
-    u32 made = frames * 2u < REC_BYTES - off ? frames * 2u : REC_BYTES - off;
+    u32 made = frames * s_fb < REC_BYTES - off ? frames * s_fb : REC_BYTES - off;
     s_end = REC_OFFSET + off + (made & ~(CHUNK - 1u));     /* whole windows only */
     if (sstate == 5 && s_off < s_end)
         save_window();
@@ -1622,13 +1659,14 @@ void smp_save_recording(int slot, u32 off, u32 frames)
         stream_stop();
     if (!store_ok() || frames == 0 || sstate || slot < 0 || slot >= POOL_SLOTS - 1 || off >= REC_BYTES)
         return;
-    if (frames > (REC_BYTES - off) / 2u)
-        frames = (REC_BYTES - off) / 2u;
+    s_fb = FRAME_BYTES(rec_take_fmt);
+    if (frames > (REC_BYTES - off) / s_fb)
+        frames = (REC_BYTES - off) / s_fb;
     s_slot = (u32)slot;
     s_place = off;
     s_frames = frames;
     s_off = REC_OFFSET + off;
-    s_end = s_off + ((frames * 2u + 511u) & ~511u);
+    s_end = s_off + ((frames * s_fb + 511u) & ~511u);
     /* v0.22: the slot's entry first (as the DSP already has it), so the frames read back
      * draw the slot's own waveform (overview_add), and none of an older one's is left */
     if (!dir_ok) {                                   /* no image yet: an empty pool */
@@ -1644,7 +1682,7 @@ void smp_save_recording(int slot, u32 off, u32 frames)
     put_le32(e, SMP_POOL_DDR + REC_OFFSET + off);
     put_le32(e + 4, frames);
     put_le32(e + 8, 0x3F800000u);                    /* rate 1.0 */
-    put_le32(e + 12, 1);                             /* int16 */
+    put_le32(e + 12, s_fb == 4u ? 2u : 1u);          /* int16 (stereo lane: 2, int16 L R) */
     for (u32 j = 0; j < OVERVIEW_W; j++)
         OVERVIEW[OVERVIEW_W * (u32)slot + j] = 0;
     smp_saved = 0;
@@ -1665,7 +1703,7 @@ void smp_save_recording(int slot, u32 off, u32 frames)
  * the pool), for the normalising after the save */
 static void peak_add(u32 off, u32 bytes, const u8 *buf)
 {
-    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * 2u;
+    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * s_fb;
     u32 a = lo > off ? lo : off, b = hi < off + bytes ? hi : off + bytes;
     for (u32 x = a & ~1u; x + 1 < b; x += 2) {
         int v = (short)(buf[x - off] | buf[x - off + 1] << 8);
@@ -1690,7 +1728,7 @@ static void peak_add(u32 off, u32 bytes, const u8 *buf)
 #define NORM_PEAK 32767u
 static void norm_chunk(void)
 {
-    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * 2u;
+    u32 lo = REC_OFFSET + s_place, hi = lo + s_frames * s_fb;
     u32 n = s_end - s_off;
     if (n > CHUNK)
         n = CHUNK;
@@ -1849,7 +1887,7 @@ static void save_poll(void)
             put_le32(e, SMP_POOL_DDR + REC_OFFSET + s_place);
             put_le32(e + 4, s_frames);
             put_le32(e + 8, 0x3F800000u);                    /* rate 1.0 */
-            put_le32(e + 12, 1);                             /* int16 */
+            put_le32(e + 12, s_fb == 4u ? 2u : 1u);          /* int16 (stereo lane: 2, int16 L R) */
             u8 *nm = NAME(s_slot);                           /* REC + the slot, as SAMP shows it */
             u32 sn = s_slot + 1;
             nm[0] = 'R'; nm[1] = 'E'; nm[2] = 'C';
@@ -1995,7 +2033,7 @@ void smp_name_set(int k, const char *name)
     char st[8];
     stem7(name, st);
     smp_rename(k, st[0] ? st : name);
-    if (meta_ok && k < POOL_SLOTS) {
+    if (meta_create() && k < POOL_SLOTS) {
         u8 *m = (u8 *)meta_slot(k);
         u32 j = 0;
         for (; j < META_NAME_BYTES - 1 && name[j]; j++)
@@ -2485,7 +2523,7 @@ static void edits_poll(void)
         for (u32 k = 0; k < POOL_SLOTS; k++) {          /* the image runs to its last recording */
             if (!is_recording(k))
                 continue;
-            u32 a = le32(ENTRY(k)) - SMP_POOL_DDR + le32(ENTRY(k) + 4) * 2u;
+            u32 a = le32(ENTRY(k)) - SMP_POOL_DDR + ENTRY_BYTES(ENTRY(k));
             if (a > bytes)
                 bytes = a;
         }
@@ -2741,6 +2779,39 @@ static u32 pool_room(u32 bytes)
     return 0;
 }
 
+/* (stereo lane, 2026-12-19; owner: the pool list showed "STEREO-" for stereo-test-LlowRhigh) a pool the import page
+ * never wrote has no long-name table, so a +Drive load or a name from the naming screen kept only the 7-character
+ * short name. Make an empty one (as the page's: SMET, version 1, no folders, every slot in none) in free room of the
+ * pool's image, the directory pointing at it; the image's length (smp_hi, the header at the next idle save) covers it,
+ * so meta_read takes it at the next start. A pointer already there that did not read back is left alone. 1: made */
+static int meta_create(void)
+{
+    if (!dir_ok)
+        return 0;
+    if (le32(DIR + META_PTR) == META_PTR_MAGIC)  /* this pool's own table: as read (a project switch keeps */
+        return meta_ok;                         /* meta_ok from the pool before, so the pointer decides) */
+    u32 n = (META_BYTES + 511u) & ~511u;
+    u32 at = pool_room(n);
+    if (!at)
+        return 0;
+    for (u32 j = 0; j < n; j++)
+        META[j] = 0;
+    put_le32(META, META_MAGIC);
+    put_le32(META + 4, 1);
+    for (u32 k = 0; k < POOL_SLOTS; k++)
+        META[12 + META_FOLDERS * META_FOLDER_BYTES + META_SLOT_BYTES * k] = 0xFF;
+    if (image_write(at, n, META) != 0)
+        return 0;
+    put_le32(DIR + META_PTR, META_PTR_MAGIC);
+    put_le32(DIR + META_PTR + 4, at);
+    put_le32(DIR + META_PTR + 8, META_BYTES);
+    if (smp_hi < at + n)
+        smp_hi = at + n;
+    dir_due = 1;
+    meta_ok = 1;
+    return 1;
+}
+
 static int lib_target_reserved(int slot)
 {
     if (lp_into(slot))
@@ -2784,17 +2855,31 @@ int smp_lib_preview(int k)                       /* -> 0: asked; -1: not now */
     int fmt = smp_lib_used(k) ? smp_lib_fmt(k) : 0;
     if (!smp_lib_used(k) || !(fmt == 1 || (STEREO && fmt == 2)) || smp_tables == 1 || !dir_ok || smp_pl_busy())
         return -1;                              /* int16 (the DSP's preview reads int16; v0.637: stereo summed) */
-    u32 b = smp_lib_frames(k) * 2u;
-    if (b > PREVIEW_BYTES)
-        b = PREVIEW_BYTES;
-    b = (b + 511u) & ~511u;
-    u32 off = pool_room(b);
-    if (!off || off > POOL_BYTES - PREVIEW_BYTES)
+    u32 fr = smp_lib_frames(k), b = 0, off = 0;
+    int wide = 0;
+    if (STEREO && fmt == 2) {                   /* stereo lane: as it is, if there is room for it */
+        b = fr * 4u;
+        if (b > 2u * PREVIEW_BYTES)
+            b = 2u * PREVIEW_BYTES;
+        b = (b + 511u) & ~511u;
+        off = pool_room(b);
+        wide = off && off <= POOL_BYTES - 2u * PREVIEW_BYTES;
+    }
+    if (!wide) {
+        b = fr * 2u;
+        if (b > PREVIEW_BYTES)
+            b = PREVIEW_BYTES;
+        b = (b + 511u) & ~511u;
+        off = pool_room(b);
+    }
+    if (!off || off > POOL_BYTES - 2u * PREVIEW_BYTES)
         return -1;                              /* (the DSP holds a preview below that: the review) */
     pv_k = k;
     pv_off = off;
     pv_bytes = b;
-    pv_st = fmt == 2;
+    pv_wide = wide;
+    pv_frames = wide ? (fr < PREVIEW_BYTES / 2u ? fr : PREVIEW_BYTES / 2u) : b / 2u;
+    pv_st = fmt == 2 && !wide;
     pv_sbytes = (smp_lib_frames(k) * 4u + 511u) & ~511u;
     smp_pv_state = 1;
     return 0;
@@ -2824,7 +2909,7 @@ static void pv_poll(void)
         smp_lib_preview_stop();                     /* abort a refused tail as well */
     if (smp_pv_state == 2 && (pv_task || l_kind != K_PREVIEW || smp_lstate == L_DONE || smp_lstate == L_IDLE
                           || l_off - pv_off >= (pv_bytes < PV_START ? pv_bytes : PV_START))) {
-        smp_command(CMD_PREVIEW, PREVIEW_AT, pv_off, (pv_bytes / 2u), 0);
+        smp_command(CMD_PREVIEW, PREVIEW_AT, pv_off, pv_frames, pv_wide ? PV_STEREO : 0u);
         smp_pv_state = 3;
     }
 }
@@ -2972,7 +3057,7 @@ static void lp_poll(void)
     smp_rename(lp_slot, st);
     if (le32(DIR + 4) < (u32)lp_slot + 1)
         put_le32(DIR + 4, (u32)lp_slot + 1);
-    if (meta_ok) {                                   /* its long name; in no folder */
+    if (meta_create()) {                             /* its long name; in no folder (a table made if none) */
         u8 *m = (u8 *)meta_slot(lp_slot);
         const char *ln = smp_lib_name(lp_k);
         m[0] = 0xFF;
@@ -3375,6 +3460,27 @@ static const u8 sx_hdr[6] = {0xF0, 0x00, 0x20, 0x3C, 0x7D, 0x01};
 
 /* from the SysEx router (hooks.S, smp_rx_hook): MSG F0..F7, LEN bytes, from SOURCE.
  * Anything not ours, or not from USB, is left to the router as it was. */
+/* stereo lane (De-Pattern's v0.97): the commands after the chain in smp_rx, in a function of their own (a case in the
+ * chain changes its jump table, whose offsets the ColdFire check reads as code): 37 GUARDW u8 window -> u32 periods
+ * since the DSP last sent it (0xFFFFFFFF never), its 16 words; read only. Anything else: status 2, as before */
+static u32 __attribute__((noinline)) smp_rx_more(u8 cmd, const u8 *rq, u32 n, u32 r)
+{
+    if (cmd != 37) {
+        rp[3] = 2;
+        return r;
+    }
+    u32 w = n >= 4 ? rq[3] : 0xFFu;
+    if (w >= GUARD_WINS) {
+        rp[3] = 1;
+        return r;
+    }
+    put32(rp + r, smp_gwin_at[w] ? periods - smp_gwin_at[w] : 0xFFFFFFFFu); r += 4;
+    for (u32 k = 0; k < GUARD_WIN_WORDS; k++) {
+        put32(rp + r, smp_gwin[w * GUARD_WIN_WORDS + k]); r += 4;
+    }
+    return r;
+}
+
 void smp_rx(const u8 *msg, u32 len, u32 source)
 {
     if (source != 2 && source != 4)
@@ -3480,9 +3586,9 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
             if (!is_recording(k))
                 continue;
             const u8 *e = ENTRY(k);
-            u32 a = le32(e), f = le32(e + 4);
-            if (a - SMP_POOL_DDR + f * 2u > bytes)
-                bytes = a - SMP_POOL_DDR + f * 2u;
+            u32 a = le32(e), f = ENTRY_BYTES(e);
+            if (a - SMP_POOL_DDR + f > bytes)
+                bytes = a - SMP_POOL_DDR + f;
         }
         bytes = (bytes + 511u) & ~511u;
         if (bytes > POOL_BYTES)
@@ -3567,7 +3673,7 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
             rp[r++] = scan_seq >> 8; rp[r++] = scan_seq;
         }
     } else {
-        rp[3] = 2;
+        r = smp_rx_more(cmd, rq, n, r);         /* stereo lane: GUARDW, or unknown (status 2) */
     }
     for (int k = 0; k < 6; k++)
         tx[k] = sx_hdr[k];

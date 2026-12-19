@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from ..md import core as MDK
 from ..perc import machines as PM
+from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Prog, s32
 from . import fastlink
@@ -208,8 +209,8 @@ def voice(p: Prog, L: Layout, t: int | None = None) -> None:
     p.iconst(11, L.state)
     p.iop(12, 11, "+", 12)
     p.seti(2, 12, "this slot's state")
-    # the trigger bit
-    p.ld(0, PP.TRIG_WORD)
+    # the trigger bit (stereo lane, De-Pattern's F40: this block's, the frame's triggers and the notes owed)
+    p.ld(0, G.TRIG_EFF)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)
     p.ld(9, C["t"])
@@ -270,7 +271,17 @@ def voice(p: Prog, L: Layout, t: int | None = None) -> None:
     p.st(C["pass"], 0)
     p.st(C["segnext"], 0)
     p.ld(0, C["trig"])
-    p.ifz(0, "NE", lambda: (v(p, 0, "on"), p.ifz(0, "NE", lambda: (p.iconst(0, 1), p.st(C["kill"], 0)))),
+
+    def again():                             # (stereo lane, De-Pattern's trial W, F40) only a note struck this block fades the
+        p.ld(0, G.TRIG_EFF)                  # old one out: an owed note's slot was left out, so the old note is silent already
+        p.ld(1, PP.TRIG_WORD)
+        p.iop(0, 0, "-", 1)                  # the notes owed (EFF is the frame's triggers and them)
+        p.iconst(1, 1 << 16)
+        p.ld(9, C["t"])
+        PP._shift_by(p, 1, 9)
+        p.iop(0, 0, "AND", 1)
+        p.ifz(0, "EQ", lambda: (p.iconst(0, 1), p.st(C["kill"], 0)))
+    p.ifz(0, "NE", lambda: (v(p, 0, "on"), p.ifz(0, "NE", again)),
           lambda: werp_clock(p, L))
 
     def a_pass():
@@ -318,15 +329,12 @@ def voice(p: Prog, L: Layout, t: int | None = None) -> None:
         p.iconst(12, SM.TYPE_OF["REPITCH"])
         # REPITCH: the region in BARS, no TUNE, no note (as the DT2's)
         p.if_(0, "EQ", 12, lambda: (p.ld(4, C["sr"]), p.st(C["rate"], 4)), kind="i")
+        # STRETCH its own reader; every other machine (WERP included) render(): one copy of it (B4: it was
+        # placed twice, WERP's and the rest's, the same code)
         v(p, 0, "mach")
-        p.iconst(12, SM.TYPE_OF["WERP"])
+        p.iconst(12, SM.TYPE_OF["STRETCH"])
         p.e("COMP(R0, R12);")
-
-        def not_werp():
-            p.iconst(12, SM.TYPE_OF["STRETCH"])
-            p.e("COMP(R0, R12);")
-            p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), lambda: render(p, L))
-        p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render(p, L), not_werp)
+        p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), lambda: render(p, L))
     p.loop(C["lp"], 2, a_pass)
 
 
@@ -880,6 +888,25 @@ def region(p: Prog, L: Layout) -> None:
     p._branch(lambda: s32(p.r[4]) - s32(p.r[5]) < 0, "LT", go, None)
 
 
+def fetch_dual(p: Prog, d: int, k: int) -> None:
+    """B4: frame k of a stereo sample (fmt I16S, R10 its base): Fd = L / 32768, F13 = R / 32768 (each the
+    same value the weighted reader gives for that side: (L + R)/2 + L - R, exact in 17 bits, is 2 L).
+    Clobbers R12, I1."""
+    p.lsh(12, k, 2)
+    p.ipass(13, 10)
+    p.iop(12, 13, "+", 12)
+    p.seti(1, 12)
+    p.ldi(d, 0, 1)
+    p.iconst(12, 0xFFFF0000 - (1 << 32))
+    p.iop(13, d, "AND", 12)          # R on top
+    p.lsh(d, d, 16)                  # L on top
+    p.iconst(12, -32)
+    p.float_(d, d, 12)               # L / 65536
+    p.float_(13, 13, 12)             # R / 65536
+    p.fop(d, d, "+", d)              # L / 32768, exact
+    p.fop(13, 13, "+", 13)
+
+
 def fetch(p: Prog, d: int, k: int, *, fmt_loaded: bool = False) -> None:
     """Fd = the latched sample's frame Rk (R10 = its base): a float32, or (fmt 1) an
     int16 / 32768, read as the half of its 32-bit word. Clobbers R8, R12, R13, I1.
@@ -956,6 +983,14 @@ def window(p: Prog, L: Layout) -> None:
     p.st(C["c"], 4)
 
 
+def tick_dual(p: Prog, L: Layout, word: str, rword: int) -> None:
+    """B4: tick() for both channels of a stereo sample, from one read of each frame: L into C[word], R into
+    RWORD (an address), each as tick() makes it from its own side. Clobbers what tick() does."""
+    p.call("tick2", lambda: _tick(p, L, dual=True))
+    p.st(L.C[word], 7)
+    p.st(rword, 2)
+
+
 def tick(p: Prog, L: Layout, word: str) -> None:
     """One 96 kHz sample of the DT2's reader into C[word]: the six taps from pos (forward:
     s[pos..pos+5]; backward: s[pos-5..pos]) wrapping inside the window, against the
@@ -965,7 +1000,9 @@ def tick(p: Prog, L: Layout, word: str) -> None:
     p.st(L.C[word], 7)
 
 
-def _tick(p: Prog, L: Layout) -> None:
+def _tick(p: Prog, L: Layout, dual: bool = False) -> None:
+    """DUAL (B4): a stereo sample's two sides at once, L in F7 and R in F2 (frac's register is free once the
+    row is found), each tap's coefficient applied to both in tick()'s order."""
     C = L.C
     v(p, 2, "frac")
     p.fconst(12, 256.0)
@@ -992,12 +1029,26 @@ def _tick(p: Prog, L: Layout) -> None:
     v(p, 0, "mode")
     p.iconst(12, 2)
 
-    def fwd():
-        for k in range(POLY_TAPS):
-            fetch(p, 0, 9, fmt_loaded=True)
-            p.ldi(1, k, 3)
+    if dual:
+        p.fconst(2, 0.0)
+
+    def tap(c):
+        if dual:
+            fetch_dual(p, 0, 9)
+            p.ldi(1, c, 3)
             p.fop(0, 0, "*", 1)
             p.fop(7, 7, "+", 0)
+            p.fop(13, 13, "*", 1)
+            p.fop(2, 2, "+", 13)
+        else:
+            fetch(p, 0, 9, fmt_loaded=True)
+            p.ldi(1, c, 3)
+            p.fop(0, 0, "*", 1)
+            p.fop(7, 7, "+", 0)
+
+    def fwd():
+        for k in range(POLY_TAPS):
+            tap(k)
             if k < POLY_TAPS - 1:
                 p.iconst(12, 1)
                 p.iop(9, 12, "+", 9)
@@ -1005,10 +1056,7 @@ def _tick(p: Prog, L: Layout) -> None:
 
     def rev():
         for k in range(POLY_TAPS):
-            fetch(p, 0, 9, fmt_loaded=True)
-            p.ldi(1, POLY_TAPS - 1 - k, 3)
-            p.fop(0, 0, "*", 1)
-            p.fop(7, 7, "+", 0)
+            tap(POLY_TAPS - 1 - k)
             if k < POLY_TAPS - 1:
                 p.iconst(12, -1)
                 p.iop(9, 12, "+", 9)
@@ -1093,13 +1141,42 @@ def _tick(p: Prog, L: Layout) -> None:
                 p.fop(5, 5, "*", 6)
                 p.fop(7, 7, "+", 5)
 
+        def i16s_dual():                 # B4: both sides from each word, each tap's coefficient on both
+            p.lsh(12, 11, 2)
+            p.iop(12, 10, "+", 12)
+            p.seti(1, 12)
+            p.iconst(8, -32)
+            p.iconst(14, 0xFFFF0000 - (1 << 32))
+            for k in range(POLY_TAPS):
+                p.ldpost(5, 1)
+                p.iop(6, 5, "AND", 14)   # R on top
+                p.lsh(5, 5, 16)          # L on top
+                p.float_(5, 5, 8)
+                p.float_(6, 6, 8)
+                p.fop(5, 5, "+", 5)      # L / 32768, exact
+                p.fop(6, 6, "+", 6)
+                p.ldi(0, k, 3)
+                p.fop(5, 5, "*", 0)
+                p.fop(7, 7, "+", 5)
+                p.fop(6, 6, "*", 0)
+                p.fop(2, 2, "+", 6)
+
         def nonzero():
             p.iconst(12, SM.FMT_I16S)
             p.if_(8, "EQ", 12, i16s, i16, kind="i")
-        p.ifz(8, "NE", nonzero if SM.STEREO else i16, f32)
+        if dual:
+            i16s_dual()
+        else:
+            p.ifz(8, "NE", nonzero if SM.STEREO else i16, f32)
     p.ifz(13, "EQ", fast, slow)
     # the DT2's MAC keeps the sum's whole 16-bit steps, toward -inf: floor(32768 y) / 32768
     _floor16(p, 0, 1)
+    if dual:                                 # R's the same way, through F7; L back in F7
+        p.fpass(11, 7)
+        p.fpass(7, 2)
+        _floor16(p, 0, 1)
+        p.fpass(2, 7)
+        p.fpass(7, 11)
 
 
 # Temporary storage for a single render, between the 16 relatch records and
@@ -1292,6 +1369,16 @@ def dec_reset(p: Prog, L: Layout) -> None:
     p.iconst(0, 0)
     for k in range(DEC_WORDS):
         p.sti(k, 5, 0)
+    if SM.STEREO:                            # B4: a pass reading both sides resets R's decimator with L's
+        def r_too():
+            p.ld(12, ST.DRDEC)
+            p.seti(5, 12)
+            p.iconst(0, 0)
+            for k in range(DEC_WORDS):
+                p.sti(k, 5, 0)
+            dec_at(p, L)
+        p.ld(0, ST.DUAL)
+        p.ifz(0, "NE", r_too)
 
 
 def dec_at(p: Prog, L: Layout) -> None:
@@ -1375,8 +1462,89 @@ def render(p: Prog, L: Layout) -> None:
         p.iconst(12, PHASE_TICKS)
         p.seti(1, 12)                         # decimate, faded and out preserve I1
         p.loop_r(4, 32, lambda: sample(True))
-    p.call("batch_i16", lambda: _batch_i16(p, L))
-    p.ifz(8, "NE", cached, lambda: p.loop_r(4, 32, lambda: sample(False)))
+
+    def sample_dual():                        # B4: both sides, each as its own pass made it
+        for word, rword in (("x", ST.DXR), ("y", ST.DYR)):
+            v(p, 0, "on")
+
+            def play(word=word, rword=rword):
+                tick_dual(p, L, word, rword)
+                advance(p, L)
+
+            p.ifz(0, "NE", play, lambda word=word, rword=rword: (p.fconst(0, 0.0), p.st(C[word], 0),
+                                                                   p.st(rword, 0)))
+        decimate(p, L, "x", "y", 0)
+        p.st(ST.DL, 0)
+        p.ld(12, ST.DRDEC)
+        p.seti(5, 12)
+        decimate(p, L, "xr", "yr", 0)         # R's decimator (its own twelve words)
+        dec_at(p, L)
+        p.ld(3, C["tmp"])
+        p.fop(0, 0, "*", 3)                   # R
+        p.ld(1, ST.DL)
+        p.fop(1, 1, "*", 3)                   # L
+        v(p, 5, "fade")
+
+        def ramp():                           # faded(), one step for both
+            v(p, 6, "fg")
+            p.fop(1, 1, "*", 6)
+            p.fop(0, 0, "*", 6)
+            p.fconst(12, 1.0 / 31.0)
+            p.fop(6, 6, "-", 12)
+            p.fconst(12, 0.0)
+            p.fop(6, 6, "MAX", 12)
+            vs(p, "fg", 6)
+        p.ifz(5, "NE", ramp)
+        v(p, 5, "fin")
+
+        def fade_in():
+            v(p, 6, "fig")
+            p.fop(1, 1, "*", 6)
+            p.fop(0, 0, "*", 6)
+            p.fconst(12, 1.0 / 31.0)
+            p.fop(6, 6, "+", 12)
+            p.fconst(12, 1.0)
+            p.fop(6, 6, "MIN", 12)
+            vs(p, "fig", 6)
+        p.ifz(5, "NE", fade_in)
+        out(p, L, 1)
+        p.ld(12, ST.DROUT)                    # R's word, as out() writes L's
+        p.seti(1, 12)
+        p.ld(13, C["add"])
+        p.ifz(13, "NE", lambda: (p.ldi(13, 0, 1), p.fop(0, 0, "+", 13)))
+        p.sti(0, 1, 0)
+        p.iconst(13, 4)
+        p.iop(12, 12, "+", 13)
+        p.st(ST.DROUT, 12)
+
+    def plain():
+        p.loop_r(4, 32, lambda: sample(False))
+    if SM.STEREO:
+        C.setdefault("xr", ST.DXR)
+        C.setdefault("yr", ST.DYR)
+
+        def maybe_dual():
+            def dual():
+                p.iconst(0, 1)
+                p.st(ST.DUSED, 0)
+                p.ld(12, ST.STSL)             # R's block, from its first word (each render: a retrigger's two)
+                p.lsh(12, 12, 7)
+                p.iconst(11, ST.RBLK)
+                p.iop(12, 11, "+", 12)
+                p.st(ST.DROUT, 12)
+                p.loop_r(4, 32, sample_dual)
+            p.ld(0, ST.DUAL)
+
+            def fmt_ok():
+                v(p, 0, "fmt")
+                p.iconst(12, SM.FMT_I16S)
+                p.if_(0, "EQ", 12, dual, plain, kind="i")
+            p.ifz(0, "NE", fmt_ok, plain)
+        p.call("batch_i16", lambda: _batch_i16(p, L))
+        p.ifz(8, "NE", cached, maybe_dual)
+    else:
+        p.call("batch_i16", lambda: _batch_i16(p, L))
+        p.ifz(8, "NE", cached, plain)
     p.iconst(0, 0)
     vs(p, "fin", 0)
     v(p, 0, "fade")
@@ -2010,11 +2178,9 @@ def recorder(p: Prog, L: Layout) -> None:
         p.iconst(12, 17)
         p.iop(4, 4, "MIN", 12)
         p.st(C["rsrc"], 4)
-        p.ld(4, cmd + 12)                     # channel: 0 L+R, 1 L, 2 R (bits 0..1; v0.22: the
-        p.iconst(12, 3)                       # recording's place in bits 8..23)
+        p.ld(4, cmd + 12)                     # channel: 0 L+R, 1 L, 2 R, 3 STEREO (bits 0..1; v0.22: the
+        p.iconst(12, 3)                       # recording's place in bits 8..23; STEREO: stereo lane)
         p.iop(4, 4, "AND", 12)
-        p.iconst(12, 2)
-        p.iop(4, 4, "MIN", 12)
         p.st(C["rchan"], 4)
         p.ld(4, cmd + 16)                     # the threshold, 0..32767 for a peak 0..1
         tofloat(p, 5, 4, 1.0 / 32767.0)
@@ -2059,7 +2225,11 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.iconst(12, SM.REC_BYTES)
                 p.ipass(13, 6)
                 p.iop(7, 12, "-", 13)         # the room left, bytes
-                p.lsh(7, 7, -1)               # .. as int16 frames
+                p.lsh(7, 7, -1)               # .. as int16 frames (STEREO: L R pairs, format 2)
+                p.iconst(11, SM.FMT_I16)
+                p.ld(12, C["rchan"])
+                p.iconst(13, SM.REC_CHAN_STEREO)
+                p.if_(12, "EQ", 13, lambda: (p.lsh(7, 7, -1), p.iconst(11, SM.FMT_I16S)), kind="i")
                 p.ld(4, cmd + 20)
                 p.iconst(12, 0x00FFFFFF)
                 p.iop(8, 4, "AND", 12)        # frames: 32 .. the room, the DT2's 66 s at most
@@ -2086,8 +2256,7 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.sti(1, 1, 7)                # frames: none yet
                 p.fconst(7, 1.0)
                 p.sti(2, 1, 7)                # rate 1
-                p.iconst(7, SM.FMT_I16)
-                p.sti(3, 1, 7)
+                p.sti(3, 1, 11)               # the format (above)
                 p.iconst(7, 0)
                 p.st(C["rpos"], 7)
                 p.iconst(7, state)
@@ -2264,7 +2433,7 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.ld(6, cmd + 12)             # of the pool: its offset, its frames; from 0
                 p.iconst(12, SM.DATA_OFFSET)
                 p.iop(6, 6, "MAX", 12)
-                p.iconst(12, SM.POOL_BYTES - PREVIEW_BYTES)
+                p.iconst(12, SM.POOL_BYTES - 2 * PREVIEW_BYTES)   # stereo lane: room for a stereo one's
                 p.iop(6, 6, "MIN", 12)
                 p.iconst(12, -2)
                 p.iop(6, 6, "AND", 12)
@@ -2278,7 +2447,11 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.iconst(8, 0)                # the window: [0, count)
                 p.ipass(9, 7)
                 if SM.STEREO:
-                    p.iconst(5, SM.FMT_I16)   # (the ColdFire sends a stereo sample's preview mixed down)
+                    p.iconst(5, SM.FMT_I16)   # (the ColdFire sends a stereo sample's preview mixed down,
+                    p.ld(12, cmd + 20)        # stereo lane: or as it is, L R, with PV_STEREO in the last word)
+                    p.iconst(13, PV_STEREO)
+                    p.iop(12, 12, "AND", 13)
+                    p.ifz(12, "NE", lambda: p.iconst(5, SM.FMT_I16S))
             p.iconst(12, PREVIEW_AT)
             p.if_(5, "EQ", 12, at_offset, of_slot, kind="i")
             def align_mono():
@@ -2315,7 +2488,9 @@ def recorder(p: Prog, L: Layout) -> None:
             p.st(C["pva"], 6)
             p.st(C["pvn"], 9)
             p.st(C["pvl0"], 6)                # v0.30: where it starts again if it loops
-            p.ld(8, cmd + 20)                 # (the command's last word: nonzero, loop)
+            p.ld(8, cmd + 20)                 # (the command's last word: bit 0, loop; stereo lane: bit 1 PV_STEREO)
+            p.iconst(12, 1)
+            p.iop(8, 8, "AND", 12)
             p.ifz(8, "NE", lambda: (p.iconst(12, PV_LOOP), p.iop(9, 9, "OR", 12)))
             p.st(C["pvln"], 9)
         p.if_(2, "EQ", 12, preview, kind="i")
@@ -2362,31 +2537,65 @@ def recorder(p: Prog, L: Layout) -> None:
     p.seti(4, 9)
     p.iconst(12, SM.REC_STAGE)
     p.seti(1, 12)
-    p.fconst(9, 1.0 / SM.TRK_GAIN)
+    # stereo recording (stereo lane): the gain is 1/TRK_GAIN for a track, else exactly 1.0 (x * 1.0 == x,
+    # so a mono take is bit for bit as before), and one loop serves both sources (the code room)
+    p.fconst(9, 1.0)
+    p.ld(8, C["rsrc"])
+    p.iconst(12, 2)
+    p.if_(8, "GE", 12, lambda: p.fconst(9, 1.0 / SM.TRK_GAIN), kind="i")
     p.fconst(10, 0.0)
     p.fconst(11, 0.5)
     p.fconst(13, 0.999969)
     p.fconst(14, -1.0)
 
-    def frame(track_source):
+    def peak(r):
+        p.fop(6, 10, "-", r)
+        p.fop(6, 6, "MAX", r)
+        p.fop(5, 5, "MAX", 6)
+
+    def frame():
         p.ldpost(3, 2)
         p.ldpost(4, 4)
         p.fop(3, 3, "+", 4)
         p.fop(3, 3, "*", 11)
-        if track_source:
-            p.fop(3, 3, "*", 9)
+        p.fop(3, 3, "*", 9)
         p.fop(3, 3, "MIN", 13)
         p.fop(3, 3, "MAX", 14)
         p.ld(5, C["rpk"])
-        p.fop(6, 10, "-", 3)
-        p.fop(6, 6, "MAX", 3)
-        p.fop(5, 5, "MAX", 6)
+        peak(3)
         p.st(C["rpk"], 5)
         p.stpost(1, 3)
-    p.ld(8, C["rsrc"])
-    p.iconst(12, 2)
-    p.if_(8, "GE", 12, lambda: p.loop_r(15, 32, lambda: frame(True)),
-          lambda: p.loop_r(15, 32, lambda: frame(False)), kind="i")
+
+    def frame_st():
+        # CHAN STEREO (3): L and R apart, each clipped as a mono frame is; the peak is the louder
+        # side's; staged as the take stores it, int16 L in the low half and R in the high (format 2)
+        p.ldpost(3, 2)
+        p.ldpost(4, 4)
+        for r in (3, 4):
+            p.fop(r, r, "*", 9)
+            p.fop(r, r, "MIN", 13)
+            p.fop(r, r, "MAX", 14)
+        p.ld(5, C["rpk"])                     # the louder side: MAX(MAX(L, R), -MIN(L, R)), |L| and |R|'s
+        p.fop(7, 3, "MAX", 4)                 # larger exactly (a negation is exact), one less than two peaks
+        p.fop(6, 3, "MIN", 4)
+        p.fop(6, 10, "-", 6)
+        p.fop(6, 6, "MAX", 7)
+        p.fop(5, 5, "MAX", 6)
+        p.st(C["rpk"], 5)
+        p.fconst(12, 32768.0)
+        p.fop(3, 3, "*", 12)
+        p.fop(4, 4, "*", 12)
+        p.trunc(7, 3)
+        p.trunc(8, 4)
+        p.iconst(12, 0xFFFF)
+        p.iop(7, 7, "AND", 12)
+        p.lsh(8, 8, 16)
+        p.iop(7, 7, "OR", 8)                  # (an OR: no R8..R15 first operand, so no copy)
+        p.stpost(1, 7)
+    p.ld(7, C["rchan"])
+    p.iconst(12, SM.REC_CHAN_STEREO)
+    p.if_(7, "EQ", 12, lambda: p.loop_r(15, 32, frame_st),
+          lambda: p.loop_r(15, 32, frame), kind="i")
     p.iconst(6, 32)
     p.st(C["x"], 6)
     p.iconst(12, 0)
@@ -2454,9 +2663,12 @@ def recorder(p: Prog, L: Layout) -> None:
     p.ld(1, C["rst"])
     p.iconst(12, 2)
 
-    def record():                             # 32 frames as int16, two a word
+    def record():                             # 32 frames as int16, two a word (STEREO: one a word)
         p.ld(5, C["rpos"])
         p.lsh(5, 5, 1)
+        p.ld(10, C["rchan"])
+        p.iconst(11, SM.REC_CHAN_STEREO)
+        p.if_(10, "EQ", 11, lambda: p.lsh(5, 5, 1), kind="i")
         p.ld(6, C["rbase"])
         p.ipass(12, 6)
         p.iop(5, 12, "+", 5)
@@ -2486,7 +2698,12 @@ def recorder(p: Prog, L: Layout) -> None:
             p.iconst(12, 1)
             p.iop(6, 12, "+", 6)
             p.st(C["x"], 6)
-        p.loop(C["n"], 16, pair)
+
+        def stereo_copy():                    # STEREO: the staged words as they are (format 2)
+            p.iconst(12, SM.REC_STAGE)
+            p.seti(1, 12)
+            p.loop_r(15, 32, lambda: (p.ldpost(3, 1), p.stpost(4, 3)))
+        p.if_(10, "EQ", 11, stereo_copy, lambda: p.loop(C["n"], 16, pair), kind="i")
         p.ld(5, C["rpos"])
         p.iconst(12, 32)
         p.iop(5, 12, "+", 5)
@@ -2871,10 +3088,45 @@ def tdm_tx(p: Prog, L: Layout) -> None:
         p.st(SM.LINK_BUF + 4 * 23, 7)
         p.lsh(7, 6, -16)
         p.st(SM.LINK_BUF + 4 * 24, 7)
-        p.iconst(12, SM.LINK_BUF + 4 * 25)
+        # stereo lane (De-Pattern's v0.97 readout): units 25..57, a window of guard words, read only
+        # (machines.GUARD_WIN_*): unit 25 the window w, then its 16 words, each low half then high half. Windows 0..4:
+        # GUARD + 64 w; 5: the owed notes' ages; 6: the stereo budget's words (live.guard_win_base). w is LINK's dwin
+        # masked and held under GUARD_WINS, so a word never set
+        # (the link's scratch is zeros at load) can only pick window 0
+        assert SM.GUARD_WIN_UNIT == 25 and SM.GUARD_WIN_UNIT + 1 + 2 * SM.GUARD_WIN_WORDS < SM.TX_UNITS - 1
+        p.ld(4, K["dwin"])
+        p.iconst(12, 7)
+        p.iop(4, 4, "AND", 12)
+        p.iconst(12, SM.GUARD_WINS)
+        p.if_(4, "GE", 12, lambda: p.iconst(4, 0), kind="i")
+        p.st(SM.LINK_BUF + 4 * SM.GUARD_WIN_UNIT, 4)
+        p.lsh(5, 4, 6)                         # 16 words x 4 bytes a window
+        p.iconst(12, G.GUARD)
+        p.iop(5, 12, "+", 5)
+        assert SM.GUARD_WINS == 7
+        p.iconst(12, 5)
+        p.if_(4, "EQ", 12, lambda: p.iconst(5, G.OWED_AGES), kind="i")   # 5: the owed notes' ages
+        p.iconst(12, 6)
+        p.if_(4, "EQ", 12, lambda: p.iconst(5, ST.STATUS_WIN), kind="i")   # 6: the stereo budget's words
+        p.seti(2, 5)
+        p.iconst(12, SM.LINK_BUF + 4 * (SM.GUARD_WIN_UNIT + 1))
         p.seti(1, 12)
-        p.iconst(6, 0)
-        p.loop_r(10, SM.TX_UNITS - 1 - 25, lambda: p.stpost(1, 6))
+        p.iconst(7, 0xFFFF)
+
+        def gword():
+            p.ldpost(6, 2)
+            p.iop(3, 6, "AND", 7)
+            p.stpost(1, 3)
+            p.lsh(3, 6, -16)
+            p.stpost(1, 3)
+        p.loop_r(10, SM.GUARD_WIN_WORDS, gword)
+        p.iconst(12, 1)
+        p.iop(4, 12, "+", 4)
+        p.iconst(12, SM.GUARD_WINS)
+        p.if_(4, "GE", 12, lambda: p.iconst(4, 0), kind="i")
+        p.st(K["dwin"], 4)
+        p.iconst(6, 0)                         # the rest: zeros
+        p.loop_r(10, SM.TX_UNITS - 1 - (SM.GUARD_WIN_UNIT + 1 + 2 * SM.GUARD_WIN_WORDS), lambda: p.stpost(1, 6))
         p.iconst(0, SM.TX_UNITS - 1)
         p.st(K["u"], 0)
         p.st(K["v"], 10)
@@ -3169,6 +3421,7 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
     probe(p, L)
     tdm_tx(p, L)
     stereo_rblk_clear(p)
+    stereo_budget_start(p)
     p.iconst(0, 0)
     p.st(PP.MNM_SCRATCH + PP.SMP_I, 0)
     top = p.label("slot")
@@ -3223,7 +3476,8 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
         p.ifz(0, "NE", lambda: (p.lsh(8, 8, -1), p.sti(0, 5, 8)))
     G.around(p, L.C["t"], G.COST_SMP, PP.BUFFERS, lambda: stereo_voice(p, L),   # FR-02: both sides inside the existing voice guard
              struck=G.STRUCK, stop=stop, floor=G.FLOOR_SMP,                 # v0.646: a sample voice's own floor
-             settle=settle, margin_shift=G.SMP_MARGIN_SHIFT)                # x 1.5 (C2 not taken)
+             settle=settle, margin_shift=G.SMP_MARGIN_SHIFT,                # x 1.5 (C2 not taken)
+             trig=G.TRIG_EFF, owed=True, owed_key=lambda: PP.owed_key(p))   # stereo lane: De-Pattern's owed notes
     p.jump("", nxt)
     p.place(other)                           # not a sample machine: its voice off
     stereo_free_t(p, L)
@@ -3285,7 +3539,8 @@ PVMIX_SAVE = (0, 1, 2, 3, 12, 13)
 
 PV_LOOP = 1 << 30                           # v0.30: pvln's loop bit
 PREVIEW_AT = 0xFFFF                         # v0.33: CMD_PREVIEW's slot word for +DRIVE's preview
-PREVIEW_BYTES = 10 * 48000 * 2              # its longest: the DT2's ten seconds, int16 mono
+PREVIEW_BYTES = 10 * 48000 * 2              # its longest: the DT2's ten seconds, int16 mono (a stereo one: twice)
+PV_STEREO = 2                               # stereo lane: CMD_PREVIEW's last word, +DRIVE's preview sent as it is (L R)
 
 
 def pvmix(p: Prog, L: Layout) -> None:
@@ -3665,8 +3920,8 @@ def _assign(p: Prog, L: Layout) -> None:
         p.ld(9, L.C["t"])
         _slot_pointer(p, ST.VOICE, 4, 2)
         p.sti(0, 2, 9)
-        _slot_pointer(p, ST.LADDR, 4 * len(ST.STAGES), 2)
-        for _site, _tgt, base, stride in ST.STAGES:
+        _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
+        for base, stride in ST.TABLES:
             p.iconst(12, stride)
             p.mul_ssi(1, 9, 12)
             p.iconst(12, base)
@@ -3678,10 +3933,19 @@ def _assign(p: Prog, L: Layout) -> None:
         p.st(ST.ANY, 0)
         # No histories follow a slot from a previous owner. A silent channel may
         # otherwise keep an old nonzero filter word or already-decayed gain.
-        for base, stride in ((ST.RST, ST.SLOT_STRIDE), (ST.LPOST, ST.SLOT_STRIDE), (ST.DMEM, 64)):
-            _slot_pointer(p, base, stride, 2)
-            p.iconst(1, 0)
-            p.loop(ST.STCTR, stride // 4, lambda: p.stpost(2, 1))
+        # stereo lanes: R's columns start as L's (each table's span from the voice's L column)
+        for t, (base, stride) in enumerate(ST.TABLES):
+            p.ld(9, L.C["t"])
+            p.iconst(12, stride)
+            p.mul_ssi(1, 9, 12)
+            p.iconst(12, base)
+            p.iop(1, 12, "+", 1)
+            p.seti(1, 1)
+            _slot_pointer(p, ST.RST + ST.ROFF[t], ST.RSLOT, 2)
+            _copy_words(p, ST.TABLE_BYTES[t] // 4)
+        _slot_pointer(p, ST.DMEM, 64, 2)
+        p.iconst(1, 0)
+        p.loop(ST.STCTR, 16, lambda: p.stpost(2, 1))
         p.iconst(0, 0)
         for base,stride in ((ST.RING_STATE+8,16),(ST.TAIL,4),(ST.DUP,4),(ST.MONO,4)):
             _slot_pointer(p, base, stride, 2)
@@ -3695,10 +3959,18 @@ def _assign(p: Prog, L: Layout) -> None:
 
 
 def _free(p: Prog) -> None:
-    """Clear all cached stage pointers before the released slot can be reused."""
-    _slot_pointer(p, ST.LADDR, 4 * len(ST.STAGES), 2)
+    """Clear all cached stage pointers before the released slot can be reused (and its voice's STMASK bit)."""
+    _slot_pointer(p, ST.VOICE, 4, 2)
+    p.ldi(11, 0, 2)
+    p.iconst(12, 1)
+    PP._shift_by(p, 12, 11)
+    p.ld(0, ST.STMASK)
+    p.iop(0, 0, "OR", 12)
+    p.iop(0, 0, "-", 12)
+    p.st(ST.STMASK, 0)
+    _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
     p.iconst(1, 0)
-    p.loop(ST.STCTR, len(ST.STAGES), lambda: p.stpost(2, 1))
+    p.loop(ST.STCTR, len(ST.TABLES), lambda: p.stpost(2, 1))
     p.ld(0, ST.ANY)
     p.iconst(12, 1)
     p.iop(0, 0, "-", 12)
@@ -3718,6 +3990,146 @@ def stereo_rblk_clear(p: Prog) -> None:
         p.loop(ST.STCTR, ST.SLOTS * 32, lambda: (p.iconst(0, 0), p.stpost(2, 0)))
     p.ld(0, ST.ANY)
     p.ifz(0, "NE", clear)
+
+
+def stereo_budget_start(p: Prog) -> None:
+    """stereo lane: the block's budget for new stereo slots, the guard's SPARE (0, not measured: unlimited); NEWRES a
+    FLOOR_SMP for each new note of the block (TRIG_EFF's bits); STOFF the voices set MONO. Clobbers R0..R5, R12, I1."""
+    if not SM.STEREO:
+        return
+    from ..perc import guard as G
+    p.ld(0, G.SPARE)
+    p.ifz(0, "EQ", lambda: p.iconst(0, ST.BUDGET_UNKNOWN))
+    p.st(ST.BUDGET, 0)
+    # t961: blocks since the guard last left a voice out (CUT_AGE, at most CUT_QUIET)
+    p.ld(0, G.SKIPS)
+    p.ld(1, ST.SKIPS_SEEN)
+
+    def cut():
+        p.st(ST.SKIPS_SEEN, 0)
+        p.iconst(0, 0)
+        p.st(ST.CUT_AGE, 0)
+
+    def quiet():
+        p.ld(0, ST.CUT_AGE)
+        p.iconst(12, 1)
+        p.iop(0, 12, "+", 0)
+        p.iconst(12, ST.CUT_QUIET)
+        p.iop(0, 0, "MIN", 12)
+        p.st(ST.CUT_AGE, 0)
+    p.if_(0, "NE", 1, cut, quiet, kind="i")
+    p.ld(2, G.TRIG_EFF)
+    p.lsh(2, 2, -16)
+    p.iconst(1, 0)
+
+    def bit():
+        p.iconst(12, 1)
+        p.iop(3, 2, "AND", 12)
+        p.ifz(3, "NE", lambda: (p.iconst(12, ST.NEW_EST), p.iop(1, 12, "+", 1)))
+        p.lsh(2, 2, -1)
+    p.loop(ST.STCTR, 16, bit)
+    p.st(ST.NEWRES, 1)
+    # STOFF: the voices whose sound is set MONO (FUNC + D, machines.ST_REC at its top); a set voice claims no slot
+    p.iconst(2, 0)
+    p.iconst(3, 0)
+    p.iconst(5, 1)
+
+    def off():
+        PP.half(p, 4, PM.frame_offset(SM.ST_SLOT), 3)
+        p.lsh(4, 4, -8)
+        p.iconst(12, SM.ST_TOP)
+        p.if_(4, "GE", 12, lambda: p.iop(2, 2, "OR", 5), kind="i")
+        p.iconst(12, 146)
+        p.iop(3, 12, "+", 3)
+        p.lsh(5, 5, 1)
+    p.loop(ST.STCTR, 16, off)
+    p.st(ST.STOFF, 2)
+
+
+def _st_mark(p: Prog, L: Layout, word: int, on: bool) -> None:
+    """WORD's bit t (voice t) set (ON) or cleared. Clobbers R0, R1, R9."""
+    p.ld(9, L.C["t"])
+    p.iconst(1, 1)
+    PP._shift_by(p, 1, 9)
+    p.ld(0, word)
+    p.iop(0, 0, "OR", 1)
+    if not on:
+        p.iop(0, 0, "-", 1)
+    p.st(word, 0)
+
+
+def _st_count(p: Prog, word: int) -> None:
+    """WORD + 1. Clobbers R0, R12."""
+    p.ld(0, word)
+    p.iconst(12, 1)
+    p.iop(0, 12, "+", 0)
+    p.st(word, 0)
+
+
+def _claim_at_start(p: Prog, L: Layout) -> None:
+    """stereo lane: a stereo voice without a slot claims one only in its note's first block (its trigger bit) and only
+    if the block's budget holds CLAIM_NEED; a claim takes CLAIM_COST from it. Past the cap or the budget the note
+    plays its mix to its end: never a change of width inside a note. Stereo lane (t956's readings): the claim also needs
+    the guard's room (stereo.py, NEWRES), so a stereo note never pushes a newer one past the guard's limit; a refused note
+    plays mono, as past the cap. Clobbers what _assign does, and R0, R1, R9, R12."""
+    def refuse():
+        _st_mark(p, L, ST.FBMASK, True)
+        _st_count(p, ST.REFUSED)
+
+    def claim():
+        _assign(p, L)
+
+        def charge():
+            p.ld(0, ST.BUDGET)
+            p.iconst(12, ST.CLAIM_COST)
+            p.iop(0, 0, "-", 12)
+            p.st(ST.BUDGET, 0)
+            _st_mark(p, L, ST.STMASK, True)
+            _st_mark(p, L, ST.FBMASK, False)
+            _st_count(p, ST.CLAIMS)
+        p.ld(0, ST.STSL)
+        p.ifz(0, "GE", charge, refuse)
+
+    def room():
+        def check():
+            p.ld(1, G.START)
+            p.ld(12, G.MARK0)
+            p.iop(1, 1, "-", 12)                   # how far into the frame this voice began
+            p.iop(0, 0, "-", 1)
+            p.iconst(12, ST.NEW_EST + ST.CLAIM_COST)
+            p.iop(0, 0, "-", 12)
+            # t960 (t959 on the unit: short by 50,746 with 135k spare): the block's other new notes are not reserved
+            # for. The guard keeps the deadline (no late block in any reading) and cuts the oldest tails first; a
+            # stereo note adds ~3-6k. NEWRES is still counted, for the readout.
+            p.st(ST.ROOM, 0)                       # t959: for the readout
+            p.ifz(0, "GE", claim, refuse)
+        p.ld(0, G.LIMIT)
+        p.ifz(0, "EQ", claim, check)               # LIMIT 0: not measured yet, no room check
+
+    def budget():
+        p.ld(0, ST.NEWRES)                         # this note is under way: its own reserve off
+        p.iconst(12, ST.NEW_EST)
+        p.iop(0, 0, "-", 12)
+        p.ifz(0, "LT", lambda: p.iconst(0, 0))
+        p.st(ST.NEWRES, 0)
+        def spare():
+            p.ld(0, ST.BUDGET)
+            p.iconst(12, ST.CLAIM_NEED)
+            p.if_(0, "GE", 12, room, refuse, kind="i")
+        p.ld(0, ST.CUT_AGE)                        # t961: no stereo while the guard is cutting voices
+        p.iconst(12, ST.CUT_QUIET)
+        p.if_(0, "GE", 12, spare, refuse, kind="i")
+    def asked():                                   # stereo lane: its sound not set MONO (FUNC + D)
+        p.ld(0, ST.STOFF)
+        p.iop(0, 0, "AND", 1)
+        p.ifz(0, "EQ", budget)
+    p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
+    p.lsh(0, 0, -16)
+    p.iconst(1, 1)
+    p.ld(9, L.C["t"])
+    PP._shift_by(p, 1, 9)
+    p.iop(0, 0, "AND", 1)
+    p.ifz(0, "NE", asked)
 
 
 def stereo_free_t(p: Prog, L: Layout) -> None:
@@ -3772,7 +4184,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         p.ifz(0, "GE", release_quiet)
     p.ifz(8, "EQ", inactive)
     p.st(ST.ACTIVE, 8)
-    p.ld(0, PP.TRIG_WORD)
+    p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)
     p.ld(9, C["t"])
@@ -3791,7 +4203,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         _own(p, L, ST.SNAP_PRE, back=False)
 
     def no_slot():
-        p.ld(0, PP.TRIG_WORD)
+        p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
         p.lsh(0, 0, -16)
         p.iconst(1, 1)
         p.ld(9, C["t"])
@@ -3814,10 +4226,24 @@ def stereo_voice(p: Prog, L: Layout) -> None:
     p.iconst(0, 1)
     p.st(ST.STMIX, 0)
 
+    def dual_on():                                # B4: render may read both sides into the slot
+        p.iconst(0, 1)
+        p.st(ST.DUAL, 0)
+        p.ld(12, ST.STSL)
+        p.iconst(11, DEC_STRIDE)
+        p.mul_ssi(12, 12, 11)
+        p.iconst(11, ST.RDEC)
+        p.iop(12, 11, "+", 12)
+        p.st(ST.DRDEC, 12)
+    p.iconst(0, 0)
+    p.st(ST.DUAL, 0)
+    p.st(ST.DUSED, 0)
+
     def l_only():                                 # a slot already: L from the left channel
         _weights(p, 1.0, -1.0)
         p.iconst(0, 0)
         p.st(ST.STMIX, 0)
+        dual_on()
     p.ld(0, ST.STSL)
     p.ifz(0, "GE", l_only)
     p.iconst(0, 0)
@@ -3837,8 +4263,8 @@ def stereo_voice(p: Prog, L: Layout) -> None:
     def after_first():                            # pass 0 ran: what next (3, 4 or 5)
         def stereo():
             p.ld(0, ST.STSL)
-            p.ifz(0, "LT", lambda: _assign(p, L))
-            setp(3)                               # past the cap: the mix it read stands
+            p.ifz(0, "LT", lambda: _claim_at_start(p, L))   # stereo lane: first block, within the budget
+            setp(3)                               # past the cap or the budget: the mix it read stands
 
             def have():
                 setp(4)
@@ -3869,6 +4295,12 @@ def stereo_voice(p: Prog, L: Layout) -> None:
     def after():
         state_i2()
 
+        def dual_done():                          # B4: R's block and decimator made in the pass
+            p.iconst(0, 0)
+            p.st(ST.DUSED, 0)
+            p.st(ST.DUAL, 0)
+            setp(3)
+
         def not_r():
             p.ld(0, ST.STPASS)
             p.ifz(0, "EQ", after_first)
@@ -3881,6 +4313,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
             def again():
                 _own(p, L, ST.SNAP_PRE, back=True)
                 _weights(p, 1.0, -1.0)
+                dual_on()
                 setp(1)
             p.if_(0, "EQ", 12, again, kind="i")
             p.ld(0, ST.STPASS)
@@ -3898,9 +4331,14 @@ def stereo_voice(p: Prog, L: Layout) -> None:
                 p.st(ST.STBUF, 12)
                 setp(2)
             p.if_(0, "EQ", 12, r_setup, kind="i")
-        p.ld(0, ST.STPASS)
-        p.iconst(12, 2)
-        p.if_(0, "EQ", 12, r_done, not_r, kind="i")
+        def plain_after():
+            p.iconst(0, 0)
+            p.st(ST.DUAL, 0)
+            p.ld(0, ST.STPASS)
+            p.iconst(12, 2)
+            p.if_(0, "EQ", 12, r_done, not_r, kind="i")
+        p.ld(0, ST.DUSED)
+        p.ifz(0, "NE", dual_done, plain_after)
 
     # one copy of voice(): at most three passes through it (L, L again, R)
     top = p.label("stp")
