@@ -278,6 +278,10 @@ BUDGET = HOT_L1 + 0x360
 # one started mono 20,081..21,449 (COST_SMP): the R side adds ~1-5k since B4 reads both channels in one pass, not the
 # runner's pre-B4 53.7k. With 60k, 96 of 112 stereo notes in 30 s played mono. About twice the largest measured.
 CLAIM_COST = 12_000
+# 1.0-t958 on the unit (2026-12-19, 8 stereo tracks starting together): no claim in 30 s. Each new note of the block was
+# reserved at the guard's FLOOR_SMP (30,000); the unit measured a note at 20,071..22,667 (COST_SMP). NEW_EST: what the
+# claim reserves for each other new note, and for its own (with CLAIM_COST): the largest measured, rounded up.
+NEW_EST = 23_000
 CLAIM_NEED = CLAIM_COST + 666_667 // 16
 BUDGET_UNKNOWN = 0x3FFFFFFF
 # stereo lane (2026-12-19, t956 on the unit: 8 looping stereo tracks, 195 notes left out in 30 s while SPARE held 16 %):
@@ -291,6 +295,7 @@ FBMASK = HOT_L1 + 0x36C         # bit t: voice t's last stereo note started mono
 CLAIMS = HOT_L1 + 0x370         # stereo notes that took a slot, cumulative (readout)
 REFUSED = HOT_L1 + 0x374        # stereo notes that started mono, cumulative (readout)
 STOFF = HOT_L1 + 0x378          # bit t: voice t's sound is set MONO (machines.ST_REC at its top): no claim (readout)
+ROOM = HOT_L1 + 0x37C                       # t959: the room the last claim check found (signed; below 0: refused for time)
 STATUS_WIN = BUDGET              # the readout's window 6: BUDGET .. 16 words (machines.GUARD_WIN_*)
 
 
@@ -301,7 +306,7 @@ def guard_win_base(w: int) -> int:
     from . import machines as SM
     assert 0 <= w < SM.GUARD_WINS == 7
     return {5: G.OWED_AGES, 6: STATUS_WIN}.get(w, G.GUARD + 64 * w)
-assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and REFUSED + 4 <= HOT_L1 + 0x380
+assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and ROOM + 4 <= HOT_L1 + 0x380
 
 
 def laddr(slot: int, t: int) -> int:

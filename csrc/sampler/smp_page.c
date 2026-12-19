@@ -2460,26 +2460,18 @@ int smp_src_on_screen(int track)                /* TRACK's SRC page (1 or 2) is 
     return smp_list_view && lst_seen_draw == wr_draws && list_trk == track && now - lst_seen_at < 3000u;
 }
 
-static void ring(void *c, int cx, int cy)       /* a 5 x 5 ring */
-{
-    for (int k = -1; k <= 1; k++) {
-        on(c, cx + k, cy - 2); on(c, cx + k, cy + 2);
-        on(c, cx - 2, cy + k); on(c, cx + 2, cy + k);
-    }
-}
-
-static void st_mark(void *c, int x, int y, int compact, int slot)
+/* stereo lane (Eugene, 2026-12-19: "a small tag in the title bar"; knob C's empty box left alone, it may hold the
+ * DT2's Crossfade one day): MONO, at the title bar's right end, dark on its light bar, only on a track set MONO
+ * (FUNC + D) whose sample is stereo: the one case where the track plays other than the file */
+int smp_st_tags __attribute__((section(".data"))) = 0;   /* tags drawn (the gate reads it) */
+static void st_tag(void *c, int slot)
 {
     extern int smp_slot_fmt(int k);
-    if (slot <= 0 || smp_slot_fmt(slot - 1) != 2)
+    if (slot <= 0 || smp_slot_fmt(slot - 1) != 2 || !smp_st_mono(UI_TRACK))
         return;
-    int cx = x + 12, cy = y + (compact ? 4 : 8);
-    if (smp_st_mono(UI_TRACK))
-        ring(c, cx, cy);
-    else {
-        ring(c, cx - 2, cy);
-        ring(c, cx + 2, cy);
-    }
+    ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, 104, 55, 125, 62, 0);   /* y from the bottom: the */
+    LABEL(c, 115, 56, "%s", "MONO");            /* title bar is 54..63 (picker_title's text at 56) */
+    smp_st_tags++;
 }
 
 static void st_message(void *c)
@@ -2516,8 +2508,7 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
             cell(c, view, kind, ids[i], CELL_X(i & 3), i < 4 ? TOP_Y : BOT_Y, 1, 0);
         }
         cell_i = -1;
-        if (!ids[2])
-            st_mark(c, CELL_X(2), TOP_Y, 0, slot);
+        st_tag(c, slot);
         sample_list(view, slot, kind);
         st_message(c);
         return;
@@ -2629,8 +2620,7 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
     for (int i = 4; i < 8; i++)
         if (ids[i] && locked(view, ids[i]))
             invert(c, CELL_X(i - 4) - 1, 0, CELL_X(i - 4) + 24, 6);
-    if (!ids[2])
-        st_mark(c, CELL_X(2), 42, 1, slot);
+    st_tag(c, slot);
     sample_list(view, slot, kind);
     st_message(c);
 }

@@ -99,6 +99,32 @@ def main():
     tap(SRC)
     func_d()
     checks["FUNC + D on a non-sample machine is not ours"] = st() == SM.ST_ON_VALUE
+    # the MONO tag in the title bar: a stereo sample in slot 1 (its directory entry as the loader writes it), SAMP 1
+    tap(FLTR)
+    ui.call(lay["smp_machine_commit"], owner + 0xf4, 0, SM.TYPE_OF["ONESHOT"], 1, 1)
+    entry = SM.MIRROR + 8
+    m.write(entry, (0x84000000 + SM.DATA_OFFSET).to_bytes(4, "little") + (48000).to_bytes(4, "little"))
+    m.write(entry + 12, bytes([2]))
+    m.write(lay["smp_dir_ok"], (1).to_bytes(4, "big"))
+    m.write(sound + 20 + 2 * SM.RECORDS[SM.SAMP_REC][0], (1 << 8).to_bytes(2, "big"))
+    put(SM.ST_ON_VALUE)
+    tap(SRC)
+    run_for(300)
+    tags0 = m.long(lay["smp_st_tags"])
+    panel.screen("tag-stereo")
+    func_d()
+    run_for(1800)                                              # the box gone, the tag stays
+    panel.screen("tag-mono")
+    tags1 = m.long(lay["smp_st_tags"])
+    func_d()
+    run_for(1800)
+    tags2 = m.long(lay["smp_st_tags"])
+    run_for(300)
+    tags3 = m.long(lay["smp_st_tags"])
+    panel.screen("tag-stereo-again")
+    trace.append(["tags", tags0, tags1, tags2, tags3])
+    checks["MONO tag: only on a track set MONO whose sample is stereo"] = (
+        st() == SM.ST_ON_VALUE and tags1 > tags0 and tags3 == tags2)
     checks["no faults"] = not m.m.faults
     ok = all(checks.values())
     (a.out / "stereo-toggle.json").write_text(json.dumps(dict(

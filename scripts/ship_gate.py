@@ -4223,7 +4223,7 @@ def main() -> int:
             report = json.loads(report_file.read_text())
             main_hash = hashlib.sha256((bdir / "section_3_MAIN_OS.bin").read_bytes()).hexdigest()
             checks = report.get("checks", {})
-            return (report.get("passed") is True and len(checks) >= 10 and all(checks.values())
+            return (report.get("passed") is True and len(checks) >= 11 and all(checks.values())
                     and report.get("main_sha256") == main_hash), out[-1200:]
 
         later("sttoggle", sttoggle_name, sttoggle_name, [sttoggle_cmd, [sha], sorted(ui_env.items())], sttoggle_body)

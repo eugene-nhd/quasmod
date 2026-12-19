@@ -4008,7 +4008,7 @@ def stereo_budget_start(p: Prog) -> None:
     def bit():
         p.iconst(12, 1)
         p.iop(3, 2, "AND", 12)
-        p.ifz(3, "NE", lambda: (p.iconst(12, G.FLOOR_SMP), p.iop(1, 12, "+", 1)))
+        p.ifz(3, "NE", lambda: (p.iconst(12, ST.NEW_EST), p.iop(1, 12, "+", 1)))
         p.lsh(2, 2, -1)
     p.loop(ST.STCTR, 16, bit)
     p.st(ST.NEWRES, 1)
@@ -4079,17 +4079,18 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
             p.ld(12, G.MARK0)
             p.iop(1, 1, "-", 12)                   # how far into the frame this voice began
             p.iop(0, 0, "-", 1)
-            p.iconst(12, G.FLOOR_SMP + ST.CLAIM_COST)
+            p.iconst(12, ST.NEW_EST + ST.CLAIM_COST)
             p.iop(0, 0, "-", 12)
             p.ld(12, ST.NEWRES)
             p.iop(0, 0, "-", 12)
+            p.st(ST.ROOM, 0)                       # t959: for the readout
             p.ifz(0, "GE", claim, refuse)
         p.ld(0, G.LIMIT)
         p.ifz(0, "EQ", claim, check)               # LIMIT 0: not measured yet, no room check
 
     def budget():
         p.ld(0, ST.NEWRES)                         # this note is under way: its own reserve off
-        p.iconst(12, G.FLOOR_SMP)
+        p.iconst(12, ST.NEW_EST)
         p.iop(0, 0, "-", 12)
         p.ifz(0, "LT", lambda: p.iconst(0, 0))
         p.st(ST.NEWRES, 0)
