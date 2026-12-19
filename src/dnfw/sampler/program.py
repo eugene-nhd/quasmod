@@ -3084,7 +3084,8 @@ def tdm_tx(p: Prog, L: Layout) -> None:
         p.st(SM.LINK_BUF + 4 * 24, 7)
         # stereo lane (De-Pattern's v0.97 readout): units 25..57, a window of guard words, read only
         # (machines.GUARD_WIN_*): unit 25 the window w, then its 16 words, each low half then high half. Windows 0..4:
-        # GUARD + 64 w; 5: the owed notes' words. w is LINK's dwin masked and held under GUARD_WINS, so a word never set
+        # GUARD + 64 w; 5: the owed notes' ages; 6: the stereo budget's words (live.guard_win_base). w is LINK's dwin
+        # masked and held under GUARD_WINS, so a word never set
         # (the link's scratch is zeros at load) can only pick window 0
         assert SM.GUARD_WIN_UNIT == 25 and SM.GUARD_WIN_UNIT + 1 + 2 * SM.GUARD_WIN_WORDS < SM.TX_UNITS - 1
         p.ld(4, K["dwin"])
@@ -3096,8 +3097,11 @@ def tdm_tx(p: Prog, L: Layout) -> None:
         p.lsh(5, 4, 6)                         # 16 words x 4 bytes a window
         p.iconst(12, G.GUARD)
         p.iop(5, 12, "+", 5)
-        p.iconst(12, SM.GUARD_WINS - 1)
-        p.if_(4, "EQ", 12, lambda: p.iconst(5, G.OWED_L1), kind="i")   # the last: the owed notes' words
+        assert SM.GUARD_WINS == 7
+        p.iconst(12, 5)
+        p.if_(4, "EQ", 12, lambda: p.iconst(5, G.OWED_AGES), kind="i")   # 5: the owed notes' ages
+        p.iconst(12, 6)
+        p.if_(4, "EQ", 12, lambda: p.iconst(5, ST.STATUS_WIN), kind="i")   # 6: the stereo budget's words
         p.seti(2, 5)
         p.iconst(12, SM.LINK_BUF + 4 * (SM.GUARD_WIN_UNIT + 1))
         p.seti(1, 12)
@@ -3948,7 +3952,15 @@ def _assign(p: Prog, L: Layout) -> None:
 
 
 def _free(p: Prog) -> None:
-    """Clear all cached stage pointers before the released slot can be reused."""
+    """Clear all cached stage pointers before the released slot can be reused (and its voice's STMASK bit)."""
+    _slot_pointer(p, ST.VOICE, 4, 2)
+    p.ldi(11, 0, 2)
+    p.iconst(12, 1)
+    PP._shift_by(p, 12, 11)
+    p.ld(0, ST.STMASK)
+    p.iop(0, 0, "OR", 12)
+    p.iop(0, 0, "-", 12)
+    p.st(ST.STMASK, 0)
     _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
     p.iconst(1, 0)
     p.loop(ST.STCTR, len(ST.TABLES), lambda: p.stpost(2, 1))
@@ -3974,34 +3986,94 @@ def stereo_rblk_clear(p: Prog) -> None:
 
 
 def stereo_budget_start(p: Prog) -> None:
-    """stereo lane: the block's budget for new stereo slots, the guard's SPARE (0, not measured: unlimited).
-    Clobbers R0."""
+    """stereo lane: the block's budget for new stereo slots, the guard's SPARE (0, not measured: unlimited); NEWRES a
+    FLOOR_SMP for each new note of the block (TRIG_EFF's bits). Clobbers R0..R3, R12."""
     if not SM.STEREO:
         return
     from ..perc import guard as G
     p.ld(0, G.SPARE)
     p.ifz(0, "EQ", lambda: p.iconst(0, ST.BUDGET_UNKNOWN))
     p.st(ST.BUDGET, 0)
+    p.ld(2, G.TRIG_EFF)
+    p.lsh(2, 2, -16)
+    p.iconst(1, 0)
+
+    def bit():
+        p.iconst(12, 1)
+        p.iop(3, 2, "AND", 12)
+        p.ifz(3, "NE", lambda: (p.iconst(12, G.FLOOR_SMP), p.iop(1, 12, "+", 1)))
+        p.lsh(2, 2, -1)
+    p.loop(ST.STCTR, 16, bit)
+    p.st(ST.NEWRES, 1)
+
+
+def _st_mark(p: Prog, L: Layout, word: int, on: bool) -> None:
+    """WORD's bit t (voice t) set (ON) or cleared. Clobbers R0, R1, R9."""
+    p.ld(9, L.C["t"])
+    p.iconst(1, 1)
+    PP._shift_by(p, 1, 9)
+    p.ld(0, word)
+    p.iop(0, 0, "OR", 1)
+    if not on:
+        p.iop(0, 0, "-", 1)
+    p.st(word, 0)
+
+
+def _st_count(p: Prog, word: int) -> None:
+    """WORD + 1. Clobbers R0, R12."""
+    p.ld(0, word)
+    p.iconst(12, 1)
+    p.iop(0, 12, "+", 0)
+    p.st(word, 0)
 
 
 def _claim_at_start(p: Prog, L: Layout) -> None:
     """stereo lane: a stereo voice without a slot claims one only in its note's first block (its trigger bit) and only
     if the block's budget holds CLAIM_NEED; a claim takes CLAIM_COST from it. Past the cap or the budget the note
-    plays its mix to its end: never a change of width inside a note. Clobbers what _assign does, and R0, R1, R9, R12."""
-    def budget():
-        def claim():
-            _assign(p, L)
+    plays its mix to its end: never a change of width inside a note. Stereo lane (t956's readings): the claim also needs
+    the guard's room (stereo.py, NEWRES), so a stereo note never pushes a newer one past the guard's limit; a refused note
+    plays mono, as past the cap. Clobbers what _assign does, and R0, R1, R9, R12."""
+    def refuse():
+        _st_mark(p, L, ST.FBMASK, True)
+        _st_count(p, ST.REFUSED)
 
-            def charge():
-                p.ld(0, ST.BUDGET)
-                p.iconst(12, ST.CLAIM_COST)
-                p.iop(0, 0, "-", 12)
-                p.st(ST.BUDGET, 0)
-            p.ld(0, ST.STSL)
-            p.ifz(0, "GE", charge)
+    def claim():
+        _assign(p, L)
+
+        def charge():
+            p.ld(0, ST.BUDGET)
+            p.iconst(12, ST.CLAIM_COST)
+            p.iop(0, 0, "-", 12)
+            p.st(ST.BUDGET, 0)
+            _st_mark(p, L, ST.STMASK, True)
+            _st_mark(p, L, ST.FBMASK, False)
+            _st_count(p, ST.CLAIMS)
+        p.ld(0, ST.STSL)
+        p.ifz(0, "GE", charge, refuse)
+
+    def room():
+        def check():
+            p.ld(1, G.START)
+            p.ld(12, G.MARK0)
+            p.iop(1, 1, "-", 12)                   # how far into the frame this voice began
+            p.iop(0, 0, "-", 1)
+            p.iconst(12, G.FLOOR_SMP + ST.CLAIM_COST)
+            p.iop(0, 0, "-", 12)
+            p.ld(12, ST.NEWRES)
+            p.iop(0, 0, "-", 12)
+            p.ifz(0, "GE", claim, refuse)
+        p.ld(0, G.LIMIT)
+        p.ifz(0, "EQ", claim, check)               # LIMIT 0: not measured yet, no room check
+
+    def budget():
+        p.ld(0, ST.NEWRES)                         # this note is under way: its own reserve off
+        p.iconst(12, G.FLOOR_SMP)
+        p.iop(0, 0, "-", 12)
+        p.ifz(0, "LT", lambda: p.iconst(0, 0))
+        p.st(ST.NEWRES, 0)
         p.ld(0, ST.BUDGET)
         p.iconst(12, ST.CLAIM_NEED)
-        p.if_(0, "GE", 12, claim, kind="i")
+        p.if_(0, "GE", 12, room, refuse, kind="i")
     p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)

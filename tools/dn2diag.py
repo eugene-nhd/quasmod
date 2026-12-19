@@ -134,59 +134,81 @@ def _s32(x: int) -> int:
 
 
 def guard_names() -> dict[int, str]:
-    """address -> name of every guard word the windows carry (dnfw.perc.guard's own constants), and the arrays"""
+    """address -> name of every word the windows carry (dnfw.perc.guard's and dnfw.sampler.stereo's own constants)"""
     from dnfw.perc import guard as G
-    from dnfw.sampler import machines as SM
-    lo, hi = G.GUARD, G.GUARD + 64 * (SM.GUARD_WINS - 1)
+    from dnfw.sampler import stereo as ST
+    lo, hi = G.GUARD, G.GUARD + 64 * 5
     names = {}
     for k, v in vars(G).items():
-        if k.isupper() and isinstance(v, int) and (lo <= v < hi or G.OWED_L1 <= v < G.OWED_L1 + 64) and v % 4 == 0:
+        if k.isupper() and isinstance(v, int) and lo <= v < hi and v % 4 == 0:
             names.setdefault(v, k)
-    for base, k in ((G.COST_PERC, "COST_PERC"), (G.COST_SMP, "COST_SMP")):
+    for base, k in ((G.COST_PERC, "COST_PERC"), (G.COST_SMP, "COST_SMP"), (G.OWED_AGES, "OWED_AGES")):
         for t in range(16):
             names[base + 4 * t] = f"{k}[{t + 1}]"
+    for k in ("BUDGET", "NEWRES", "STMASK", "FBMASK", "CLAIMS", "REFUSED"):
+        names[getattr(ST, k)] = "ST." + k
     return names
 
 
-def guard_read(link: Link) -> dict[int, int]:
-    """address -> value: the six windows as the ColdFire last heard them (windows never heard are left out)"""
-    from dnfw.perc import guard as G
+def guard_read(link: Link) -> tuple[dict[int, int], list[int]]:
+    """(address -> value, the windows never heard): the windows as the ColdFire last heard them"""
     from dnfw.sampler import machines as SM
-    out = {}
+    from dnfw.sampler.stereo import guard_win_base
+    out, missing = {}, []
     for w in range(SM.GUARD_WINS):
         d = u32s(link.call(GUARDW, bytes([w])))
         if not d or d[0] == 0xFFFFFFFF:
+            missing.append(w)
             continue
-        base = G.OWED_L1 if w == SM.GUARD_WINS - 1 else G.GUARD + 64 * w
+        base = guard_win_base(w)
         for k, x in enumerate(d[1:1 + SM.GUARD_WIN_WORDS]):
             out[base + 4 * k] = x
-    return out
+    return out, missing
+
+
+def _voices(mask: int) -> str:
+    return ", ".join(str(t + 1) for t in range(16) if mask >> t & 1) or "none"
 
 
 def say_guard(link: Link, seconds: float) -> None:
     from dnfw.perc import guard as G
+    from dnfw.sampler import stereo as ST
     names = guard_names()
-    first = guard_read(link)
+    first, missing = guard_read(link)
+    for _ in range(20):                       # a moment for every window to come round
+        if not missing:
+            break
+        time.sleep(0.1)
+        first, missing = guard_read(link)
     if not first:
         raise SystemExit("no guard window heard yet: is the sequencer's DSP running (the idle packets)?")
     print("the DSP's load guard (cycles; a frame is 666,667):")
     for a in sorted(first):
         if a in names:
             print(f"  {names[a]:<14} {_s32(first[a]):>14,}")
-    lo = {}
+    if missing:
+        print(f"  (windows never heard: {missing}: their words are left out above)")
+    lo, seen = {}, {"ACTIVE": 0, "STMASK": 0, "FBMASK": 0, "STRUCK": 0}
     end = time.time() + seconds
     last = first
     while time.time() < end:
         time.sleep(0.25)
-        last = guard_read(link) or last
+        last = guard_read(link)[0] or last
         for k in ("SPARE", "LIMIT"):
             a = getattr(G, k)
             if a in last:
                 lo[k] = min(lo.get(k, 1 << 40), _s32(last[a]))
+        for k in seen:
+            a = getattr(ST if k in ("STMASK", "FBMASK") else G, k)
+            seen[k] |= last.get(a, 0) & 0xFFFF
     print(f"over {seconds:g} s:")
     for k, what in (("SKIPS", "notes left out for time"), ("LATE_BLOCKS", "blocks that ran past their period"),
                     ("MFX_SKIPS", "effect passes left dry")):
         a = getattr(G, k)
+        if a in first and a in last:
+            print(f"  {what}: {(last[a] - first[a]) & 0xFFFFFFFF:,}")
+    for k, what in (("CLAIMS", "stereo notes played in stereo"), ("REFUSED", "stereo notes played in mono (no time or no slot)")):
+        a = getattr(ST, k)
         if a in first and a in last:
             print(f"  {what}: {(last[a] - first[a]) & 0xFFFFFFFF:,}")
     if "SPARE" in lo:
@@ -194,8 +216,13 @@ def say_guard(link: Link, seconds: float) -> None:
               " below 0: a block ran late)")
     if "LIMIT" in lo:
         print(f"  the lowest limit seen: {lo['LIMIT']:,}")
+    print("  sample voices seen (a voice is not a track: a retriggered note takes a new voice while the old one fades):")
+    print(f"    playing:                {_voices(seen['ACTIVE'])}")
+    print(f"    in stereo:              {_voices(seen['STMASK'])}")
+    print(f"    a stereo note in mono:  {_voices(seen['FBMASK'])}")
+    print(f"    cut for time (struck):  {_voices(seen['STRUCK'])}")
     ages = {t + 1: last.get(G.OWED_AGES + 4 * t, 0) for t in range(16) if last.get(G.OWED_AGES + 4 * t, 0)}
-    print(f"  owed notes: each track's last one, the blocks it waited: {ages or 'none since power-on'} (at most "
+    print(f"  late notes: each voice's last one, the blocks it waited: {ages or 'none since power-on'} (at most "
           f"{G.OWED_LIFE}; a note that would wait longer is dropped)")
 
 

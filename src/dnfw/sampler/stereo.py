@@ -277,7 +277,27 @@ BUDGET = HOT_L1 + 0x360
 CLAIM_COST = 60_000
 CLAIM_NEED = CLAIM_COST + 666_667 // 16
 BUDGET_UNKNOWN = 0x3FFFFFFF
-assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and BUDGET + 4 <= HOT_L1 + 0x370
+# stereo lane (2026-12-19, t956 on the unit: 8 looping stereo tracks, 195 notes left out in 30 s while SPARE held 16 %):
+# the budget asks the guard too. A claim also needs the guard's room at the voice's turn: LIMIT less how far into the
+# frame the voice began (START - MARK0), its own mono pass (FLOOR_SMP), the R pass (CLAIM_COST) and NEWRES, a FLOOR_SMP
+# for each new note of the block still to come, so a stereo note never pushes a newer note past the guard's limit: it
+# plays mono instead. LIMIT 0 (not measured yet): no room check, as BUDGET_UNKNOWN.
+NEWRES = HOT_L1 + 0x364         # the new notes still to come this block, a FLOOR_SMP each (set at the block's start)
+STMASK = HOT_L1 + 0x368         # bit t: voice t holds a stereo slot (readout)
+FBMASK = HOT_L1 + 0x36C         # bit t: voice t's last stereo note started mono: budget, room or every slot taken (readout)
+CLAIMS = HOT_L1 + 0x370         # stereo notes that took a slot, cumulative (readout)
+REFUSED = HOT_L1 + 0x374        # stereo notes that started mono, cumulative (readout)
+STATUS_WIN = BUDGET              # the readout's window 6: BUDGET .. 16 words (machines.GUARD_WIN_*)
+
+
+def guard_win_base(w: int) -> int:
+    """the DSP address of the readout's window W's first word (machines.GUARD_WIN_*): 0..4 the guard's, 5 the owed
+    notes' ages, 6 STATUS_WIN. (Here, not in live.py: tools/dn2diag.py imports it on a computer without the OS files.)"""
+    from ..perc import guard as G
+    from . import machines as SM
+    assert 0 <= w < SM.GUARD_WINS == 7
+    return {5: G.OWED_AGES, 6: STATUS_WIN}.get(w, G.GUARD + 64 * w)
+assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and REFUSED + 4 <= HOT_L1 + 0x380
 
 
 def laddr(slot: int, t: int) -> int:

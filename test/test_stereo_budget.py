@@ -81,3 +81,70 @@ def test_spare_returning_mid_note_never_widens_it():
         want = f.block(SM.TYPE_OF["ONESHOT"], 60.0, False)
         assert h.mem.get(ST.ANY) == 0
         assert _bits(out) == _bits(want)
+
+
+# -- stereo lane (t956's readings on the unit: the budget asks the guard too) ------------------------------------------
+# room = LIMIT - (START - MARK0) - FLOOR_SMP - CLAIM_COST - NEWRES (the block's other new notes, a FLOOR_SMP each)
+
+def _room(h, began, limit=400_000, others=0):
+    h.mem.put(G.SPARE, 0)                                # the budget unlimited: only the room decides
+    h.mem.put(G.LIMIT, limit)
+    h.mem.put(G.MARK0, 1_000_000)
+    h.mem.put(G.START, 1_000_000 + began)
+    h.other_trigs = others
+
+
+def _fits(others=0, limit=400_000):
+    return limit - G.FLOOR_SMP - ST.CLAIM_COST - G.FLOOR_SMP * bin(others).count("1")
+
+
+def test_room_for_the_r_pass_claims_marks_and_counts():
+    h = _stereo(voice=3)
+    _room(h, _fits())
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.ANY) == 1
+    assert h.mem.get(ST.STMASK) == 1 << 3 and h.mem.get(ST.FBMASK) == 0
+    assert (h.mem.get(ST.CLAIMS), h.mem.get(ST.REFUSED)) == (1, 0)
+
+
+def test_one_cycle_short_of_room_plays_the_mix_bit_for_bit():
+    h, f = _stereo(voice=3), _mono_mix()
+    outs, wants = [], []
+    for b in range(3):
+        _room(h, _fits() + 1)
+        outs.append(h.block(SM.TYPE_OF["ONESHOT"], 60.0, b == 0))
+        wants.append(f.block(SM.TYPE_OF["ONESHOT"], 60.0, b == 0))
+    assert h.mem.get(ST.ANY) == 0 and h.mem.get(ST.STMASK) == 0
+    assert h.mem.get(ST.FBMASK) == 1 << 3 and (h.mem.get(ST.CLAIMS), h.mem.get(ST.REFUSED)) == (0, 1)
+    assert [_bits(o) for o in outs] == [_bits(w) for w in wants]
+
+
+def test_other_new_notes_of_the_block_are_kept_room_for():
+    others = 0b1011_0000_0000                           # three other voices start a note this block
+    h = _stereo()
+    _room(h, _fits(others), others=others)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.ANY) == 1
+    assert h.mem.get(ST.NEWRES) == 3 * G.FLOOR_SMP       # its own reserve off, the others' left
+    h = _stereo()
+    _room(h, _fits(others) + 1, others=others)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.ANY) == 0 and h.mem.get(ST.REFUSED) == 1
+
+
+def test_limit_not_measured_skips_the_room_check():
+    h = _stereo()
+    _room(h, 10 ** 6, limit=0)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.ANY) == 1
+
+
+def test_a_freed_slot_clears_its_voices_stereo_bit():
+    from dnfw.perc.dsl import Prog
+    h = _stereo(voice=5)
+    h.mem.put(G.SPARE, 0)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.STMASK) == 1 << 5
+    h.mem.put(ST.STSL, 0)
+    P._free(Prog("run", mem=h.mem))
+    assert h.mem.get(ST.STMASK) == 0 and h.mem.get(ST.ANY) == 0

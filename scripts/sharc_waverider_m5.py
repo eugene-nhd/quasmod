@@ -3792,7 +3792,7 @@ def step_tdm(init, sound, machines, blocks) -> dict:
         g = SL.guard_window(lambda o: m2.word(r.state, at + o) or 0)   # stereo lane: idle packets' guard words
         if g is not None:
             w, ws = g
-            base = GD.OWED_L1 if w == SM.GUARD_WINS - 1 else GD.GUARD + 64 * w
+            base = SL.guard_win_base(w)
             mem = [(m2.word(r.state, base + 4 * k) or 0) & 0xFFFFFFFF for k in range(SM.GUARD_WIN_WORDS)]
             state["gw"].append((state["b"], w, ws, mem))
 
@@ -3848,7 +3848,7 @@ def step_tdm(init, sound, machines, blocks) -> dict:
     seq = [w for _b, w, _ws, _m in gw]
     diff = sorted({(w, k) for _b, w, ws, m in gw for k in range(SM.GUARD_WIN_WORDS) if ws[k] != m[k]})
     checks["stereo lane (De-Pattern's v0.97): the idle packets carry the guard's words, the windows in turn "
-           "0..5 (5: the owed notes' words), each word as the DSP holds it after the sample machines"] = (
+           "0..6 (5: the owed notes' ages, 6: the stereo budget's words), each word as the DSP holds it after the sample machines"] = (
         ok and len(gw) >= SM.GUARD_WINS and all(b == (a + 1) % SM.GUARD_WINS for a, b in zip(seq, seq[1:]))
         and set(seq) == set(range(SM.GUARD_WINS)) and not diff)
     return {"ok": all(checks.values()), "checks": checks,
