@@ -61,8 +61,8 @@ class Dsp:
 
 
 # 2026-12-15: the FLTR page's envelope the ladder follows (ATK DEC SUS REL, 0..127); the tests' usual one
-FL0 = {"ATK": 0, "DEC": 40, "SUS": 0, "REL": 40}
-FL_SLOTS = {"ATK": P.FL_ATK, "DEC": P.FL_DEC, "SUS": P.FL_SUS, "REL": P.FL_REL}
+FL0 = {"ATK": 0, "DEC": 40, "SUS": 0, "REL": 40, "DEL": 0, "RST": 0}
+FL_SLOTS = {"ATK": P.FL_ATK, "DEC": P.FL_DEC, "SUS": P.FL_SUS, "REL": P.FL_REL, "DEL": P.FL_DEL, "RST": P.FL_RST}
 
 
 def words(**kw) -> dict[str, int]:

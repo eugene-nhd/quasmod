@@ -357,6 +357,9 @@ def note_on(p: Prog) -> None:
     st(p, "nft", 0)
     ld(p, 0, "ev")
     st(p, "ev0", 0)
+    fltr(p, 4, FL_RST)                           # 2026-12-19: RSET on: this trig's attack from 0 ("ea", 0 above: DEL's clock)
+    p.fconst(5, 0.0)
+    p.if_(4, "GT", 5, lambda: st(p, "ev", 5))
     knob(p, 4, "BND")
     kmul(p, 4, 24.0 / 64.0)
     st(p, "bend", 4)
@@ -928,6 +931,7 @@ def _rate(p: Prog, c: str, lo: float, hi: float) -> None:
 # ATK DEC SUS REL, frame slots 71..74), as the A4's ENVF moves both its filters; DEP stays the ladder's amount. Our own
 # ATK DEC SHP are no longer read (3 slots for later). vasynth.env.FltrEnv, its closed forms (stock's AMP law, measured)
 FL_ATK, FL_DEC, FL_SUS, FL_REL = 71, 72, 73, 74
+FL_DEL, FL_RST = 70, 75                         # 2026-12-19: the FLTR page's DEL and RSET
 from .machines import TAU_Q, TAU_KNEE, TAU_SLOPE, TAU_AT_KNEE, ATK_A, ATK_B, FALL_UNDER   # noqa: E402 (the times' laws)
 
 
@@ -981,6 +985,20 @@ def _fall_f4(p: Prog) -> None:
 def envelope(p: Prog) -> None:
     """vasynth.env.FltrEnv.advance: stage 1 rises (a line) to 1, 2 falls to SUS, 3 (let go) falls to 0"""
     def rise():
+        fltr(p, 4, FL_DEL)                       # 2026-12-19: DEL (its law: the attack's [Guessing]): the attack waits
+        p.fconst(5, ATK_B)
+        p.fop(5, 5, "*", 4)
+        kadd(p, 5, ATK_A)
+        p.fop(5, 5, "*", 4)
+        p.fop(5, 5, "*", 4)
+        ld(p, 6, "ea")
+
+        def waiting():
+            kadd(p, 6, BDT)
+            st(p, "ea", 6)
+        p.if_(6, "LT", 5, waiting, attack)
+
+    def attack():
         fltr(p, 4, FL_ATK)
         p.fconst(5, ATK_B)
         p.fop(5, 5, "*", 4)

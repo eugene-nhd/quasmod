@@ -94,13 +94,14 @@ def test_velocity_sets_each_notes_level_at_its_trig():
 
 
 @pytest.mark.parametrize("fl", [dict(ATK=60, DEC=50, SUS=64, REL=60), dict(ATK=0, DEC=10, SUS=25, REL=10),
-                                dict(ATK=100, DEC=90, SUS=127, REL=100)], ids=["slow", "quick", "long"])
+                                dict(ATK=100, DEC=90, SUS=127, REL=100), dict(ATK=8, DEC=50, SUS=64, REL=60, DEL=10)],
+                         ids=["slow", "quick", "long", "delayed"])
 def test_the_ladder_follows_the_fltr_envelope(fl):
     """2026-12-15: the FLTR page's ATK DEC SUS REL move the ladder (DEP its amount), held then let go"""
     v = panel(FRQ=30, RES=60, DEP=40)
     a, _ = B.play(lambda b: v, {0: 48}, 400, off={250}, fl=fl)
     r = B.prototype(lambda b: v, {0: 48}, 400, exact=False, off={250}, fl=fl)
-    assert apart(a, r) < -45
+    assert apart(a, r) < (-42 if fl.get("DEL") else -45)    # (delayed: -43.6, the same envelope; longer at a low cutoff)
 
 
 def test_the_fltr_envelope_holds_its_sustain_and_falls_when_let_go():
@@ -111,6 +112,20 @@ def test_the_fltr_envelope_holds_its_sustain_and_falls_when_let_go():
         d.block(0, B.words(DEP=40), 48.0, b == 0, b == 300, 0, fl)
         seen.append(d.state(0, "ev"))
     assert seen[0] == 1.0 and abs(seen[290] - 64 / 127) < 1e-3 and seen[499] < 0.02 and int(d.state(0, "stage", True)) == 3
+
+
+def test_fltr_del_holds_the_attack_back_and_rset_restarts_it():
+    """2026-12-19: DEL waits (8: 57 ms, 86 blocks) before the attack; RSET on starts a trig's attack from 0, off from where it is"""
+    def run(rst):
+        d, seen = B.Dsp(), []
+        fl = dict(ATK=8, DEC=60, SUS=127, REL=40, DEL=8, RST=rst)
+        for b in range(400):
+            d.block(0, B.words(DEP=40), 48.0, b in (0, 250), False, 0, fl)
+            seen.append(d.state(0, "ev"))
+        return seen
+    on, off = run(1), run(0)
+    assert on[80] == 0.0 and on[100] > 0.0 and on[240] == 1.0
+    assert on[251] == 0.0 and on[330] < 0.5 and off[251] == 1.0 and off[330] == 1.0
 
 
 def test_a_note_let_go_is_not_one_to_slide_from():
