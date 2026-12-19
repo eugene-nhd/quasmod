@@ -84,7 +84,7 @@ def test_spare_returning_mid_note_never_widens_it():
 
 
 # -- stereo lane (t956's readings on the unit: the budget asks the guard too) ------------------------------------------
-# room = LIMIT - (START - MARK0) - NEW_EST - CLAIM_COST - NEWRES (the block's other new notes, a NEW_EST each; t959)
+# room = LIMIT - (START - MARK0) - NEW_EST - CLAIM_COST (t960: the block's other new notes no longer reserved for)
 
 def _room(h, began, limit=400_000, others=0):
     h.mem.put(G.SPARE, 0)                                # the budget unlimited: only the room decides
@@ -95,7 +95,7 @@ def _room(h, began, limit=400_000, others=0):
 
 
 def _fits(others=0, limit=400_000):
-    return limit - ST.NEW_EST - ST.CLAIM_COST - ST.NEW_EST * bin(others).count("1")
+    return limit - ST.NEW_EST - ST.CLAIM_COST
 
 
 def test_room_for_the_r_pass_claims_marks_and_counts():
@@ -119,13 +119,14 @@ def test_one_cycle_short_of_room_plays_the_mix_bit_for_bit():
     assert [_bits(o) for o in outs] == [_bits(w) for w in wants]
 
 
-def test_other_new_notes_of_the_block_are_kept_room_for():
+def test_other_new_notes_of_the_block_are_counted_but_not_reserved_for():
+    """t960 (t959 on the unit: every stereo note refused, short by up to 50k with 135k spare)"""
     others = 0b1011_0000_0000                           # three other voices start a note this block
     h = _stereo()
     _room(h, _fits(others), others=others)
     h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
     assert h.mem.get(ST.ANY) == 1
-    assert h.mem.get(ST.NEWRES) == 3 * ST.NEW_EST       # its own reserve off, the others' left
+    assert h.mem.get(ST.NEWRES) == 3 * ST.NEW_EST       # its own off, the others' counted (readout)
     h = _stereo()
     _room(h, _fits(others) + 1, others=others)
     h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
@@ -161,9 +162,10 @@ def test_the_room_the_check_found_is_kept_for_the_readout():
 
 def test_eight_notes_together_on_t958s_numbers_get_stereo():
     """t958 on the unit: LIMIT ~340k, every voice's note on one block; with a note reserved at its measured cost the
-    first of eight claims if it begins within the first ~140k cycles of the frame (FLOOR_SMP's 30k: within ~84k)"""
+    first of eight claims if it begins within the first ~300k cycles of the frame (t960; FLOOR_SMP's 30k reserve for
+    the other seven: within ~84k)"""
     others = 0xFF & ~(1 << 3)
     h = _stereo(voice=3)
-    _room(h, 120_000, limit=340_000, others=others)
+    _room(h, 290_000, limit=340_000, others=others)
     h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
     assert h.mem.get(ST.CLAIMS) == 1

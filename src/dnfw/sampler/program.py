@@ -4081,8 +4081,9 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
             p.iop(0, 0, "-", 1)
             p.iconst(12, ST.NEW_EST + ST.CLAIM_COST)
             p.iop(0, 0, "-", 12)
-            p.ld(12, ST.NEWRES)
-            p.iop(0, 0, "-", 12)
+            # t960 (t959 on the unit: short by 50,746 with 135k spare): the block's other new notes are not reserved
+            # for. The guard keeps the deadline (no late block in any reading) and cuts the oldest tails first; a
+            # stereo note adds ~3-6k. NEWRES is still counted, for the readout.
             p.st(ST.ROOM, 0)                       # t959: for the readout
             p.ifz(0, "GE", claim, refuse)
         p.ld(0, G.LIMIT)

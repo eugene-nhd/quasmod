@@ -123,8 +123,8 @@ def main():
     tags3 = m.long(lay["smp_st_tags"])
     panel.screen("tag-stereo-again")
     trace.append(["tags", tags0, tags1, tags2, tags3])
-    checks["MONO tag: only on a track set MONO whose sample is stereo"] = (
-        st() == SM.ST_ON_VALUE and tags1 > tags0 and tags3 == tags2)
+    checks["M / S tag: drawn for a stereo sample, both settings"] = (
+        st() == SM.ST_ON_VALUE and tags0 > 0 and tags1 > tags0 and tags3 > tags2)
     checks["no faults"] = not m.m.faults
     ok = all(checks.values())
     (a.out / "stereo-toggle.json").write_text(json.dumps(dict(

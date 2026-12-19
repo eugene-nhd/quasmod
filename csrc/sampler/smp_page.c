@@ -2464,21 +2464,31 @@ int smp_src_on_screen(int track)                /* TRACK's SRC page (1 or 2) is 
  * DT2's Crossfade one day): MONO, at the title bar's right end, dark on its light bar, only on a track set MONO
  * (FUNC + D) whose sample is stereo: the one case where the track plays other than the file */
 int smp_st_tags __attribute__((section(".data"))) = 0;   /* tags drawn (the gate reads it) */
+/* t960 (Eugene: the title bar is the page's name overlay, and its right end holds the tempo): a 3 x 5 letter in the
+ * column right of the SAMP box, at the top row's height (rows 15..19, x 124..126), above the page boxes (rows 32..42),
+ * on both pages: M a stereo sample set MONO, S a stereo sample played STEREO; a mono sample: nothing */
 static u32 st_tag_at __attribute__((section(".data"))) = 0;      /* the draw (wr_draws + 1) whose page asked for it */
-static void st_tag(void *c, int slot)           /* the page asks: the stock title bar is drawn after it */
+static int st_tag_m __attribute__((section(".data"))) = 0;
+static void st_tag(void *c, int slot)           /* the page asks; drawn after the stock screen (page.c) */
 {
     extern int smp_slot_fmt(int k);
     (void)c;
-    if (slot > 0 && smp_slot_fmt(slot - 1) == 2 && smp_st_mono(UI_TRACK))
+    if (slot > 0 && smp_slot_fmt(slot - 1) == 2) {
         st_tag_at = wr_draws + 1u;
+        st_tag_m = smp_st_mono(UI_TRACK);
+    }
 }
 
-void smp_st_tag_draw(void *c)                   /* page.c, after the stock screen: over its title bar */
+void smp_st_tag_draw(void *c)                   /* page.c, after the stock screen */
 {
+    static const u8 M[5] = {5, 7, 7, 5, 5}, S[5] = {3, 4, 2, 1, 6};   /* rows, bit 2 the left column */
     if (st_tag_at != wr_draws + 1u)
         return;
-    ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, 104, 55, 125, 62, 0);   /* y from the bottom: the */
-    LABEL(c, 115, 56, "%s", "MONO");            /* title bar is 54..63 (picker_title's text at 56) */
+    const u8 *g = st_tag_m ? M : S;
+    for (int r = 0; r < 5; r++)
+        for (int k = 0; k < 3; k++)
+            if (g[r] & (4 >> k))
+                on(c, 124 + k, 63 - (15 + r)); /* y from the bottom */
     smp_st_tags++;
 }
 
