@@ -75,7 +75,9 @@ STATE_DM, STATE_BYTES = 0x2DDE00, 0x380      # save area, PERC's scratch, idle_l
 # 0x200fa000..0x200fdfff; the I-cache (enabled by the startup, docs/waverider-dsp-silence.md)
 # serves it. Its voices' state and scratch stay in L1, its tables in DDR.
 PERC_L2_LOAD = 0x200C0000
-PERC_L2_SPAN = 0x26000                       # 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
+# stereo lane (2026-12-19, owner: reallocate the areas): quasmod's front door is 2 KB (step 3), so its span is 8 KB;
+# the sample machines take the room after it (SMP_L2_LOAD), all of it where code has run on units (PERC v0.17..t29)
+PERC_L2_SPAN = 0x2000                        # 8 KB (stereo lane, 2026-12-19); before: 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
 # 0.648-t17: it ends at 0x200e6000, inside 0x200e4000..0x200ea000, where the sample machines' code ran on units
 # v0.59..v0.73, and below _check_l2's ceiling (64 KB under the non-cacheable window)
 PERC_SW = 0xB80000 + (PERC_L2_LOAD - 0x20000000) // 2       # 0xbe0000
@@ -112,9 +114,11 @@ MD_DELAY_DDR = 0x82200000                    # 16 slots x core.PI_DELAY_STRIDE
 # moves below PERC, to 0x200b8000 (32 KB), after this fork's stereo state and MFX2Z.
 # PERC starts at 0x200c0000; keep 64 KB clear of the stock image as _check_l2
 # asks. 0x200e4000..0x200ea000, where it was, is free. ON THE UNIT: the first build with code there.
-SMP_L2_LOAD = 0x200B8000                     # (PERC_L2_LOAD + PERC_L2_SPAN = 0x200e4000 v0.59..v0.73)
-SMP_L2_SPAN = 0x8000                         # stereo: 32 KB (24 KB v0.28..v0.73)
-SMP_SW = 0xB80000 + (SMP_L2_LOAD - 0x20000000) // 2          # 0xbdc000 (FR-02)
+# stereo lane (2026-12-19): after the front door's 8 KB, 64 KB (pvmix in its last 1 KB); 0x200b8000..0x200c0000,
+# where it was, goes to stereo.py's R pass (its data ends at PERC_L2_LOAD); 0x200d2000..0x200e6000 (80 KB) is free
+SMP_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN    # 0x200c2000 (stereo lane; 0x200b8000 FR-02..1.0-t2; 0x200e4000 v0.59..v0.73)
+SMP_L2_SPAN = 0x10000                        # 64 KB (stereo lane; 32 KB FR-02..1.0-t2, 24 KB v0.28..v0.73)
+SMP_SW = 0xB80000 + (SMP_L2_LOAD - 0x20000000) // 2          # 0xbe1000 (stereo lane; 0xbdc000 FR-02)
 PVMIX_L2_LOAD = SMP_L2_LOAD + SMP_L2_SPAN - 0x400           # v0.25: pvmix.asm (wr_pvmix)
 PVMIX_SW = 0xB80000 + (PVMIX_L2_LOAD - 0x20000000) // 2
 SMP_STATE_DM, SMP_STATE_STRIDE = 0x2DEF00, 128  # 16 voices x 128 bytes (v0.15)
@@ -230,7 +234,7 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # 0.648-t18: mfx2e.asm (wr_m2e_eqs, MNM DLY's EQ and SRR: dnfw.mfx2.program.eqs_program), a leaf subroutine of
 # mfx2.asm's (whose span had 1,182 bytes left), right after PERC's span: in 0x200e4000..0x200ea000, where the sample
 # machines' code ran on units v0.59..v0.73, below _check_l2's ceiling
-MFX2E_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN   # 0x200e6000
+MFX2E_L2_LOAD = 0x200E6000                   # (quasmod step 4: the effects are out; kept as it was, not emitted)
 MFX2E_L2_SPAN = 0x1000
 MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
 # lp0.asm (lp0_cmd, the fast link's receiver: csrc/lp0, dnfw.sampler.fastlink); its words in the

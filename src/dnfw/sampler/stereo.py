@@ -124,7 +124,7 @@ CODE_L2 = 0x200B0400  # FR-02: after this fork's MFX2Z; upstream address overlap
 CODE_SW = 0xB80000 + (CODE_L2 - 0x20000000) // 2
 # stereo lanes: the data is what it holds (R's columns, no LPOST), ending where it did (0x200B7BC0); the code
 # has the rest of the span (FR-02's DATA_L2 was 0x200B3A00, 0x41C0 bytes)
-DATA_END = 0x200B7BC0
+DATA_END = 0x200C0000          # stereo lane (2026-12-19): up to the front door, the sample machines' old room (was 0x200B7BC0)
 DATA_BYTES = (0x1180 + SLOTS * (1 << 11) + 16 + 16 * SLOTS + 0x3F) & ~0x3F
 DATA_L2 = DATA_END - DATA_BYTES
 # Hot bookkeeping is in the already zero-filled L1 gap after MFX2's per-block
@@ -236,7 +236,7 @@ assert DMEM + 4 * SLOTS * 16 <= HOT_L1 + 0x480 and len(DIDX) <= 16
 assert SNAP_POST + 4 * 48 <= RST
 RING_STATE = RARGS + 16             # 16 bytes per slot: low, band, valid, spare
 assert RING_STATE + 16 * SLOTS <= DATA_L2 + DATA_BYTES
-assert DATA_L2 + DATA_BYTES <= 0x200B8000
+assert DATA_L2 + DATA_BYTES <= 0x200C0000          # the front door's code (dsp.PERC_L2_LOAD)
 
 SAVED = [f"R{r}" for r in range(16)] + ["I0", "I1", "I3", "I4"]
 STATUS = ("ASTATX", "ASTATY", "STKYX", "STKYY")

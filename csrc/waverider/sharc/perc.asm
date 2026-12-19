@@ -566,6 +566,6 @@ wr_pk_else_48.:
       R12 = 0x1;
       R0 = R12 + R0;
       DM(0x200a7a00) = R0;
-      JUMP 0xbdc000;                    // smp.asm's wr_smp, then PING (which restores)
+      JUMP 0xbe1000;                    // smp.asm's wr_smp, then PING (which restores)
 .wr_perc..end:
       .type wr_perc.,STT_FUNC;

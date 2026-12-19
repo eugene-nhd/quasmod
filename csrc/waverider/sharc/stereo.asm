@@ -224,7 +224,7 @@ wr_st_c2.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0xa, I0) = R2;                 // the body's own word, into R's column
@@ -475,7 +475,7 @@ wr_st_c5.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x0, I0) = R2;                 // the body's own word, into R's column
@@ -485,7 +485,7 @@ wr_st_c5.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x1, I0) = R2;                 // the body's own word, into R's column
@@ -736,7 +736,7 @@ wr_st_c8.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x0, I0) = R2;                 // the body's own word, into R's column
@@ -746,7 +746,7 @@ wr_st_c8.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x1, I0) = R2;                 // the body's own word, into R's column
@@ -841,7 +841,7 @@ wr_st_c9.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x0, I0) = R2;                 // the body's own word, into R's column
@@ -851,7 +851,7 @@ wr_st_c9.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x1, I0) = R2;                 // the body's own word, into R's column
@@ -946,7 +946,7 @@ wr_st_c10.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0xa, I0) = R2;                 // the body's own word, into R's column
@@ -1587,7 +1587,7 @@ wr_st_c18.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0xa, I0) = R2;                 // the body's own word, into R's column
@@ -2462,7 +2462,7 @@ wr_st_c29.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0xa, I0) = R2;                 // the body's own word, into R's column
@@ -2947,7 +2947,7 @@ wr_st_c35.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x0, I0) = R2;                 // the body's own word, into R's column
@@ -2957,7 +2957,7 @@ wr_st_c35.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x1, I0) = R2;                 // the body's own word, into R's column
@@ -3130,7 +3130,7 @@ wr_st_c37.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x0, I0) = R2;                 // the body's own word, into R's column
@@ -3140,7 +3140,7 @@ wr_st_c37.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I0 = R13;
       DM(0x1, I0) = R2;                 // the body's own word, into R's column
@@ -3329,7 +3329,7 @@ wr_st_nb12.:
       I1 = R0;
       R12 = DM(0x2e2004);
       R12 = LSHIFT R12 BY 7;
-      R13 = 0x200b6080;
+      R13 = 0x200be4c0;
       R13 = R13 + R12;
       I3 = R13;
       R15 = 32;
@@ -3470,7 +3470,7 @@ wr_st_notcomb.:
       I1 = R0;
       R12 = DM(0x2e2004);
       R12 = LSHIFT R12 BY 7;
-      R13 = 0x200b6080;
+      R13 = 0x200be4c0;
       R13 = R13 + R12;
       I3 = R13;
       R15 = 32;
@@ -3487,11 +3487,11 @@ wr_st_rargs.:
       R12 = LSHIFT R12 BY 11;
       R13 = DM(0x2e2018);
       R12 = R12 + R13;
-      R13 = 0x200b6b80;
+      R13 = 0x200befc0;
       R13 = R13 + R12;
       I1 = R13;
       R0 = I1;
-      DM(0x200b7b80) = R0;
+      DM(0x200bffc0) = R0;
       R14 = DM(0x2e2004);
       R12 = LSHIFT R14 BY 2;
       R13 = 0x2e2050;
@@ -3505,7 +3505,7 @@ wr_st_rargs.:
       R3 = DM(0, I1);                   // the voice's block
       R12 = DM(0x2e2004);
       R12 = LSHIFT R12 BY 7;
-      R13 = 0x200b6080;
+      R13 = 0x200be4c0;
       R13 = R13 + R12;
       I3 = R13;
       R1 = I3;                          // R's block
@@ -3515,14 +3515,14 @@ wr_st_rargs.:
       R0 = R1;
 .GLOBAL wr_st_ra8.;
 wr_st_ra8.:
-      DM(0x200b7b84) = R0;
+      DM(0x200bffc4) = R0;
       R0 = DM(0x2e2230);                // R12 as called
       COMP(R0, R3);
       IF NE JUMP 0xbd9d03;                   // -> wr_st_ra12.
       R0 = R1;
 .GLOBAL wr_st_ra12.;
 wr_st_ra12.:
-      DM(0x200b7b88) = R0;
+      DM(0x200bffc8) = R0;
       DM(0x2e2008) = I7;
       R2 = DM(6, I6);
       DM(I7, M7) = R2;
@@ -3539,15 +3539,15 @@ wr_st_ra12.:
       R1 = DM(0x2e2204);
       R2 = DM(0x2e2208);
       R3 = DM(0x2e220c);
-      R4 = DM(0x200b7b80);
+      R4 = DM(0x200bffc0);
       R5 = DM(0x2e2214);
       R6 = DM(0x2e2218);
       R7 = DM(0x2e221c);
-      R8 = DM(0x200b7b84);
+      R8 = DM(0x200bffc4);
       R9 = DM(0x2e2224);
       R10 = DM(0x2e2228);
       R11 = DM(0x2e222c);
-      R12 = DM(0x200b7b88);
+      R12 = DM(0x200bffc8);
       R13 = DM(0x2e2234);
       R14 = DM(0x2e2238);
       R15 = DM(0x2e223c);
@@ -3592,7 +3592,7 @@ wr_st_after.:
       I1 = R0;
       R12 = DM(0x2e2004);
       R12 = LSHIFT R12 BY 7;
-      R13 = 0x200b6280;
+      R13 = 0x200be6c0;
       R13 = R13 + R12;
       I3 = R13;
       R15 = 32;
@@ -3689,7 +3689,7 @@ wr_st_smid.:
       I4 = R13;
       R0 = DM(0, I4);
       I4 = R0;                          // the voice's block
-      R0 = 0x200b6680;
+      R0 = 0x200beac0;
       I3 = R0;
       R1 = 0x3f800000;
       R15 = 32;
@@ -3712,7 +3712,7 @@ wr_st_md_next0.:
       I4 = R13;
       R0 = DM(0, I4);
       I4 = R0;                          // the voice's block
-      R0 = 0x200b6700;
+      R0 = 0x200beb40;
       I3 = R0;
       R1 = 0x3f800000;
       R15 = 32;
@@ -3789,7 +3789,7 @@ wr_st_k4db.:
       R0 = DM(0, I1);
       COMP(R0, R2);
       IF NE JUMP 0xbd9f67;                   // -> wr_st_k4db_n0.
-      R0 = 0x200b6080;
+      R0 = 0x200be4c0;
       I3 = R0;
       R1 = 0x3fcade01;
       R15 = 32;
@@ -3813,7 +3813,7 @@ wr_st_k4db_n0.:
       R0 = DM(0, I1);
       COMP(R0, R2);
       IF NE JUMP 0xbd9f92;                   // -> wr_st_k4db_n1.
-      R0 = 0x200b6100;
+      R0 = 0x200be540;
       I3 = R0;
       R1 = 0x3fcade01;
       R15 = 32;
@@ -3890,7 +3890,7 @@ wr_st_kx16.:
       R0 = DM(0, I1);
       COMP(R0, R2);
       IF NE JUMP 0xbda03c;                   // -> wr_st_kx16_n0.
-      R0 = 0x200b6080;
+      R0 = 0x200be4c0;
       I3 = R0;
       R1 = 0x41800000;
       R15 = 32;
@@ -3914,7 +3914,7 @@ wr_st_kx16_n0.:
       R0 = DM(0, I1);
       COMP(R0, R2);
       IF NE JUMP 0xbda067;                   // -> wr_st_kx16_n1.
-      R0 = 0x200b6100;
+      R0 = 0x200be540;
       I3 = R0;
       R1 = 0x41800000;
       R15 = 32;
@@ -3991,7 +3991,7 @@ wr_st_kd16.:
       R0 = DM(0, I1);
       COMP(R0, R2);
       IF NE JUMP 0xbda111;                   // -> wr_st_kd16_n0.
-      R0 = 0x200b6080;
+      R0 = 0x200be4c0;
       I3 = R0;
       R1 = 0x3d800000;
       R15 = 32;
@@ -4015,7 +4015,7 @@ wr_st_kd16_n0.:
       R0 = DM(0, I1);
       COMP(R0, R2);
       IF NE JUMP 0xbda13c;                   // -> wr_st_kd16_n1.
-      R0 = 0x200b6100;
+      R0 = 0x200be540;
       I3 = R0;
       R1 = 0x3d800000;
       R15 = 32;
@@ -4097,11 +4097,11 @@ wr_st_span.:
       I4 = R13;
       R0 = DM(0, I4);
       I4 = R0;                          // the voice's block: the second ramp
-      R0 = 0x200b6280;
+      R0 = 0x200be6c0;
       I1 = R0;                          // L as the amp left it
-      R0 = 0x200b6080;
+      R0 = 0x200be4c0;
       I3 = R0;                          // R
-      R0 = 0x200b6680;
+      R0 = 0x200beac0;
       I0 = R0;                          // the first ramp
       R15 = 32;
 .GLOBAL wr_st_pn_s0.;
@@ -4129,7 +4129,7 @@ wr_st_pn_s0.:
       R13 = R13 + R12;
       I3 = R13;
       R6 = DM(0, I3);                   // F6: its step a sample
-      R0 = 0x200b6080;
+      R0 = 0x200be4c0;
       I1 = R0;                          // R, as it goes on
       R12 = LSHIFT R14 BY 8;
       R13 = 0x257f68;
@@ -4167,11 +4167,11 @@ wr_st_pn_next0.:
       I4 = R13;
       R0 = DM(0, I4);
       I4 = R0;                          // the voice's block: the second ramp
-      R0 = 0x200b6300;
+      R0 = 0x200be740;
       I1 = R0;                          // L as the amp left it
-      R0 = 0x200b6100;
+      R0 = 0x200be540;
       I3 = R0;                          // R
-      R0 = 0x200b6700;
+      R0 = 0x200beb40;
       I0 = R0;                          // the first ramp
       R15 = 32;
 .GLOBAL wr_st_pn_s1.;
@@ -4199,7 +4199,7 @@ wr_st_pn_s1.:
       R13 = R13 + R12;
       I3 = R13;
       R6 = DM(0, I3);                   // F6: its step a sample
-      R0 = 0x200b6100;
+      R0 = 0x200be540;
       I1 = R0;                          // R, as it goes on
       R12 = LSHIFT R14 BY 8;
       R13 = 0x257f68;
@@ -4427,7 +4427,7 @@ wr_stroute0_else_9.:
       I4 = R13;
       R0 = DM(0, I4);
       I4 = R0;
-      R0 = 0x200b6080;
+      R0 = 0x200be4c0;
       I1 = R0;
       R2 = 0x413a068e;
       R6 = 0x0;
@@ -4531,7 +4531,7 @@ wr_stroute1_else_9.:
       I4 = R13;
       R0 = DM(0, I4);
       I4 = R0;
-      R0 = 0x200b6100;
+      R0 = 0x200be540;
       I1 = R0;
       R2 = 0x413a068e;
       R6 = 0x0;
