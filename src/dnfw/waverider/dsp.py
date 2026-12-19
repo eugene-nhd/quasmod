@@ -401,6 +401,11 @@ def spans() -> list[tuple[str, int, bytes]]:
         # PING_T_DM is still RING MOD scratch despite its historical name.
         if not (PING_CODE_DM + len(obj["ping"]) + 64 <= ST.HOT_L1 < ST.HOT_L1 + ST.HOT_BYTES <= MFX_SCRATCH_DM):
             raise DspError("stereo hot L1 state overlaps the shared-tail code")   # quasmod 1.0: no effects' words
+        # stereo lane (2026-12-19): the per-slot lists in the effects' old L1, after RING MOD's scratch (its words,
+        # 32 floats at +0x40, 16 costs at +0xc0: to +0x100) and before its state; inside ping.asm's zero padding
+        if not (MFX_SCRATCH_DM + 0x100 <= ST.SLOT_L1 < ST.SLOT_L1 + ST.SLOT_BYTES <= MFX_STATE_DM
+                and ST.SLOT_L1 + ST.SLOT_BYTES <= REGION[1]):
+            raise DspError("stereo slot lists overlap RING MOD's scratch or state")
     raw = [
         ("the region's start (was the routed blocks; quasmod 1.0: no routing)", REGION[0], b""),
         ("state: save area, PERC scratch, idle_load's counters (zeros)", STATE_DM, bytes(STATE_BYTES)),

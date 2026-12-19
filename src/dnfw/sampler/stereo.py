@@ -116,8 +116,8 @@ if len(DIDX) > 15:                 # 15: any other call found on the block at ru
 # block on entry with what the last wrapper left (LLAST) and scales R the same.
 CONSTS = (0x3FCADE01, 0x41800000, 0x3D800000)     # +4 dB (sw 0x1c948c), 16.0, 1/16
 GAIN = CONSTS[0]
-SLOTS = 4                        # stereo voices at most (stereo lane, 2026-12-19: Eugene, raise it, with the budget below;
-                                 # 4 is what the hot tables hold; B3: 2, Eugene 2026-12-17: 1-2 stereo tracks)
+SLOTS = 8                        # stereo voices at most (stereo lane, 2026-12-19: Eugene, raise it, with the budget below;
+                                 # the per-slot lists sized by SLOTS (SLOT_L1, the L2 blocks); B3: 2, Eugene 2026-12-17: 1-2)
 BLOCK = 32                       # samples a block
 
 # FR-02 placement: preserves this fork's FX code; this relocation awaits the M4 gate.
@@ -126,7 +126,17 @@ CODE_SW = 0xB80000 + (CODE_L2 - 0x20000000) // 2
 # stereo lanes: the data is what it holds (R's columns, no LPOST), ending where it did (0x200B7BC0); the code
 # has the rest of the span (FR-02's DATA_L2 was 0x200B3A00, 0x41C0 bytes)
 DATA_END = 0x200C0000          # stereo lane (2026-12-19): up to the front door, the sample machines' old room (was 0x200B7BC0)
-DATA_BYTES = (0x1180 + SLOTS * (1 << 11) + 16 + 16 * SLOTS + 0x3F) & ~0x3F
+# stereo lane (2026-12-19): the per-slot blocks sized by SLOTS (4 fitted 0x200 each before), offsets from DATA_L2
+_BLK = 128 * SLOTS                                     # a 32-float block a slot
+_O_RBLK = 0x680
+_O_LAMP = _O_RBLK + _BLK
+_O_LLAST = _O_LAMP + _BLK
+_O_R1RAMP = _O_LLAST + _BLK
+_O_RDEC = _O_R1RAMP + _BLK
+_O_SNAP_PRE = _O_RDEC + ((48 * SLOTS + 0xFF) & ~0xFF)  # 12 decimator words a slot (program.DEC_STRIDE)
+_O_SNAP_POST = _O_SNAP_PRE + 0x100
+_O_RST = _O_SNAP_POST + 0x100
+DATA_BYTES = (_O_RST + SLOTS * (1 << 11) + 16 + 16 * SLOTS + 0x3F) & ~0x3F
 DATA_L2 = DATA_END - DATA_BYTES
 # Hot bookkeeping is in the already zero-filled L1 gap after MFX2's per-block
 # words and before the still-active RING MOD scratch at 0x2e2500. The audio
@@ -158,17 +168,21 @@ STSL = HOT_L1 + 0x3C            # the slot of the voice being rendered (-1: none
 STMIX = HOT_L1 + 0x40           # 1: its L run read the mix (a new stereo note), run again
 STCTR = HOT_L1 + 0x44           # a loop counter
 STPASS = HOT_L1 + 0x48          # stereo_voice's pass: 0 first, 1 L again, 2 R; 3 done (4, 5: next is R, L again)
-VOICE = HOT_L1 + 0x50           # [slot]: the voice
-DUP = HOT_L1 + 0x60             # [slot]: test mode, R's block is L's as rendered
-MONO = HOT_L1 + 0x70            # [slot]: this block, R is L from here on (an unrecognised change)
-LADDR = HOT_L1 + 0x100          # [slot][stage]: cached stock state address, zero for every free slot
+# stereo lane (2026-12-19): the per-slot lists in SLOT_L1, the L1 the effects' scratch and state left (quasmod step 4a;
+# 0x2e2600..0x2e3b00: after RING MOD's scratch, before its state, dsp.MFX_STATE_DM), sized by SLOTS
+SLOT_L1 = 0x2E2600
+VOICE = SLOT_L1                 # [slot]: the voice
+DUP = VOICE + 4 * SLOTS         # [slot]: test mode, R's block is L's as rendered
+MONO = DUP + 4 * SLOTS          # [slot]: this block, R is L from here on (an unrecognised change)
+LADDR = MONO + 4 * SLOTS         # [slot][stage]: cached stock state address, zero for every free slot
 SAVE_IN = HOT_L1 + 0x200        # R0..R15 and I0, I1, I3, I4 as the body called
 SAVE_OUT = HOT_L1 + 0x280       # the same, as L's call returned
 SAVE_SUM = HOT_L1 + 0x300       # the sum hooks' register save
 RING_CUR = HOT_L1 + 0x358       # right ring-filter state address during a pass
 INJ_SLOT = HOT_L1 + 0x35C       # stereo slot of the target of the current injection
-TAIL = HOT_L1 + 0x370           # [slot]: previous post-chain L or R block had nonzero output
-DMEM = HOT_L1 + 0x380           # [slot][stage]: the last scale recognised (0 none, j: CONSTS[j - 1]); unused since B3b
+TAIL = LADDR + 4 * SLOTS * 13    # [slot]: previous post-chain L or R block had nonzero output (13: len(TABLES), below)
+DMEM = TAIL + 4 * SLOTS          # [slot][stage]: the last scale recognised (0 none, j: CONSTS[j - 1]); unused since B3b
+SLOT_BYTES = DMEM + 64 * SLOTS - SLOT_L1
 # B4 (stereo lanes): one pass reads both channels (render's machines: ONESHOT, REPITCH, GRID); in DMEM's old place
 DUAL = HOT_L1 + 0x380           # 1: this pass may read both channels (the voice holds a slot)
 DUSED = HOT_L1 + 0x384          # 1: render read both channels this pass (no R pass follows)
@@ -178,20 +192,20 @@ DL = HOT_L1 + 0x390             # L's decimated sample, held while R's is made
 DROUT = HOT_L1 + 0x394          # R's next output word (RBLK[slot])
 DRDEC = HOT_L1 + 0x398          # R's decimator words (RDEC[slot])
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
-RBLK = DATA_L2 + 0x680           # [slot]: R's block, 32 float32
-LAMP = DATA_L2 + 0x880           # [slot]: L's block as the amp left it (the post-amp ramps, below)
-LLAST = DATA_L2 + 0xA80          # [slot]: L's block as the last wrapper left it
-R1RAMP = DATA_L2 + 0xC80         # [slot]: the first post-amp ramp (from the hook between the two)
-RDEC = DATA_L2 + 0xE80           # [slot]: R's decimator history (12 words)
-SNAP_PRE = DATA_L2 + 0xF80       # the voice's own words before its L run (48 words)
-SNAP_POST = DATA_L2 + 0x1080     # ... and after it
+RBLK = DATA_L2 + _O_RBLK         # [slot]: R's block, 32 float32
+LAMP = DATA_L2 + _O_LAMP         # [slot]: L's block as the amp left it (the post-amp ramps, below)
+LLAST = DATA_L2 + _O_LLAST       # [slot]: L's block as the last wrapper left it
+R1RAMP = DATA_L2 + _O_R1RAMP     # [slot]: the first post-amp ramp (from the hook between the two)
+RDEC = DATA_L2 + _O_RDEC         # [slot]: R's decimator history (12 words)
+SNAP_PRE = DATA_L2 + _O_SNAP_PRE  # the voice's own words before its L run (48 words)
+SNAP_POST = DATA_L2 + _O_SNAP_POST  # ... and after it
 ONE = 0x3F800000                 # 1.0
 
 MID_SITE, MID_STOCK = 0x1C9A3A, "R1 = 0x4f800000;"            # between the two ramp loops
 OFF = [ROFF[t] for t in TABLE_OF]   # each wrapper's table's offset in a slot's R columns
 STATE_BYTES = sum(TABLE_BYTES)
 SLOT_STRIDE = RSLOT
-RST = DATA_L2 + 0x1180           # [slot]: R's columns, RSLOT apart
+RST = DATA_L2 + _O_RST           # [slot]: R's columns, RSLOT apart
 LPOST = RST + SLOTS * SLOT_STRIDE   # (no longer used: the end of R's columns)
 RARGS = LPOST                    # R's call: R4, R8, R12
 
@@ -232,8 +246,8 @@ VOICE_BLOCK = 0x254A60
 SUM_GAIN, SUM_STEP = 0x413A068E, 0x3EC006C4
 
 assert STATE_BYTES <= SLOT_STRIDE and RARGS + 16 <= DATA_L2 + DATA_BYTES
-assert LADDR + 4 * SLOTS * len(TABLES) <= SAVE_IN
-assert DMEM + 4 * SLOTS * 16 <= HOT_L1 + 0x480 and len(DIDX) <= 16
+assert len(TABLES) == 13 and LADDR + 4 * SLOTS * len(TABLES) <= TAIL
+assert DMEM + 4 * SLOTS * 16 == SLOT_L1 + SLOT_BYTES and SLOT_L1 + SLOT_BYTES <= 0x2E3B00 and len(DIDX) <= 16
 assert SNAP_POST + 4 * 48 <= RST
 RING_STATE = RARGS + 16             # 16 bytes per slot: low, band, valid, spare
 assert RING_STATE + 16 * SLOTS <= DATA_L2 + DATA_BYTES
@@ -252,7 +266,7 @@ def frame_status(at: int) -> int:
     return SUM_STATUS if at == SAVE_SUM else at + 20 * 4
 
 
-assert SAVE_SUM + 4 * len(SAVED) <= TAIL and TAIL + 4 * SLOTS <= DMEM
+assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and TAIL + 4 * SLOTS <= DMEM
 # stereo lane (2026-12-19, owner: "raise the limit, assuming we have a way to handle DSP overload"): a stereo note takes
 # a slot only in its first block and only if the time left covers its R pass; else it plays its mix (mono) to its end.
 # BUDGET: at each block's start the guard's SPARE (the last frame's time after its busy stretch, perc.guard.frame_spare;
@@ -263,7 +277,7 @@ BUDGET = HOT_L1 + 0x360
 CLAIM_COST = 60_000
 CLAIM_NEED = CLAIM_COST + 666_667 // 16
 BUDGET_UNKNOWN = 0x3FFFFFFF
-assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and BUDGET + 4 <= TAIL
+assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and BUDGET + 4 <= HOT_L1 + 0x370
 
 
 def laddr(slot: int, t: int) -> int:
