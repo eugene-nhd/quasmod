@@ -143,8 +143,6 @@ _Static_assert(0x1000u + POOL_SLOTS * OVERVIEW_W <= 0x5000u && 0x5000u + POOL_SL
 #define ENV ((u32 *)(SMP_MIRROR + 0x68000u))
 #define HIRES_W 1024u
 #define HIRES ((u8 *)(SMP_MIRROR + 0x78000u))
-#define WINDOW_LOW ((signed char *)(SMP_MIRROR + 0x78400u))
-#define WINDOW_HIGH ((signed char *)(SMP_MIRROR + 0x79400u))
 #define SLICE_LOW ((signed char *)(SMP_MIRROR + 0x7A400u))
 #define SLICE_HIGH ((signed char *)(SMP_MIRROR + 0x7C400u))
 #define FULL_LOW ((signed char *)(SMP_MIRROR + 0x7E400u))
@@ -2023,9 +2021,6 @@ static int an_peak D_ = 0;                     /* signed 8-bit full-sample peak,
 /* Viewport requests use the same bounded, serial +Drive poll as the overview.
  * A partial or failed request is never published; drawing falls back to the
  * complete full-sample signed cache until the requested window is complete. */
-static int wave_state D_ = 0, wave_slot D_ = -1, wave_tries D_ = 0;
-static u32 wave_start D_ = 0, wave_span D_ = 0, wave_lo D_ = 0, wave_hi D_ = 0, wave_at D_ = 0;
-static struct slc_peak_cursor wave_cursor D_;
 #define AN_TRIES 8
 
 /* Reloads and replacement writes can leave identical directory descriptors.
@@ -2033,14 +2028,12 @@ static struct slc_peak_cursor wave_cursor D_;
 static void analyse_drop(int slot)
 {
     extern void slc_sample_replaced(int k);
-    extern void smp_trim_view_replaced(int k);
     slc_sample_replaced(slot);
-    smp_trim_view_replaced(slot);
     if (slot >= 0 && slot != an_slot) return;
     extern int smp_overlay_dirty;
-    if (an_state || wave_state || src_wait_slot >= 0) smp_overlay_dirty = 1;
-    an_state = wave_state = 0;
-    an_slot = wave_slot = src_wait_slot = -1;
+    if (an_state || src_wait_slot >= 0) smp_overlay_dirty = 1;
+    an_state = 0;
+    an_slot = src_wait_slot = -1;
 }
 
 static void analyse_drop_range(u32 lo, u32 hi)
@@ -2127,8 +2120,6 @@ int smp_analyse(int k)
     if (!n || !i16 || up_bytes || an_state == 1 || !store_ok())
         return -1;
     an_slot = k;
-    wave_state = 0;
-    wave_slot = -1;
     an_lo = le32(ENTRY(k)) - SMP_POOL_DDR;
     an_fb = FRAME_BYTES(ENTRY(k)[12]);
     an_hi = an_lo + an_fb * n;
@@ -2242,93 +2233,10 @@ const signed char *smp_hires_low(void) { return SLICE_LOW; }
 const signed char *smp_hires_high(void) { return SLICE_HIGH; }
 int smp_wave_scale(void) { return an_peak ? an_peak : 127; }
 
-/* Return complete cache metadata and schedule a finer view when necessary.
- * This runs on the UI thread, as does analyse_poll: requests cannot race reads.
- * Replacing a pending request discards its partial data and retries counter. */
-int smp_wave_view(int k, u32 start, u32 span, const signed char **low,
-                  const signed char **high, u32 *cache_start, u32 *cache_frames, u32 *columns)
-{
-    if (an_state != 2 || an_slot != k || !span) return 0;
-    u32 frames = (an_hi - an_lo) / an_fb;
-    if (start >= frames) return 0;
-    if (span > frames - start) span = frames - start;
-    *low = SLICE_LOW; *high = SLICE_HIGH;
-    *cache_start = 0; *cache_frames = frames; *columns = SLC_PEAK_COLUMNS;
-    /* Whole view already has more than enough columns; retain the analysed
-     * overview and avoid a redundant whole-file read. */
-    if (!start && span == frames) {
-        wave_state = 0;
-        if (frames >= SLC_WINDOW_COLUMNS) {
-            *low = FULL_LOW; *high = FULL_HIGH;
-            *columns = SLC_WINDOW_COLUMNS;
-        }
-        return 1;
-    }
-    if (span < SLC_WINDOW_COLUMNS) return 1;   /* shorter-than-screen views reuse exact frame bins */
-    if (wave_slot != k || wave_start != start || wave_span != span || !wave_state) {
-        wave_slot = k; wave_start = start; wave_span = span;
-        wave_lo = an_lo + an_fb * start;
-        wave_hi = wave_lo + an_fb * span;
-        wave_at = wave_lo & ~511u;
-        wave_tries = 0;
-        for (u32 i = 0; i < SLC_WINDOW_COLUMNS; i++) {
-            WINDOW_LOW[i] = 127;
-            WINDOW_HIGH[i] = -128;
-        }
-        slc_pixel_cursor_reset(&wave_cursor, span);
-        wave_state = 1;
-    }
-    if (wave_state == 2) {
-        *low = WINDOW_LOW; *high = WINDOW_HIGH;
-        *cache_start = start; *cache_frames = span; *columns = SLC_WINDOW_COLUMNS;
-    }
-    return 1;
-}
-
-int smp_wave_view_failed(int k, u32 start, u32 span)
-{
-    return wave_state == -1 && wave_slot == k && wave_start == start && wave_span == span;
-}
-
-void smp_wave_view_cancel(void)
-{
-    /* A complete read remains reusable until another viewport is requested. */
-    if (wave_state != 2)
-        wave_state = 0;
-}
-
-static void wave_poll(void)
-{
-    if (wave_state != 1) return;
-    if (an_state != 2 || an_slot != wave_slot) { wave_state = 0; return; }
-    u32 n = wave_hi - wave_at;
-    if (n > CHUNK) n = CHUNK;
-    n = (n + 511u) & ~511u;
-    if (image_read(wave_at, n, STAGE(3)) != 0) {
-        if (++wave_tries >= AN_TRIES) wave_state = -1;
-        return;
-    }
-    wave_tries = 0;
-    for (u32 x = wave_at; x + an_fb <= wave_at + n; x += an_fb) {
-        if (x < wave_lo || x + an_fb > wave_hi) continue;
-        int v = (short)(STAGE(3)[x - wave_at] | STAGE(3)[x - wave_at + 1u] << 8);
-        if (an_fb == 4u) {
-            int r = (short)(STAGE(3)[x - wave_at + 2u] | STAGE(3)[x - wave_at + 3u] << 8);
-            v = (v + r) >> 1;
-        }
-        slc_bounds_add(wave_cursor.bin, WINDOW_LOW, WINDOW_HIGH, v);
-        slc_peak_cursor_next(&wave_cursor);
-    }
-    wave_at += n;
-    if (wave_at >= wave_hi) wave_state = 2;
-}
-
 static void analyse_poll(void)
 {
-    if (an_state != 1) {
-        wave_poll();
+    if (an_state != 1)
         return;
-    }
     u32 n = an_hi - an_at;
     /* Keep the foreground responsive during a long scan. */
     u32 cap = an_hi - an_lo > PREVIEW_BYTES ? 16384u : CHUNK;

@@ -2658,27 +2658,15 @@ static void wave(void *c, int slot, int x0, int x1, int yc, int h, u32 s, u32 e,
  * equivalent native mono rasters for the signed extrema in the sample cache. */
 extern int trim_gain;
 extern u32 trim_pos, trim_span;
-extern int smp_wave_view(int, u32, u32, const signed char **, const signed char **,
-                         u32 *, u32 *, u32 *);
-extern void slc_dt2_wave_mono(void *, void *, const int [126][2], int, int, int, int);
+/* ep/rec: the waveform by the slice editor's code (slice.c) */
+extern void slc_trim_wave(void *, int, u32, u32, u32, int, u32 *, u32 *);
+extern int smp_analysis(int *);
+extern int smp_analysis_slot(void);
 extern int rec_pv_frame(void);
 #define TRIM_RECT ((void (*)(void *, int, int, int, int, int))0x40114954u)
 #define TRIM_BORDER ((void (*)(void *, int, int, int, int, int))0x40114626u)
 #define TRIM_LINE ((void (*)(void *, int, int, int, int))0x40113edcu)
 int trim_head_x __attribute__((section(".data"))) = -1;
-
-static int trim_bins[126][2] __attribute__((section(".data")));
-static int trim_cached_slot __attribute__((section(".data"))) = -1;
-static int trim_peak __attribute__((section(".data"))) = 1;
-static u32 trim_cached_start __attribute__((section(".data")));
-static u32 trim_cached_span __attribute__((section(".data")));
-
-/* A loader can replace and analyse a slot entirely between two redraws. */
-void smp_trim_view_replaced(int slot)
-{
-    if (slot < 0 || trim_cached_slot == slot)
-        trim_cached_slot = -1;
-}
 
 static int trim_marker_x(u32 frame, u32 first, u32 span)
 {
@@ -2690,52 +2678,55 @@ static int trim_marker_x(u32 frame, u32 first, u32 span)
     return x > 0 ? x : 1;
 }
 
-static int trim_signed_view(void)
+/* ep/rec: TRIM's two bars as the Digitakt II 1.17 lays them out (40022730): the top bar
+ * lit from x 0 with Y:SAVE, Fn+N:DEL and Fn+Y: and a play arrow in it, left aligned (DT2 3,
+ * 32, 67, 86, lit to 95; ours spaced for the DN2's wider label font: 3, 33, 71, 94, to 99);
+ * the bottom row |< TRIM, ZOOM, POS, TRIM >| at 5/12, 38, 73, 100/119,
+ * all on one line. v0.25..: the top a box across the screen, its text centred; the bottom
+ * |<TRIM and TRIM>| two pixels above ZOOM and POS, those cut off at the screen's edge */
+#define TEXT_LEFT(c, x, y, s) LABEL_TEXT((c), LABEL_FONT, (x), (y), 0, 0, 0, "%s", (s))
+static void trim_end_icon(void *c, int x, int y, int right)
 {
-    const signed char *low, *high;
-    u32 cache_start, frames, columns;
-    u32 span = trim_span ? trim_span : trim_n;
-    if (!span) span = 1;
-    if (!smp_wave_view(trim_slot, trim_pos, span, &low, &high,
-                       &cache_start, &frames, &columns)) {
-        trim_cached_slot = -1;
-        return 0;
+    /* |< or >|: a bar, then a triangle pointing at it, 5 pixels high */
+    int bar = right ? x + 4 : x;
+    for (int k = 0; k < 5; k++)
+        on(c, bar, y + k);
+    for (int d = 0; d < 3; d++) {               /* the tip next to the bar, widening away */
+        int tx = right ? x + 2 - d : x + 2 + d;
+        for (int k = 2 - d; k <= 2 + d; k++)
+            on(c, tx, y + k);
     }
-    /* The reader publishes a complete viewport atomically. Keep the last
-     * presentation while it reads, including its cursor and trim geometry. */
-    if (trim_cached_slot == trim_slot && columns != SLC_WAVE_COLUMNS &&
-        span >= SLC_WAVE_COLUMNS)
-        return 1;
-    if (trim_pos < cache_start || trim_pos - cache_start >= frames) return 0;
-    trim_peak = 1;
-    for (u32 x = 0; x < SLC_WAVE_COLUMNS; x++) {
-        int lo, hi;
-        slc_cache_bounds(low, high, frames, columns, trim_pos - cache_start,
-                         span, x, &lo, &hi);
-        trim_bins[x][0] = hi;
-        trim_bins[x][1] = lo;
-        if (hi > trim_peak) trim_peak = hi;
-        if (-lo > trim_peak) trim_peak = -lo;
-    }
-    trim_cached_slot = trim_slot;
-    trim_cached_start = trim_pos;
-    trim_cached_span = span;
-    return 1;
+}
+
+static void trim_bars(void *c)
+{
+    TEXT_LEFT(c, 3, 57, "Y:SAVE");
+    TEXT_LEFT(c, 33, 57, "FN+N:DEL");
+    TEXT_LEFT(c, 71, 57, "FN+Y:");             /* DT2 32, 67 and 86, 0..95: our font is wider */
+    for (int d = 0; d < 3; d++)                 /* the play arrow */
+        for (int k = d; k <= 4 - d; k++)
+            on(c, 94 + d, 57 + k);
+    TRIM_RECT(c, 0, 55, 99, 63, -1);
+    trim_end_icon(c, 5, 1, 0);
+    TEXT_LEFT(c, 12, 1, "TRIM");
+    TEXT_LEFT(c, 38, 1, "ZOOM");
+    TEXT_LEFT(c, 73, 1, "POS");
+    TEXT_LEFT(c, 100, 1, "TRIM");
+    trim_end_icon(c, 119, 1, 1);
 }
 
 static void trim_draw(void *c)
 {
-    box(c, 2, 55, 125, 63, 0);
-    LABEL(c, 64, 57, "%s", "Y:SAVE FN+N:DEL FN+Y:PLAY");
     u32 first = 0, span = trim_n;
-    if (trim_signed_view()) {
-        first = trim_cached_start;
-        span = trim_cached_span;
+    if (trim_n && trim_slot >= 0 && smp_analysis(0) == 2 && smp_analysis_slot() == trim_slot) {
+        /* ep/rec: the take read: drawn as the slice editor draws (its detail, its hold, its
+         * columns), then the trim's region lit over it and the box */
+        slc_trim_wave(c, trim_slot, trim_n, trim_span ? trim_pos : 0u,
+                      trim_span ? trim_span : trim_n, trim_gain, &first, &span);
         int left = trim_marker_x(trim_s, first, span);
         int right = trim_marker_x(trim_e, first, span);
         TRIM_RECT(c, left, 8, right < left ? left : right, 52, -1);
         TRIM_BORDER(c, 0, 9, 127, 51, 1);
-        slc_dt2_wave_mono(0, c, trim_bins, 1, 30, trim_gain * 2, trim_peak);
     } else if (smp_overview(trim_slot)) {
         /* An immediate overview remains available during the initial analysis. */
         TRIM_BORDER(c, 0, 9, 127, 51, 1);
@@ -2757,13 +2748,7 @@ static void trim_draw(void *c)
                 ? slc_frame_x((u32)f, first, span) : -1;
     if (trim_head_x >= 1)
         TRIM_LINE(c, trim_head_x, 9, 51, -1);
-    LABEL(c, 16, 2, "%s", "|<TRIM");
-    /* Original TRIM uses the small stock font, left aligned at these positions. */
-    ((void (*)(void *, u32, int, int, int, const char *, ...))0x40115418u)
-        (c, LABEL_FONT, 38, 0, -1, "ZOOM");
-    ((void (*)(void *, u32, int, int, int, const char *, ...))0x40115418u)
-        (c, LABEL_FONT, 73, 0, -1, "POS");
-    LABEL(c, 112, 2, "%s", "TRIM>|");
+    trim_bars(c);
 }
 
 /* v0.25: FUNC held on FILE NAME: the DT2's character grid under the name */
@@ -2829,7 +2814,7 @@ static void work_draw(void *c)
 
 /* v0.25: the DT2's screen while it records: the meter, the waveform as it comes in, the
  * time and YES: STOP */
-extern u8 rec_wave[];
+extern u16 rec_wave[];
 extern u32 rec_wave_span;
 static void recording_draw(void *c, int heard)
 {
@@ -2841,10 +2826,20 @@ static void recording_draw(void *c, int heard)
         fill(c, mx0 + 1, my0 + 1, mx0 + lv, my1 - 1);
     box(c, 2, 11, 125, 53, 0);
     hline(c, 4, 123, 32, 1);
+    /* ep/rec: each column against the loudest so far, as the Digitakt II 1.17 draws its
+     * RECORDING waveform (40022896: the largest peak of the 126 columns is full height). Until
+     * then, 19 pixels were full scale, linear: a take at -20 dBFS drew one pixel each side of
+     * the centre line, a flat line that twitched (Eugene, 2026-12-18) */
     u32 cols = rec_frames / rec_wave_span + 1u;
-    for (int x = 0; x < 120 && (u32)x < cols; x++) {
-        int a = rec_wave[x] * 19 / 255;
-        vline(c, 4 + x, 32 - a, 32 + a, 0);
+    if (cols > 120u)
+        cols = 120u;
+    u32 top = 1;
+    for (u32 x = 0; x < cols; x++)
+        if (rec_wave[x] > top)
+            top = rec_wave[x];
+    for (u32 x = 0; x < cols; x++) {
+        int a = (int)(rec_wave[x] * 19u / top);
+        vline(c, 4 + (int)x, 32 - a, 32 + a, 0);
     }
     u32 sec = rec_frames / 48000u;
     LABEL(c, 22, 2, "%s", "RECORDING");
