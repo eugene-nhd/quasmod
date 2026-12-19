@@ -151,3 +151,4 @@ YES on an occupied held slot confirms it. YES on an empty slot and FUNC+YES on a
 |---|---|---|---|---|---|---|
 | F-74 | Voice playhead in EDIT SLICE POINTS and accepted SLICES key selection | IN (T29 gate passed) | 0.648-t29 | csrc/sampler/slice.c, link.c, slice_view.h | G-80 | Current viewport, no other-track fallback |
 | F-75 | +Drive audition priority and background editing of long recordings | IN (T29 gate passed) | 0.648-t29 | csrc/sampler/link.c, rec.c, slice_scan.h | G-80 | Preserve project and DSP checksums |
+| F-76 | Recordings saved over the second link (DSPI1 <- SPI1, the Digitakt II's request 4): 2 KB pieces by eDMA, each checked by its sum; the old way for a window that fails | PROPOSED (drive lane; drive-l2j on Eugene's unit: 1.08 MB/s, save under 3 s) | 1.0-t990 | csrc/sampler/l2save.c, csrc/l1/l1.asm, link.c (save_window, save_poll, SysEx 33) | G-82 | Differences from the DT2: ARM at the first save, each piece's sum, a 100 ms limit a piece |

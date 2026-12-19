@@ -1750,7 +1750,11 @@ static void save_window(void)
     rx_base = s_off / 4u;
     rx_n = s_n;
     rx_dest = STAGE(1);
-    smp_command(CMD_SEND, s_off / 4u, s_n, 0, 0);
+    extern int smp_l2_start(u32 off, u32 n, u8 *buf);
+    if (smp_l2_start(s_off / 4u, s_n, STAGE(1)))   /* over the second link (l2save.c, drive lane) */
+        rx_dest = 0;
+    else
+        smp_command(CMD_SEND, s_off / 4u, s_n, 0, 0);
     s_since = periods;
     s_tries = 0;
     sstate = 2;
@@ -1812,7 +1816,17 @@ static void save_poll(void)
     if (sstate == 1) {
         save_window();
     } else if (sstate == 2) {
-        if (window_whole()) {
+        extern int smp_l2_poll(void);
+        int l2 = smp_l2_poll();                     /* the second link (l2save.c): 2 none, 0 going, 1 in, -1 given back */
+        if (!l2)
+            return;
+        if (l2 < 0) {                               /* the old way for this window */
+            rx_dest = STAGE(1);
+            smp_command(CMD_SEND, s_off / 4u, s_n, 0, 0);
+            s_since = periods;
+            return;
+        }
+        if (l2 == 1 || window_whole()) {
             rx_dest = 0;
             if (image_write(s_off, s_n * 4u, STAGE(1)) != 0) {
                 sstate = 0;
@@ -3542,6 +3556,9 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
         put32(rp + r, ok ? ((u32)h[13] << 16 | h[12]) : 0xFFFFFFFFu); r += 4;
         put32(rp + r, ok ? h[14] : 0); r += 4;
         put32(rp + r, scan_seq); r += 4;
+    } else if (cmd == 33) {                     /* the save's second link (l2save.c, drive lane): report, on/off */
+        extern u32 smp_l2_rx(const u8 *rq, u32 n, u8 *rp, u32 r, u8 *st);
+        r = smp_l2_rx(rq, n, rp, r, &rp[3]);
     } else if (cmd == 25) {                     /* v0.34: SCAN u32 address, u32 words -> u16 seq */
         if (n < 11) {
             rp[3] = 1;
