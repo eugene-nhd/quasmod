@@ -82,11 +82,14 @@ def _calls() -> list[tuple[int, int, int]]:
     # the type branches' calls at 0x1c9b7a and 0x1c9b8f (reached from 0x1c9993 and 0x1c99a8; not hit by the
     # trace's sounds; filter type 3 on the runner): the same routines as at 0x1c959f and 0x1c95b4, same tables
     out += [(0x1C9B7A, 0xB81368, 9), (0x1C9B8F, 0xB8265B, 4)]
+    out.append((COMB_SITE, 0xB81526, 11))
     return out
 
 
-# 0xb81526: the comb mix (writes a buffer of its own; a gap for now, docs/stereo-lanes.md)
+# 0xb81526: the comb mix (writes a buffer of its own, mixed into the block by the body after it): not mirrored;
+# its call turns the voice mono for the block (R = L from the amp on), as De-Pattern's fallback did
 UNMIRRORED = {0xB81526}
+COMB_SITE = 0x1C9C08
 CALLS = _calls()
 # the calls on the voice's block (R8 = R12 = it): they run the block checks (the body's in-between
 # scales, LLAST) and their R call gets R's block
@@ -575,7 +578,8 @@ def program() -> str:
         # -- a stereo voice: this call's words, the body's own words L to R, then the generic wrapper --
         a.label(f"wr_st_c{k}")
         a.e(f"DM({SLOT:#x}) = R1;")
-        flags = (1 if site == FIRST_SITE else 0) | (2 if site == AMP_SITE else 0)   # 4: set below, at run time
+        flags = ((1 if site == FIRST_SITE else 0) | (2 if site == AMP_SITE else 0)    # 4: set below, at run time
+                 | (8 if site == COMB_SITE else 0))
         for at, v in ((CURK, DIDX.get(k, 15)), (CURN, SIZES[k] // 4), (CUROFF, OFF[k]), (CURFL, flags)):
             a.e(f"R0 = {v:#x};")
             a.e(f"DM({at:#x}) = R0;")
@@ -618,9 +622,8 @@ def program() -> str:
         a.e("R1 = R1 OR R0;")
         a.label(f"wr_st_nb{reg}")
     a.e(f"DM({CURFL:#x}) = R1;")
-    _flag(a, 2, "wr_st_lcall")                     # a call not on the block: straight to L's call
-    _flag(a, 0, "wr_st_notfirst")
-    _slot_base(a, MONO, 1, 2)                      # the first block call: no MONO yet this block
+    _flag(a, 0, "wr_st_notfirst")                  # the block's first block call: no MONO yet this block
+    _slot_base(a, MONO, 1, 2)
     a.e("R0 = 0;")
     a.e("DM(0, I1) = R0;")
     _slot_base(a, DUP, 1, 2)                       # test mode: R's block is L's as rendered
@@ -628,21 +631,20 @@ def program() -> str:
     a.e("R0 = PASS R0;")
     a.jump("EQ", "wr_st_lcall")
     _l_to_r(a)
-    a.jump("", "wr_st_lcall")
     a.label("wr_st_notfirst")
-    _mono(a, "wr_st_lcall")
-    _detect(a)
+    _flag(a, 3, "wr_st_lcall")                     # the comb: mono from here this block
+    _slot_base(a, MONO, 1, 2)
+    a.e("R0 = 1;")
+    a.e("DM(0, I1) = R0;")
     a.label("wr_st_lcall")
     _push_and_go(a, CURTL)
     a.label("wr_st_gl")
     a.e(f"I7 = DM({SAVE_I7:#x});", "the copies off")
     a.save(SAVE_OUT)
+    _flag(a, 3, "wr_st_notcomb")
+    a.jump("", "wr_st_after")                      # the comb: no R call
+    a.label("wr_st_notcomb")
     _flag(a, 2, "wr_st_rargs")
-    # LLAST = L's block as its call left it
-    a.e(f"R0 = DM({SAVE_IN + 4 * 12:#x});")
-    a.e("I1 = R0;")
-    _slot_base(a, LLAST, 3, 7)
-    _copy(a, "wr_st_llast", BLOCK)
     # R is L from here on this block (MONO): R's block = L's, no R call
     _slot_base(a, MONO, 1, 2)
     a.e("R0 = DM(0, I1);")
@@ -693,6 +695,8 @@ def program() -> str:
     a.e("I6 = DM(0, I6);")
     a.lines.append("")
     _mid_hook(a)
+    for h in SCALES:
+        _scale_hook(a, *h)
     _pan_hook(a)
     _pre_hook(a)
     _sum_hooks(a)
@@ -754,6 +758,53 @@ def _mid_hook(a: _Asm) -> None:
     a.restore(SAVE_SUM, live=live)
     a.e(MID_STOCK, "the displaced instruction")
     a.jump_abs("", MID_SITE + 3, "on, as stock")
+    a.lines.append("")
+
+
+# The body's own gain steps on the voices' blocks (stereo lanes B3b, replacing the detection): each loop's end is
+# stock's BIT CLR MODE1 0x200000 (it leaves SIMD); the hook runs it, then gives a stereo voice's R block the same
+# multiply, sample x constant, as stock's loop gave L. The voice: its block, from the loop's own pointer.
+SCALES = [("wr_st_k4db", 0x1C94B0, 0x3FCADE01, "R2 = DM(-1, I4);"),     # +4 dB, all voices (i4: the table, moved on)
+          ("wr_st_kx16", 0x1C9926, 0x41800000, "R2 = DM(0, I5);"),      # x16 before 0x1cdb56's second site
+          ("wr_st_kd16", 0x1C9975, 0x3D800000, "R2 = DM(0, I5);")]      # x1/16 after it
+SCALE_STOCK = "BIT CLR MODE1 0x200000;"
+
+
+def _scale_hook(a: _Asm, name: str, site: int, const: int, where: str) -> None:
+    a.label(name)
+    a.e(SCALE_STOCK, "the displaced instruction")
+    a.e("NOP;")
+    live = "R0 R1 R2 R12 R13 R14 R15 I1 I3".split()
+    a.save(SAVE_SUM, live=live)
+    a.e(f"R0 = DM({ANY:#x});")
+    a.e("R0 = PASS R0;")
+    a.jump("EQ", f"{name}_out")
+    a.e(where, "this voice's block")
+    for sl in range(SLOTS):
+        a.e(f"R0 = DM({laddr(sl, 0):#x});")
+        a.e("R0 = PASS R0;")
+        a.jump("EQ", f"{name}_n{sl}")
+        a.e(f"R14 = DM({VOICE + 4 * sl:#x});")
+        a.e("R12 = LSHIFT R14 BY 2;")
+        a.e(f"R13 = {VOICE_BLOCK:#x};")
+        a.e("R13 = R13 + R12;")
+        a.e("I1 = R13;")
+        a.e("R0 = DM(0, I1);")
+        a.e("COMP(R0, R2);")
+        a.jump("NE", f"{name}_n{sl}")
+        a.e(f"R0 = {RBLK + 4 * BLOCK * sl:#x};")
+        a.e("I3 = R0;")
+        a.e(f"R1 = {const:#x};")
+
+        def mul():
+            a.e("F0 = DM(0, I3);")
+            a.e("F0 = F0 * F1;", "stock's order: sample x constant")
+            a.e("DM(I3, M6) = F0;")
+        _loop(a, f"{name}_m{sl}", BLOCK, mul)
+        a.label(f"{name}_n{sl}")
+    a.label(f"{name}_out")
+    a.restore(SAVE_SUM, live=live)
+    a.jump_abs("", site + 3, "on, as stock (its NOP)")
     a.lines.append("")
 
 
@@ -999,3 +1050,9 @@ def _sum_hooks(a: _Asm) -> None:
     a.e(SUM_POST_STOCK, "the displaced instruction")
     a.jump_abs("", SUM_POST_SITE + 3, "on, as stock")
     a.lines.append("")
+
+
+# every hook's JUMP: (label, site, the stock instruction it displaces, big-endian parcels)
+HOOKS = [("wr_st_smid", MID_SITE, "010f804f0000"), ("wr_st_spre", SUM_PRE_SITE, "040f3a418e06"),
+         ("wr_st_spost", SUM_POST_SITE, "120f250068b7"), ("wr_st_span", PAN_SITE, "221420000000")] + \
+        [(name, site, "221420000000") for name, site, _c, _w in SCALES]

@@ -172,3 +172,17 @@ Known: De-Pattern's unit tests for the old wrappers (test_v0647_fr02_stereo ring
 test_t8_stereo_hot_state's pinned wrapper hash, test_t8_stereo_lookup's 4 slots) encode the old design and fail;
 they are to be rewritten for this one. Two stray state words differ L/R (table 5 word 0, table 6 word 5) without
 reaching the audio; to explain.
+
+## B3b (2026-12-18): the detection replaced by hooks at the body's gain steps
+
+The body's own multiplies on the voices' blocks are hooked where they happen: +4 dB (loop end 0x1c94b0), x16
+(0x1c9926) and x1/16 (0x1c9975), each stock's `BIT CLR MODE1 0x200000` at its loop's end; the hook runs it, then
+gives a stereo voice's R block the same multiply. The comb call (0x1c9c08) turns the voice mono for the block (R = L
+from the amp on), as the detection's fallback did. No LLAST, no three-way compare. All 14 stereo checks PASS.
+
+Cost (% of a frame over silent): 1 stereo voice +11.84 (B3 +13.09; De-Pattern's +13.81); 2 voices +23.93.
+Profiled (one block, one stereo voice, `builds/wip/stereo-lanes-b3/prof.py`): the R lane's chain work is about
+2.5% (R's stage calls ~4,300 instructions and ~780 L2 accesses; the wrapper ~6,200 instructions). The rest is the
+sampler's R read: ~23,600 instructions and ~2,900 extra DDR accesses a block, far more than its 32 frames need (it
+reruns the voice and copies its words). That is B4. Also: every voice pays ~3,500 instructions at the 39 sites'
+entries when any stereo voice is in use (~0.5%).

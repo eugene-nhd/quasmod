@@ -581,8 +581,8 @@ def stereo_jumps() -> list[tuple[int, bytes, bytes]]:
     spec = _code()
     out = []
     jumps = spec["stereo_jumps"]
-    if len(jumps) != len(ST.SITES) + 4:
-        raise DspError("the stereo jumps must cover the stage calls and all four hooks")
+    if len(jumps) != len(ST.SITES) + len(ST.HOOKS):
+        raise DspError("the stereo jumps must cover the stage calls and every hook")
     for (site, k), j in zip(ST.SITES, jumps[:len(ST.SITES)]):
         target = ST.STAGES[k][1]
         stock = sharc_object.load_bytes(bytes.fromhex(f"180400{target:06x}"))
@@ -591,9 +591,7 @@ def stereo_jumps() -> list[tuple[int, bytes, bytes]]:
             raise DspError(f"the stereo jump for sw {site:#x} is not one CJUMP there")
         out.append((site, stock, ours))
     # stage 4: the sum hook displaces one 48-bit load (the hook performs it)
-    for (site, stock_hex), j in zip(((ST.MID_SITE, "010f804f0000"), (ST.SUM_PRE_SITE, "040f3a418e06"),
-                                     (ST.SUM_POST_SITE, "120f250068b7"), (ST.PAN_SITE, "221420000000")),
-                                    jumps[len(ST.SITES):]):
+    for (_name, site, stock_hex), j in zip(ST.HOOKS, jumps[len(ST.SITES):]):
         ours = sharc_object.load_bytes(bytes.fromhex(j["object_parcels_be"]))
         if int(j["at_sw"], 16) != site or len(ours) != 6:
             raise DspError(f"the stereo sum hook for sw {site:#x} is not one JUMP there")
