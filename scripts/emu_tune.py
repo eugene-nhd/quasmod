@@ -246,118 +246,120 @@ def run(cx):
     if lock:
         m.write(lock, struct.pack(">i", 1))
     call("tn_set", 1, 0, 1)
-    call("tn_touch")                           # v0.643: a route change's block neither
+    if "tn_touch" in syms:                     # (quasmod 1.0: no routes, no tn_touch)
+        call("tn_touch")                       # v0.643: a route change's block neither
     settle()
     locked = len(wlog) == n4
     if lock:
         m.write(lock, struct.pack(">i", 0))
     facts["8 ERASE MOD DATA's lock: nothing written"] = bool(lock) and locked
 
-    # -- v0.643: each pattern's routes ------------------------------------------------------------
-    os_load(9)
-    playing(0)
-    os_load(7)
-    playing(0)
-    none16 = [0] * 16
-    p0 = list(none16)
-    p0[0] = 0x0002                             # A01: track 1 -> 2
-    p5 = list(none16)
-    p5[2] = 0x0008                             # A06: track 3 -> 4
-    n5 = len(wlog)
-    route(0, p0)
-    route(5, p5)
-    poll(3)
-    early = len(rp_writes(n5))
-    settle()
-    b7 = rp_writes(n5)
-    facts["10 routes in two patterns of 7: nothing for two seconds, then the block in 7's place"] = (
-        early == 0 and len(b7) == 1 and b7[0] in (RP_AT + RP_SPAN * 7, RP_AT + RP_SPAN * 7 + RP_SECTORS)
-        and i32("rp_writes") >= 1)
+    if "rt_pat" in syms:                       # quasmod 1.0: routing is out (no rt_* symbols)
+        # -- v0.643: each pattern's routes ------------------------------------------------------------
+        os_load(9)
+        playing(0)
+        os_load(7)
+        playing(0)
+        none16 = [0] * 16
+        p0 = list(none16)
+        p0[0] = 0x0002                             # A01: track 1 -> 2
+        p5 = list(none16)
+        p5[2] = 0x0008                             # A06: track 3 -> 4
+        n5 = len(wlog)
+        route(0, p0)
+        route(5, p5)
+        poll(3)
+        early = len(rp_writes(n5))
+        settle()
+        b7 = rp_writes(n5)
+        facts["10 routes in two patterns of 7: nothing for two seconds, then the block in 7's place"] = (
+            early == 0 and len(b7) == 1 and b7[0] in (RP_AT + RP_SPAN * 7, RP_AT + RP_SPAN * 7 + RP_SECTORS)
+            and i32("rp_writes") >= 1)
 
-    os_load(9)
-    playing(0)
-    in9 = [pat(0), pat(5), live()]
-    os_load(7)
-    playing(0)
-    back7 = [pat(0), pat(5), pat(1), live()]
-    facts["11 LOAD 9: nothing routed; LOAD 7: both patterns' routes, the playing one's up"] = (
-        in9 == [none16, none16, none16] and back7 == [p0, p5, none16, p0])
+        os_load(9)
+        playing(0)
+        in9 = [pat(0), pat(5), live()]
+        os_load(7)
+        playing(0)
+        back7 = [pat(0), pat(5), pat(1), live()]
+        facts["11 LOAD 9: nothing routed; LOAD 7: both patterns' routes, the playing one's up"] = (
+            in9 == [none16, none16, none16] and back7 == [p0, p5, none16, p0])
 
-    sw0 = i32("rt_pat_switches")
-    playing(5)
-    at5 = live()
-    playing(0)
-    at0 = live()
-    facts["12 the playing pattern changed: its routes up, the other's gone"] = (
-        at5 == p5 and at0 == p0 and i32("rt_pat_switches") >= sw0 + 2)
+        sw0 = i32("rt_pat_switches")
+        playing(5)
+        at5 = live()
+        playing(0)
+        at0 = live()
+        facts["12 the playing pattern changed: its routes up, the other's gone"] = (
+            at5 == p5 and at0 == p0 and i32("rt_pat_switches") >= sw0 + 2)
 
-    first_b = b7[0]
-    p6 = list(none16)
-    p6[4] = 0x0040                             # A07: track 5 -> 7
-    n6 = len(wlog)
-    route(6, p6)
-    settle()
-    b7b = rp_writes(n6)
-    other_b = b7b[0] if b7b else None
-    alt_b = other_b is not None and other_b != first_b and other_b in (first_b - RP_SECTORS, first_b + RP_SECTORS)
-    os_load(9)
-    bad_b = i32("rp_bad")
-    blk = bytearray(disk.get(other_b, bytes(512))) if other_b is not None else bytearray(512)
-    blk[16 + 2 * (16 * 6 + 4)] ^= 0x01         # pattern 6's track-5 mask, in the newer copy
-    if other_b is not None:
-        disk[other_b] = bytes(blk)
-    os_load(7)
-    playing(0)
-    fell = [pat(0), pat(5), pat(6)]
-    facts["13 a second change: the other copy; it corrupted: the first copy's routes, refused and counted"] = (
-        alt_b and fell == [p0, p5, none16] and i32("rp_bad") >= bad_b + 1)
+        first_b = b7[0]
+        p6 = list(none16)
+        p6[4] = 0x0040                             # A07: track 5 -> 7
+        n6 = len(wlog)
+        route(6, p6)
+        settle()
+        b7b = rp_writes(n6)
+        other_b = b7b[0] if b7b else None
+        alt_b = other_b is not None and other_b != first_b and other_b in (first_b - RP_SECTORS, first_b + RP_SECTORS)
+        os_load(9)
+        bad_b = i32("rp_bad")
+        blk = bytearray(disk.get(other_b, bytes(512))) if other_b is not None else bytearray(512)
+        blk[16 + 2 * (16 * 6 + 4)] ^= 0x01         # pattern 6's track-5 mask, in the newer copy
+        if other_b is not None:
+            disk[other_b] = bytes(blk)
+        os_load(7)
+        playing(0)
+        fell = [pat(0), pat(5), pat(6)]
+        facts["13 a second change: the other copy; it corrupted: the first copy's routes, refused and counted"] = (
+            alt_b and fell == [p0, p5, none16] and i32("rp_bad") >= bad_b + 1)
 
-    # a project saved before v0.643: its record's routes (the live mask), no block
-    os_load(11)
-    playing(0)
-    old = list(none16)
-    old[8] = 0x0200                            # track 9 -> 10
-    m.write(scratch + 0x200, struct.pack(">16H", *old))
-    call("rt_load", scratch + 0x200)           # the live mask only, as v0.642 kept it
-    call("tn_set", 1, 0, 0)                    # and a tuning, so the record is written (no block)
-    n7 = len(wlog)
-    settle()
-    rec11 = tn_only(n7)
-    blk11 = rp_writes(n7)
-    os_load(9)
-    os_load(11)
-    playing(3)
-    every = [pat(0), pat(3), pat(127), live()]
-    facts["14 saved before v0.643 (a record's routes, no block): those routes in every pattern"] = (
-        len(rec11) == 1 and not blk11 and every == [old, old, old, old])
+        # a project saved before v0.643: its record's routes (the live mask), no block
+        os_load(11)
+        playing(0)
+        old = list(none16)
+        old[8] = 0x0200                            # track 9 -> 10
+        m.write(scratch + 0x200, struct.pack(">16H", *old))
+        call("rt_load", scratch + 0x200)           # the live mask only, as v0.642 kept it
+        call("tn_set", 1, 0, 0)                    # and a tuning, so the record is written (no block)
+        n7 = len(wlog)
+        settle()
+        rec11 = tn_only(n7)
+        blk11 = rp_writes(n7)
+        os_load(9)
+        os_load(11)
+        playing(3)
+        every = [pat(0), pat(3), pat(127), live()]
+        facts["14 saved before v0.643 (a record's routes, no block): those routes in every pattern"] = (
+            len(rec11) == 1 and not blk11 and every == [old, old, old, old])
 
-    # SAVE AS: the active slot changes under the poll (no LOAD, no NEW); the block goes with it
-    os_load(7)
-    playing(0)
-    n8 = len(wlog)
-    m.write(ACTIVE, struct.pack(">b", 12))
-    poll(2)
-    settle()
-    b12 = rp_writes(n8)
-    os_load(9)
-    os_load(12)
-    playing(0)
-    as12 = [pat(0), pat(5)]
-    # NEW over 7: its block replaced by no routes
-    os_load(9)
-    n9 = len(wlog)
-    a7n = os_new(7)
-    settle()
-    b7n = rp_writes(n9)
-    os_load(9)
-    os_load(7)
-    playing(5)
-    gone = [pat(0), pat(5), live()]
-    facts["15 SAVE AS to 12: the block goes with it; NEW over 7: its block replaced by no routes"] = (
-        len(b12) == 1 and b12[0] in (RP_AT + RP_SPAN * 12, RP_AT + RP_SPAN * 12 + RP_SECTORS)
-        and as12 == [p0, p5] and a7n == 7 and len(b7n) == 1
-        and b7n[0] in (RP_AT + RP_SPAN * 7, RP_AT + RP_SPAN * 7 + RP_SECTORS)
-        and gone == [none16, none16, none16])
+        # SAVE AS: the active slot changes under the poll (no LOAD, no NEW); the block goes with it
+        os_load(7)
+        playing(0)
+        n8 = len(wlog)
+        m.write(ACTIVE, struct.pack(">b", 12))
+        poll(2)
+        settle()
+        b12 = rp_writes(n8)
+        os_load(9)
+        os_load(12)
+        playing(0)
+        as12 = [pat(0), pat(5)]
+        # NEW over 7: its block replaced by no routes
+        os_load(9)
+        n9 = len(wlog)
+        a7n = os_new(7)
+        settle()
+        b7n = rp_writes(n9)
+        os_load(9)
+        os_load(7)
+        playing(5)
+        gone = [pat(0), pat(5), live()]
+        facts["15 SAVE AS to 12: the block goes with it; NEW over 7: its block replaced by no routes"] = (
+            len(b12) == 1 and b12[0] in (RP_AT + RP_SPAN * 12, RP_AT + RP_SPAN * 12 + RP_SECTORS)
+            and as12 == [p0, p5] and a7n == 7 and len(b7n) == 1
+            and b7n[0] in (RP_AT + RP_SPAN * 7, RP_AT + RP_SPAN * 7 + RP_SECTORS)
+            and gone == [none16, none16, none16])
     m.write(SEQ_PATTERN, struct.pack(">I", seq0[0]))
     m.write(KIT_LIVE, struct.pack(">I", seq0[1]))
     os_load(9)
@@ -374,4 +376,4 @@ def run(cx):
     io.pop("log", None)
     return {"facts": facts, "ok": all(facts.values()), "writes": [hex(s) for s, _ in wlog],
             "outside": outside[:20], "tn_reads": i32("tn_reads"), "tn_writes": i32("tn_writes"),
-            "rp_reads": i32("rp_reads"), "rp_writes": i32("rp_writes"), "rp_bad": i32("rp_bad")}
+            **{k: i32(k) for k in ("rp_reads", "rp_writes", "rp_bad") if k in syms}}   # (quasmod 1.0: no routes)

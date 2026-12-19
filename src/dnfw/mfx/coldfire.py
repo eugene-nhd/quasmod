@@ -210,71 +210,35 @@ def _long(v: int) -> bytes:
     return struct.pack(">I", v & 0xFFFFFFFF)
 
 
-def compose(content: bytearray, edit, assemble) -> dict:
-    """Make the effects' edits on CONTENT (the MAIN OS being composed) through
-    EDIT(va, new, what, stock_bytes), ASSEMBLE(source, base=...) -> bytes.
-    -> {"layout": {...}, "chunk": {"load", "code"}}."""
-    for va, want, why in GUARDS:
-        _need(content, va, bytes.fromhex(want), why)
-    _need(content, LIST_STOCK_VA, b"".join(_long(t) for t in LIST_STOCK), "the FLTR type list")
+# quasmod 1.0 (Eugene, 2026-12-17: the Monomachine effects and routing are out): the FLTR list, its names, the
+# stored-sound LOAD's bound and the Multi-Mode readings stay stock's (an old project's effect loads as Multi-Mode, the
+# stock LOAD's own rule). Only the DSP uploader's 2 MiB buffer and its clearing shim are made here, as before
+SHIM_ONLY = f"""
+| 0.648-t16: the DSP program buffer's free, from the uploader {UP.PROGRAM_FREE + 2:#010x} by jsr (dnfw.dspupload)
+{UP.SHIM_SOURCE}
+mfx_code_end:
+"""
+SHIM_LABELS = ("dspup_free", "mfx_code_end")
 
-    table = "\n    .align 2\n" + "\n".join(f"    .long {n}" for n in LABELS) + "\n"
-    blob = assemble(SOURCE + table, base=LOAD)
-    head = blob[:-4 * len(LABELS)]
-    layout = dict(zip(LABELS, struct.unpack(f">{len(LABELS)}I", blob[-4 * len(LABELS):])))
-    if layout["mfx_names"] != LOAD + len(head):
-        raise ComposeError("the name table is not at the end of the assembly")
-    rows = bytearray(_read(content, NAMES_STOCK_VA, NAME_ROW * 6))
-    for r in range(6):
-        if _read(content, NAMES_STOCK_VA + NAME_ROW * r + 8, 4) != bytes(4):
-            raise ComposeError(f"filter name row {r}: its third column is not 0")
-    for t in NEW_FILTERS:
-        rows += _long(layout[f"name_long_{t}"]) + _long(layout[f"name_short_{t}"]) + bytes(4)
-    code = head + bytes(rows)
+
+def compose(content: bytearray, edit, assemble) -> dict:
+    """The DSP uploader's edits on CONTENT (the MAIN OS being composed) through EDIT(va, new, what, stock_bytes),
+    ASSEMBLE(source, base=...) -> bytes. -> {"layout": {...}, "chunk": {"load", "code"}}. (quasmod 1.0: no effects
+    in the FLTR list; v0.632..0.648's edits 1-4 are gone)"""
+    table = "\n    .align 2\n" + "\n".join(f"    .long {n}" for n in SHIM_LABELS) + "\n"
+    blob = assemble(SHIM_ONLY + table, base=LOAD)
+    code = blob[:-4 * len(SHIM_LABELS)]
+    layout = dict(zip(SHIM_LABELS, struct.unpack(f">{len(SHIM_LABELS)}I", blob[-4 * len(SHIM_LABELS):])))
     if LOAD + len(code) > END:
-        raise ComposeError(f"the effects' chunk ends past {END:#010x}")
+        raise ComposeError(f"the uploader's chunk ends past {END:#010x}")
     layout["mfx_end"] = LOAD + len(code)
     at = layout["dspup_free"] - LOAD
-    if head[at:at + len(UP.SHIM)] != UP.SHIM:
-        raise ComposeError(f"the upload buffer's shim assembled to {head[at:at + len(UP.SHIM)].hex()}, "
+    if code[at:at + len(UP.SHIM)] != UP.SHIM:
+        raise ComposeError(f"the upload buffer's shim assembled to {code[at:at + len(UP.SHIM)].hex()}, "
                            f"not {UP.SHIM.hex()}")
-
-    # 1. the list
-    n = len(LIST_NEW)
-    edit(LIST_ALLOC, bytes.fromhex("4878") + struct.pack(">H", 4 * n),
-         f"FLTR type list: storage for {n} longs", bytes.fromhex("48780018"))
-    edit(LIST_END, bytes.fromhex("4879") + _long(layout["mfx_list_end"]),
-         "FLTR type list: the copy's end", bytes.fromhex("4879") + _long(LIST_STOCK_VA + 24))
-    edit(LIST_CAP, bytes.fromhex("41e8") + struct.pack(">H", 4 * n),
-         f"FLTR type list: the vector's capacity, {n} longs", bytes.fromhex("41e80018"))
-    edit(LIST_BEGIN, bytes.fromhex("4879") + _long(layout["mfx_list"]),
-         "FLTR type list: the copy's start, with the effects last", bytes.fromhex("4879") + _long(LIST_STOCK_VA))
-
-    # 2. the names
-    for bound, base, op, col in NAME_SITES:
-        _need(content, base, bytes.fromhex(op), "the name accessor's base instruction")
-        edit(bound, bytes([0x72, NEW_FILTERS[-1]]),
-             f"filter name column {col // 4}: bound 5 -> {NEW_FILTERS[-1]}", bytes.fromhex("7205"))
-        edit(base + 2, _long(layout["mfx_names"] + col),
-             f"filter name column {col // 4}: the table with the effects' rows", _long(NAMES_STOCK_VA + col))
-
-    # 3. the stored-sound LOAD keeps filter 6
-    edit(LOAD_BOUND, bytes([0x14, 0x3C, 0, NEW_FILTERS[-1] + 2]),
-         f"stored-sound LOAD: filter types -1..{NEW_FILTERS[-1]} are kept (stock keeps -1..5; "
-         "anything else loads as Multi-Mode)", LOAD_BOUND_STOCK)
-
-    # 4. slot_to_id and the FLTR page descriptor: 6 reads Multi-Mode's
-    edit(SLOT_SITE, bytes.fromhex("4ef9") + _long(layout["mfx_slot"]),
-         f"param_set_slot_to_id: filters {NEW_FILTERS[0]}..{NEW_FILTERS[-1]} resolve as Multi-Mode", SLOT_STOCK)
-    edit(OVER_SITE, bytes.fromhex("4eb9") + _long(layout["mfx_over"]),
-         f"the FLTR page descriptor: filters {NEW_FILTERS[0]}..{NEW_FILTERS[-1]} read Multi-Mode's", OVER_STOCK)
-
-    edit(GRAPH_SITE, bytes.fromhex("4ef9") + _long(layout["mfx_graph"]) + bytes.fromhex("4e71"),
-         f"the FLTR page's response curve: filters {NEW_FILTERS[0]}..{NEW_FILTERS[-1]} draw Multi-Mode's", GRAPH_STOCK)
-
-    # 5. 0.648-t16: the DSP program's upload buffer, 1 MiB -> 2 MiB (dnfw.dspupload): its request and its check,
-    # and its free through the shim, which clears the block's upper 1 MiB first. The stored section's buffer, its
-    # check and its free stay stock's (read here: the preflight finds the bound from these six)
+    # the DSP program's upload buffer, 1 MiB -> 2 MiB (dnfw.dspupload): its request and its check, and its free
+    # through the shim, which clears the block's upper 1 MiB first. The stored section's buffer, its check and its
+    # free stay stock's (read here: the preflight finds the bound from these six)
     want = UP.changed(layout["dspup_free"])
     for va in (UP.STORED_REQ, UP.STORED_CHECK, UP.STORED_FREE):
         _need(content, va, UP.STOCK[va], "the DSP uploader: the stored section's buffer, kept")
@@ -284,5 +248,4 @@ def compose(content: bytearray, edit, assemble) -> dict:
          "1 MiB -> 2 MiB (0.648-t16)", UP.STOCK[UP.PROGRAM_CHECK])
     edit(UP.PROGRAM_FREE, want[UP.PROGRAM_FREE], "DSP uploader: the program's buffer freed through the shim, "
          "which clears its upper 1 MiB first (0.648-t16)", UP.STOCK[UP.PROGRAM_FREE])
-
     return {"layout": layout, "chunk": {"load": LOAD, "code": bytes(code)}}

@@ -44,7 +44,6 @@ import struct
 
 from . import pages
 from ..mfx import coldfire as mfx_cf
-from ..mfx import pages as mfx_pages
 from dataclasses import dataclass
 
 BASE = 0x40000400
@@ -61,7 +60,7 @@ MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  8: ("Oneshot", "ONE"), 9: ("Werp", "WRP"), 10: ("Stretch", "STR"),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
                  **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)},   # v0.26
-                 _fxm.FX_TYPE: (_fxm.LONG_NAME, _fxm.SHORT_NAME)}                       # v0.640: FX
+                 }                                  # quasmod 1.0: no FX machine (v0.640..0.648: type 21)
 # v0.635: FLEX's type 17 is no machine (dnfw.sampler.machines.RETIRED_TYPE): LOAD makes it a
 # ONESHOT, so no sound in RAM has it; its row in the type tables is ONESHOT's (the same names)
 ROW_OF = {t: t for t in MACHINE_NAMES} | {t: _smpm.RETIRED_AS for t in _smpm.RETIRED_TYPES if t in NEW_TYPES}   # quasmod: MnM types too
@@ -80,7 +79,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, _fxm.FX_TYPE, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, 4)   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
+LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, 8, 9, 10, 11, 13, 12, 4)   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
 #   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
 #   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
 #   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
@@ -127,37 +126,9 @@ LOAD_TYPE_STOCK = bytes.fromhex("102b00f42200")
 # 4 bytes in and left 4 bytes short, as arpmodes does (docs/memory-map.md).
 # (W5 to v0.5: DATA_CAVE 0x4028e958, CODE_CAVE 0x4029037c, NAME_CAVE 0x4028db24; now unused)
 
-# v0.640: ROUTE AUDIO TO's hooks (csrc/waverider/route.c, route_hooks.S)
-ROUTE_SITES = (
-    (0x4019823E, "4eb9401981ca", "rt_undo_ctor", "initialize the pattern undo object's route snapshot"),
-    (0x400407E8, "068400005d71", "rt_restore_call", "restore this selected sequence's route row on stock undo"),
-    # v0.642 (owner: ROUTE AUDIO TO "should be the first option ... Just move Play Mode and everything below it
-    # down one"): the hook moved from the builder's end (0x400b963e) to just before its first TRACK item (PLAY
-    # MODE): `movea.l (a4),a0 ; movea.l 8(a0),a6`, the append's look-up, becomes a jsr (rt_menu_first)
-    (0x400B8D28, "20542c680008", "rt_menu_first", "SETUP's menu builder, before its first TRACK item: ROUTE AUDIO TO... added first (rt_menu_first)"),
-    (0x400B9C36, "4eb94010f99e", "rt_ctor", "TRACK LAYERING's view made: ours when ROUTE AUDIO TO made it (rt_ctor)"),
-)
-# v0.640: the pending transpose, for our pages' left (mfx_hooks.S tr_pend_stub, md_page.c kit_box)
-TRANS_SITE = (0x4005FBB2, "d7aa021c72dc", "tr_pend_stub",
-              "the track transpose's FUNC + [+]/[-]: its view kept for our pages' left (tr_pend_stub)")
-ROUTE_SLOTS = (
-    (0x40205DC0, 0x401101FC, "rt_key", "TRACK LAYERING's view's keys (vtable +8): route mode's (rt_key)"),
-    (0x40205DC8, 0x4010FB0A, "rt_draw", "TRACK LAYERING's view's draw (vtable +16): route mode's (rt_draw)"),
-    (0x40205E00, 0x4011003A, "rt_leds", "TRACK LAYERING's view's [TRIG] lights (vtable +72): route mode's (rt_leds)"),
-    (0x40205E74, 0x401101F2, "rt_leds_thunk", "... and through its LED interface (+104's vtable +8, rt_leds_thunk)"),
-)
-
 # Read, never written: what the edits rely on.
 GUARDS = (
-    (0x4006EABE, "4fefff9048d77cfc246f0074", "the FLTR page 1 draw (page id 12): lea, movem, its view (v0.633: mfx_f1 replays the first two, then on at 0x4006eac6)"),
-    (0x4006E7D4, "4fefffac48d77cfc246f0058", "the FLTR page 2 draw (page id 13): the same (mfx_f2, on at 0x4006e7dc)"),
     (0x4011D386, "206800104e90", "the screen's draw loop calls a view's draw (vtable +16) and reads no d0 after"),
-    (0x400B8D18, "2f054e922f044e922f034e922f024e92", "v0.642: the SETUP builder's last PATTERN item done (its four dtors) where rt_menu_first goes"),
-    (0x400B8D2E, "42af008848780001", "v0.642: ... then the first TRACK item begins (clr, pea 1): d0, d1, a0, a1 not live"),
-    (0x400B8D9C, "4878000848780002", "v0.642: ... that item is the TRACK section's (2): ours goes in before it"),
-    (0x401101F2, "7098d1af0004", "v0.640: the LED interface's thunk takes 104 off this (rt_leds_thunk does)"),
-    (0x4005FBB8, "202a021c", "v0.640: after the pending transpose's add, it is read back (tr_pend_stub keeps it)"),
-    (0x4005BEB6, "4a280220", "v0.640: the pending transpose's blink reads its flag at +544 (md_page.c kit_box)"),
     (0x4005B7E0, "246f001c", "MACHINE SEL's draw keeps its view (first argument) in a2 (v0.633: msel_pic passes it on)"),
     (0x4005B162, "2f0a2f02206f000c202801a8", "MACHINE SEL's type under the cursor, in the column at view +424 (v0.633: msel_picture asks it)"),
     (0x4005B8B2, "48794028c200", "after the SYN picture's draw: a pea, d0 not read"),
@@ -619,7 +590,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     from .. import slides as SL
     from .. import modversion                   # v0.39: the mod's version (VERSION), shown at the browser's top
     from . import tunings as TU                 # v0.61: the factory tunings
-    cimage, csyms, cbss = compile_c(pages.c_header() + mfx_pages.c_header() + SL.c_header(stock) + TU.c_header()
+    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header()
                                     + modversion.c_define(),
                                      base=pages.C_LOAD)
     if cbss:
@@ -1042,68 +1013,16 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
         n = len(stock_hex) // 2
         edit(va, bytes.fromhex("4eb9") + _long(csyms[label]) + bytes.fromhex("4e71") * ((n - 6) // 2),
              f"slides: copy/paste carries SLD/SLEN ({label})", bytes.fromhex(stock_hex))
-    # v0.633: the effects' FLTR pages drawn as the Monomachine's screen (owner, 2026-11-20;
-    # csrc/waverider/mfx_hooks.S, page.c mfx_fltr_draw, md_page.c mfx_page_draw)
-    for va, stock_hex, label, page in ((0x4006EABE, "4fefff9048d7", "mfx_f1", 1),
-                                       (0x4006E7D4, "4fefffac48d7", "mfx_f2", 2)):
-        edit(va, bytes.fromhex("4ef9") + _long(csyms[label]),
-             f"the FLTR page {page} draw: an effect's track gets the Monomachine's screen ({label})",
-             bytes.fromhex(stock_hex))
-    # v0.633: MACHINE SEL's picture is the cursor's machine's logo on a Monomachine machine (owner,
-    # 2026-11-20, previewed; md_page.c msel_picture, mfx_hooks.S msel_pic)
+    # v0.633: MACHINE SEL's picture (owner, 2026-11-20, previewed); quasmod 1.0: the sample machines' icon only
+    # (msel.c msel_picture, msel_hooks.S msel_pic)
     for va, column in ((0x4005B8AC, "SYN"), (0x4005B992, "FLTR")):
         edit(va, bytes.fromhex("4eb9") + _long(csyms["msel_pic"]),
-             f"MACHINE SEL's {column} picture: a Monomachine machine's logo under the cursor (msel_pic)",
+             f"MACHINE SEL's {column} picture: the sample icon under the cursor (msel_pic)",
              bytes.fromhex("4eb9401157fc"))
-    # v0.637: an effect put on a track by MACHINE SEL starts at the Monomachine's values, WID 127,
-    # TRIG ON, the band filter open (md_page.c mfx_filter_commit)
-    edit(MACHSEL_FCOMMIT_SITE, bytes.fromhex("4eb9") + _long(csyms["mfx_filter_commit"]),
-         "MACHINE SEL's FLTR commit: an effect starts at its own values (mfx_filter_commit)", MACHSEL_FCOMMIT_STOCK)
-    for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit", "mfx_page_shown"):
+    from .cpage import MSEL_ENTRIES             # quasmod 1.0: (the late-block counters were listed with the routes)
+    for name in MSEL_ENTRIES:
         layout[name] = csyms[name]
-    # DCUT's original word now also represents HP values above 0x7fff. The
-    # native readers sign-extend it, causing the next positive turn to clamp
-    # to zero and an existing HP lock to look unassigned. Scope unsigned reads
-    # to slot 78 of actual filter-14 sounds; all other reads and -1 stay stock.
-    for va, stock_hex, label in (
-        (0x40037194, "71702a146002", "mfx_dcut_live_read"),
-        (0x4006414A, "204071702a14", "mfx_dcut_step_read"),
-        (0x4003CE2A, "d481d68271703a02", "mfx_dcut_lock_read"),
-        (0x400DE5C2, "363488026d12", "mfx_dcut_load_word"),
-        (0x4003CEBC, "4a701a026d02", "mfx_dcut_recount"),
-        (0x4003D618, "35827a026d14", "mfx_dcut_track_copy"),
-        (0x400527EE, "3b8218026d16", "mfx_dcut_page_paste"),
-        (0x4005343E, "398218026d16", "mfx_dcut_page_merge"),
-        (0x40053A72, "398198026d16", "mfx_dcut_track_paste"),
-        (0x40137AB8, "7356d0816a04", "mfx_dcut_lfo_mod"),
-        (0x400DB208, "98854c84d884", "mfx_dcut_controller_mod"),
-        (0x400DB2F4, "9c874c86dc86", "mfx_dcut_pitch_mod"),
-        # Complete prologue/argument load and complete shared return setup.
-        # The native loop has no interior incoming branch into either range.
-        (0x400DB12A, "4fefffe448d70c7c266f0020", "mfx_dcut_smooth_enter"),
-        (0x400DB1CA, "4cd70c7c203c800068e4", "mfx_dcut_smooth_exit"),
-    ):
-        stock_read = bytes.fromhex(stock_hex)
-        edit(va, bytes.fromhex("4ef9") + _long(csyms[label])
-             + bytes.fromhex("4e71") * ((len(stock_read) - 6) // 2),
-             f"DCUT unsigned HP word through {label}; other parameters remain signed", stock_read)
-    # Absent-lock branches land directly on this epilogue, skipping the
-    # actual word read. Never consume that landing address in a JMP patch.
-    _need(content, 0x4003CE32, bytes.fromhex("4cd7041c4fef00104e75"), "native lock getter shared return")
-    _need(content, 0x40064150, bytes.fromhex("4cef041c00104fef00204e75"), "native sound getter shared return")
-    _need(content, 0x400DE5C8, bytes.fromhex("37838802"), "native lock loader keeps an assigned word")
-    # The unsigned smoother correction depends on this exact unity-sum
-    # Q31 coefficient pair. Its only native tail is replaced by our own
-    # 32-byte-frame return, leaving the original bytes guarded as evidence.
-    _need(content, 0x400DB136, bytes.fromhex("2a3c7c290000204b2c3c03d70000"), "native smoother coefficients and source move")
-    _need(content, 0x400DB1D4, bytes.fromhex("4fef001c4e75"), "native smoother sole return")
-    _need(content, 0x400DE5DA, bytes.fromhex("52815488"), "native lock loader continues past an absent word")
-    from .cpage import DCUT_READ_ENTRIES
-    for name in DCUT_READ_ENTRIES:
-        layout[name] = csyms[name]
-    # v0.640: ROUTE AUDIO TO (owner, 2026-11-24/25; csrc/waverider/route.c): SETUP's TRACK section gets
-    # the item (the menu builder's end), and TRACK LAYERING's view, made by it, is drawn, keyed and lit
-    # by route.c (its vtable's draw, key and LED slots, and the LED interface's thunk)
+    # quasmod 1.0: no effects' FLTR pages, DCUT readers, ROUTE AUDIO TO, or pending-transpose stub
     # Grid recording's fresh TRIG branch. PAGE normally promotes from a bare
     # tap to its overlay after a delay. Recognize the actual chord immediately
     # and disarm the pending bare-PAGE tap before either key can be released.
@@ -1140,18 +1059,6 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "initialize an unassigned held-step lock on the first encoder detent",
          bytes.fromhex("28006700012e"))
     edit(0x4002F256, bytes.fromhex("4eb9") + _long(csyms["sl_panel_dispatch"]), "scope sound lock edits to the panel's encoder dispatch", bytes.fromhex("4eb94002c55c"))
-    edit(0x40198228, bytes.fromhex("4878124c"), "space in the pattern undo object for its routes", bytes.fromhex("48780038"))
-    edit(0x400465A8, bytes.fromhex("4bf9") + _long(csyms["rt_clear_call"]), "route row after stock sequence clear",
-         bytes.fromhex("4bf94003b47e"))
-    for va, stock_hex, sym, what in ROUTE_SITES:
-        edit(va, bytes.fromhex("4eb9") + _long(csyms[sym]), what, bytes.fromhex(stock_hex))
-    for va, stock, sym, what in ROUTE_SLOTS:
-        edit(va, _long(csyms[sym]), what, _long(stock))
-    edit(TRANS_SITE[0], bytes.fromhex("4eb9") + _long(csyms[TRANS_SITE[2]]), TRANS_SITE[3], bytes.fromhex(TRANS_SITE[1]))
-    layout["tr_view"] = csyms["tr_view"]
-    from . import cpage as _cpage
-    for name in _cpage.ROUTE_ENTRIES:
-        layout[name] = csyms[name]
     for name in ("sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks", "sl_pasted", "sl_tclip", "sl_paste"):
         layout[name] = csyms[name]

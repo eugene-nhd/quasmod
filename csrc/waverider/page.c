@@ -169,125 +169,15 @@ static void wr_names(void)
     names_on = key;
 }
 
-/* v0.632, the Monomachine effects in the filter slot (src/dnfw/mfx/pages.py): while the active
- * track's filter is one of them (types 6.., the byte at sound+0xDF), Multi-Mode's and the filter
- * envelope's records carry that effect's names; the stock pointers go back when it is not. The
- * same mechanism as wr_names, on records it does not touch (PING's, v0.4..v0.44). */
-static const char *mfx_stock_long[MFX_NAMED] __attribute__((section(".data")));
-static const char *mfx_stock_short[MFX_NAMED] __attribute__((section(".data")));
-static int mfx_on __attribute__((section(".data"))) = -2;   /* -2: not yet run */
-
-/* -> which of mfx_filters the active track's filter is (0..MFX_SETS-1), or -1 */
-static int mfx_active(void)
-{
-    u8 t = UI_TRACK;
-    unsigned char *kit = KIT_POINTER;
-    if (t > 15 || !kit)
-        return -1;
-    signed char f = (signed char)kit[52u + 1163u * t + 0xDFu];
-    for (int k = 0; k < MFX_SETS; k++)
-        if (f == mfx_filters[k])
-            return k;
-    return -1;
-}
-
-/* v0.633: and the value each shows as it turns. B and D are the envelope's DEC and REL, whose
- * format is a time ending in INF at 127; on an effect they are plain values, ATK's and SUS's
- * format (0x400e2ecc: the value, 0..127), as the effect's other controls are */
-#define FORMAT(id) (*(void **)(0x401F7F94u + 60u * (id) + 0x34u))
-#define FORMAT_PLAIN ((void *)0x400E2ECCu)
-static const unsigned char mfx_fmt_ids[2] = {46, 48};
-static void *mfx_stock_fmt[2] __attribute__((section(".data")));
-
-static void mfx_names(void)
-{
-    int on = mfx_active();
-    if (on == mfx_on)
-        return;
-    for (int k = 0; k < MFX_NAMED; k++) {
-        u32 id = mfx_named_ids[k];
-        if (mfx_on == -2) {                     /* the first call: keep the stock pointers */
-            mfx_stock_long[k] = NAME_LONG(id);
-            mfx_stock_short[k] = NAME_SHORT(id);
-        }
-        const char *l = on >= 0 ? mfx_named_long[on][k] : 0;
-        const char *sh = on >= 0 ? mfx_named_short[on][k] : 0;
-        NAME_LONG(id) = l ? l : mfx_stock_long[k];
-        NAME_SHORT(id) = sh ? sh : mfx_stock_short[k];
-    }
-    for (int k = 0; k < 2; k++) {
-        u32 id = mfx_fmt_ids[k];
-        if (mfx_on == -2)
-            mfx_stock_fmt[k] = FORMAT(id);
-        FORMAT(id) = on >= 0 ? FORMAT_PLAIN : mfx_stock_fmt[k];
-    }
-    extern void mfx_dtim_fine(int filter);
-    extern void mfx_color_controls(int filter);
-    mfx_color_controls(on >= 0 ? mfx_filters[on] : -1);
-    mfx_dtim_fine(on >= 0 ? mfx_filters[on] : -1);
-    mfx_on = on;
-}
-
-/* v0.633 (owner, 2026-11-20: "take the UI from the already existing Monomachine instruments
- * ... it does not need to show an ADSR"): the FLTR pages of a track whose filter is one of the
- * effects drawn as the Monomachine's screen (md_page.c mfx_page_draw), from the stubs at the
- * stock draws' entries (mfx_hooks.S): page 1 is page id 12, page 2 13 (the view's +136, as the
- * stock draw reads it before the response curve). -> 1 drawn; 0, and the stock draw runs (any
- * other track, any other page, or no Machinedrum graphics in RAM) */
-static void *method(void *obj, int offset);
-int mfx_page_shown __attribute__((section(".data"))) = 0;   /* v0.640: the effect's FLTR page drawn last (fmt.c) */
-int mfx_fltr_draw(void *view, void *canvas, int page)
-{
-    if (mfx_active() < 0)
-        return 0;
-    if (((int (*)(void *))method(view, 136))(view) != (page ? 13 : 12))
-        return 0;
-    mfx_page_shown = page;
-    mfx_names();                                /* the effect's names, before they are drawn */
-    extern int mfx_page_draw(void *view, void *canvas, int fx, int page);
-    if (!mfx_page_draw(view, canvas, mfx_active(), page))
-        return 0;
-    int n = PAGE_COUNT(view);
-    if (n > 1)
-        PAGE_DOTS(view, canvas, n, page, 7);
-    return 1;
-}
-
 /* v0.22: the UI loop's draw of its screen (0x4011d32a(screen, canvas), at 0x4002e4ca),
  * then, while it is up, the RECORDER over all of it (rec.c, smp_page.c) */
 #define SCREEN_DRAW ((void (*)(void *, void *))0x4011D32Au)
 void *wr_screen_obj __attribute__((section(".data"), aligned(4))) = 0;   /* v0.30: its views (rec.c) */
 u32 wr_draws __attribute__((section(".data"), aligned(4))) = 0;   /* v0.40: the screen's draws (smp_page.c) */
-/* v0.642 (owner, 2026-11-25: "when just that FX menu is opened, it's stated just at the top: instead of just FX,
- * it says Master FX"): the [FX] page's title is its page record's name (page 16 of the 37 at 0x42432c00, 44
- * bytes each, the name a std::string at +4: the title getters, 0x40063f56 and 0x400177b2, copy it each draw).
- * Once its text is "FX" it is made "MASTER FX" by stock's std::string constructor, in place (the old one is
- * left as it was: a few bytes, once) */
-#define PAGE_NAME_FX (0x42432C00u + 44u * 16u + 4u)
-#define STR_CTOR ((void (*)(void *, const char *, void *))0x401CE69Eu)
-int wr_fx_named __attribute__((section(".data"), aligned(4))) = 0;
-/* noinline: wr_screen stays the short hop to stock's draw it has been (test_waverider_mod: its call within
- * 128 bytes) */
-static __attribute__((noinline)) void fx_title(void)
-{
-    const char *t = *(const char *const *)PAGE_NAME_FX;
-    u32 a = (u32)t;
-    if (a < 0x40000000u || a >= 0x48000000u)
-        return;                                 /* not made yet: the next draw */
-    wr_fx_named = 1;
-    if (t[0] == 'F' && t[1] == 'X' && t[2] == 0) {
-        char alloc = 0;
-        STR_CTOR((void *)PAGE_NAME_FX, "MASTER FX", &alloc);
-        wr_fx_named = 2;
-    }
-}
-
 void wr_screen(void *screen, void *canvas)
 {
     wr_screen_obj = screen;
     wr_draws++;
-    if (!wr_fx_named)
-        fx_title();
     extern int rec_visible(void);
     extern void rec_screen_draw(void *canvas);
     extern int slc_visible(void);
@@ -317,11 +207,8 @@ void wr_screen(void *screen, void *canvas)
         smp_fb_draw(canvas, smp_samp_of(UI_TRACK));
     else if (smp_list_on_screen())                /* v0.25: the sample list, over the title bar too */
         smp_list_draw(canvas);
-    else {
+    else
         tn_kb_draw(canvas);                     /* KB SETUP's H slot, when KB SETUP is on top */
-        extern void rt_fx_hint(void *canvas);   /* v0.645: the FX page's page marks (route.c) */
-        rt_fx_hint(canvas);
-    }
 }
 
 /* the UI loop's redraw test, as stock (and the names kept current, once a loop; and
@@ -339,7 +226,6 @@ int wr_poll(void *screen)
     jmp_poll();                                 /* DIRECT JUMP's setting, read and written (csrc/jump) */
     rec_poll();
     wr_names();
-    mfx_names();
     /* the RECORDER's meter and state move: a redraw asked for as stock asks (the dirty
      * byte), 25 times a second. v0.15..v0.19 answered 1 here without setting the byte:
      * the loop then pushed its other buffer undrawn (0x4011d32a draws only when the byte
@@ -360,7 +246,7 @@ int wr_poll(void *screen)
         u32 sig = tp_signature((u32)screen);
         if (sig != tr_sig) {
             tr_sig = sig;
-            if (wr_active() > 0 || mfx_active() >= 0)
+            if (wr_active() > 0)
                 smp_overlay_dirty = 1;
         }
     }
@@ -403,16 +289,6 @@ void wr_page_draw(void *view, void *canvas)
     if (page < 0 || page >= (smp ? 2 : WR_PAGES))
         page = 0;
     wr_names();
-    if (kind == WR_FX_KIND) {                   /* v0.640: the FX machine's page (md_page.c) */
-        extern int fx_page_draw(void *view, void *canvas);
-        /* The FX page already draws LEV. Stock's left meter would cover
-         * the track, octave and FX > THRU labels. Keep it on fallback only. */
-        if (!fx_page_draw(view, canvas)) {
-            TEXT(canvas, FONT, 64, 30, CENTRED, "FX: ROUTE TRACKS IN (SETUP)");
-            ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
-        }
-        return;
-    }
     if (smp) {                                  /* the DT2's SRC pages 1 and 2 (v0.22: the recorder is FUNC + VOICE) */
         extern void smp_page_draw(void *view, void *canvas, int kind, int wave);
         smp_page_draw(view, canvas, kind, page == 1);

@@ -202,6 +202,8 @@ def clock_sites() -> list[tuple[int, str]]:
     """every `Rn = EMUCLK;` of our code that runs in the per-block routine: (the sw of the next instruction, Rn)"""
     out = []
     for name in ("block_count", "perc", "smp", "ping", "mfx2"):
+        if not (R.SHARC / f"{name}.json").exists():   # quasmod 1.0: no mfx2 (the effects are out)
+            continue
         spec = json.loads((R.SHARC / f"{name}.json").read_text(encoding="utf-8"))
         src = [ln.split("//", 1)[0].strip() for ln in (R.SHARC / f"{name}.asm").read_text().splitlines()]
         src = [c for c in src if c and not c.startswith(".") and not c.endswith(":")]
@@ -382,9 +384,12 @@ def run(init, sound, machines, name, blocks, timed, counts):
 
     # (v0.645: by our pass's own instructions only, the program counter in mfx2.asm's code: stock's chain writes its
     # own DDR, 0x804ad000.., and a window by landmarks alone counted those)
-    spec2 = json.loads((R.SHARC / "mfx2.json").read_text(encoding="utf-8"))
-    lo2 = int(spec2["load_sw"], 0) if isinstance(spec2["load_sw"], str) else spec2["load_sw"]
-    hi2 = lo2 + spec2["instruction_offsets"][-1] // 2 + 8
+    if (R.SHARC / "mfx2.json").exists():
+        spec2 = json.loads((R.SHARC / "mfx2.json").read_text(encoding="utf-8"))
+        lo2 = int(spec2["load_sw"], 0) if isinstance(spec2["load_sw"], str) else spec2["load_sw"]
+        hi2 = lo2 + spec2["instruction_offsets"][-1] // 2 + 8
+    else:                                        # quasmod 1.0: no effects' pass, so none of its writes to count
+        lo2 = hi2 = 0
 
     def wr(stt, address, width, value):
         if blk["in_pass"] and lo2 <= stt.pc_sw < hi2:

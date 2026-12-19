@@ -437,16 +437,14 @@ def c_header() -> str:
                **{kd: m for kd, m in zip(MNM_KINDS, mnm)}}
     # v0.635: FLEX's kind 13 (type 17) is no machine now: its row names nothing (LOAD makes such
     # a track a ONESHOT, so no track has it); every other kind 1..n is a machine's
-    # quasmod 1.0: and the Monomachine machines' old kinds, below the FX machine's (LOAD makes them ONESHOTs too)
+    # quasmod 1.0: and the Monomachine machines' and the FX machine's old kinds (LOAD makes them ONESHOTs too)
     for retired in (t - 4 for t in _smp.RETIRED_TYPES if t <= _fxm.FX_TYPE and t != _smp.RETIRED_MD):
         if retired in by_kind:
             raise ValueError(f"kind {retired} is a machine's again")
         by_kind[retired] = {}
     # v0.640: the FX machine's kind has no controls: its SYN page is drawn by page.c (fx_page_draw), and
     # every record is "-" for it (wr_lfo_mask leaves those out of the LFO's destinations)
-    if _fxm.FX_TYPE - 4 in by_kind:
-        raise ValueError(f"kind {_fxm.FX_TYPE - 4} is a machine's already")
-    by_kind[_fxm.FX_TYPE - 4] = {r: ("-", "-") for r in order}   # "-": no LFO destination, nothing to name
+    # quasmod 1.0: the FX machine is retired (LOAD makes its tracks ONESHOTs): its kind's row is the retired loop's
     if sorted(by_kind) != list(range(1, len(by_kind) + 1)):
         raise ValueError(f"the kinds are not 1..n: {sorted(by_kind)}")
     kinds = [by_kind[k] for k in sorted(by_kind)]
