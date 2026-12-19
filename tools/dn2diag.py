@@ -5,6 +5,11 @@
     python tools/dn2diag.py scan ADDR WORDS      non-finite words in any DSP memory range
     python tools/dn2diag.py watch [SECONDS]      the four scans again every two seconds
     python tools/dn2diag.py entries              every pool slot's entry, and whether the DSP will play it
+    python tools/dn2diag.py guard [SECONDS]      the DSP's load guard, every named word, and over SECONDS (default
+                                                 10) how each moved: notes left out, late blocks, the spare time
+                                                 (the stereo budget's), notes owed (stereo lane; SysEx 37 GUARDW)
+
+On macOS and Linux it needs mido and python-rtmidi (pip install mido python-rtmidi); on Windows, tools/winmidi.py.
 
 The scans (each the DSP walking the range, 1,024 words a block, about 2 ms):
 
@@ -31,7 +36,7 @@ sys.path.insert(0, str(HERE.parent / "src"))
 
 from dn2samples import HELLO, Link  # noqa: E402
 
-DIAG, SCAN, ENTRY = 24, 25, 27
+DIAG, SCAN, ENTRY, GUARDW = 24, 25, 27, 37
 SCANS = (("voice 1's P-I delay lines (DDR)", 0x82200000, 2048),
          ("voice 4's P-I delay lines (DDR)", 0x82206000, 2048),
          ("the 16 voices' Machinedrum state (L2)", 0x200A0000, 4096),
@@ -124,6 +129,76 @@ def say_entries(link: Link) -> None:
               f"{'int16' if fmt & 0xFF else 'float32'} slices {fmt >> 8 & 0xFF} flags {fmt >> 16:#x}: {v or 'plays'}")
 
 
+def _s32(x: int) -> int:
+    return x - (1 << 32) if x & 0x80000000 else x
+
+
+def guard_names() -> dict[int, str]:
+    """address -> name of every guard word the windows carry (dnfw.perc.guard's own constants), and the arrays"""
+    from dnfw.perc import guard as G
+    from dnfw.sampler import machines as SM
+    lo, hi = G.GUARD, G.GUARD + 64 * (SM.GUARD_WINS - 1)
+    names = {}
+    for k, v in vars(G).items():
+        if k.isupper() and isinstance(v, int) and (lo <= v < hi or G.OWED_L1 <= v < G.OWED_L1 + 64) and v % 4 == 0:
+            names.setdefault(v, k)
+    for base, k in ((G.COST_PERC, "COST_PERC"), (G.COST_SMP, "COST_SMP")):
+        for t in range(16):
+            names[base + 4 * t] = f"{k}[{t + 1}]"
+    return names
+
+
+def guard_read(link: Link) -> dict[int, int]:
+    """address -> value: the six windows as the ColdFire last heard them (windows never heard are left out)"""
+    from dnfw.perc import guard as G
+    from dnfw.sampler import machines as SM
+    out = {}
+    for w in range(SM.GUARD_WINS):
+        d = u32s(link.call(GUARDW, bytes([w])))
+        if not d or d[0] == 0xFFFFFFFF:
+            continue
+        base = G.OWED_L1 if w == SM.GUARD_WINS - 1 else G.GUARD + 64 * w
+        for k, x in enumerate(d[1:1 + SM.GUARD_WIN_WORDS]):
+            out[base + 4 * k] = x
+    return out
+
+
+def say_guard(link: Link, seconds: float) -> None:
+    from dnfw.perc import guard as G
+    names = guard_names()
+    first = guard_read(link)
+    if not first:
+        raise SystemExit("no guard window heard yet: is the sequencer's DSP running (the idle packets)?")
+    print("the DSP's load guard (cycles; a frame is 666,667):")
+    for a in sorted(first):
+        if a in names:
+            print(f"  {names[a]:<14} {_s32(first[a]):>14,}")
+    lo = {}
+    end = time.time() + seconds
+    last = first
+    while time.time() < end:
+        time.sleep(0.25)
+        last = guard_read(link) or last
+        for k in ("SPARE", "LIMIT"):
+            a = getattr(G, k)
+            if a in last:
+                lo[k] = min(lo.get(k, 1 << 40), _s32(last[a]))
+    print(f"over {seconds:g} s:")
+    for k, what in (("SKIPS", "notes left out for time"), ("LATE_BLOCKS", "blocks that ran past their period"),
+                    ("MFX_SKIPS", "effect passes left dry")):
+        a = getattr(G, k)
+        if a in first and a in last:
+            print(f"  {what}: {(last[a] - first[a]) & 0xFFFFFFFF:,}")
+    if "SPARE" in lo:
+        print(f"  the least spare time seen: {lo['SPARE']:,} cycles ({lo['SPARE'] / G.FRAME_CYCLES:.1%} of a frame;"
+              " below 0: a block ran late)")
+    if "LIMIT" in lo:
+        print(f"  the lowest limit seen: {lo['LIMIT']:,}")
+    ages = {t + 1: last.get(G.OWED_AGES + 4 * t, 0) for t in range(16) if last.get(G.OWED_AGES + 4 * t, 0)}
+    print(f"  owed notes: each track's last one, the blocks it waited: {ages or 'none since power-on'} (at most "
+          f"{G.OWED_LIFE}; a note that would wait longer is dropped)")
+
+
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     port_name = "Digitone II"
@@ -131,8 +206,12 @@ def main(argv=None) -> int:
         k = args.index("--port")
         port_name = args[k + 1]
         del args[k:k + 2]
-    import winmidi  # noqa: PLC0415
-    port = winmidi.Port(port_name)
+    if sys.platform == "win32":
+        import winmidi  # noqa: PLC0415
+        port = winmidi.Port(port_name)
+    else:                                        # macOS, Linux: mido + python-rtmidi (tools/anymidi.py, De-Pattern's)
+        import anymidi  # noqa: PLC0415
+        port = anymidi.Port(port_name)
     try:
         link = Link(port)
         proto = struct.unpack(">H", link.call(HELLO)[:2])[0]
@@ -148,6 +227,10 @@ def main(argv=None) -> int:
             if proto < 6:
                 raise SystemExit("ENTRY needs a v0.35 build")
             say_entries(link)
+        elif cmd == "guard":
+            if proto < 8:
+                raise SystemExit("GUARDW needs the stereo lane's build (sample link 8)")
+            say_guard(link, float(args[1]) if len(args) > 1 else 10.0)
         elif cmd == "watch":
             end = time.time() + (float(args[1]) if len(args) > 1 else 60.0)
             while time.time() < end:

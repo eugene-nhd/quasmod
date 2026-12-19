@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from ..md import core as MDK
 from ..perc import machines as PM
+from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Prog, s32
 from . import fastlink
@@ -208,8 +209,8 @@ def voice(p: Prog, L: Layout, t: int | None = None) -> None:
     p.iconst(11, L.state)
     p.iop(12, 11, "+", 12)
     p.seti(2, 12, "this slot's state")
-    # the trigger bit
-    p.ld(0, PP.TRIG_WORD)
+    # the trigger bit (stereo lane, De-Pattern's F40: this block's, the frame's triggers and the notes owed)
+    p.ld(0, G.TRIG_EFF)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)
     p.ld(9, C["t"])
@@ -270,7 +271,17 @@ def voice(p: Prog, L: Layout, t: int | None = None) -> None:
     p.st(C["pass"], 0)
     p.st(C["segnext"], 0)
     p.ld(0, C["trig"])
-    p.ifz(0, "NE", lambda: (v(p, 0, "on"), p.ifz(0, "NE", lambda: (p.iconst(0, 1), p.st(C["kill"], 0)))),
+
+    def again():                             # (stereo lane, De-Pattern's trial W, F40) only a note struck this block fades the
+        p.ld(0, G.TRIG_EFF)                  # old one out: an owed note's slot was left out, so the old note is silent already
+        p.ld(1, PP.TRIG_WORD)
+        p.iop(0, 0, "-", 1)                  # the notes owed (EFF is the frame's triggers and them)
+        p.iconst(1, 1 << 16)
+        p.ld(9, C["t"])
+        PP._shift_by(p, 1, 9)
+        p.iop(0, 0, "AND", 1)
+        p.ifz(0, "EQ", lambda: (p.iconst(0, 1), p.st(C["kill"], 0)))
+    p.ifz(0, "NE", lambda: (v(p, 0, "on"), p.ifz(0, "NE", again)),
           lambda: werp_clock(p, L))
 
     def a_pass():
@@ -3071,10 +3082,41 @@ def tdm_tx(p: Prog, L: Layout) -> None:
         p.st(SM.LINK_BUF + 4 * 23, 7)
         p.lsh(7, 6, -16)
         p.st(SM.LINK_BUF + 4 * 24, 7)
-        p.iconst(12, SM.LINK_BUF + 4 * 25)
+        # stereo lane (De-Pattern's v0.97 readout): units 25..57, a window of guard words, read only
+        # (machines.GUARD_WIN_*): unit 25 the window w, then its 16 words, each low half then high half. Windows 0..4:
+        # GUARD + 64 w; 5: the owed notes' words. w is LINK's dwin masked and held under GUARD_WINS, so a word never set
+        # (the link's scratch is zeros at load) can only pick window 0
+        assert SM.GUARD_WIN_UNIT == 25 and SM.GUARD_WIN_UNIT + 1 + 2 * SM.GUARD_WIN_WORDS < SM.TX_UNITS - 1
+        p.ld(4, K["dwin"])
+        p.iconst(12, 7)
+        p.iop(4, 4, "AND", 12)
+        p.iconst(12, SM.GUARD_WINS)
+        p.if_(4, "GE", 12, lambda: p.iconst(4, 0), kind="i")
+        p.st(SM.LINK_BUF + 4 * SM.GUARD_WIN_UNIT, 4)
+        p.lsh(5, 4, 6)                         # 16 words x 4 bytes a window
+        p.iconst(12, G.GUARD)
+        p.iop(5, 12, "+", 5)
+        p.iconst(12, SM.GUARD_WINS - 1)
+        p.if_(4, "EQ", 12, lambda: p.iconst(5, G.OWED_L1), kind="i")   # the last: the owed notes' words
+        p.seti(2, 5)
+        p.iconst(12, SM.LINK_BUF + 4 * (SM.GUARD_WIN_UNIT + 1))
         p.seti(1, 12)
-        p.iconst(6, 0)
-        p.loop_r(10, SM.TX_UNITS - 1 - 25, lambda: p.stpost(1, 6))
+        p.iconst(7, 0xFFFF)
+
+        def gword():
+            p.ldpost(6, 2)
+            p.iop(3, 6, "AND", 7)
+            p.stpost(1, 3)
+            p.lsh(3, 6, -16)
+            p.stpost(1, 3)
+        p.loop_r(10, SM.GUARD_WIN_WORDS, gword)
+        p.iconst(12, 1)
+        p.iop(4, 12, "+", 4)
+        p.iconst(12, SM.GUARD_WINS)
+        p.if_(4, "GE", 12, lambda: p.iconst(4, 0), kind="i")
+        p.st(K["dwin"], 4)
+        p.iconst(6, 0)                         # the rest: zeros
+        p.loop_r(10, SM.TX_UNITS - 1 - (SM.GUARD_WIN_UNIT + 1 + 2 * SM.GUARD_WIN_WORDS), lambda: p.stpost(1, 6))
         p.iconst(0, SM.TX_UNITS - 1)
         p.st(K["u"], 0)
         p.st(K["v"], 10)
@@ -3424,7 +3466,8 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
         p.ifz(0, "NE", lambda: (p.lsh(8, 8, -1), p.sti(0, 5, 8)))
     G.around(p, L.C["t"], G.COST_SMP, PP.BUFFERS, lambda: stereo_voice(p, L),   # FR-02: both sides inside the existing voice guard
              struck=G.STRUCK, stop=stop, floor=G.FLOOR_SMP,                 # v0.646: a sample voice's own floor
-             settle=settle, margin_shift=G.SMP_MARGIN_SHIFT)                # x 1.5 (C2 not taken)
+             settle=settle, margin_shift=G.SMP_MARGIN_SHIFT,                # x 1.5 (C2 not taken)
+             trig=G.TRIG_EFF, owed=True, owed_key=lambda: PP.owed_key(p))   # stereo lane: De-Pattern's owed notes
     p.jump("", nxt)
     p.place(other)                           # not a sample machine: its voice off
     stereo_free_t(p, L)
@@ -3959,7 +4002,7 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
         p.ld(0, ST.BUDGET)
         p.iconst(12, ST.CLAIM_NEED)
         p.if_(0, "GE", 12, claim, kind="i")
-    p.ld(0, PP.TRIG_WORD)
+    p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)
     p.ld(9, L.C["t"])
@@ -4020,7 +4063,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         p.ifz(0, "GE", release_quiet)
     p.ifz(8, "EQ", inactive)
     p.st(ST.ACTIVE, 8)
-    p.ld(0, PP.TRIG_WORD)
+    p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)
     p.ld(9, C["t"])
@@ -4039,7 +4082,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         _own(p, L, ST.SNAP_PRE, back=False)
 
     def no_slot():
-        p.ld(0, PP.TRIG_WORD)
+        p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
         p.lsh(0, 0, -16)
         p.iconst(1, 1)
         p.ld(9, C["t"])

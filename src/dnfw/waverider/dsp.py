@@ -406,6 +406,9 @@ def spans() -> list[tuple[str, int, bytes]]:
         if not (MFX_SCRATCH_DM + 0x100 <= ST.SLOT_L1 < ST.SLOT_L1 + ST.SLOT_BYTES <= MFX_STATE_DM
                 and ST.SLOT_L1 + ST.SLOT_BYTES <= REGION[1]):
             raise DspError("stereo slot lists overlap RING MOD's scratch or state")
+        from ..perc import guard as G      # stereo lane: the owed notes' words, after the slot lists, same region
+        if not (ST.SLOT_L1 + ST.SLOT_BYTES <= G.OWED_L1 < G.OWED_END <= MFX_STATE_DM and G.OWED_END <= REGION[1]):
+            raise DspError("the owed notes' words overlap the stereo slot lists or RING MOD's state")
     raw = [
         ("the region's start (was the routed blocks; quasmod 1.0: no routing)", REGION[0], b""),
         ("state: save area, PERC scratch, idle_load's counters (zeros)", STATE_DM, bytes(STATE_BYTES)),

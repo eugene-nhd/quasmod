@@ -300,7 +300,15 @@ LINK_BUF = 0x2DF980                         # a packet's 256 units, decoded
 LINK_WORDS = ("u", "v", "w", "sum", "bad", "good", "lseq", "nbad", "sbusy", "spos", "send",
               "sseq", "cnt", "off", "a", "pg",
               "vpos", "vend", "vsum", "vsum2", "vdone", "vseq",       # VERIFY: the running sum of a word range
-              "vmode", "vstart")                                      # v0.34 SCAN: 1 while scanning; the range's first address
+              "vmode", "vstart",                                      # v0.34 SCAN: 1 while scanning; the range's first address
+              "dwin")                                                 # stereo lane: the guard window the idle packet sends next
+# stereo lane (2026-12-19, Eugene: take De-Pattern's v0.97 readout): the idle packet's units 25..57 carry a window of
+# GUARD_WIN_WORDS words: unit 25 the window w, then each word low half, high half. Windows 0..4: the guard's 80 words
+# (dnfw.perc.guard GUARD .. GUARD + 0x140, as his); window 5: the owed notes' words (guard.OWED_L1: TRIG_EFF, OWED, ...).
+# The ColdFire keeps the latest of each (link.c smp_gwin) for SysEx 37 GUARDW, read only (tools/dn2diag.py guard).
+GUARD_WIN_WORDS = 16
+GUARD_WINS = 6
+GUARD_WIN_UNIT = 25
 VERIFY_CHUNK = 1024                          # words a block VERIFY adds up
 
 # v0.33: SLCE at NOTE picks slice (note - SLICE_NOTE_BASE) mod the slices: from C1 (MIDI 24),

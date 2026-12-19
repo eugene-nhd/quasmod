@@ -51,6 +51,9 @@
  *                status 1 if it is not empty or not there (lib.c, with 16..23)
  *  27 ENTRY   u8 slot -> v0.35: its 16-byte pool entry (base, frames, rate, format word, little
  *                endian), its 8-byte short name, u32 the pool's DSP address
+ *  37 GUARDW  u8 window -> stereo lane (De-Pattern's v0.97): u32 periods since the DSP last sent it (0xFFFFFFFF
+ *                never), then its 16 words: windows 0..4 the DSP's guard (GUARD + 64 window; dnfw.perc.guard),
+ *                5 the owed notes' words (guard.OWED_L1); read only
  *
  * Nothing here writes anything but its own RAM, the eMMC region above and the TDM slots
  * above. It never writes the frame (CTL_FRAME): test_sources checks the C for it.
@@ -98,7 +101,7 @@ _Static_assert(SMP_MIRROR_BYTES >= 0x10000u + 3u * 0x10000u, "the stages fit in 
 #define TDM_TX(h) ((volatile u32 *)(0x4E6E0100u + ((u32)(h) << 11)))
 #define TDM_RX(h) ((volatile u32 *)(0x4E6DF100u + ((u32)(h) << 11)))
 
-#define PROTO 7                                 /* v0.40: FOLDER IN (30), TREE (31): folders in folders; v0.35: DROP (26); v0.31: the library (16..23); v0.22: 400 MB, the recordings' area a hole */
+#define PROTO 8                                 /* stereo lane: GUARDW (37); v0.40: FOLDER IN (30), TREE (31): folders in folders; v0.35: DROP (26); v0.31: the library (16..23); v0.22: 400 MB, the recordings' area a hole */
 #define BLK_READ  ((int (*)(u32, u32, void *))0x4012C59Au)          /* (sector, bytes, buf) -> 0 ok */
 #define BLK_WRITE ((int (*)(u32, u32, const void *))0x4012C780u)
 #define BLK_READY (*(volatile u32 *)0x4461B68Cu)                    /* the device is up */
@@ -322,6 +325,24 @@ volatile u32 smp_blown_at __attribute__((section(".data"))) = 0;      /* periods
 volatile u32 smp_late_blocks __attribute__((section(".data"))) = 0;
 static u32 scan_seq __attribute__((section(".data"))) = 0;           /* the last SCAN's sequence (SysEx 25) */
 
+/* stereo lane (De-Pattern's v0.97 readout): the guard's words, a window of GUARD_WIN_WORDS from each idle packet
+ * (units GUARD_WIN_UNIT..), kept as last heard, for SysEx 37 GUARDW. Read only: nothing here or on the DSP acts on them */
+static u32 smp_gwin[GUARD_WINS * GUARD_WIN_WORDS] __attribute__((section(".data")));
+static u32 smp_gwin_at[GUARD_WINS] __attribute__((section(".data")));   /* periods | 1 when heard; 0 never */
+
+/* (through explicit pointers: indexing the units by 2 k let the compiler pick a 68020 scaled
+ * index the ColdFire cannot execute) */
+static void __attribute__((noinline)) gwin_in(u32 w, const u16 *u)
+{
+    u32 *g = smp_gwin + w * GUARD_WIN_WORDS;
+    for (u32 k = 0; k < GUARD_WIN_WORDS; k++) {
+        u32 lo = *u++;
+        u32 hi = *u++;
+        *g++ = lo | hi << 16;
+    }
+    smp_gwin_at[w] = periods | 1u;
+}
+
 int smp_dsp_load(void)
 {
     if (!smp_load_seen || (periods | 1u) - smp_load_seen > 1500u)
@@ -500,6 +521,8 @@ void smp_tdm(u32 h)
             smp_blown_where = v[21];
             smp_blown_at = periods | 1u;
         }
+        if (v[GUARD_WIN_UNIT] < GUARD_WINS)     /* stereo lane: a window of the guard's words */
+            gwin_in(v[GUARD_WIN_UNIT], v + GUARD_WIN_UNIT + 1);
         return;
     }
     if (v[0] != TX_MAGIC)
@@ -3417,6 +3440,27 @@ static const u8 sx_hdr[6] = {0xF0, 0x00, 0x20, 0x3C, 0x7D, 0x01};
 
 /* from the SysEx router (hooks.S, smp_rx_hook): MSG F0..F7, LEN bytes, from SOURCE.
  * Anything not ours, or not from USB, is left to the router as it was. */
+/* stereo lane (De-Pattern's v0.97): the commands after the chain in smp_rx, in a function of their own (a case in the
+ * chain changes its jump table, whose offsets the ColdFire check reads as code): 37 GUARDW u8 window -> u32 periods
+ * since the DSP last sent it (0xFFFFFFFF never), its 16 words; read only. Anything else: status 2, as before */
+static u32 __attribute__((noinline)) smp_rx_more(u8 cmd, const u8 *rq, u32 n, u32 r)
+{
+    if (cmd != 37) {
+        rp[3] = 2;
+        return r;
+    }
+    u32 w = n >= 4 ? rq[3] : 0xFFu;
+    if (w >= GUARD_WINS) {
+        rp[3] = 1;
+        return r;
+    }
+    put32(rp + r, smp_gwin_at[w] ? periods - smp_gwin_at[w] : 0xFFFFFFFFu); r += 4;
+    for (u32 k = 0; k < GUARD_WIN_WORDS; k++) {
+        put32(rp + r, smp_gwin[w * GUARD_WIN_WORDS + k]); r += 4;
+    }
+    return r;
+}
+
 void smp_rx(const u8 *msg, u32 len, u32 source)
 {
     if (source != 2 && source != 4)
@@ -3609,7 +3653,7 @@ void smp_rx(const u8 *msg, u32 len, u32 source)
             rp[r++] = scan_seq >> 8; rp[r++] = scan_seq;
         }
     } else {
-        rp[3] = 2;
+        r = smp_rx_more(cmd, rq, n, r);         /* stereo lane: GUARDW, or unknown (status 2) */
     }
     for (int k = 0; k < 6; k++)
         tx[k] = sx_hdr[k];

@@ -7,6 +7,7 @@ import math
 import struct
 
 from ..perc import machines as PM
+from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Mem, bits, flt
 from . import machines as SM
@@ -241,6 +242,7 @@ class Harness:
         self.mem.put(a & ~3, (w & 0xFFFF) | (mtype << 16) if a & 2 else (w & 0xFFFF0000) | mtype)
         self.mem.put(PP.NOTE_CELLS + 4 * t, bits(note))
         self.mem.put(PP.TRIG_WORD, (1 << (16 + t)) if trig else 0)
+        self.mem.put(G.TRIG_EFF, (1 << (16 + t)) if trig else 0)   # stereo lane (owed notes): as the front door builds it
         self.mem.put(PP.BUFFERS + 4 * t, BUF)
         for k in range(32):
             self.mem.put(BUF + 4 * k, bits(0.0))
@@ -302,6 +304,21 @@ def pos_decode(word_at) -> list[int] | None:
     if u[0] != SM.POS_MAGIC or u[63] != (SM.LINK_SEED + sum(u[:63])) & 0xFFFF:
         return None
     return u[1:17]
+
+
+def guard_window(word_at) -> tuple[int, list[int]] | None:
+    """stereo lane (De-Pattern's v0.97): the idle packet's window of guard words (machines.GUARD_WIN_*), checked:
+    (window, words), or None (not an idle packet, or no window in it)"""
+    u = []
+    for i in range(SM.TX_UNITS):
+        w = word_at(64 * (i >> 1) + 4 * (i & 1))
+        if w >> 24 != SM.TDM_TAG:
+            return None
+        u.append((w >> 8) & 0xFFFF)
+    k0 = SM.GUARD_WIN_UNIT
+    if u[0] != SM.POS_MAGIC or u[63] != (SM.LINK_SEED + sum(u[:63])) & 0xFFFF or u[k0] >= SM.GUARD_WINS:
+        return None
+    return u[k0], [u[k0 + 1 + 2 * k] | u[k0 + 2 + 2 * k] << 16 for k in range(SM.GUARD_WIN_WORDS)]
 
 
 def tx_decode(word_at) -> list[int] | None:
