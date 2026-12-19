@@ -35,7 +35,16 @@ CASES = {
     "feedback": (dict(WAV1="FDB", LEV1=118, WAV2="TRI", LEV2=110, FRQ=58, RES=84), {0: 36}, -60),
     "bend": (dict(BND=40, SLI=60), FIRST, -55), "slide": (dict(SLI=50), {0: 48, 20: 60}, -50),
     "retrigger": (dict(TRG=1, SUB1="1OCT"), {0: 48, 17: 55}, -50),
-    "pluck": (dict(FRQ=50, RES=90, DEP=40, DEC=50, FTRK=32), {0: 36, 25: 48}, -50),
+    "pluck": (dict(FRQ=50, RES=90, DEP=40, FTRK=32), {0: 36, 25: 48}, -50),
+    # 2026-12-18: KTRK and ENV2 (its destinations: pitch, a level, a pulse width, the cutoff, drift; rising, falling)
+    "ktrk fix2": (dict(WAV2="SAW", LEV2=100, TUN2=7, KTRK="FIX2"), {0: 36, 25: 55}, -50),
+    "ktrk fix": (dict(KTRK="FIX", TUN1=5), {0: 36, 25: 60}, -50),
+    "env2 pit2 sync": (dict(LEV1=0, LEV2=100, SMD="2>1", DST2="PIT2", DEP2=40, DEC2=40), {0: 48, 25: 55}, -50),
+    "env2 pit down": (dict(DST2="PIT", DEP2=-20, ATK2=30, DEC2=50), {0: 48, 25: 43}, -50),
+    "env2 pw1": (dict(WAV1="PULS", DST2="PW1", DEP2=50, DEC2=30), FIRST, -50),
+    "env2 lev2": (dict(WAV2="TRI", DST2="LEV2", DEP2=63, ATK2=60, DEC2=60), FIRST, -50),
+    "env2 frq": (dict(FRQ=40, RES=60, DST2="FRQ", DEP2=50, DEC2=35), {0: 36, 25: 48}, -50),
+    # (ENV2 on DRFT is not compared: the bench gives the prototype no drift numbers, the program draws its own)
     "self-oscillation": (dict(FRQ=80, RES=127, LEV1=10), {0: 36}, -42),
     "all of it": (dict(WAV1="TPUL", WAV2="SAW", LEV2=90, SUB1="1OCT", SUB2="5TH", PWM1=40, PWM2=50, SMD="METAL", AM1=1, AM2=1,
                        NLEV=60, NCOL=-20, OVR=30, FRQ=90, RES=80, DEP=20), {0: 45}, -50)}

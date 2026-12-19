@@ -57,7 +57,7 @@ VEL_OFFSET = 52                                  # header word 52 + 2t: the trig
 # 2026-12-15, Eugene: "let's figure out velocity". Each note's level is velocity / 127, latched at its trig and applied
 # to its 32 samples on the way to the track (w0ts's rule for their machines: VEL 100 is 2.1 dB under 127). A word of
 # 0 (no velocity sent) plays at full level.
-MAGIC = 0x5641_0006                              # a slot whose state is ours
+MAGIC = 0x5641_0007                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
 FLUSH = 30_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it:
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
@@ -104,7 +104,7 @@ BELOW1 = 1.0 - 2.0 ** -24
 OSET = ("p", "last", "dt", "sp", "sl", "st", "lfo", "cv", "do")
 OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "need", "out")
 MISC = ("g", "ev", "stage", "ea", "ev0", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
-        "w1s", "w1f", "w2s", "w2f", "wfc", "vel")
+        "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st")   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
 OWN = ("magic",) + MISC + tuple(n + "1" for n in OSET) + tuple(n + "2" for n in OSET)      # prep's
 KL = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3", "hs")  # the ladder loop's (fb: its last
 # v3; hs: the feedback highpass's state)
@@ -117,7 +117,7 @@ assert 4 * (NS + HIST) <= STRIDE
 # the block's words (L1), at DM(k, I3); an oscillator's set is at DM(k, I1) or DM(k, I2) while it is played
 TEMPS = ("t", "k146", "sbase", "trig", "goff", "n", "flags", "lane0", "lane1", "cnt",
          "d", "a0", "a1", "a2", "b0", "b1", "b2", "j0", "j1", "g0", "g1", "v0", "m", "dm", "idm", "win",
-         "drft", "lfc", "f", "res", "shp", "din", "dout", "sf", "nl", "nA", "nB", "ncf", "hold")
+         "drft", "lfc", "f", "res", "shp", "din", "dout", "sf", "nl", "nA", "nB", "ncf", "hold", "e2d", "e2m")
 WORDS = (TEMPS[:26] + ("magic",) + MISC + TEMPS[26:] + tuple(n + "1" for n in OSET + OTMP) + tuple(n + "2" for n in OSET + OTMP))
 W = {n: k for k, n in enumerate(WORDS)}
 OS_ = {n: k for k, n in enumerate(OSET + OTMP)}  # in a set
@@ -234,6 +234,10 @@ def frac1(p: Prog, d: int, t: int = 12) -> None:
 
 
 # -- the panel ------------------------------------------------------------------------------
+# 2026-12-18 (vasynth.voice E2_KNOB): ENV2's destinations that are a knob -> their index in DST2 (PIT PIT1 PIT2: pitch())
+E2_KNOB = {{"S&H": "NSH"}.get(d, d): k for k, d in enumerate(VM.CHOICES["DST2"]) if not d.startswith("PIT")}
+E2_PIT = 48.0                                    # PIT, PIT1, PIT2: semitones at m = 1
+assert set(E2_KNOB) <= set(VM.SLOTS) and all(VM.SLOTS[c][3] == 127 and not VM.is_choice(c) for c in E2_KNOB)
 def knob(p: Prog, d: int, c: str) -> None:
     """Fd = control C in the prototype's units, with the frame word's fraction (LFOs, slides).
     Clobbers R0, R1, R10, R12, I1."""
@@ -245,6 +249,17 @@ def knob(p: Prog, d: int, c: str) -> None:
     clamp(p, d, float(lo), float(lo + top))
     if c in VM.BIPOLAR:
         kadd(p, d, -64.0)
+    if c in E2_KNOB:                             # 2026-12-18: ENV2, when C is its destination: m x the knob's span
+        b = -64.0 if c in VM.BIPOLAR else 0.0
+
+        def add():
+            ld(p, 12, "e2m")
+            kmul(p, 12, float(top), 10)
+            p.fop(d, d, "+", 12)
+            clamp(p, d, lo + b, lo + top + b, 10)
+        ld(p, 10, "e2d")
+        p.iconst(12, E2_KNOB[c])
+        p.if_(10, "EQ", 12, add, kind="i")
 
 
 def thresholds(c: str) -> list[int]:
@@ -330,6 +345,7 @@ def note_on(p: Prog) -> None:
     p.iconst(0, 1)
     st(p, "gate", 0)
     st(p, "stage", 0)
+    st(p, "e2st", 0)                             # (R0 = 1) ENV2 rises again, from where it is
     p.fconst(0, 0.0)
     st(p, "ea", 0)
     st(p, "nft", 0)
@@ -419,14 +435,27 @@ def drift(p: Prog) -> None:
 
 def pitch(p: Prog, n: int) -> None:
     """oscillator N's step: 440 x 2^((note + TUN + FIN/64 + bend + drift - 69) / 12) + DET's hertz. SMD in R11"""
-    choice(p, 8, f"TRK{n}")
+    choice(p, 8, "KTRK")                         # 2026-12-18: ON, FIX2 (OSC2 at C3), FIX (both)
     ld(p, 2, "cur")
-    p.ifz(8, "EQ", lambda: p.fconst(2, 48.0))
+    if n == 1:
+        p.iconst(12, 2)
+        p.if_(8, "EQ", 12, lambda: p.fconst(2, 48.0), kind="i")
+    else:
+        p.ifz(8, "NE", lambda: p.fconst(2, 48.0))
     knob(p, 4, f"TUN{n}")
     p.fop(2, 2, "+", 4)
     knob(p, 4, f"FIN{n}")
     kmul(p, 4, 1.0 / 64.0)
     p.fop(2, 2, "+", 4)
+
+    def e2pit():                                 # ENV2 on PIT or PIT<n>: +- E2_PIT semitones
+        ld(p, 4, "e2m")
+        kmul(p, 4, E2_PIT)
+        p.fop(2, 2, "+", 4)
+    ld(p, 10, "e2d")
+    p.ifz(10, "EQ", e2pit)
+    p.iconst(12, n)
+    p.if_(10, "EQ", 12, e2pit, kind="i")
     ld(p, 4, "bend")                             # with sync only the synced one bends
     p.iconst(12, n)
     p.if_(11, "EQ", 12, lambda: p.fconst(4, 0.0), kind="i")
@@ -908,6 +937,11 @@ def fltr(p: Prog, d: int, slot: int) -> None:
 def _fall(p: Prog, slot: int) -> None:
     """F0 = a block's factor exp(-BDT / tau) for the FLTR control in SLOT (vasynth.env.fltr_tau)"""
     fltr(p, 4, slot)
+    _fall_f4(p)
+
+
+def _fall_f4(p: Prog) -> None:
+    """F0 = a block's factor exp(-BDT / tau) for the time knob (0..127) in F4. Clobbers R12"""
     p.fconst(12, TAU_KNEE)
 
     def low():
@@ -974,6 +1008,57 @@ def envelope(p: Prog) -> None:
     ld(p, 8, "stage")
     p.iconst(12, 2)
     p.if_(8, "LT", 12, rise, lambda: p.if_(8, "EQ", 12, hold, release, kind="i"), kind="i")
+
+
+def env2(p: Prog) -> None:
+    """2026-12-18, ENV2 (vasynth.voice env2: FltrEnv with SUS 0, never let go): stage 1 rises (a line, ATK x 1.27 on the
+    FLTR attack's law) to 1, then falls (DEC on its decay's law) to 0; then e2m = its value x DEP / 64 and e2d its
+    destination (DST2's index)"""
+    def rise():
+        knob(p, 4, "ATK2")
+        kmul(p, 4, 127.0 / 100.0)
+        p.fconst(5, ATK_B)
+        p.fop(5, 5, "*", 4)
+        kadd(p, 5, ATK_A)
+        p.fop(5, 5, "*", 4)
+        p.fop(5, 5, "*", 4)                      # the attack's time
+        p.fconst(12, BDT)
+
+        def top():
+            p.iconst(0, 2)
+            st(p, "e2st", 0)
+            p.fconst(0, 1.0)
+            st(p, "e2v", 0)
+
+        def going():
+            recip(p, 6, 5, 7)
+            kmul(p, 6, BDT)
+            ld(p, 4, "e2v")
+            p.fop(4, 4, "+", 6)
+            p.fconst(12, 1.0)
+            p.if_(4, "GE", 12, top, lambda: st(p, "e2v", 4))
+        p.if_(5, "LE", 12, top, going)
+
+    def fall():
+        knob(p, 4, "DEC2")
+        _fall_f4(p)
+        ld(p, 5, "e2v")
+        p.fop(5, 5, "*", 0)
+        st(p, "e2v", 5)
+    ld(p, 8, "e2st")                             # 0 idle (no note yet), 1 rising (note_on sets it), 2 falling
+    p.iconst(12, 1)
+
+    def not_rising():
+        p.iconst(12, 2)
+        p.if_(8, "EQ", 12, fall, kind="i")
+    p.if_(8, "EQ", 12, rise, not_rising, kind="i")
+    knob(p, 4, "DEP2")
+    kmul(p, 4, 1.0 / 64.0)
+    ld(p, 5, "e2v")
+    p.fop(4, 4, "*", 5)
+    st(p, "e2m", 4)
+    choice(p, 8, "DST2")
+    st(p, "e2d", 8)
 
 
 # -- the audio --------------------------------------------------------------------------------
@@ -1821,6 +1906,8 @@ def _play(p: Prog, L: Layout) -> None:
     for _ in range(HIST):
         p.ldpost(0, 4)
         stpair(p, 1, 0)
+    p.iconst(0, -1)                              # ENV2 on nothing until env2() (the note's reads)
+    st(p, "e2d", 0)
     knob(p, 4, "DRFT")
     kmul(p, 4, 1.0 / 127.0)
     st(p, "drft", 4)
@@ -1834,6 +1921,10 @@ def _play(p: Prog, L: Layout) -> None:
         p.iconst(0, 3)
         p.ifz(8, "NE", lambda: st(p, "stage", 0))
     p.ifz(0, "NE", lambda: note_on(p), lambda: p.ifz(2, "NE", let_go))
+    env2(p)
+    knob(p, 4, "DRFT")                           # (ENV2 may move it)
+    kmul(p, 4, 1.0 / 127.0)
+    st(p, "drft", 4)
     ld(p, 0, "flags")                            # the other lane's, if one waits
     st(p, "cnt", 0)
     controls(p)

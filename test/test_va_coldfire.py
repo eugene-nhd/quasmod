@@ -109,12 +109,12 @@ def test_header_names_and_tables():
     from dnfw.waverider import pages as P
     hdr = P.c_header()
     assert f"#define WR_KINDS {P.TYPES_LAST - 4}" in hdr and f"#define VA_KIND {V.KIND}" in hdr
-    assert "#define VA_PAGES 5" in hdr and "#define VA_N 40" in hdr
+    assert "#define VA_PAGES 6" in hdr and "#define VA_N 40" in hdr
     assert "#define WR_NAMED_LO 208" in hdr and "#define WR_NAMED_HI 262" in hdr
     named = P.va_named()
     assert named == {V.SLOTS[c][0]: (V.LONG_NAMES[c], V.label(c)) for c in V.CONTROLS}
     src = P.source(0x46AC0000)
-    assert "va_descriptors:" in src and all(f"va_title_{k}:" in src for k in range(5))
+    assert "va_descriptors:" in src and all(f"va_title_{k}:" in src for k in range(6))
 
 
 def test_dsp_lookup():
@@ -127,4 +127,16 @@ def test_dsp_lookup():
 def test_slides_rows():
     from dnfw import slides as SL
     assert set(SL.VA_SLIDE) == {V.SLOTS[c][1] for c in V.CONTROLS if not V.is_choice(c)}
-    assert len(SL.VA_STEP) == len(V.CHOICES) == 11 and not set(SL.VA_SLIDE) & set(SL.VA_STEP)
+    assert len(SL.VA_STEP) == len(V.CHOICES) == 10 and not set(SL.VA_SLIDE) & set(SL.VA_STEP)
+
+
+def test_env2_page_places():
+    """2026-12-18: the ENV2 page holds ATK DEC on A B and DST DEP on G H (A4's places), the rest empty: each control in
+    one place, and the empty places are record 0 in the page descriptors"""
+    from dnfw.waverider import pages as P
+    pl = V.place()
+    assert len(pl) == 8 * len(V.PAGES) and sorted(j for j in pl if j >= 0) == list(range(40))
+    assert [V.CONTROLS[j] if j >= 0 else None for j in pl[40:]] == ["ATK2", "DEC2", None, None, None, None, "DST2", "DEP2"]
+    assert "va_place" in V.c_header() and "va_place};" in P.MACH_C
+    src = P.source(0x46AC0000)
+    assert f"    .long {V.SLOTS['ATK2'][0]}, {V.SLOTS['DEC2'][0]}, 0, 0, 0, 0, {V.SLOTS['DST2'][0]}, {V.SLOTS['DEP2'][0]}" in src

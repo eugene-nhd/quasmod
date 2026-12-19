@@ -639,7 +639,9 @@ void fsc_page_draw(void *view, void *c, int page, int kind)
     if (!M)
         return;
     for (int i = 0; i < 8; i++) {
-        int j = 8 * page + i;
+        int j = M->place ? M->place[8 * page + i] : 8 * page + i;   /* ep/va: -1 an empty place */
+        if (j < 0)
+            continue;
         if (j >= M->n)
             break;
         u32 id = M->rid[j];

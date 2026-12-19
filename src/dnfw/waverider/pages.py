@@ -384,10 +384,11 @@ MACH_C = """typedef struct {
     const unsigned char *slot, *lo, *top, *choices, *choice_at, *bipolar;
     const char (*choice_name)[8];
     const char (*choice_box)[5];
+    const signed char *place;                   /* ep/va 2026-12-18: page place -> control, -1 empty (none: 8 p + k) */
 } wr_mach_t;
 static const wr_mach_t wr_mach_va = {VA_TYPE, VA_KIND, VA_N, VA_PAGES,
     va_rid, va_default, va_slot, va_lo, va_top, va_choices, va_choice_at, va_bipolar,
-    va_choice_name, va_choice_box};
+    va_choice_name, va_choice_box, va_place};
 static inline const wr_mach_t *wr_mach_type(int ty) { return ty == VA_TYPE ? &wr_mach_va : 0; }
 static inline const wr_mach_t *wr_mach_kind(int kind) { return kind == VA_KIND ? &wr_mach_va : 0; }
 """
@@ -686,7 +687,7 @@ def source(page_draw: int) -> str:
     smp_page_data += ("\nsmp_rec_descriptor:\n    .long smp_rec_title, smp_rec_subtitle\n"
                       f"    .long {', '.join(str(e) for e in SMP_REC_IDS)}\n    .long {TAG}")
     va_page_data = "\n".join(f"    .long va_title_{k}, va_subtitle_{k}\n"
-                              f"    .long {', '.join(str(_va.SLOTS[c][0]) for c in page)}\n"
+                              f"    .long {', '.join(str(_va.SLOTS[c][0] if c else 0) for c in page)}\n"
                               f"    .long {TAG}" for k, page in enumerate(_va.PAGES.values()))
     return f"""
 | -- the active track's machine, as ours: d0 = its type - 4 for types 5..{TYPES_LAST}: 1 PERC,
@@ -723,7 +724,7 @@ wr_count:
     bne.s   3f
     moveq   #{len(PAGES)},%d0
     rts
-3:  moveq   #{_va.KIND - 1},%d1                        | ep/va: the VA synth: its five pages
+3:  moveq   #{_va.KIND - 1},%d1                        | ep/va: the VA synth: its pages
     cmp.l   %d1,%d0
     bne.s   11f
     moveq   #{len(_va.PAGES)},%d0

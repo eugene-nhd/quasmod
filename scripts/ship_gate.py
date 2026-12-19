@@ -382,7 +382,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("stfmt", "stereo format 2 (ColdFire)"),
        ("question", "stock questions and held keys (ColdFire)"),
        ("mnmdefaults", "Monomachine start values (ColdFire)"),
-       ("va", "the VA synth: MACHINE SEL, 5 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)"),
+       ("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)"),
        ("alloc", "GRID allocate slice locks (ColdFire)"),
        ("multisel", "multi-select delete (ColdFire)"),
        ("unused", "SELECT UNUSED (ColdFire)"),
@@ -2676,7 +2676,7 @@ def main() -> int:
                      ("v0.33: an LFO control on a Monomachine track: stock's", (dwave, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000),
                      ("v0.33: an LFO control on ONESHOT: stock's", (8, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000)]
             # ep/va: the VA synth (as De-Pattern's FASCIA). With FUNC, a choice steps one a click (WAV1
-            # right, SHP left), a knob goes by the quarters of its travel, a tune by octaves inside
+            # right, ENV2's DST left), a knob goes by the quarters of its travel, a tune by octaves inside
             # -24..+24; without FUNC each choice takes four detents, up from its first option and down
             # from its last (three keep it, the fourth moves it), a jump lands in the choice it reaches,
             # and a tune stops at +-24
@@ -2686,8 +2686,9 @@ def main() -> int:
             q_l, q_f = per(FSf.SLOTS["LEV1"][0]), per(FSf.SLOTS["SNC"][0])
             cases += [("the VA's WAV1, FUNC right: the next choice in one click",
                        (ft, fsl["WAV1"], frep("WAV1", 0), 1, 1, True, 0x0000), frep("WAV1", 1)),
-                      ("the VA's SHP, FUNC left: back one choice in one click",
-                       (ft, fsl["SHP"], frep("SHP", 5), 1, -1, True, 0x7F00), frep("SHP", 4)),
+                      ("the VA's DST (ENV2), FUNC left: back one choice in one click",
+                       (ft, fsl["DST2"], frep("DST2", len(FSf.CHOICES["DST2"]) - 1), 1, -1, True, 0x7F00),
+                       frep("DST2", len(FSf.CHOICES["DST2"]) - 2)),
                       ("the VA's LEV1 (a knob), FUNC, a quarter's travel: the next quarter",
                        (ft, fsl["LEV1"], 0x2000, 1, q_l, True, 0x7F00), travel(0x20, q_l, FSf.SLOTS["LEV1"][0])),
                       ("the VA's SNC (FM Tone's record), FUNC, a quarter's travel: the next quarter",
@@ -3120,7 +3121,7 @@ def main() -> int:
         # table. The snapshot booted on v0.14, so its MACHINE SEL list is v0.14's (the list is copied at
         # boot; 6o's reason): a real MACHINE SEL first (ONESHOT to the next sample machine, its commit's
         # arguments kept), then that commit (rec.c smp_machine_commit) called for track 1 to the VA: track 1
-        # is the VA and its 40 controls hold their DEFAULTS. NO: its five pages, each its own and none the
+        # is the VA and its 40 controls hold their DEFAULTS. NO: its six pages, each its own and none the
         # stock grid (pngs p0..p4), the sixth page key back at the first. A p-lock on step 1 of LEV1
         # (WaveTone's record) and FIN1 (FM Tone's 208, slot 58): with [TRIG 1] held their two cells are
         # inverted, no other changes. SYN held: values for labels. The LFO list: each record named as its
@@ -3265,8 +3266,8 @@ def main() -> int:
                               f"list is not driven here); its {npg} pages drawn, each its own; p-locked LEV1 and FIN1 lit as "
                               "stock lights a lock, nothing else; SYN held shows values; its 40 records named and offered "
                               "to the LFOs (but SLI, BND, the filter's TRK); TRK + CLEAR brings its defaults back" if good else why)
-            later("va", "the VA synth: MACHINE SEL, 5 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)",
-                  "the VA synth: MACHINE SEL, 5 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)", [g_cmd, sorted(EMU_ENV.items())], g_body)
+            later("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)",
+                  "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)", [g_cmd, sorted(EMU_ENV.items())], g_body)
 
         # 6p. v0.33: our overlays let go when the page under them goes (docs/freeze-hunt.md).
         # The sample list opened on track 1 (a SAMP turn), then TRK + [TRIG 2] to track 2, a

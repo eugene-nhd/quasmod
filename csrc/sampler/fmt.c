@@ -222,7 +222,7 @@ static int fsc_quant(const wr_mach_t *M, int slot, int old, int value)
         static int f_acc __attribute__((section(".data"))) = 0;
         static u32 f_at __attribute__((section(".data"))) = 0;
         static int f_slot __attribute__((section(".data"))) = -1;
-        int need = fq_click ? 1 : FSC_DETENTS;  /* FUNC: one a click */
+        int need = fq_click || n > 8 ? 1 : FSC_DETENTS;   /* FUNC, or a long list (ep/va: ENV2's DST, 22): one a click */
         u32 now = *(volatile u32 *)0x4058E8D4u;
         int dir = d > 0 ? 1 : -1;
         if (now - f_at > 3000u || (f_acc > 0) != (dir > 0) || f_slot != slot)   /* 2 s */

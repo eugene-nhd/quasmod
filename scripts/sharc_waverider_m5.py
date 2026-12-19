@@ -2487,11 +2487,13 @@ def step_slicestatic(init, sound, machines, blocks) -> dict:
 
 
 VA_RUN = {                          # ep/va: every wave, sub, sync, AM, noise colour, the drive both ways, the plain lanes too
-    1: {}, 2: dict(WAV1="PULS", PW1=30, FRQ=70, RES=110, DEP=40, SHP=3, TUN1=-5),
+    1: {}, 2: dict(WAV1="PULS", PW1=30, FRQ=70, RES=110, DEP=40, TUN1=-5, DST2="PW1", DEP2=40, DEC2=40),   # 2026-12-18: ENV2, KTRK
     3: dict(WAV1="TPUL", WAV2="SAW", LEV2=90, SUB1="1OCT", SUB2="5TH", PWM1=40, PWM2=50, SMD="METAL", AM1=1, AM2=1, NLEV=60,
-            NCOL=-20, OVR=30, FRQ=90, RES=80, DEP=20, TRG=1, DRFT=90),
-    4: dict(WAV2="PULS", LEV2=100, TUN2=12, SMD="2>1", SUB2="2OCT", BND=40, SLI=70, FRQ=100),
-    5: dict(WAV1="TRI", PW1=40, WAV2="TPUL", LEV2=80, TUN1=9, SMD="1>2", SNC=50, SUB1="2PUL", AM1=1, DRFT=127, FRQ=90),
+            NCOL=-20, OVR=30, FRQ=90, RES=80, DEP=20, TRG=1, DRFT=90, DST2="FRQ", DEP2=-30, ATK2=40, DEC2=60),
+    4: dict(WAV2="PULS", LEV2=100, TUN2=12, SMD="2>1", SUB2="2OCT", BND=40, SLI=70, FRQ=100, KTRK="FIX2", DST2="PIT2",
+            DEP2=30, DEC2=50),
+    5: dict(WAV1="TRI", PW1=40, WAV2="TPUL", LEV2=80, TUN1=9, SMD="1>2", SNC=50, SUB1="2PUL", AM1=1, DRFT=127, FRQ=90, KTRK="FIX",
+            DST2="DRFT", DEP2=-40),
     6: dict(WAV1="FDB", LEV1=118, WAV2="TRI", LEV2=110, FRQ=58, RES=84, OVR=-50),
     7: dict(WAV1="OFF", NLEV=100, NCOL=30, NSH=60, NFAD=40, OVR=63, FRQ=110), 8: dict(PW1=20, RES=60, FRQ=50, TUN1=7, DET1=40),
     9: dict(WAV1="OFF"),

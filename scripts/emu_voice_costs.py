@@ -61,11 +61,11 @@ def group_tracks(group: str) -> dict:
 
 
 VA_PANELS = {                                           # one oscillator; a usual full sound; every part at its dearest
-    "va": dict(PW1=30, RES=100, DEP=40, SHP=3, FRQ=90),
+    "va": dict(PW1=30, RES=100, DEP=40, FRQ=90, DST2="FRQ", DEP2=30),   # (2026-12-18: ENV2 for SHP)
     "vai": dict(),                                      # never played: what idle VA tracks cost
-    "vap": dict(PW1=30, RES=100, DEP=40, SHP=3, FRQ=70, WAV2="PULS", LEV2=100, FIN2=8, SUB1="1OCT", DRFT=30, PWM2=30),
+    "vap": dict(PW1=30, RES=100, DEP=40, DST2="PW1", DEP2=30, FRQ=70, WAV2="PULS", LEV2=100, FIN2=8, SUB1="1OCT", DRFT=30, PWM2=30),
     "vax": dict(WAV1="PULS", WAV2="SAW", PW2=30, LEV2=100, SUB1="2PUL", SUB2="2PUL", PWM1=60, PWM2=60, SMD="METAL",
-                AM1=1, AM2=1, NLEV=80, NCOL=-30, NFAD=20, NSH=127, OVR=40, RES=100, FRQ=90, DEP=40, SHP=3, DRFT=64, BND=30,
+                AM1=1, AM2=1, NLEV=80, NCOL=-30, NFAD=20, NSH=127, OVR=40, RES=100, FRQ=90, DEP=40, DST2="PIT", DEP2=40, DRFT=64, BND=30,
                 SLI=60, DET1=20, DET2=40, TUN2=19),
 }
 
