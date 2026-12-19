@@ -244,6 +244,10 @@ class Harness:
         self.mem.put(PP.TRIG_WORD, (1 << (16 + t)) if trig else 0)
         self.mem.put(G.TRIG_EFF, ((1 << (16 + t)) if trig else 0)   # stereo lane (owed notes): as the front door builds it
                      | (getattr(self, "other_trigs", 0) & 0xFFFF) << 16)   # (stereo budget tests: other voices' new notes)
+        if SM.STEREO and not getattr(self, "_cut_seeded", False):   # t961: as on a unit long past its last cut
+            from . import stereo as _ST
+            self.mem.put(_ST.CUT_AGE, _ST.CUT_QUIET)
+            self._cut_seeded = True
         self.mem.put(PP.BUFFERS + 4 * t, BUF)
         for k in range(32):
             self.mem.put(BUF + 4 * k, bits(0.0))

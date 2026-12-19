@@ -4001,6 +4001,23 @@ def stereo_budget_start(p: Prog) -> None:
     p.ld(0, G.SPARE)
     p.ifz(0, "EQ", lambda: p.iconst(0, ST.BUDGET_UNKNOWN))
     p.st(ST.BUDGET, 0)
+    # t961: blocks since the guard last left a voice out (CUT_AGE, at most CUT_QUIET)
+    p.ld(0, G.SKIPS)
+    p.ld(1, ST.SKIPS_SEEN)
+
+    def cut():
+        p.st(ST.SKIPS_SEEN, 0)
+        p.iconst(0, 0)
+        p.st(ST.CUT_AGE, 0)
+
+    def quiet():
+        p.ld(0, ST.CUT_AGE)
+        p.iconst(12, 1)
+        p.iop(0, 12, "+", 0)
+        p.iconst(12, ST.CUT_QUIET)
+        p.iop(0, 0, "MIN", 12)
+        p.st(ST.CUT_AGE, 0)
+    p.if_(0, "NE", 1, cut, quiet, kind="i")
     p.ld(2, G.TRIG_EFF)
     p.lsh(2, 2, -16)
     p.iconst(1, 0)
@@ -4095,9 +4112,13 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
         p.iop(0, 0, "-", 12)
         p.ifz(0, "LT", lambda: p.iconst(0, 0))
         p.st(ST.NEWRES, 0)
-        p.ld(0, ST.BUDGET)
-        p.iconst(12, ST.CLAIM_NEED)
-        p.if_(0, "GE", 12, room, refuse, kind="i")
+        def spare():
+            p.ld(0, ST.BUDGET)
+            p.iconst(12, ST.CLAIM_NEED)
+            p.if_(0, "GE", 12, room, refuse, kind="i")
+        p.ld(0, ST.CUT_AGE)                        # t961: no stereo while the guard is cutting voices
+        p.iconst(12, ST.CUT_QUIET)
+        p.if_(0, "GE", 12, spare, refuse, kind="i")
     def asked():                                   # stereo lane: its sound not set MONO (FUNC + D)
         p.ld(0, ST.STOFF)
         p.iop(0, 0, "AND", 1)

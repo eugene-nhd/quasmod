@@ -143,7 +143,7 @@ DATA_L2 = DATA_END - DATA_BYTES
 # blocks and per-channel histories keep their L2 addresses. No DSP arithmetic
 # or register/flag preservation changes; every native voice visits the probes.
 HOT_L1 = 0x2E2000
-HOT_BYTES = 0x4A8
+HOT_BYTES = 0x4B0
 
 ANY = HOT_L1 + 0x00             # stereo slots in use (0: every wrapper jumps straight on)
 SLOT = HOT_L1 + 0x04            # the slot being run
@@ -259,7 +259,13 @@ LENGTHS = ("L0", "L1", "L3", "L4")
 # Three independent frames: input snapshot (used twice), stock L return and inline sum hooks.
 SUM_STATUS = HOT_L1 + 0x480
 RIGHT_ARG = SUM_STATUS + 9 * 4
-assert RIGHT_ARG + 4 == HOT_L1 + HOT_BYTES <= 0x2E2500
+# t961 (Eugene: "never cut a note for width"; t960 on the unit: with 8 stereo tracks the stock's tail grew ~50k, the
+# guard's limit fell by as much and it cut voices, heard as level dips): a claim needs CUT_QUIET blocks with no voice
+# left out (the guard's SKIPS unchanged)
+SKIPS_SEEN = RIGHT_ARG + 4                  # the guard's SKIPS at the last block
+CUT_AGE = RIGHT_ARG + 8                     # blocks since SKIPS last moved (at most CUT_QUIET; readout)
+CUT_QUIET = 750                             # half a second of 0.67 ms blocks
+assert CUT_AGE + 4 == HOT_L1 + HOT_BYTES <= 0x2E2500
 assert SAVE_IN + 29 * 4 <= SAVE_OUT and SAVE_OUT + 29 * 4 <= SAVE_SUM
 
 def frame_status(at: int) -> int:

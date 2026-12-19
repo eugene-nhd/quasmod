@@ -169,3 +169,20 @@ def test_eight_notes_together_on_t958s_numbers_get_stereo():
     _room(h, 290_000, limit=340_000, others=others)
     h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
     assert h.mem.get(ST.CLAIMS) == 1
+
+
+def test_no_stereo_within_half_a_second_of_a_cut():
+    """t961 (Eugene: never cut a note for width): the guard's SKIPS moved this block, or fewer than CUT_QUIET blocks
+    ago: the note plays mono (refused); CUT_QUIET quiet blocks later it claims"""
+    h = _stereo(voice=3)
+    _room(h, _fits())
+    h.mem.put(G.SKIPS, 5)                                # a voice left out
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.CUT_AGE) == 0 and h.mem.get(ST.ANY) == 0 and h.mem.get(ST.REFUSED) == 1
+    h = _stereo(voice=3)
+    _room(h, _fits())
+    h.mem.put(G.SKIPS, 5)
+    h.mem.put(ST.SKIPS_SEEN, 5)
+    h.mem.put(ST.CUT_AGE, ST.CUT_QUIET - 1)              # this block makes it CUT_QUIET
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.CUT_AGE) == ST.CUT_QUIET and h.mem.get(ST.CLAIMS) == 1
