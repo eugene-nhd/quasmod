@@ -2143,6 +2143,15 @@ int smp_wave_view(int k, u32 start, u32 span, const signed char **low,
         return 1;
     }
     if (span < SLC_WINDOW_COLUMNS) return 1;   /* shorter-than-screen views reuse exact frame bins */
+    /* ep/rec: the analysed peaks (SLC_PEAK_COLUMNS across the take) already give each of the
+     * screen's columns two or more bins: drawn from them at once. Until then every ZOOM or POS
+     * detent started a read of the whole window from the +Drive (64 KB a UI pass) and TRIM
+     * kept the old picture until it ended: a wide window of a long take took seconds, and a
+     * turning knob restarted it each detent (Eugene, 2026-12-18: "pretty much unusable") */
+    if (span / SLC_WINDOW_COLUMNS >= 2u * (frames / SLC_PEAK_COLUMNS) + 1u) {
+        wave_state = 0;
+        return 1;
+    }
     if (wave_slot != k || wave_start != start || wave_span != span || !wave_state) {
         wave_slot = k; wave_start = start; wave_span = span;
         wave_lo = an_lo + an_fb * start;
@@ -2159,8 +2168,9 @@ int smp_wave_view(int k, u32 start, u32 span, const signed char **low,
     if (wave_state == 2) {
         *low = WINDOW_LOW; *high = WINDOW_HIGH;
         *cache_start = start; *cache_frames = span; *columns = SLC_WINDOW_COLUMNS;
+        return 1;
     }
-    return 1;
+    return 2;                                   /* ep/rec: the analysed peaks meanwhile */
 }
 
 int smp_wave_view_failed(int k, u32 start, u32 span)

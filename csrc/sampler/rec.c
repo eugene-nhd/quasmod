@@ -362,9 +362,11 @@ void rec_combo(void)
 
 /* v0.25: the RECORDING screen's waveform, as the DT2 draws it while it records: the
  * peak of each column's stretch, REC_WAVE_W columns of rec_wave_span frames; when the
- * recording passes the last, the columns pair up and each spans twice as long */
+ * recording passes the last, the columns pair up and each spans twice as long.
+ * ep/rec: the whole peak (0..32767), not its top 8 bits: the screen scales the columns to
+ * the loudest so far, as the DT2 does, and a quiet take's peaks were 0..2 in 8 bits */
 #define REC_WAVE_W 120
-u8 rec_wave[REC_WAVE_W] __attribute__((section(".data")));
+u16 rec_wave[REC_WAVE_W] __attribute__((section(".data")));
 u32 rec_wave_span __attribute__((section(".data"))) = 2400;    /* 50 ms a column to start */
 extern int smp_overlay_dirty;
 
@@ -385,7 +387,7 @@ static void rec_wave_add(u32 frames, int peak)
         rec_wave_span *= 2u;
     }
     u32 c = frames / rec_wave_span;
-    u8 v = (u8)(peak >> 7);
+    u16 v = (u16)(peak < 0 ? 0 : peak);
     if (v > rec_wave[c])
         rec_wave[c] = v;
 }
