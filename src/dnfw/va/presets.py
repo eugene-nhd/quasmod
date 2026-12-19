@@ -24,9 +24,11 @@ PRESETS = (
     ("ACID BASS", dict(WAV1="TPUL", PW1=-10, FRQ=38, RES=104, DEP=44, OVR=22, SLI=40), (0, 23, 89, 10), 1),
     ("SUB BASS", dict(WAV1="PULS", SUB1="1OCT", FRQ=52, DEP=24), (0, 25, 102, 13), 1),
     ("DRIVE BASS", dict(SUB1="1OCT", FRQ=60, RES=50, OVR=50, DEP=30), (0, 23, 89, 10), 1),
-    ("SYNC LEAD", dict(LEV1=30, LEV2=100, TUN2=7, BND=30, SMD="2>1", FRQ=104, RES=30, OVR=14, SLI=70, DRFT=30),
+    ("SYNC LEAD", dict(LEV1=30, LEV2=100, TUN2=7, BND=30, SMD="2>1", FRQ=104, RES=30, OVR=14, SLI=70, DRFT=30,
+                       DST2="PIT2", DEP2=24, DEC2=40),        # 2026-12-19: ENV2 sweeps the synced pitch
      (0, 28, 102, 14), 1),
-    ("SOFT SYNC", dict(LEV1=30, LEV2=100, TUN2=7, BND=30, SMD="2>1", SNC=70, FRQ=104, RES=30, OVR=14, SLI=70, DRFT=30),
+    ("SOFT SYNC", dict(LEV1=30, LEV2=100, TUN2=7, BND=30, SMD="2>1", SNC=70, FRQ=104, RES=30, OVR=14, SLI=70, DRFT=30,
+                       DST2="PIT2", DEP2=14, DEC2=50),
      (0, 28, 102, 14), 1),
     ("SLOW PAD", dict(PW1=30, PWM1=40, SPD1=30, LEV2=100, FIN2=6, DET2=24, PWM2=30, SPD2=36, FRQ=74, RES=20, DEP=18,
                       DRFT=64), (117, 54, 102, 49), 0),
@@ -36,6 +38,9 @@ PRESETS = (
     ("METAL BELL", dict(WAV1="PULS", LEV2=80, TUN2=19, FIN2=23, AM1="ON", SMD="METAL", SNC=90, FRQ=112, RES=20, DEP=10), (0, 33, 0, 30), 0),
     ("FDBK KICK", dict(WAV1="FDB", LEV1=90, WAV2="TRI", LEV2=127, BND=55, SLI=36, FRQ=48, RES=55, DEP=30,
                        TRG="ON"), (0, 28, 0, 14), 1),          # 2026-12-18, Eugene picked clip E (fatter)
+    ("FIX KICK", dict(WAV1="FDB", LEV1=90, WAV2="TRI", LEV2=127, BND=55, SLI=36, FRQ=48, RES=55, DEP=30, TRG="ON",
+                      KTRK="FIX", TUN1=-24, TUN2=-24, DST2="PIT", DEP2=30, DEC2=20), (0, 28, 0, 14), 1),
+    # (2026-12-19: Eugene's test 7 on va-env4: FDBK KICK at one pitch whatever the trig's note, ENV2 dropping it)
     ("NOISE SNARE", dict(WAV1="TRI", BND=22, SLI=18, NLEV=115, NCOL=24, NFAD=34, FRQ=104, RES=20, TRG="ON"),
      (0, 20, 0, 13), 1),
     ("SELF OSC", dict(LEV1=20, FRQ=20, RES=124, FTRK=32, DEP=40, DRFT=20), (0, 41, 114, 28), 1),
@@ -66,10 +71,11 @@ def _attack(v: float) -> float:
 
 # each preset's FLTR envelope (ATK DEC SUS REL, 0..127): 2026-12-15 its old own envelope's times on the FLTR envelope's
 # law (SUS 0, REL = DEC); 2026-12-18 frozen here, as ENV2 took those knobs' records; SLOW PAD's ATK by ear (Eugene)
-FLTR = {"INIT": (0, 17, 0, 17), "ACID BASS": (0, 10, 0, 10), "SUB BASS": (0, 12, 0, 12), "DRIVE BASS": (0, 12, 0, 12),
-        "SYNC LEAD": (0, 17, 0, 17), "SOFT SYNC": (0, 17, 0, 17), "SLOW PAD": (28, 53, 0, 53),
-        "PWM STRINGS": (0, 17, 0, 17), "MINOR CHORD": (0, 20, 0, 20), "METAL BELL": (0, 15, 0, 15),
-        "FDBK KICK": (0, 5, 0, 5), "NOISE SNARE": (0, 3, 0, 3), "SELF OSC": (8, 32, 0, 32)}
+# 2026-12-19: DEC and REL moved so each decay's half-time stays (the measured fall: 1.77x the 1/e time, aimed below 0)
+FLTR = {"INIT": (0, 16, 0, 16), "ACID BASS": (0, 9, 0, 9), "SUB BASS": (0, 11, 0, 11), "DRIVE BASS": (0, 11, 0, 11),
+        "SYNC LEAD": (0, 16, 0, 16), "SOFT SYNC": (0, 16, 0, 16), "SLOW PAD": (28, 49, 0, 49),
+        "PWM STRINGS": (0, 16, 0, 16), "MINOR CHORD": (0, 19, 0, 19), "METAL BELL": (0, 14, 0, 14),
+        "FDBK KICK": (0, 4, 0, 4), "FIX KICK": (0, 4, 0, 4), "NOISE SNARE": (0, 2, 0, 2), "SELF OSC": (8, 30, 0, 30)}
 
 
 def fltr(k: int) -> tuple[int, int, int, int]:
