@@ -63,8 +63,13 @@ FLUSH = 30_000                                   # a pair's ladder, halfband and
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
                                                  # 16,928 at worst (mix_am, ladder_dr, drive, halfband) by instructions,
                                                  # 28,288 with the chip's stalls (B's: 15,072 / 25,152)
-FLOOR = 49_000                                   # the least the guard expects of a voice: its own part (9,100 measured
-                                                 # with everything on) and the flush it may bring, a quarter over
+FLOOR = 49_000                                   # a voice's own part (9,100 measured with everything on) and the flush
+                                                 # it may bring, a quarter over: the tests' bound on a voice's steps
+# 2026-12-19 (vap8: the eighth heavy voice left out): the guard expected max(1.5 x its last block, FLOOR) of a voice, 49,000
+# though a voice costs ~6,000 and the pair pass (FLUSH, after it, outside its measured cost) at most 30,000. Now
+# max(1.5 x last, OWN) + FLUSH: the same pass is still always covered (FLUSH is the worst pass with the chip's stalls),
+# the voice's own part a quarter over its worst (9,100) at least
+OWN_FLOOR = 11_400
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
@@ -2165,7 +2170,7 @@ def program(L: Layout, next_sw: int, prefix: str = "va") -> str:
     p.jump("NE", other)
     G.around(p, L.t, L.cost, PP.BUFFERS, lambda: prep(p, L), rests=PP.MNM_SCRATCH + PP.RESTS_OFF,
              rest_blocks=PP.MNM_QUIET_BLOCKS, strikes=PP.MNM_SCRATCH + PP.STRIKES_OFF, steal_at=PP.STEAL_STRIKES,
-             limit=G.LIMIT_PERC, floor=FLOOR)
+             limit=G.LIMIT_PERC, floor=OWN_FLOOR, extra=FLUSH)
     p.ld(8, L.n)
     p.iconst(12, 2)
     p.if_(8, "GE", 12, lambda: p.jump("", full), kind="i")

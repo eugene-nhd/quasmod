@@ -466,7 +466,7 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
 def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = None,
            rest_blocks: int = 0, strikes: int | None = None, steal_at: int = 1,
            limit: int = LIMIT, struck: int | None = None, stop=None, floor: int = FLOOR,
-           settle=None, floor_word: int | None = None, margin_shift: int = 1) -> None:
+           settle=None, floor_word: int | None = None, margin_shift: int = 1, extra: int = 0) -> None:
     """VOICE() if it fits, else the slot's buffer zeroed and the skip counted. T_WORD:
     the scratch word holding the slot; COST: the slots' cost words; BUFFERS: the track
     buffers' pointers (0x254a60). v0.36: RESTS (the slots' rest counters) given, a voice
@@ -482,7 +482,9 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     may store a truer cost for the next block (a sample voice's two-note retrigger block). 0.648-t11:
     FLOOR_WORD, when given, the word holding this voice's floor this block (the caller's per-machine
     floor, A2), read in place of FLOOR; MARGIN_SHIFT the expected cost's margin, last + last >> it
-    (1: x 1.5, every voice's; guard.SMP_MARGIN_SHIFT, a sample voice's)."""
+    (1: x 1.5, every voice's; guard.SMP_MARGIN_SHIFT, a sample voice's). EXTRA (ep/va, 2026-12-19): cycles added
+    to the expected cost after the floor, work the voice commits that its own measured cost leaves out (the VA's pair
+    pass, run after the voice)."""
     skip = p.label("gskip")
     done = p.label("gdone")
     quiet = p.label("gquiet")
@@ -503,6 +505,9 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     else:
         p.ld(10, floor_word, "0.648-t11: this voice's machine's floor (A2)")
     p.iop(9, 9, "MAX", 10)
+    if extra:
+        p.iconst(10, extra)
+        p.iop(9, 9, "+", 10)
     p.iop(8, 8, "+", 9)
     p.ld(10, limit)
     p.e("COMP(R8, R10);")
