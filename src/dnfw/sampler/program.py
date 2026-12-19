@@ -2167,11 +2167,9 @@ def recorder(p: Prog, L: Layout) -> None:
         p.iconst(12, 17)
         p.iop(4, 4, "MIN", 12)
         p.st(C["rsrc"], 4)
-        p.ld(4, cmd + 12)                     # channel: 0 L+R, 1 L, 2 R (bits 0..1; v0.22: the
-        p.iconst(12, 3)                       # recording's place in bits 8..23)
+        p.ld(4, cmd + 12)                     # channel: 0 L+R, 1 L, 2 R, 3 STEREO (bits 0..1; v0.22: the
+        p.iconst(12, 3)                       # recording's place in bits 8..23; STEREO: stereo lane)
         p.iop(4, 4, "AND", 12)
-        p.iconst(12, 2)
-        p.iop(4, 4, "MIN", 12)
         p.st(C["rchan"], 4)
         p.ld(4, cmd + 16)                     # the threshold, 0..32767 for a peak 0..1
         tofloat(p, 5, 4, 1.0 / 32767.0)
@@ -2216,7 +2214,11 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.iconst(12, SM.REC_BYTES)
                 p.ipass(13, 6)
                 p.iop(7, 12, "-", 13)         # the room left, bytes
-                p.lsh(7, 7, -1)               # .. as int16 frames
+                p.lsh(7, 7, -1)               # .. as int16 frames (STEREO: L R pairs, format 2)
+                p.iconst(11, SM.FMT_I16)
+                p.ld(12, C["rchan"])
+                p.iconst(13, SM.REC_CHAN_STEREO)
+                p.if_(12, "EQ", 13, lambda: (p.lsh(7, 7, -1), p.iconst(11, SM.FMT_I16S)), kind="i")
                 p.ld(4, cmd + 20)
                 p.iconst(12, 0x00FFFFFF)
                 p.iop(8, 4, "AND", 12)        # frames: 32 .. the room, the DT2's 66 s at most
@@ -2243,8 +2245,7 @@ def recorder(p: Prog, L: Layout) -> None:
                 p.sti(1, 1, 7)                # frames: none yet
                 p.fconst(7, 1.0)
                 p.sti(2, 1, 7)                # rate 1
-                p.iconst(7, SM.FMT_I16)
-                p.sti(3, 1, 7)
+                p.sti(3, 1, 11)               # the format (above)
                 p.iconst(7, 0)
                 p.st(C["rpos"], 7)
                 p.iconst(7, state)
@@ -2519,31 +2520,62 @@ def recorder(p: Prog, L: Layout) -> None:
     p.seti(4, 9)
     p.iconst(12, SM.REC_STAGE)
     p.seti(1, 12)
-    p.fconst(9, 1.0 / SM.TRK_GAIN)
+    # stereo recording (stereo lane): the gain is 1/TRK_GAIN for a track, else exactly 1.0 (x * 1.0 == x,
+    # so a mono take is bit for bit as before), and one loop serves both sources (the code room)
+    p.fconst(9, 1.0)
+    p.ld(8, C["rsrc"])
+    p.iconst(12, 2)
+    p.if_(8, "GE", 12, lambda: p.fconst(9, 1.0 / SM.TRK_GAIN), kind="i")
     p.fconst(10, 0.0)
     p.fconst(11, 0.5)
     p.fconst(13, 0.999969)
     p.fconst(14, -1.0)
 
-    def frame(track_source):
+    def peak(r):
+        p.fop(6, 10, "-", r)
+        p.fop(6, 6, "MAX", r)
+        p.fop(5, 5, "MAX", 6)
+
+    def frame():
         p.ldpost(3, 2)
         p.ldpost(4, 4)
         p.fop(3, 3, "+", 4)
         p.fop(3, 3, "*", 11)
-        if track_source:
-            p.fop(3, 3, "*", 9)
+        p.fop(3, 3, "*", 9)
         p.fop(3, 3, "MIN", 13)
         p.fop(3, 3, "MAX", 14)
         p.ld(5, C["rpk"])
-        p.fop(6, 10, "-", 3)
-        p.fop(6, 6, "MAX", 3)
-        p.fop(5, 5, "MAX", 6)
+        peak(3)
         p.st(C["rpk"], 5)
         p.stpost(1, 3)
-    p.ld(8, C["rsrc"])
-    p.iconst(12, 2)
-    p.if_(8, "GE", 12, lambda: p.loop_r(15, 32, lambda: frame(True)),
-          lambda: p.loop_r(15, 32, lambda: frame(False)), kind="i")
+
+    def frame_st():
+        # CHAN STEREO (3): L and R apart, each clipped as a mono frame is; the peak is the louder
+        # side's; staged as the take stores it, int16 L in the low half and R in the high (format 2)
+        p.ldpost(3, 2)
+        p.ldpost(4, 4)
+        p.ld(5, C["rpk"])
+        for r in (3, 4):
+            p.fop(r, r, "*", 9)
+            p.fop(r, r, "MIN", 13)
+            p.fop(r, r, "MAX", 14)
+            peak(r)
+        p.st(C["rpk"], 5)
+        p.fconst(12, 32768.0)
+        p.fop(3, 3, "*", 12)
+        p.fop(4, 4, "*", 12)
+        p.trunc(7, 3)
+        p.trunc(8, 4)
+        p.iconst(12, 0xFFFF)
+        p.iop(7, 7, "AND", 12)
+        p.lsh(8, 8, 16)
+        p.ipass(12, 8)
+        p.iop(7, 12, "+", 7)
+        p.stpost(1, 7)
+    p.ld(7, C["rchan"])
+    p.iconst(12, SM.REC_CHAN_STEREO)
+    p.if_(7, "EQ", 12, lambda: p.loop_r(15, 32, frame_st),
+          lambda: p.loop_r(15, 32, frame), kind="i")
     p.iconst(6, 32)
     p.st(C["x"], 6)
     p.iconst(12, 0)
@@ -2611,9 +2643,12 @@ def recorder(p: Prog, L: Layout) -> None:
     p.ld(1, C["rst"])
     p.iconst(12, 2)
 
-    def record():                             # 32 frames as int16, two a word
+    def record():                             # 32 frames as int16, two a word (STEREO: one a word)
         p.ld(5, C["rpos"])
         p.lsh(5, 5, 1)
+        p.ld(10, C["rchan"])
+        p.iconst(11, SM.REC_CHAN_STEREO)
+        p.if_(10, "EQ", 11, lambda: p.lsh(5, 5, 1), kind="i")
         p.ld(6, C["rbase"])
         p.ipass(12, 6)
         p.iop(5, 12, "+", 5)
@@ -2643,7 +2678,12 @@ def recorder(p: Prog, L: Layout) -> None:
             p.iconst(12, 1)
             p.iop(6, 12, "+", 6)
             p.st(C["x"], 6)
-        p.loop(C["n"], 16, pair)
+
+        def stereo_copy():                    # STEREO: the staged words as they are (format 2)
+            p.iconst(12, SM.REC_STAGE)
+            p.seti(1, 12)
+            p.loop_r(15, 32, lambda: (p.ldpost(3, 1), p.stpost(4, 3)))
+        p.if_(10, "EQ", 11, stereo_copy, lambda: p.loop(C["n"], 16, pair), kind="i")
         p.ld(5, C["rpos"])
         p.iconst(12, 32)
         p.iop(5, 12, "+", 5)

@@ -165,7 +165,9 @@ TRK_BUF = 0x259F68                         # track t's audio, panned, the last b
 TRK_STRIDE = 0x100                         # + 0x100 k, R at + 0x80 (Overbridge's per-track source B),
 TRK_ROUTE = 0x257898                       # k = the s16 at TRK_ROUTE + 2t (the ColdFire's slot map)
 TRK_GAIN = 11.627                          # 0x1c244d's gain into that buffer, between triggers
-REC_STAGE = 0x2DF800                       # 32 floats of the block being recorded (dnfw.waverider.dsp)
+REC_STAGE = 0x2DF800                       # 32 floats of the block being recorded (dnfw.waverider.dsp);
+                                           # CHAN STEREO: 32 words, int16 L low, R high (format 2)
+REC_CHAN_STEREO = 3                        # the channel word's bits 0..1: 0 L+R, 1 L, 2 R, 3 STEREO (stereo lane)
 # v0.59 MON (the RECORDER's C): the command's channel word's bit MON_BIT, kept here by every
 # recorder command (in the gap the decimators leave before W2_RND_DM: dnfw.waverider.dsp); with
 # it, SRC IN and the recorder armed or recording, pvmix adds the input (IN_BUF, L and R) to the
