@@ -49,10 +49,11 @@ PRESETS = (
 # (synth-model scripts/a4_pick.py -> a4_presets.json, never committed: Elektron's sound packs). Each also sets the
 # DN2's own filter (the A4's filter 2, on the Multimode), its three LFOs (the A4's two, a destination each) and the
 # sends; every preset now writes those records (EXTRA), the factory ones the DN2's defaults
-import json as _json                             # noqa: E402
+import json as _json
+import os as _os                             # noqa: E402
 import pathlib as _pl                            # noqa: E402
 
-A4_FILE = _pl.Path(__file__).with_name("a4_presets.json")
+A4_FILE = _pl.Path(_os.environ.get("DNFW_VA_A4") or _pl.Path(__file__).with_name("a4_presets.json"))   # (env: scripts/va_dn2pst.py)
 A4 = _json.loads(A4_FILE.read_text()) if A4_FILE.exists() else []
 PRESETS = PRESETS + tuple((r["name"], dict(r["panel"]), tuple(r["amp"]), 0) for r in A4)
 NAMES = tuple(n for n, *_r in PRESETS)
