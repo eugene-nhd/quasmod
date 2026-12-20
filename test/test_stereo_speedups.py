@@ -46,6 +46,7 @@ ST_SAMPLE = [(0.3 * ((k * 7 % 101) / 101 - 0.5), -0.25 * ((k * 3 % 53) / 53 - 0.
 
 
 def _play(kind, note, play, monkeypatch, cache, frames=3000, junk=False):
+    monkeypatch.setattr(P, "FRAME_CACHE", True)         # off in the build (1.0-t963); its code still checked here
     if not cache:
         monkeypatch.setattr(P, "CACHE_MAX_FILL", 0)    # CN 0 every block: every tick reads DDR, as before
     if kind == "stereo":
@@ -105,3 +106,8 @@ def test_the_buffers_fit_below_the_stock_records_and_the_coefficients_stay_in_dd
     assert P.SMP_FAST_END <= P.STOCK_WRITES_DM <= dsp.REGION[1]
     assert SL.layout().T["poly"] == dsp.SMP_TABLES_DDR
     assert P.CACHE_WORDS >= P.CACHE_MAX_FILL
+
+
+def test_the_build_leaves_the_frames_cache_out():
+    """1.0-t963: the unit's data cache serves the frames already; off, a tick reads DDR as before the speed-ups"""
+    assert P.FRAME_CACHE is False

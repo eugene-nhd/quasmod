@@ -191,6 +191,10 @@ DYR = HOT_L1 + 0x38C
 DL = HOT_L1 + 0x390             # L's decimated sample, held while R's is made
 DROUT = HOT_L1 + 0x394          # R's next output word (RBLK[slot])
 DRDEC = HOT_L1 + 0x398          # R's decimator words (RDEC[slot])
+REFWHY = HOT_L1 + 0x39C         # 1.0-t963: why stereo notes played mono, cumulative, a byte each (wrapping at 256;
+                                # the readout's difference over its seconds): window 6's last word
+WHY_SLOT, WHY_ROOM, WHY_BUDGET, WHY_CUTTING = 1, 1 << 8, 1 << 16, 1 << 24     # no slot free; no room for time; the
+                                # block's budget spent; the guard cut voices lately (CUT_AGE < CUT_QUIET)
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
 RBLK = DATA_L2 + _O_RBLK         # [slot]: R's block, 32 float32
 LAMP = DATA_L2 + _O_LAMP         # [slot]: L's block as the amp left it (the post-amp ramps, below)
@@ -283,7 +287,9 @@ BUDGET = HOT_L1 + 0x360
 # 1.0-t957 on the unit (2026-12-19, readout during 8 looping stereo tracks): a voice in stereo cost 22,161..25,840 cycles,
 # one started mono 20,081..21,449 (COST_SMP): the R side adds ~1-5k since B4 reads both channels in one pass, not the
 # runner's pre-B4 53.7k. With 60k, 96 of 112 stereo notes in 30 s played mono. About twice the largest measured.
-CLAIM_COST = 12_000
+# 1.0-t962 (Eugene's unit, 2026-12-19, 8 stereo tracks): in stereo 20,205..21,471 cycles, the mix 20,160..20,225
+# (COST_SMP): R adds ~1.3k at most now. 6,000: about four times that.
+CLAIM_COST = 6_000
 # 1.0-t958 on the unit (2026-12-19, 8 stereo tracks starting together): no claim in 30 s. Each new note of the block was
 # reserved at the guard's FLOOR_SMP (30,000); the unit measured a note at 20,071..22,667 (COST_SMP). NEW_EST: what the
 # claim reserves for each other new note, and for its own (with CLAIM_COST): the largest measured, rounded up.

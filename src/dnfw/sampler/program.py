@@ -1523,6 +1523,10 @@ TB_R = TB + 4 * 72
 DB = TB_R + 4 * 72                         # the 32 decimated samples
 DB_R = DB + 4 * 32
 CBUF = DB_R + 4 * 32                       # the frames' cache
+# 1.0-t962 on the unit (Eugene, 2026-12-19): a stereo note set MONO (the mix, 341 fewer DDR reads a block with the
+# cache) cost what it did on t957 (20.1-21.4k -> 20.2k cycles): the DSP's data cache already serves these reads, and
+# the cache's own work is ~1,100 instructions a voice. FRAME_CACHE: off; the code stays for a comparison (its tests run it).
+FRAME_CACHE = False
 CACHE_MAX_FILL = 256                       # words: past it (a high pitch) a block reads DDR as before
 CACHE_WORDS = CACHE_MAX_FILL               # a refill copies at most CN <= CACHE_MAX_FILL words
 CBASE = CBUF + 4 * CACHE_WORDS             # the cached span's DDR address
@@ -1642,6 +1646,8 @@ def _cache_setup(p: Prog, L: Layout) -> None:
     """The frames' cache empty (CLEN 0) and CN, the bytes a refill takes this block: the words 64 ticks span
     (rate frames a tick; int16 mono two frames a word) and ten, when at most CACHE_MAX_FILL, else 0 (no
     cache: a high pitch reads past most frames). Clobbers R0, R1, R12."""
+    if not FRAME_CACHE:
+        return
     p.iconst(0, 0)
     p.st(CLEN, 0)
     p.ld(0, L.C["rate"])
@@ -1667,6 +1673,9 @@ def _cached(p: Prog, L: Layout, need: int) -> None:
     R12 (forward) or ending at R12 + NEED (backward), within the window's frames [C['b'], C['c']) in bytes
     (its start down to a word, its end + 7 down to a word: the int16 reader's last word, read as before).
     Clobbers R0, R1, R5, R6, R12; keeps R2-R4, R7-R11, R13-R15; I2 put back."""
+    if not FRAME_CACHE:
+        p.seti(1, 12)                        # the tick reads DDR, as before the speed-ups
+        return
     C = L.C
     p.st(CA, 12)
     p.ld(0, CBASE)
@@ -4300,9 +4309,13 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
     plays its mix to its end: never a change of width inside a note. Stereo lane (t956's readings): the claim also needs
     the guard's room (stereo.py, NEWRES), so a stereo note never pushes a newer one past the guard's limit; a refused note
     plays mono, as past the cap. Clobbers what _assign does, and R0, R1, R9, R12."""
-    def refuse():
+    def refuse(why: int):                      # 1.0-t963: WHY, the REFWHY byte's step (stereo.REFWHY)
         _st_mark(p, L, ST.FBMASK, True)
         _st_count(p, ST.REFUSED)
+        p.ld(0, ST.REFWHY)
+        p.iconst(12, why)
+        p.iop(0, 12, "+", 0)
+        p.st(ST.REFWHY, 0)
 
     def claim():
         _assign(p, L)
@@ -4316,7 +4329,7 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
             _st_mark(p, L, ST.FBMASK, False)
             _st_count(p, ST.CLAIMS)
         p.ld(0, ST.STSL)
-        p.ifz(0, "GE", charge, refuse)
+        p.ifz(0, "GE", charge, lambda: refuse(ST.WHY_SLOT))
 
     def room():
         def check():
@@ -4330,7 +4343,7 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
             # for. The guard keeps the deadline (no late block in any reading) and cuts the oldest tails first; a
             # stereo note adds ~3-6k. NEWRES is still counted, for the readout.
             p.st(ST.ROOM, 0)                       # t959: for the readout
-            p.ifz(0, "GE", claim, refuse)
+            p.ifz(0, "GE", claim, lambda: refuse(ST.WHY_ROOM))
         p.ld(0, G.LIMIT)
         p.ifz(0, "EQ", claim, check)               # LIMIT 0: not measured yet, no room check
 
@@ -4343,10 +4356,10 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
         def spare():
             p.ld(0, ST.BUDGET)
             p.iconst(12, ST.CLAIM_NEED)
-            p.if_(0, "GE", 12, room, refuse, kind="i")
+            p.if_(0, "GE", 12, room, lambda: refuse(ST.WHY_BUDGET), kind="i")
         p.ld(0, ST.CUT_AGE)                        # t961: no stereo while the guard is cutting voices
         p.iconst(12, ST.CUT_QUIET)
-        p.if_(0, "GE", 12, spare, refuse, kind="i")
+        p.if_(0, "GE", 12, spare, lambda: refuse(ST.WHY_CUTTING), kind="i")
     def asked():                                   # stereo lane: its sound not set MONO (FUNC + D)
         p.ld(0, ST.STOFF)
         p.iop(0, 0, "AND", 1)

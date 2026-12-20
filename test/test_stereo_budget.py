@@ -186,3 +186,38 @@ def test_no_stereo_within_half_a_second_of_a_cut():
     h.mem.put(ST.CUT_AGE, ST.CUT_QUIET - 1)              # this block makes it CUT_QUIET
     h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
     assert h.mem.get(ST.CUT_AGE) == ST.CUT_QUIET and h.mem.get(ST.CLAIMS) == 1
+
+
+def test_each_refusal_counts_its_reason():
+    """1.0-t963: REFWHY, a byte a reason (no slot, no room, the budget, the guard cutting), so the readout says which"""
+    def why(h):
+        w = h.mem.get(ST.REFWHY)
+        return [w >> 8 * k & 0xFF for k in range(4)]
+    h = _stereo(voice=3)                                  # no room: one cycle short
+    _room(h, _fits() + 1)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert why(h) == [0, 1, 0, 0] and h.mem.get(ST.REFUSED) == 1
+    h = _stereo()                                         # the budget: one cycle short of CLAIM_NEED
+    h.mem.put(G.SPARE, ST.CLAIM_NEED - 1)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert why(h) == [0, 0, 1, 0]
+    h = _stereo(voice=3)                                  # the guard cut a voice this block
+    _room(h, _fits())
+    h.mem.put(G.SKIPS, 5)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert why(h) == [0, 0, 0, 1]
+    h = _stereo()                                         # every slot taken
+    h.mem.put(G.SPARE, 0)
+    for sl in range(ST.SLOTS):                            # each slot's L column set: in use
+        h.mem.put(ST.laddr(sl, 0), 0x1234)
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert why(h) == [1, 0, 0, 0] and h.mem.get(ST.CLAIMS) == 0
+    h = _stereo(voice=3)                                  # a claim counts no reason
+    _room(h, _fits())
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert why(h) == [0, 0, 0, 0] and h.mem.get(ST.CLAIMS) == 1
+
+
+def test_the_reasons_word_is_in_the_readouts_window():
+    from dnfw.sampler import machines as SM2
+    assert ST.STATUS_WIN <= ST.REFWHY < ST.STATUS_WIN + 4 * SM2.GUARD_WIN_WORDS
