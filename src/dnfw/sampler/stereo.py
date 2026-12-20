@@ -268,6 +268,11 @@ SAVED = [f"R{r}" for r in range(16)] + ["I0", "I1", "I3", "I4"]
 # register came back as it went in. The flags of both elements are kept as L's call left them (in SIMD a stage
 # changes ASTATY: the hook ABI check's SIMD case).
 STAGE_SCRATCH = ("R0", "R1", "R2", "R4", "R8", "R12", "I4")
+# 1.0-t965: the registers the generic wrapper writes itself (besides R0, R1, I0, saved at its entry, and I12, I7):
+# with the stage's inputs (R4 R8 R12), all it saves at SAVE_IN and puts back before each call; every other
+# register is the body's throughout (no stage changes it: STAGE_SCRATCH). I1 and I3 run linear (L1 L3 0).
+WRAP_WORK = ("R2", "R3", "R4", "R8", "R12", "R13", "R14", "R15", "I1", "I3")
+WRAP_LENGTHS = ("L1", "L3")
 STATUS = ("ASTATX", "ASTATY", "STKYX", "STKYY")
 LENGTHS = ("L0", "L1", "L3", "L4")
 # Three independent frames: input snapshot (used twice), stock L return and inline sum hooks.
@@ -517,7 +522,7 @@ def _push_and_go(a: _Asm, tramp: int, *, right: bool = False) -> None:
     for j in range(ARGS, 0, -1):
         a.e(f"R2 = DM({j}, I6);")
         a.e("DM(I7, M7) = R2;")
-    a.restore(SAVE_IN, right=right)
+    _lean_restore_in(a, right)
     a.e(f"I12 = DM({tramp:#x});")
     a.e("JUMP (M14, I12);", "not delayed: not the return idiom (JUMP (M14, I12) (DB))")
 
@@ -710,7 +715,7 @@ def program() -> str:
 
     # -- the generic wrapper (the running call's words: CURK CURN CUROFF CURFL CURTL CURTR) --
     a.label("wr_st_gen")
-    a.save(SAVE_IN, args_saved=True)
+    _lean_save_in(a)
     # flag 4: this call is on the voice's block (R8 or R12 is it), whatever the site: the block checks run and
     # R's call gets R's block (a call on the block that the checks miss leaves LLAST behind: R fell to mono)
     _voice_block_r3(a)
@@ -743,6 +748,7 @@ def program() -> str:
     a.e(f"I7 = DM({SAVE_I7:#x});", "the copies off")
     a.save(SAVE_OUT, live=STAGE_SCRATCH)        # 1.0-t965: what L's call can have changed; the rest is SAVE_IN's
     a.status(SAVE_OUT, ("ASTATY", "STKYY"))       # and the second element's flags (a stage run in SIMD sets them)
+    a.e(f"L4 = DM({frame_status(SAVE_OUT) + 4 * (5 + LENGTHS.index('L4')):#x});", "1.0-t965: the body's L4 for R's call")
     _flag(a, 3, "wr_st_notcomb")
     a.jump("", "wr_st_after")                      # the comb: no R call
     a.label("wr_st_notcomb")
@@ -773,7 +779,7 @@ def program() -> str:
     a.label("wr_st_gr")
     a.e("BIT CLR MODE1 0x200000;", "R returned in stock mode; resume the scalar wrapper")
     a.e("NOP;")
-    for reg in LENGTHS:
+    for reg in WRAP_LENGTHS:                       # 1.0-t965: the wrapper's own (L0 L4 are the body's)
         a.e(f"{reg} = 0;")
     a.e(f"I7 = DM({SAVE_I7:#x});", "the copies off")
     a.label("wr_st_after")
@@ -806,17 +812,51 @@ def program() -> str:
     return "\n".join(a.lines) + "\n"
 
 
-def _restore_out(a: _Asm) -> None:
-    """1.0-t965: the registers as L's call left them. A stage changes only STAGE_SCRATCH (and flags), so those come
-    from SAVE_OUT and every other register from SAVE_IN, its value at L's call (the stage kept it); then both
-    elements' flags as L's call left them and the core mode, as restore(SAVE_OUT) did (the hook ABI check, SIMD
-    case: a stage changes ASTATY too)."""
+def _lean_save_in(a: _Asm) -> None:
+    """1.0-t965: SAVE_IN gets WRAP_WORK, ASTATY STKYY and L1 L3 (then 0); R0 R1 I0, ASTATX STKYX and the mode are
+    there from the entry"""
     for k, reg in enumerate(SAVED):
-        if k not in (0, 16):
-            a.e(f"{reg} = DM({(SAVE_OUT if reg in STAGE_SCRATCH else SAVE_IN) + 4 * k:#x});")
+        if reg in WRAP_WORK:
+            a.e(f"DM({SAVE_IN + 4 * k:#x}) = {reg};")
+    a.status(SAVE_IN, ("ASTATY", "STKYY"))
     for k, reg in enumerate(LENGTHS, 5):
-        src = SAVE_OUT if "I" + reg[1:] in STAGE_SCRATCH else SAVE_IN
-        a.e(f"{reg} = DM({frame_status(src) + 4 * k:#x});")
+        if reg in WRAP_LENGTHS:
+            a.e(f"DM({frame_status(SAVE_IN) + 4 * k:#x}) = {reg};")
+            a.e(f"{reg} = 0;")
+
+
+def _lean_restore_in(a: _Asm, right: bool) -> None:
+    """1.0-t965: the body's registers for a stage call, as restore(SAVE_IN, right) gave them: what the wrapper changed
+    (WRAP_WORK, R1, L1 L3, both elements' flags) back, R4 R8 R12 R's (RARGS) for R's call, then R0 and the mode"""
+    for k, reg in enumerate(SAVED):
+        if reg in WRAP_WORK or reg == "R1":
+            addr = RARGS + {4: 0, 8: 4, 12: 8}[k] if right and k in (4, 8, 12) else SAVE_IN + 4 * k
+            a.e(f"{reg} = DM({addr:#x});")
+    for k, reg in enumerate(LENGTHS, 5):
+        if reg in WRAP_LENGTHS:
+            a.e(f"{reg} = DM({frame_status(SAVE_IN) + 4 * k:#x});")
+    a.status(SAVE_IN, STATUS, restore=True)        # both elements' (the hook ABI check: R's entry has the body's ASTATY)
+    a.e(f"R0 = DM({SAVE_IN:#x});")
+    a.restore_mode(SAVE_IN)
+
+
+def _restore_out(a: _Asm) -> None:
+    """1.0-t965: the registers as L's call left them. A stage changes only STAGE_SCRATCH (and flags): those from
+    SAVE_OUT; of the rest only what the wrapper changed (WRAP_WORK) comes back, from SAVE_IN (its value at L's
+    call, which the stage kept); both elements' flags as L's call left them and the core mode, as
+    restore(SAVE_OUT) did (the hook ABI check's SIMD case: a stage changes ASTATY too)."""
+    for k, reg in enumerate(SAVED):
+        if k in (0, 16):
+            continue
+        if reg in STAGE_SCRATCH:
+            a.e(f"{reg} = DM({SAVE_OUT + 4 * k:#x});")
+        elif reg in WRAP_WORK:
+            a.e(f"{reg} = DM({SAVE_IN + 4 * k:#x});")
+    for k, reg in enumerate(LENGTHS, 5):
+        if "I" + reg[1:] in STAGE_SCRATCH:
+            a.e(f"{reg} = DM({frame_status(SAVE_OUT) + 4 * k:#x});")
+        elif reg in WRAP_LENGTHS:
+            a.e(f"{reg} = DM({frame_status(SAVE_IN) + 4 * k:#x});")
     a.status(SAVE_OUT, STATUS, restore=True)
     a.e(f"R0 = DM({SAVE_OUT:#x});")
     a.restore_mode(SAVE_OUT)
