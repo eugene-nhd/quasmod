@@ -685,9 +685,11 @@ void fsc_page_draw(void *view, void *c, int page, int kind)
             }
             w_knob_at(c, x, y, v, top, 0);
         }
-        if (smp_values_held() && n)             /* SYN held: a choice's short name (the header */
-            LABEL(c, x + 12, y - 7, "%.4s", M->choice_box[M->choice_at[j] + o]);   /* has it whole) */
-        else if (smp_values_held()) {           /* SYN held: the value (O14) */
+        /* ep/va (2026-12-20, Eugene: "the knobs do not show values when i move the encoder"): as the sample pages
+         * (v0.48), the knob just turned shows its value for a second, not only with SYN held */
+        if (shows(i) && n)                      /* a choice: its short name (the header has it whole) */
+            LABEL(c, x + 12, y - 7, "%.4s", M->choice_box[M->choice_at[j] + o]);
+        else if (shows(i)) {                    /* the value (O14) */
             char vb[32];
             u8 flag;
             vb[0] = 0;

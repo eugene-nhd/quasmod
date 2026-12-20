@@ -3297,6 +3297,9 @@ def main() -> int:
             for pg in range(1, npg):
                 gs += ["tap:2:0.3", "wait:10", f"png:p{pg}"]   # (a short press: the page; a longer one shows values)
             gs += ["tap:2:0.3", "wait:10", "png:r0"]
+            # 2026-12-20 (Eugene: "the knobs do not show values when i move the encoder"): knob A turned, its value in
+            # its label's place for a second (smp_page.c shows(), as the sample pages), then its label again
+            gs += ["spin:0:2", "wait:4", "png:k0", "wait:60", "png:k1"]
             # (as stock p-locks: RECORD on (grid recording), a trig placed on step 1, the locks
             # written into the playing pattern's table, then [TRIG 1] held; emu_slides' way)
             gs += ["tap:19", "wait:10", "tap:25", "wait:10", "mem:0x42c5a9a0:4",
@@ -3398,6 +3401,9 @@ def main() -> int:
                         "[TRIG 1] held: LEV1's and FIN1's cells inverted (p-locked)": all(flip[i] > 0.6 for i in locked),
                         "... and no other cell changed": all(flip[i] < 0.02 for i in range(8) if i not in locked),
                         "SYN held: the labels give way to the values": float((shots["v0"] != shots["r2"]).mean()) > 0.005,
+                        "a knob just turned shows its value, then its label again; no other cell changes":
+                        float((cell(shots["k0"], 0) != cell(shots["k1"], 0)).mean()) > 0.01
+                        and all((cell(shots["k0"], i) == cell(shots["k1"], i)).all() for i in range(1, 8)),
                         "the LFO list names each control (short)": shorts[:len(named)] == [FSg.label(c) for c in FSg.CONTROLS],
                         "... and long": longs == [FSg.LONG_NAMES[c] for c in FSg.CONTROLS],
                         "... and its unused records -": all(x == "-" for x in shorts[len(named):]),
