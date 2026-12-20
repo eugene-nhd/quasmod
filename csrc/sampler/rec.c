@@ -185,10 +185,18 @@ int rec_visible(void)
 /* the DSP's source and channel: v0.33, SRC (IN, MAIN, TRK1..16: the DSP's 0, 1, 2 + t) and
  * CHAN (L+R, L, R) apart, as the DT2's newer OS */
 int rec_chan __attribute__((section(".data"))) = 0;
+/* stereo lane: CHAN 3 is STEREO ("L R", the DT2's): the DSP records L and R apart, format 2, a frame
+ * 4 bytes; rec_take_fmt is the running take's format (1 int16, 2 int16 L R), for its save */
+#define REC_CHAN_STEREO 3
+u32 rec_take_fmt __attribute__((section(".data"))) = 1;
 static void src_of(int s, u32 *src, u32 *chan)
 {
     *src = (u32)(s < 0 ? 0 : s);
-    *chan = (u32)(rec_chan < 0 ? 0 : rec_chan > 2 ? 2 : rec_chan);
+    *chan = (u32)(rec_chan < 0 ? 0 : rec_chan > REC_CHAN_STEREO ? REC_CHAN_STEREO : rec_chan);
+}
+u32 rec_frame_bytes(void)                       /* the chosen CHAN's: 4 STEREO, else 2 */
+{
+    return rec_chan == REC_CHAN_STEREO ? 4u : 2u;
 }
 
 /* the frames R.LEN asks for: MAX the most the DSP records (66 s), else that many sixteenth
@@ -281,6 +289,7 @@ static void send(int cmd)
             return;
         rec_taken = rec_dest;
         rec_off = place;
+        rec_take_fmt = chan == REC_CHAN_STEREO ? 2u : 1u;
         extern void smp_count_cover(int k);
         smp_count_cover(rec_dest);              /* v0.38: so the DSP plays it as it records */
     }
@@ -289,8 +298,8 @@ static void send(int cmd)
         /* v0.41: never past the room found (v0.22..v0.40 sent R.LEN alone, and the DSP stops
          * only at the area's end: a long take in a fragmented area ran into the recording
          * after it, in the DSP's RAM, until the next power-on) */
-        if (len > rec_room / 2u)
-            len = (rec_room / 2u) & ~31u;
+        if (len > rec_room / rec_frame_bytes())  /* (stereo lane: a frame's bytes) */
+            len = (rec_room / rec_frame_bytes()) & ~31u;
     }
     /* (v0.631: no buffer takes, no Q.REC, no take GAIN: FLEX is out, docs/flex-removal.md) */
     u32 m = rec_mon ? MON_BIT : 0u;             /* v0.59 MON */
@@ -362,9 +371,11 @@ void rec_combo(void)
 
 /* v0.25: the RECORDING screen's waveform, as the DT2 draws it while it records: the
  * peak of each column's stretch, REC_WAVE_W columns of rec_wave_span frames; when the
- * recording passes the last, the columns pair up and each spans twice as long */
+ * recording passes the last, the columns pair up and each spans twice as long.
+ * ep/rec: the whole peak (0..32767), not its top 8 bits: the screen scales the columns to
+ * the loudest so far, as the DT2 does, and a quiet take's peaks were 0..2 in 8 bits */
 #define REC_WAVE_W 120
-u8 rec_wave[REC_WAVE_W] __attribute__((section(".data")));
+u16 rec_wave[REC_WAVE_W] __attribute__((section(".data")));
 u32 rec_wave_span __attribute__((section(".data"))) = 2400;    /* 50 ms a column to start */
 extern int smp_overlay_dirty;
 
@@ -385,7 +396,7 @@ static void rec_wave_add(u32 frames, int peak)
         rec_wave_span *= 2u;
     }
     u32 c = frames / rec_wave_span;
-    u8 v = (u8)(peak >> 7);
+    u16 v = (u16)(peak < 0 ? 0 : peak);
     if (v > rec_wave[c])
         rec_wave[c] = v;
 }
@@ -429,6 +440,9 @@ void rec_poll(void)
                 rec_wave_reset();
             rec_wave_add(rec_frames, rec_peak);
             was_recording = 1;
+            extern void smp_stream_recording(int slot, u32 off, u32 frames);
+            if (rec_taken >= 0)                 /* copied to the +Drive as it records */
+                smp_stream_recording(rec_taken, rec_off, rec_frames);
         }
         else if (was_recording) {
             was_recording = 0;
@@ -446,6 +460,14 @@ void rec_poll(void)
                 rec_dest = next_empty(0);           /* v0.33: the next recording's, shown */
             }
         }
+    }
+    /* ep/rec: TRIM's waveform reads, every pass, as the slice editor's (slice.c slc_trim_poll) */
+    if (rec_overlay && rec_phase == PH_TRIM && trim_slot >= 0 && trim_n) {
+        extern int smp_analysis(int *);
+        extern int smp_analysis_slot(void);
+        extern void slc_trim_poll(int, u32, u32, u32);
+        if (smp_analysis(0) == 2 && smp_analysis_slot() == trim_slot)
+            slc_trim_poll(trim_slot, trim_n, trim_span ? trim_pos : 0u, trim_span ? trim_span : trim_n);
     }
     if (rec_phase == PH_WORK && smp_saved == 0) {
         /* v0.33: a save that has stopped moving for 20 s: the RECORDER again, not
@@ -530,7 +552,7 @@ __attribute__((optimize("no-jump-tables"))) static void knob(int index, int delt
     if (index == 1)
         rec_src = clamp(rec_src + rec_choice_step(1, delta), 0, SMP_REC_SOURCES - 1);
     else if (index == 2) {
-        rec_chan = clamp(rec_chan + rec_choice_step(2, delta), 0, 2);   /* v0.33: CHAN */
+        rec_chan = clamp(rec_chan + rec_choice_step(2, delta), 0, REC_CHAN_STEREO);   /* v0.33: CHAN; 3 STEREO */
         mon_known = 0;
     } else if (index == 4)
         rec_thres = clamp(rec_thres + delta, 0, 120);
@@ -723,6 +745,15 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
         u32 ps = owner && *len > 0x7800 ? PARAM_SET(owner, SMP_LEN_ID, track) : 0;
         if (ps)
             SET_VALUE(ps, SMP_LEN_ID, 0x7800u, track, 0, 0, 1);
+    }
+    /* stereo lane (2026-12-19): a track that becomes a sample machine starts STEREO (machines.ST_REC at its default,
+     * whatever the machine before left there), and a sample machine changed to another keeps its setting */
+    if (track < 16 && KIT && SOUND_TYPE(track) == (int)type && was != (int)type && SAMP_MACHINE((int)type)
+        && !SAMP_MACHINE(was)) {
+        u32 owner = UI_OWNER();
+        u32 ps = owner ? PARAM_SET(owner, SMP_ST_ID, track) : 0;
+        if (ps)
+            SET_VALUE(ps, SMP_ST_ID, SMP_ST_ON, track, 0, 0, 0);
     }
     /* v0.33: a Monomachine machine starts as its own (dnfw.mnm DEFAULTS: SID on a square
      * wave), not at the shared records' defaults (the owner: SID silent at first, on MIX) */
@@ -1103,6 +1134,7 @@ int smp_fb_auto_preview __attribute__((section(".data"))) = 0; /* FR-01: session
 static struct fb_auto_state fb_auto __attribute__((section(".data"))) = {0, 0, 0, 0};
 static int fb_pv __attribute__((section(".data"))) = 0;    /* 1 from a slot, 2 from the +Drive */
 extern int smp_lib_preview(int k);
+extern int smp_slot_pending(int k);
 extern void smp_lib_preview_stop(void);
 extern u32 smp_lib_frames(int k);
 extern u32 smp_slot_frames(int k, int *i16);
@@ -1120,6 +1152,7 @@ static int fb_preview(int slot)
 {
     fb_preview_stop();
     int s = smp_fb_store == 1 ? smp_lib_slot_of(slot) : slot;
+    if (smp_fb_store == 1 && smp_slot_pending(s)) s = -1;
     if (s >= 0 && !smp_slot_empty(s)) {
         int i16 = 0;
         u32 fr = smp_slot_frames(s, &i16);
@@ -1783,6 +1816,31 @@ u32 smp_knob_at __attribute__((section(".data"))) = 0;
 u32 smp_knob_seq __attribute__((section(".data"))) = 0;     /* 0.648-t3: one more each knob event (fmt.c, FUNC + DTIM) */
 int smp_knob_code __attribute__((section(".data"))) = 0;     /* v0.48: which knob (1..8: A..H), its value shown */
 
+/* stereo lane: FUNC + SAMP's knob pushed (smp_ui_pop): where it is ours, and what it does */
+static int st_eaten __attribute__((section(".data"))) = 0;   /* its push taken: its repeats and release too */
+static int st_toggle_here(void)
+{
+    extern int slc_visible(void), tn_visible(void), smp_src_on_screen(int track);
+    extern int smp_lst_open;
+    int track = (int)UI_TRACK_NOW;
+    return track < 16 && KIT && SAMP_MACHINE(SOUND_TYPE(track)) && !rec_overlay && !smp_fb_open && !smp_lst_open
+        && !slc_visible() && !tn_visible() && !smp_question_up() && smp_src_on_screen(track);
+}
+static void st_toggle(int track)
+{
+    extern int smp_st_mono(int track), smp_st_msg_mono;
+    extern u32 smp_st_msg_at;
+    int mono = smp_st_mono(track);
+    u32 owner = UI_OWNER();
+    u32 ps = owner ? PARAM_SET(owner, SMP_ST_ID, (u32)track) : 0;
+    if (!ps)
+        return;
+    SET_VALUE(ps, SMP_ST_ID, mono ? SMP_ST_ON : SMP_ST_MONO, (u32)track, 0, 0, 0);
+    smp_st_msg_mono = smp_st_mono(track);
+    smp_st_msg_at = *(volatile u32 *)0x4058E8D4u | 1u;
+    smp_overlay_dirty = 1;
+}
+
 u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock receive returns it */
 {
     u8 *it = (u8 *)UI_POP(queue);
@@ -1864,6 +1922,24 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
             smp_overlay_dirty = 1;
         }
         smp_func_held = down;
+    }
+    /* stereo lane (2026-12-19, Eugene: "only apply to the sample machines and perhaps only on the SRC page"): FUNC +
+     * SAMP's knob (D) pushed toggles the track's STEREO / MONO (machines.ST_REC, saved with the sound), and only on a
+     * sample machine's SRC page (1 or 2) with no list, browser, menu, question, SLICE or TUNE window over it. There
+     * the push and its release are ours (stock never sees them); anywhere else, untouched. */
+    if (it[0] == IT_KEY && code == K_ENC_A + 3) {
+        if (st_eaten) {
+            if (!down)
+                st_eaten = 0;
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
+        if (down && smp_func_held && !(flags & F_REPEAT) && st_toggle_here()) {
+            st_toggle((int)UI_TRACK_NOW);
+            st_eaten = 1;
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
     }
     if (it[0] == IT_KEY && !down && code == rpt_code)
         rpt_code = 0;                           /* v0.27: the held arrow let go */
@@ -1982,10 +2058,6 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
          * does SRC's). v0.25..v0.32 handed this press, and every later one, to stock until
          * a release came through: our menus on that key went dead. It is a new press. */
     }
-    if (it[0] == IT_KEY && code < 64) {         /* v0.642: STOP twice, the hard stop (route.c) */
-        extern void rt_stop_key(u32 code, int down);
-        rt_stop_key(code, down && !(flags & F_REPEAT));
-    }
     /* ep/va: SYN held and then nothing but LEFT and RIGHT. smp_held_lo is not enough: MACHINE SEL (FUNC + SYN) keeps SYN's
      * release, and its own DOWN then stepped the sounds (the gate's sweep could not leave the VA) */
     static int va_syn __attribute__((section(".data"))) = 0;
@@ -2005,15 +2077,6 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         extern int slc_stock_asked;             /* v0.30: a stock question's keys; its */
         slc_stock_asked = 0;                    /* answer is not left for the next YES */
         return (u32)it;
-    }
-    if (!rec_overlay && !smp_lst_open && !smp_fb_open && it[0] == IT_KEY && code < 32) {
-        /* v0.642: [FX] again on the FX page opens TRACK ROUTING (route.c); its release goes with it */
-        extern int rt_fx_key(u32 code, int down, int func);
-        if (rt_fx_key(code, down && !(flags & F_REPEAT), smp_func_held)) {
-            eaten |= 1u << code;
-            it[0] = IT_DROP;
-            return (u32)it;
-        }
     }
     if (!rec_overlay && !smp_lst_open && !smp_fb_open) {   /* v0.61: TUNING, KB SETUP's H (tune.c) */
         extern int tn_pop(u8 *it);

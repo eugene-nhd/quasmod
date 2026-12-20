@@ -463,18 +463,28 @@ class Coupled:
 
     def watchdog(self, quiet=600.0):
         """A thread that says so when no period has completed for QUIET seconds (and after
-        every further QUIET): the phase, the last block. It stops nothing."""
+        every further QUIET): the phase, the last block. It stops nothing.
+        Call the returned function to retire it before reusing a worker."""
         import threading                                       # noqa: PLC0415
 
+        done = threading.Event()
+
         def run():
-            while True:
-                time.sleep(30)
+            while not done.wait(30.0):
                 idle = time.perf_counter() - self._last_done
                 if idle >= quiet:
                     print(f"  WATCHDOG: no period completed for {idle:.0f} s (phase '{self.phase}', "
                           f"last block {self.blocks}, halt {self.halt})", flush=True)
                     self._last_done = time.perf_counter()
-        threading.Thread(target=run, daemon=True).start()
+
+        monitor = threading.Thread(target=run, daemon=True)
+        monitor.start()
+
+        def stop():
+            done.set()
+            monitor.join()
+
+        return stop
 
     # -- the panel -------------------------------------------------------------------------
     def press(self, code):

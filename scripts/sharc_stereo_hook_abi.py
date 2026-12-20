@@ -88,7 +88,10 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
         ticks, results = [], []
         for memory in memories:
             runner = make(memory, site, inputs, words, stacked)
-            ticks.append(run_to(runner, destination))
+            try:
+                ticks.append(run_to(runner, destination))
+            except RuntimeError as e:
+                raise RuntimeError(f"{name} ({'stock' if memory is memories[0] else 'candidate'}): {e}") from None
             values = read(runner, observed)
             if nested_call:
                 # CJUMP sets R2 to this call's parent frame. The stereo call
@@ -110,7 +113,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
         return words
 
     # A real stock CJUMP and its original delay slots run before the wrapper.
-    # There are ten stock stages and fourteen patched call sites.
+    # Stereo lanes: every traced call site (st.CALLS), each with its table's slot entry.
     for site, stage in st.SITES:
         _, target, base, stride = st.STAGES[stage]
         cases = (("inactive", 0, base, 0), ("null", 1, 0, base),
@@ -118,7 +121,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
         for name, any_stereo, state, match in cases:
             words = fixture(base, any_stereo)
             for slot in range(st.SLOTS):
-                words[st.laddr(slot, stage)] = match if slot == 0 else 0
+                words[st.laddr(slot, st.TABLE_OF[stage])] = match if slot == 0 else 0
             compare(f"stage{stage}@{site:x}/{name}", site, target, {"R4": state, "R12": buffer},
                     words, nested_call=name == "matched-left")
 
@@ -126,7 +129,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
                        ("pre", st.SUM_PRE_SITE), ("post", st.SUM_POST_SITE)):
         for active in (0, 1):
             words = {st.ANY: active, st.PANRED: active}
-            words.update({st.laddr(i, 0): 0 for i in range(st.SLOTS)})
+            words.update({st.laddr(i, st.TABLE_OF[0]): 0 for i in range(st.SLOTS)})
             # Stock's displaced pan instruction disables SIMD at this site.
             mode = 0x01211800 if name == "pan" else 0x01013800 if name in ("pre", "post") else 0x01011800
             compare(f"{name}/active-{active}", site, site + 3, {"MODE1": mode}, words)
@@ -138,7 +141,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
         words.update({st.PANRED: 1, st.VOICE_BLOCK: buffer, st.PAN_GR0: 0x3f000000,
                       st.PAN_STEP_R: 0x3b000000, st.VOICE_TRACK: 0, st.VOICE_FADE: 0})
         for slot in range(st.SLOTS):
-            words[st.laddr(slot, 0)] = st.voice_laddr(0)[0] if slot == 0 else 0
+            words[st.laddr(slot, st.TABLE_OF[0])] = st.voice_laddr(0)[st.TABLE_OF[0]] if slot == 0 else 0
         for i in range(st.BLOCK):
             for address, value in ((buffer, 0x3f400000), (st.R1RAMP, 0x3f000000), (st.LAMP, 0x3e800000),
                                    (st.RBLK, 0xbe800000), (st.TRACK_BUF + 4*st.BLOCK, 0x3e000000)):
@@ -151,7 +154,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
     site, target, base, _ = st.STAGES[0]
     for active in (0, 1):
         words = fixture(base, active)
-        words.update({st.laddr(slot, 0): base if slot == 0 else 0 for slot in range(st.SLOTS)})
+        words.update({st.laddr(slot, st.TABLE_OF[0]): base if slot == 0 else 0 for slot in range(st.SLOTS)})
         compare(f"stage0/simd-nested-{'matched' if active else 'bypass'}", site, target,
                 {"R4": base, "R12": buffer, "MODE1": 0x1211800, "MMASK": 0x01110000},
                 words, nested_call=bool(active), stacked=True)
@@ -161,7 +164,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
     # legal arithmetic-status results, independent of the chosen test sound.
     site, target, base, _ = st.STAGES[0]
     words = fixture(base, 1)
-    words.update({st.laddr(i, 0): base if i == 0 else 0 for i in range(st.SLOTS)})
+    words.update({st.laddr(i, st.TABLE_OF[0]): base if i == 0 else 0 for i in range(st.SLOTS)})
     reference, wrapped = [make(mem, site, {"R4": base, "R12": buffer}, words) for mem in memories]
 
     def return_address(runner):

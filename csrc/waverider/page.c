@@ -171,125 +171,15 @@ static void wr_names(void)
     names_on = key;
 }
 
-/* v0.632, the Monomachine effects in the filter slot (src/dnfw/mfx/pages.py): while the active
- * track's filter is one of them (types 6.., the byte at sound+0xDF), Multi-Mode's and the filter
- * envelope's records carry that effect's names; the stock pointers go back when it is not. The
- * same mechanism as wr_names, on records it does not touch (PING's, v0.4..v0.44). */
-static const char *mfx_stock_long[MFX_NAMED] __attribute__((section(".data")));
-static const char *mfx_stock_short[MFX_NAMED] __attribute__((section(".data")));
-static int mfx_on __attribute__((section(".data"))) = -2;   /* -2: not yet run */
-
-/* -> which of mfx_filters the active track's filter is (0..MFX_SETS-1), or -1 */
-static int mfx_active(void)
-{
-    u8 t = UI_TRACK;
-    unsigned char *kit = KIT_POINTER;
-    if (t > 15 || !kit)
-        return -1;
-    signed char f = (signed char)kit[52u + 1163u * t + 0xDFu];
-    for (int k = 0; k < MFX_SETS; k++)
-        if (f == mfx_filters[k])
-            return k;
-    return -1;
-}
-
-/* v0.633: and the value each shows as it turns. B and D are the envelope's DEC and REL, whose
- * format is a time ending in INF at 127; on an effect they are plain values, ATK's and SUS's
- * format (0x400e2ecc: the value, 0..127), as the effect's other controls are */
-#define FORMAT(id) (*(void **)(0x401F7F94u + 60u * (id) + 0x34u))
-#define FORMAT_PLAIN ((void *)0x400E2ECCu)
-static const unsigned char mfx_fmt_ids[2] = {46, 48};
-static void *mfx_stock_fmt[2] __attribute__((section(".data")));
-
-static void mfx_names(void)
-{
-    int on = mfx_active();
-    if (on == mfx_on)
-        return;
-    for (int k = 0; k < MFX_NAMED; k++) {
-        u32 id = mfx_named_ids[k];
-        if (mfx_on == -2) {                     /* the first call: keep the stock pointers */
-            mfx_stock_long[k] = NAME_LONG(id);
-            mfx_stock_short[k] = NAME_SHORT(id);
-        }
-        const char *l = on >= 0 ? mfx_named_long[on][k] : 0;
-        const char *sh = on >= 0 ? mfx_named_short[on][k] : 0;
-        NAME_LONG(id) = l ? l : mfx_stock_long[k];
-        NAME_SHORT(id) = sh ? sh : mfx_stock_short[k];
-    }
-    for (int k = 0; k < 2; k++) {
-        u32 id = mfx_fmt_ids[k];
-        if (mfx_on == -2)
-            mfx_stock_fmt[k] = FORMAT(id);
-        FORMAT(id) = on >= 0 ? FORMAT_PLAIN : mfx_stock_fmt[k];
-    }
-    extern void mfx_dtim_fine(int filter);
-    extern void mfx_color_controls(int filter);
-    mfx_color_controls(on >= 0 ? mfx_filters[on] : -1);
-    mfx_dtim_fine(on >= 0 ? mfx_filters[on] : -1);
-    mfx_on = on;
-}
-
-/* v0.633 (owner, 2026-11-20: "take the UI from the already existing Monomachine instruments
- * ... it does not need to show an ADSR"): the FLTR pages of a track whose filter is one of the
- * effects drawn as the Monomachine's screen (md_page.c mfx_page_draw), from the stubs at the
- * stock draws' entries (mfx_hooks.S): page 1 is page id 12, page 2 13 (the view's +136, as the
- * stock draw reads it before the response curve). -> 1 drawn; 0, and the stock draw runs (any
- * other track, any other page, or no Machinedrum graphics in RAM) */
-static void *method(void *obj, int offset);
-int mfx_page_shown __attribute__((section(".data"))) = 0;   /* v0.640: the effect's FLTR page drawn last (fmt.c) */
-int mfx_fltr_draw(void *view, void *canvas, int page)
-{
-    if (mfx_active() < 0)
-        return 0;
-    if (((int (*)(void *))method(view, 136))(view) != (page ? 13 : 12))
-        return 0;
-    mfx_page_shown = page;
-    mfx_names();                                /* the effect's names, before they are drawn */
-    extern int mfx_page_draw(void *view, void *canvas, int fx, int page);
-    if (!mfx_page_draw(view, canvas, mfx_active(), page))
-        return 0;
-    int n = PAGE_COUNT(view);
-    if (n > 1)
-        PAGE_DOTS(view, canvas, n, page, 7);
-    return 1;
-}
-
 /* v0.22: the UI loop's draw of its screen (0x4011d32a(screen, canvas), at 0x4002e4ca),
  * then, while it is up, the RECORDER over all of it (rec.c, smp_page.c) */
 #define SCREEN_DRAW ((void (*)(void *, void *))0x4011D32Au)
 void *wr_screen_obj __attribute__((section(".data"), aligned(4))) = 0;   /* v0.30: its views (rec.c) */
 u32 wr_draws __attribute__((section(".data"), aligned(4))) = 0;   /* v0.40: the screen's draws (smp_page.c) */
-/* v0.642 (owner, 2026-11-25: "when just that FX menu is opened, it's stated just at the top: instead of just FX,
- * it says Master FX"): the [FX] page's title is its page record's name (page 16 of the 37 at 0x42432c00, 44
- * bytes each, the name a std::string at +4: the title getters, 0x40063f56 and 0x400177b2, copy it each draw).
- * Once its text is "FX" it is made "MASTER FX" by stock's std::string constructor, in place (the old one is
- * left as it was: a few bytes, once) */
-#define PAGE_NAME_FX (0x42432C00u + 44u * 16u + 4u)
-#define STR_CTOR ((void (*)(void *, const char *, void *))0x401CE69Eu)
-int wr_fx_named __attribute__((section(".data"), aligned(4))) = 0;
-/* noinline: wr_screen stays the short hop to stock's draw it has been (test_waverider_mod: its call within
- * 128 bytes) */
-static __attribute__((noinline)) void fx_title(void)
-{
-    const char *t = *(const char *const *)PAGE_NAME_FX;
-    u32 a = (u32)t;
-    if (a < 0x40000000u || a >= 0x48000000u)
-        return;                                 /* not made yet: the next draw */
-    wr_fx_named = 1;
-    if (t[0] == 'F' && t[1] == 'X' && t[2] == 0) {
-        char alloc = 0;
-        STR_CTOR((void *)PAGE_NAME_FX, "MASTER FX", &alloc);
-        wr_fx_named = 2;
-    }
-}
-
 void wr_screen(void *screen, void *canvas)
 {
     wr_screen_obj = screen;
     wr_draws++;
-    if (!wr_fx_named)
-        fx_title();
     extern int rec_visible(void);
     extern void rec_screen_draw(void *canvas);
     extern int slc_visible(void);
@@ -297,9 +187,11 @@ void wr_screen(void *screen, void *canvas)
     extern int smp_fb_visible(void);
     extern void smp_fb_draw(void *canvas, int samp);
     extern int smp_samp_of(int track);
-    extern int smp_list_visible(void);
+    extern int smp_list_on_screen(void);
+    extern volatile u8 smp_d_owner;
     extern void smp_list_draw(void *canvas);
     SCREEN_DRAW(screen, canvas);
+    smp_d_owner = 0xff;
     extern int sn_up(void);
     if (sn_up()) {                              /* v0.54: the stock NAME screen: nothing of ours over it */
         return;
@@ -315,12 +207,12 @@ void wr_screen(void *screen, void *canvas)
         slc_draw(canvas);
     else if (smp_fb_visible())                  /* v0.25: the folder browser (ASSIGN SAMPLE) */
         smp_fb_draw(canvas, smp_samp_of(UI_TRACK));
-    else if (smp_list_visible())                /* v0.25: the sample list, over the title bar too */
+    else if (smp_list_on_screen())                /* v0.25: the sample list, over the title bar too */
         smp_list_draw(canvas);
     else {
+        extern void smp_st_tag_draw(void *canvas);
+        smp_st_tag_draw(canvas);                /* stereo lane: a sample track set MONO, its title bar's tag */
         tn_kb_draw(canvas);                     /* KB SETUP's H slot, when KB SETUP is on top */
-        extern void rt_fx_hint(void *canvas);   /* v0.645: the FX page's page marks (route.c) */
-        rt_fx_hint(canvas);
     }
 }
 
@@ -339,7 +231,6 @@ int wr_poll(void *screen)
     jmp_poll();                                 /* DIRECT JUMP's setting, read and written (csrc/jump) */
     rec_poll();
     wr_names();
-    mfx_names();
     /* the RECORDER's meter and state move: a redraw asked for as stock asks (the dirty
      * byte), 25 times a second. v0.15..v0.19 answered 1 here without setting the byte:
      * the loop then pushed its other buffer undrawn (0x4011d32a draws only when the byte
@@ -360,7 +251,7 @@ int wr_poll(void *screen)
         u32 sig = tp_signature((u32)screen);
         if (sig != tr_sig) {
             tr_sig = sig;
-            if (wr_active() > 0 || mfx_active() >= 0)
+            if (wr_active() > 0)
                 smp_overlay_dirty = 1;
         }
     }
@@ -390,267 +281,20 @@ static void *method(void *obj, int offset)
     return *(void **)(*(char **)obj + offset);
 }
 
-static void px(void *c, int x, int y)
-{
-    SET_PIXEL(c, x, y, 1);
-}
-
-static void column(void *c, int x, int y0, int y1)
-{
-    if (y0 > y1) {
-        int t = y0; y0 = y1; y1 = t;
-    }
-    for (int y = y0; y <= y1; y++)
-        px(c, x, y);
-}
-
-/* A control's value under its label: a dotted track with the value filled in,
- * from the left, or from the centre for a control whose default is the middle
- * of its range (TUNE). A control of a few steps (TBL: 0..0x100) is drawn as
- * that many segments with the current one filled. */
-static void indicator(void *c, int cx, int y, u32 id, int v)
-{
-    const int *r = RECORD(id);
-    int lo = r[2], hi = r[3], def = r[4], span = hi - lo;
-    if (span <= 0)
-        return;
-    if (v < lo) v = lo;
-    if (v > hi) v = hi;
-    int x0 = cx - BAR_HALF, x1 = cx + BAR_HALF;
-
-    if (span % 0x100 == 0 && span / 0x100 < 8) {
-        int n = span / 0x100 + 1, at = (v - lo) / 0x100;
-        int w = (x1 - x0 + 2) / n;
-        for (int k = 0; k < n; k++) {
-            int a = x0 + k * w, b = a + w - 2;
-            for (int x = a; x <= b; x++) {
-                px(c, x, y);
-                if (k == at)
-                    px(c, x, y + 1);
-            }
-        }
-        return;
-    }
-
-    for (int x = x0; x <= x1; x += 2)
-        px(c, x, y);
-    int at = x0 + (v - lo) * (x1 - x0) / span;
-    int from = (2 * def == lo + hi) ? cx : x0;
-    column(c, at, y, y + 1);
-    for (int x = (from < at ? from : at); x <= (from < at ? at : from); x++)
-        px(c, x, y + 1);
-}
-
-/* PERC's picture: the machine TYPE selects, its name and what it is, in the middle,
- * with its place among the machines as a row of dots under them */
-static void perc_picture(void *c, void *view)
-{
-    u8 flag;
-    int k = perc_of(GET_VALUE(view, PERC_TYPE_ID, &flag));
-    TEXT(c, FONT, WAVE_X + WR_WIDTH / 2, 30, CENTRED, "%.6s", perc_machine[k]);
-    TEXT(c, FONT, WAVE_X + WR_WIDTH / 2, 20, CENTRED, "%.11s", perc_what[k]);
-    for (int j = 0; j < PERC_N; j++) {
-        int x = WAVE_X + 12 + j * 3;
-        px(c, x, 15);
-        if (j == k) {
-            px(c, x, 16);
-            px(c, x + 1, 15);
-            px(c, x + 1, 16);
-        }
-    }
-}
-
-/* v0.26: the Monomachine's machines (types 6, 7: docs/mnm.md), each one page of its eight
- * parameters on PERC's eight records. A parameter's knob (0..127) as the DSP reads it
- * (dnfw.perc.program: p = clamp((value >> 8) - lo, 0, top) / top, knob = p x 127, rounded);
- * an enumerated one shows its choice by name, as the Monomachine's screen does. */
-static int mnm_knob(void *view, int j)
-{
-    u8 flag;
-    int v = (GET_VALUE(view, perc_param_ids[j], &flag) >> 8) - mnm_lo[j];
-    int top = mnm_top[j];
-    v = v < 0 ? 0 : v > top ? top : v;
-    return (v * 127 * 2 + top) / (2 * top);
-}
-
-static const char *mnm_text(void *view, int m, int j)
-{
-    static char num[6] __attribute__((section(".data")));
-    int n = mnm_choices[m][j];
-    if (!n)
-        return 0;                                   /* a knob */
-    int k = mnm_knob(view, j);
-    if (mnm_cont(n))                                /* v0.60: DYN's 1FRQ / 2FRQ: x.x / x.xx */
-        return mnm_cont_text(n, k, num);
-    if (n == MNM_PCH || n == MNM_FLIST)             /* DENS's PCH2..4, FM+'s listed: the ROM's tables */
-        return mnm_choice_names[mnm_choice_at[m][j] + mnm_choice(n, k)];
-    int c = (k * n) >> 7;
-    if (n == MNM_WAVES || n == 2 * MNM_WAVES) {     /* the ROM waves: S01..S32 (DDRW, DENS: the */
-        c &= MNM_WAVES - 1;                         /* Digibank's 64, here the 32 twice) */
-        num[0] = 'S'; num[1] = '0' + (c + 1) / 10; num[2] = '0' + (c + 1) % 10; num[3] = 0;
-        return num;
-    }
-    return mnm_choice_names[mnm_choice_at[m][j] + c];
-}
-
-/* The sample machines (docs/sampler.md). A control's 0..top value, as the DSP reads it
- * (dnfw.sampler.program.ctl). */
-static int smp_get(void *view, u32 id)
-{
-    u8 flag;
-    int v = GET_VALUE(view, id, &flag) >> 8;
-    const int *r = RECORD(id);
-    int lo = r[2] >> 8, top = (r[3] >> 8) - lo;
-    v -= lo;
-    return v < 0 ? 0 : v > top ? top : v;
-}
-
-/* v0.48: STRT, LEN, LOOP's place across W from the whole word, 0..120.00 (dnfw.sampler.program.ctl_pos) */
-static int smp_pos(void *view, u32 id, int w)
-{
-    u8 flag;
-    int v = GET_VALUE(view, id, &flag);
-    v = v < 0 ? 0 : v > 0x7800 ? 0x7800 : v;
-    return v * w / 0x7800;
-}
-
 /* the pool's names: the sample link's (csrc/sampler/link.c) once a pool has been sent,
  * the built-in test sounds until then; 0 for a slot the pool does not hold (K from 1) */
 extern int smp_count(void);
 extern const char *smp_name(int k);
 
-static const char *sound_name(int k)
-{
-    int n = smp_count();
-    if (n >= 0)
-        return k <= n ? smp_name(k - 1) : 0;
-    return k <= SMP_SOUNDS ? smp_sound[k - 1] : 0;
-}
-
-static const char *smp_text(void *view, u32 id, int kind, const char *label)
-{
-    static char buf[6] __attribute__((section(".data")));
-    if (id == SMP_PLAY_ID) {
-        int k = smp_get(view, id) * 4 / 128;
-        return smp_play[k > 3 ? 3 : k];
-    }
-    if (id == SMP_SAMP_ID) {
-        int k = smp_get(view, id);
-        if (k == 0)
-            return "OFF";
-        const char *nm = sound_name(k);
-        if (nm && nm[0])
-            return nm;
-        buf[0] = '0' + k / 100; buf[1] = '0' + k / 10 % 10; buf[2] = '0' + k % 10; buf[3] = 0;
-        return buf[0] == '0' ? buf + 1 : buf;
-    }
-    if (id == SMP_BARS_ID) {                    /* the DSP's index: the thresholds it compares */
-        int v = smp_get(view, id), k = 0;
-        while (k < 7 && v >= smp_bars_steps[k])
-            k++;
-        return smp_bars[k];
-    }
-    if (id == SMP_SEG_ID) {                     /* a segment, 1/n of a bar: 32 >> index (v0.18) */
-        int v = smp_get(view, id), k = 0;
-        while (k < 7 && v >= smp_seg_steps[k])
-            k++;
-        int n = 32 >> k;
-        buf[0] = 'S';
-        if (n >= 100) { buf[1] = '1'; buf[2] = '2'; buf[3] = '8'; buf[4] = 0; }
-        else if (n >= 10) { buf[1] = '0' + n / 10; buf[2] = '0' + n % 10; buf[3] = 0; }
-        else { buf[1] = '0' + n; buf[2] = 0; }
-        return buf;
-    }
-    if (id == SMP_MODE_ID) {
-        int k = smp_get(view, id) * 4 / 128;
-        return smp_play[k > 3 ? 3 : k];
-    }
-    if (kind == SMP_GRID_KIND && id == SMP_GRID_ID) {
-        int g = smp_get(view, id) / 24;
-        int n = smp_grids[g > 4 ? 4 : g];
-        buf[0] = 'G'; buf[1] = '0' + n / 10; buf[2] = '0' + n % 10; buf[3] = 0;
-        if (n < 10) { buf[1] = '0' + n; buf[2] = 0; }
-        return buf;
-    }
-    return label;
-}
-
-/* the picture: the machine and the sound in the middle; under them the sample as a bar,
- * the part that plays solid (STRT..STRT+LEN, or GRID's slice) and LOOP's point marked */
-static void smp_picture(void *c, void *view, int kind)
-{
-    int k = smp_get(view, SMP_SAMP_ID);
-    const char *snd = k == 0 ? "OFF" : sound_name(k);
-    if (!snd)
-        snd = "EMPTY";
-    TEXT(c, FONT, WAVE_X + WR_WIDTH / 2, 30, CENTRED, "%.7s", smp_machine[SMP_IDX(kind)]);
-    TEXT(c, FONT, WAVE_X + WR_WIDTH / 2, 21, CENTRED, "%.5s", snd);
-    int w = WR_WIDTH - 8, x0 = WAVE_X + 4, a, b, loop = -1;
-    if (kind == SMP_GRID_KIND) {
-        int g = smp_get(view, SMP_GRID_ID) / 24, n = smp_grids[g > 4 ? 4 : g];
-        int selected = smp_slice_number(smp_get(view, SMP_SLICE_ID));
-        int s = selected > n ? n - 1 : selected > 0 ? selected - 1 : 0;
-        int len = (smp_get(view, SMP_SLEN_ID) >> 1) + 1;
-        a = s * w / n;
-        b = selected ? (s + len) * w / n : -1;
-        for (int j = 0; j <= n && n <= 32; j++)
-            px(c, x0 + j * w / n, POS_Y + 2);
-    } else if (kind == SMP_WERP_KIND) {         /* the whole sample, its segments ticked */
-        int v = smp_get(view, SMP_SEG_ID), j = 0;
-        while (j < 7 && v >= smp_seg_steps[j])
-            j++;
-        int n = 32 >> j;                        /* (per bar; the ticks are drawn up to 32) */
-        a = 0;
-        b = w;
-        for (int i = 0; i <= n && n <= 32; i++)
-            px(c, x0 + i * w / n, POS_Y + 2);
-    } else {
-        a = smp_pos(view, SMP_STRT_ID, w);     /* v0.48: the fine word (fmt.c smp_fine) */
-        b = a + smp_pos(view, SMP_LEN_ID, w);
-        loop = smp_pos(view, SMP_LOOP_ID, w);
-    }
-    if (b > w) b = w;
-    for (int x = 0; x <= w; x += 2)
-        px(c, x0 + x, POS_Y);
-    for (int x = a; x <= b; x++) {
-        px(c, x0 + x, POS_Y);
-        px(c, x0 + x, POS_Y + 1);
-    }
-    if (loop >= 0) {
-        int pmode = smp_get(view, SMP_PLAY_ID) * 4 / 128;
-        if (pmode == 1 || pmode == 2)               /* REVL, FWDL: the loop point */
-            column(c, x0 + loop, POS_Y - 2, POS_Y + 3);
-    }
-}
-
 void wr_page_draw(void *view, void *canvas)
 {
     int page = ((int (*)(void *))method(view, 132))(view);
     int kind = wr_active();
-    int mi = mnm_index(kind);                   /* v0.26: a Monomachine machine's: one page */
-    int mnm = mi >= 0;
     int smp = SMP_IDX(kind) >= 0;   /* a sample machine's */
     const wr_mach_t *fm = wr_mach_kind(kind);   /* v0.45: FASCIA; ep/va: the VA synth */
-    if (page < 0 || page >= (smp ? 2 : mnm ? 1 : fm ? fm->pages : WR_PAGES))
+    if (page < 0 || page >= (smp ? 2 : fm ? fm->pages : WR_PAGES))
         page = 0;
-    if (kind == 1) {                            /* PERC: the names TYPE has now */
-        u8 flag;
-        perc_seen = perc_of(GET_VALUE(view, PERC_TYPE_ID, &flag));
-    }
     wr_names();
-    if (kind == WR_FX_KIND) {                   /* v0.640: the FX machine's page (md_page.c) */
-        extern int fx_page_draw(void *view, void *canvas);
-        if (!fx_page_draw(view, canvas))
-            TEXT(canvas, FONT, 64, 30, CENTRED, "FX: ROUTE TRACKS IN (SETUP)");
-        ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
-        return;
-    }
-    if (kind == 1) {                            /* v0.20: the Machinedrum's own screen */
-        extern int md_page_draw(void *view, void *canvas, int page, int type);
-        if (md_page_draw(view, canvas, page, perc_seen))
-            return;
-    }
-
     if (smp) {                                  /* the DT2's SRC pages 1 and 2 (v0.22: the recorder is FUNC + VOICE) */
         extern void smp_page_draw(void *view, void *canvas, int kind, int wave);
         smp_page_draw(view, canvas, kind, page == 1);
@@ -669,60 +313,7 @@ void wr_page_draw(void *view, void *canvas)
             PAGE_DOTS(view, canvas, n, page, 7);
         return;
     }
-    if (mnm) {                                  /* v0.27: the Monomachine's own screen */
-        extern int mnm_page_draw(void *view, void *canvas, int mi);
-        if (mnm_page_draw(view, canvas, mi))
-            return;
-    }
-    if (mnm) {                                  /* the Monomachine's grid of eight (no MD OS read) */
-        extern void smp_knob_page(void *view, void *canvas, const unsigned short *ids,
-                                  const char *const *labels, const char *const *texts);
-        const char *labels[8], *texts[8];
-        for (int i = 0; i < 8; i++) {
-            labels[i] = mnm_labels[mi][i];
-            texts[i] = mnm_text(view, mi, i);
-        }
-        smp_knob_page(view, canvas, perc_param_ids, labels, texts);
-        ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
-        int n = PAGE_COUNT(view);
-        if (n > 1)
-            PAGE_DOTS(view, canvas, n, page, 7);
-        return;
-    }
-    if (smp)
-        smp_picture(canvas, view, kind);
-    else
-        perc_picture(canvas, view);
-
-    for (int i = 0; i < 8; i++) {
-        int top = i < 4;
-        int cx = COL0 + COLW * (i & 3) + COLW / 2;
-        u32 id = smp ? smp_ids[SMP_IDX(kind)][i] : wr_ids[page][i];
-        const char *label = smp ? "-" : wr_labels[page][i];
-        if (id)
-            label = NAME_SHORT(id);             /* PERC, samples: the name wr_names gave the record */
-        if (smp && id)
-            label = smp_text(view, id, kind, label);
-        extern int smp_values_held(void);
-        char vb[32];
-        if (smp_values_held() && id) {             /* v0.35: SYN held: the value (O14) */
-            u8 fl;
-            vb[0] = 0;
-            ((void (*)(int, char *))(*(void **)(0x401F7F94u + 60u * id + 0x34u)))(GET_VALUE(view, id, &fl), vb);
-            vb[6] = 0;
-            label = vb;
-        }
-        TEXT(canvas, FONT, cx, top ? TOP_LABEL_Y : BOT_LABEL_Y, CENTRED, "%.6s", label);
-        if (!id || (label[0] == '-' && !label[1]))
-            continue;                           /* an empty place, or a parameter this machine lacks */
-        u8 flag;
-        int set = GET_VALUE(view, id, &flag);
-        indicator(canvas, cx, top ? TOP_BAR_Y : BOT_BAR_Y, id, set);
-    }
-
-    /* the stock grid's own tail: the level meter, then the page dots */
+    /* quasmod 1.0: no Machinedrum or Monomachine page. No track has a retired type (LOAD makes them ONESHOTs),
+     * so nothing else comes here; were it to, the stock grid's tail is drawn and nothing of ours. */
     ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
-    int n = PAGE_COUNT(view);
-    if (n > 1)
-        PAGE_DOTS(view, canvas, n, page, 7);
 }

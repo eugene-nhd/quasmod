@@ -95,7 +95,7 @@ def test_FR_02_memory_ranges_preserve_fx_routing_and_sample_bank_a():
     assert max(layout.C.values()) + 4 <= P.RELATCH
     for word in ("pvsm", "pvsk", "pvsl"):
         assert SM.REC_MON < layout.C[word] < P.RELATCH
-    assert ST.LPOST + ST.SLOTS * ST.SLOT_STRIDE <= ST.DATA_L2 + ST.DATA_BYTES
+    assert ST.RST + ST.SLOTS * ST.SLOT_STRIDE <= ST.RARGS and ST.RARGS + 16 <= ST.DATA_L2 + ST.DATA_BYTES
 
 
 def test_FR_02_render_never_writes_sample_pool_or_fx_routing_record():
@@ -215,7 +215,7 @@ def test_FR_02_one_guarded_routing_injection_reaches_both_halves_of_only_its_ste
         for k,(a,b,incoming) in enumerate(zip(left,right,send)):
             mem.put(0x260000+4*k,bits(a))
             mem.put(ST.RBLK+128*slot+4*k,bits(b))
-            mem.put(L.bufs+(target<<fx.BUF_SHIFT)+fx.INJ_OFF+4*k,bits(80 if reason=="bad_input" and k==17 else incoming))
+            mem.put(fx.injection_address(target)+4*k,bits(80 if reason=="bad_input" and k==17 else incoming))
             mem.put(ST.RBLK+4*k,0x3e781234+k)
         # Force a matching old signature. A freshly rendered constant L is still audio.
         sa=sb=0

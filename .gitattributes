@@ -17,3 +17,6 @@
 *.png binary
 *.jpg binary
 *.pdf binary
+
+# Exclude the previous handover from source archives of this build.
+/handover export-ignore

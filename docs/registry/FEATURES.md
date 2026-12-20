@@ -12,15 +12,15 @@ changed it follow). **checks** are the gate's steps (GATE.md). **notes** is wher
 
 | label | feature | status | since | code | checks | notes |
 |---|---|---|---|---|---|---|
-| F-01 | MACHINE SEL: the mod's machines in the SYN column, their order and logos (D-32) | IN | v0.11; order and fx logo v0.645 | `csrc/waverider/page.c`, `csrc/waverider/msel_logos.h` | `machines` G-35, `colsw` G-34 | `docs/machine-list.md`, CHL v0.645 |
+| F-01 | MACHINE SEL: the mod's machines in the SYN column, their order and logos (D-32) | IN | v0.11; order and fx logo v0.645 | `csrc/waverider/page.c`, `csrc/waverider/msel.c` (quasmod 1.0: the sample icon only) | `machines` G-35, `colsw` G-34 | `docs/machine-list.md`, CHL v0.645 |
 | F-02 | FUNC + SYN opens MACHINE SEL on the instrument column from any page | IN | v0.636 | | `colsw` G-34 | CHL v0.636 |
-| F-03 | VOICES set to 1 when a machine is picked; the FX machine gets DYN (D-30, D-31) | IN | v0.637; all machines v0.640; FX DYN v0.645 | `csrc/waverider/md_page.c`, `csrc/sampler/rec.c` | `machines` G-35 | CHL v0.640, v0.645 |
-| F-04 | Machinedrum: 34 machines (TRX, EFM, GND, PI), page 1 the machine, page 2 AM, EQ, filter, TYPE | IN | v0.11 (PERC); the Machinedrum's own algorithms v0.17; PI v0.24; named v0.634 | `src/dnfw/md/`, `src/dnfw/perc/` | `sharc:decode+map+voice+guard` G-67, `sharc:chords` G-64, `machines` G-35 | `docs/md.md`, `docs/perc.md` |
-| F-05 | Monomachine machines: SID 6581, DPRO Wave, DPRO Ddrw, DPRO Dens, VO-6 | IN | MNM-1 and v0.28 | `src/dnfw/mnm/` | `sharc:mnm+frame` G-66, `mnmpages` G-20, `mnmdefaults` G-24 | `docs/mnm.md`, `docs/mnm-recode.md` |
-| F-06 | Monomachine FM+ Stat, Par, Dyn | IN | v0.59 | `src/dnfw/mnm/fm.py` | `sharc:mnm+frame` G-66, `mnmpages` G-20 | FW v0.59, v0.60 |
+| F-03 | VOICES set to 1 when a machine is picked (D-30; quasmod 1.0: no FX machine) | IN | v0.637; all machines v0.640; FX DYN v0.645 | `csrc/sampler/rec.c` | `machines` G-35 | CHL v0.640, v0.645 |
+| F-04 | Machinedrum: 34 machines (TRX, EFM, GND, PI), page 1 the machine, page 2 AM, EQ, filter, TYPE | OUT (quasmod 1.0, step 3: loads as ONESHOT) | v0.11 (PERC); the Machinedrum's own algorithms v0.17; PI v0.24; named v0.634 | `src/dnfw/md/`, `src/dnfw/perc/` | `sharc:decode+map+voice+guard` G-67, `sharc:chords` G-64, `machines` G-35 | `docs/md.md`, `docs/perc.md` |
+| F-05 | Monomachine machines: SID 6581, DPRO Wave, DPRO Ddrw, DPRO Dens, VO-6 | OUT (quasmod 1.0, step 1: loads as ONESHOT) | MNM-1 and v0.28 | `src/dnfw/mnm/` | `sharc:mnm+frame` G-66, `mnmpages` G-20, `mnmdefaults` G-24 | `docs/mnm.md`, `docs/mnm-recode.md` |
+| F-06 | Monomachine FM+ Stat, Par, Dyn | OUT (quasmod 1.0, step 1: loads as ONESHOT) | v0.59 | `src/dnfw/mnm/fm.py` | `sharc:mnm+frame` G-66, `mnmpages` G-20 | FW v0.59, v0.60 |
 | F-07 | Digitakt II sample machines: Oneshot, Werp, Stretch, Repitch, Grid, Slice, with the DT2's own engine and pages | IN | v0.13; the DT2's engine v0.18 | `src/dnfw/sampler/`, `src/dnfw/dt2/`, `csrc/sampler/smp_page.c`, `csrc/sampler/fmt.c` | `sharc:smp` G-65, `keepsamp` G-15, `playdet` G-21 | `docs/sampler.md`, `docs/dt2-machine-port.md` |
 | F-08 | STRT, LEN, LOOP as the DT2's fine controls | IN | v0.48 | `csrc/sampler/smp_page.c` | `fineswap` G-48, `fineknob` G-49 | FW v0.48 |
-| F-09 | The FX machine: no sound of its own, carries routed audio through its FLTR effect; IN and OUT on its page | IN | v0.640; held open v0.645 | `src/dnfw/mfx/fxmachine.py`, `csrc/waverider/route.c` | `machines` G-35, `fxload-route` G-11 | CHL v0.640 to v0.645 |
+| F-09 | The FX machine: no sound of its own, carries routed audio through its FLTR effect; IN and OUT on its page | OUT (quasmod 1.0, step 4: type 21 loads as ONESHOT) | v0.640; held open v0.645 | `src/dnfw/mfx/fxmachine.py`, `csrc/waverider/route.c` | `machines` G-35, `fxload-route` G-11 | CHL v0.640 to v0.645 |
 | F-72 | True stereo output on imported pool samples | IN | v0.647 | `src/dnfw/sampler/stereo.py` | `stroute`, `sharc:stereo` | Direct +Drive streaming and recording use mono. See F-28 and O-10. |
 | F-28 | Stereo sample import, pool audition and playback | IN | summed to mono in v0.637, stereo pool path in v0.647 | `src/dnfw/sampler/stereo.py` | `stload`, `stroute`, `sharc:stereo` | Four stereo slots. See O-10. |
 
@@ -28,12 +28,12 @@ changed it follow). **checks** are the gate's steps (GATE.md). **notes** is wher
 
 | label | feature | status | since | code | checks | notes |
 |---|---|---|---|---|---|---|
-| F-10 | MnM Chorus, Flanger, Phaser, Ring Mod, Reverb in the FLTR column; page 2 BASE, WDTH, TRIG; INP | IN | v0.632 (first given out in v0.635); rebuilt from the Monomachine's DSP v0.636; one effect a track v0.640; INP works v0.644 | `src/dnfw/mfx2/`, `src/dnfw/mfx/`, `csrc/waverider/mfx_hooks.S` | `sharc:mfx` G-60, `sharc:mfx2` G-61, `fxload-chain` G-12 | `docs/mfx.md`, `docs/v0636-mnm-fx-port.md` |
-| F-11 | MnM Flt+Dly: the Monomachine's filter, then its delay; INP and DSND on page 2 | IN | v0.638; the Monomachine's own delay v0.642; INP, DSND v0.645 | `src/dnfw/mfx2/mnmchain.py` | `sharc:mfx2` G-61 | `docs/v0642-mnm-delay.md` |
-| F-12 | MnM Filter and MnM Delay (FLTR types 11, 12): still load and play, no longer offered (D-33) | IN, not listed | v0.637; unlisted v0.645 | `src/dnfw/mfx2/mnmchain.py` | `sharc:mfx2` G-61 | CHL v0.637, v0.645 |
-| F-13 | Track routing: SETUP > ROUTE AUDIO TO / TRACK ROUTING; up to five targets, no loops; routes per pattern; into the target's chain before its filter; only the chain's last track feeds the master FX | IN | v0.640; into the chain v0.642; master FX from the last track v0.643; per pattern v0.644; own level and at once v0.645 | `csrc/waverider/route.c`, `route_layout.h`, `route_hooks.S`, `src/dnfw/mfx2/program.py` | `machines` G-35 (`scripts/emu_route_screen.py`), `fxload-route` G-11, `fxload-chain` G-12, `seqload` G-56 | CHL v0.640 to v0.645 |
-| F-14 | MASTER FX: the [FX] page's title, page marks; YES or [FX] again opens TRACK ROUTING | IN | v0.642; marks v0.645 | `csrc/waverider/page.c` | | CHL v0.642, v0.645 |
-| F-15 | STOP twice within a second: hard stop, every effect's tail cut | IN | v0.642 | `csrc/waverider/route.c`, `csrc/sampler/rec.c` | | CHL v0.642 |
+| F-10 | MnM Chorus, Flanger, Phaser, Ring Mod, Reverb in the FLTR column; page 2 BASE, WDTH, TRIG; INP | OUT (quasmod 1.0, step 4: an old effect loads as Multi-Mode) | v0.632 (first given out in v0.635); rebuilt from the Monomachine's DSP v0.636; one effect a track v0.640; INP works v0.644 | `src/dnfw/mfx2/`, `src/dnfw/mfx/`, `csrc/waverider/mfx_hooks.S` | `sharc:mfx` G-60, `sharc:mfx2` G-61, `fxload-chain` G-12 | `docs/mfx.md`, `docs/v0636-mnm-fx-port.md` |
+| F-11 | MnM Flt+Dly: the Monomachine's filter, then its delay; INP and DSND on page 2 | OUT (quasmod 1.0, step 4) | v0.638; the Monomachine's own delay v0.642; INP, DSND v0.645 | `src/dnfw/mfx2/mnmchain.py` | `sharc:mfx2` G-61 | `docs/v0642-mnm-delay.md` |
+| F-12 | MnM Filter and MnM Delay (FLTR types 11, 12): still load and play, no longer offered (D-33) | OUT (quasmod 1.0, step 4) | v0.637; unlisted v0.645 | `src/dnfw/mfx2/mnmchain.py` | `sharc:mfx2` G-61 | CHL v0.637, v0.645 |
+| F-13 | Track routing: SETUP > ROUTE AUDIO TO / TRACK ROUTING; up to five targets, no loops; routes per pattern; into the target's chain before its filter; only the chain's last track feeds the master FX | OUT (quasmod 1.0, step 4: saved routes ignored) | v0.640; into the chain v0.642; master FX from the last track v0.643; per pattern v0.644; own level and at once v0.645 | `csrc/waverider/route.c`, `route_layout.h`, `route_hooks.S`, `src/dnfw/mfx2/program.py` | `machines` G-35 (`scripts/emu_route_screen.py`), `fxload-route` G-11, `fxload-chain` G-12, `seqload` G-56 | CHL v0.640 to v0.645 |
+| F-14 | MASTER FX: the [FX] page's title, page marks; YES or [FX] again opens TRACK ROUTING | OUT (quasmod 1.0, step 4: the [FX] page is stock's) | v0.642; marks v0.645 | `csrc/waverider/page.c` | | CHL v0.642, v0.645 |
+| F-15 | STOP twice within a second: hard stop, every effect's tail cut | OUT (quasmod 1.0, step 4) | v0.642 | `csrc/waverider/route.c`, `csrc/sampler/rec.c` | | CHL v0.642 |
 
 ### Samples
 
@@ -43,7 +43,7 @@ changed it follow). **checks** are the gate's steps (GATE.md). **notes** is wher
 | F-17 | The sample list and PROJECT RAM: RENAME, UNLOAD, SELECT ALL, SEL UNUSED, PREVIEW, AUTO PREVIEW, multi-select; a trig held + D opens it for that lock | IN | v0.25; SEL UNUSED v0.45; trig + D v0.636 | `csrc/sampler/smp_page.c`, `csrc/sampler/rec.c` | `samplist` G-32, `multisel` G-26, `unused` G-27, `trigsamp` G-33, `sample-picker` G-78 | `docs/sampler.md` |
 | F-18 | A sample pool per project | IN | v0.38 | `csrc/sampler/pools.c` | `pools` G-51 | `docs/project-pools.md` |
 | F-19 | The sample link: sending samples from the computer (web tool, `tools/dn2samples.py`); the kit's samples load first at power-on | IN | v0.14; library v0.31 | `csrc/sampler/link.c`, `tools/web/index.html`, `tools/dn2samples.py` | `link16` G-50, `link16-dead` G-57 | `docs/sampler.md` |
-| F-20 | The RECORDER (FUNC + VOICE): SRC, MON, THRES, INTO, R.LEN, R.STRT, ARM; TRIM; ASSIGN | IN | v0.15; its own screen v0.22; MON v0.59 | `csrc/sampler/rec.c` | `recorder` G-19, `recflow` G-29, `rectext` G-42, `thres` G-47, `sharc:link+rec+mainrec+pvmix+tdm` G-68, `sharc:recwhole` G-69 | `docs/sampler.md` |
+| F-20 | The RECORDER (FUNC + VOICE): SRC, MON, THRES, INTO, R.LEN, R.STRT, ARM; TRIM; ASSIGN | IN | v0.15; its own screen v0.22; MON v0.59; ep/rec (2026-12-18): RECORDING waveform scaled to the loudest column (DT2 1.17), TRIM's bars at the DT2's places, TRIM's waveform by the slice editor's code (slice.c slc_trim_poll, slc_trim_wave); previews 6 dB lower | `csrc/sampler/rec.c`, `csrc/sampler/smp_page.c` (recording_draw, trim_draw), `csrc/sampler/slice.c` (wave_draw, slc_trim_*), `src/dnfw/sampler/program.py` (pvmix) | `recorder` G-19, `recflow` G-29, `rectext` G-42, `thres` G-47, `sharc:link+rec+mainrec+pvmix+tdm` G-68, `sharc:recwhole` G-69; `scripts/emu_trimwave.py` (link16 trimwave, not yet a gate step) | `docs/sampler.md`, notes/RECORDER.md |
 | F-21 | Recordings kept in +DRIVE > RECORDED; names on the Digitone's own NAME screen | IN | v0.46; NAME v0.54 | `csrc/sampler/rec.c`, `csrc/sampler/lib.c` | `recflow` G-29, `stockname` G-30 | `docs/name-screen.md` |
 | F-22 | SLICE: its menu, CREATE SLICE GRID (transients, FUNC + E jumps), EDIT SLICE POINTS (live, zero crossings, deep zoom), locks | IN | v0.19; menus and editor v0.23; editor's requests v0.62 | `csrc/sampler/slice.c`, `csrc/sampler/slice_view.h` | `slice` G-31, `slicefine` G-46, `alloc` G-25 | `docs/sampler.md` |
 
@@ -133,3 +133,23 @@ YES on an occupied held slot confirms it. YES on an empty slot and FUNC+YES on a
 - **F-24, sequencer.** PAGE + TRIG toggles page loops. Held-trig locks retain per-step values. A live knob overdub preserves previously recorded steps.
 - **F-11, Monomachine delay.** DTIM bends repeats when the delay time changes, including when a sweep reverses direction. Standalone Delay and both Flt+Dly variants use the corrected timing.
 - **Samples.** Marking a file advances to the next entry. Hold encoder A to continue marking files. FUNC + YES opens the SAMPLES manager. The ordinary sampler SRC encoders use a finer response.
+
+## 0.648-t26 test build
+
+- **FX SRC.** One LEV bar follows the LEVEL encoder. The FX track number, page marker and THRU badge remain visible while turning it. A placed FX note shapes the routed input with the receiving track's AMP envelope.
+- **Sample selection.** Folder indexing and the extra encoder D scan improve response on DT2 machines. [Changes and remaining hardware checks](../../FIRMWARE.md#v0648-t26)
+
+## 0.648-t28 test build
+
+| label | feature | status | since | code | checks | notes |
+|---|---|---|---|---|---|---|
+| F-73 | TRIG MODE SLICES on SLICE and GRID tracks, as the Digitakt II's: [TRIG 1..16] play slice page x 16 + k at the track's pitch, keys past the last slice play nothing, PAGE steps 16 slices and wraps, slice keys blue (49) and PAGE 33/10/2, LIVE RECORDING stores an explicit SLCE lock on the recorder's step (overdub replaces it, other locks stay). A manual slice stays with its key when an unlocked sequencer step starts on the same track. Other tracks use TRACKS. | IN (T28 gate passed) | 0.648-t27 | `csrc/sampler/slice_mode.c`, `csrc/sampler/slice_mode.S`, `src/dnfw/waverider/coldfire.py` (block 0.648-t27) | `slicemode` G-79, `slicekeys`, `live-record`, `kbrec` | `docs/t27-slices.md` and T28 `docs/t28-slice-ownership.md`. The mode is not saved as SLICES (O-17) |
+
+## 0.648-t29 test build
+
+| label | feature | status | since | code | checks | notes |
+|---|---|---|---|---|---|---|
+| F-74 | Voice playhead in EDIT SLICE POINTS and accepted SLICES key selection | IN (T29 gate passed) | 0.648-t29 | csrc/sampler/slice.c, link.c, slice_view.h | G-80 | Current viewport, no other-track fallback |
+| F-75 | +Drive audition priority and background editing of long recordings | IN (T29 gate passed) | 0.648-t29 | csrc/sampler/link.c, rec.c, slice_scan.h | G-80 | Preserve project and DSP checksums |
+| F-76 | Recordings saved over the second link (DSPI1 <- SPI1, the Digitakt II's request 4): 2 KB pieces by eDMA, each checked by its sum; the old way for a window that fails | PROPOSED (drive lane; drive-l2j on Eugene's unit: 1.08 MB/s, save under 3 s) | 1.0-t990 | csrc/sampler/l2save.c, csrc/l1/l1.asm, link.c (save_window, save_poll, SysEx 33) | G-82 | Differences from the DT2: ARM at the first save, each piece's sum, a 100 ms limit a piece |
+| F-77 | Stereo samples on 8 slots with the guard's time: a stereo note claims a slot only with room in the block and no voice left out for half a second (never a note cut for width); stereo recording; per-track STEREO / MONO (FUNC + push D on a sample machine's SRC page, M / S beside the SAMP box); +Drive and TRIM previews in stereo | PROPOSED (stereo lane; 1.0-t961 on Eugene's unit pending) | 1.0-t954..t961 (ep/stereo) | src/dnfw/sampler/stereo.py, program.py, csrc/sampler/rec.c, smp_page.c, link.c, csrc/waverider/page.c (the M / S draw hook) | sttoggle, sharc:stereo, sharc:link+rec+mainrec+pvmix+tdm (3d_rec), test_stereo_budget, test_stereo_toggle_preview | Each sample voice ~20-22k cycles; 8 stereo tracks cost ~10 % of a frame more than mono (t960). Encoder C left free (DT2 OS 1.17's hidden Crossfade). Load-as-mono not done (Eugene: later). |

@@ -113,11 +113,36 @@ SMP_MARGIN_SHIFT = 1
 # first block (steady 6,827 and 11,651). Their floor is FLOOR (60,000, more margin than measured), as VO-6's: a floor
 # below FLOOR would put two more comparisons in the floor chain of every slot from type 6 up, every machine's
 # (_machine_floor compares only the floors under FLOOR).
+# T19. VO-6 at full controls reached 96k in the T17 timed sweep. Reserve
+# the same 1.5x margin after changes and retain both settled cost samples.
+VO6_FLOOR = 144_000
+# A warm FM+DYN render, including a note and parameter change, ran under
+# 18k in the full-control sweep. Allow 20k plus the normal 50% margin.
+FM_DYN_RUNNING = 30_000
 FLOOR_MNM: dict[str, int] = {"SID 6581": 53_300, "DPRO-WAVE": 53_300, "DPRO-DDRW": 53_300, "DPRO-DENS": 53_300,
-                             "VO-6": 60_000, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400,
+                             "VO-6": VO6_FLOOR, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400,
                              "GND-SIN": 60_000, "GND-NOIS": 60_000,
                              "SWAVE-SAW": 60_000, "SWAVE-PULS": 60_000, "SWAVE-ENS": 60_000}
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000
+# stereo lane (2026-12-19, Eugene: take De-Pattern's v1.06 fix, audit F30): MARK0 is stamped when a block STARTS, so
+# after a late block the difference is that block's own length, and LIMIT went UP just when it should go down (his
+# measurement: one 1.5-frame block took LIMIT from 198,315 to 490,074 and made two more blocks run over). The frame
+# does not vary (1 GHz / 1,500): a reading outside PERIOD_LO..PERIOD_HI (0.9..1.1 of it) is a late frame. It still
+# feeds the measurements (TAIL, and SPARE, which the stereo budget reads: a late frame is spare time below 0), but
+# it neither sets PERIOD nor raises LIMIT: the limit's arithmetic takes the last good PERIOD (FRAME_CYCLES before one).
+PERIOD_LO, PERIOD_HI = 600_000, 733_000
+# stereo lane (2026-12-19, Eugene: take De-Pattern's owed notes, v1.02 F21, v1.03 F24, v1.10 F40, v1.11 F51): a sample
+# note left out on its strike block is owed to the next block (the frame's trigger is there for one block only, so
+# before, it never sounded), for OWED_LIFE blocks, and dropped if its track's machine changed. The words in the L1
+# the effects left (quasmod 4a), after the stereo slot lists (sampler.stereo SLOT_L1), zero-loaded (ping's span):
+OWED_L1 = 0x2E2B00
+TRIG_EFF = OWED_L1 + 0x00        # this block's trigger word: the frame's (TRIG_WORD) | OWED, built at the front door
+OWED = OWED_L1 + 0x04            # bit 16 + t: slot t's note left out on its strike block, owed to the next
+OWED_I = OWED_L1 + 0x08          # drop_changed_owed's loop counter
+OWED_AGES = OWED_L1 + 0x40       # 16 words: blocks a slot's note has been owed (1 on the frame's own trigger)
+OWED_KEYS = OWED_L1 + 0x80       # 16 words: the machine (the frame's type word) a slot's note was owed on
+OWED_END = OWED_L1 + 0xC0
+OWED_LIFE = 8                    # blocks an owed note may wait (5 ms), then it is dropped as before
 
 
 def count_completed_output(p) -> None:
@@ -145,6 +170,7 @@ def entry(p) -> None:
     p.comment("v0.27: the frame's length (MARK0 - the last MARK0) and the limit, 0.6 of it")
     keep = p.label("gkeep")
     ok = p.label("gok")
+    late = p.label("glate")
     p.ld(8, MARK0)
     p.ld(9, PREV)
     p.st(PREV, 8)
@@ -155,6 +181,12 @@ def entry(p) -> None:
     p.iconst(10, PERIOD_MAX)
     p.e("COMP(R9, R10);")
     p.jump("GT", keep)
+    p.iconst(10, PERIOD_LO)                    # stereo lane (De-Pattern's F30): a late frame measures, but
+    p.e("COMP(R9, R10);")                      # sets neither PERIOD nor the 0.6 P limit
+    p.jump("LT", late)
+    p.iconst(10, PERIOD_HI)
+    p.e("COMP(R9, R10);")
+    p.jump("GT", late)
     p.st(PERIOD, 9)
     p.lsh(8, 9, -1)                            # 1/2 + 1/16 + 1/32 + 1/128 = 0.6016
     p.lsh(10, 9, -4)
@@ -164,6 +196,7 @@ def entry(p) -> None:
     p.lsh(10, 9, -7)
     p.iop(8, 8, "+", 10)
     p.st(LIMIT, 8)
+    p.place(late)
     tail_limit(p)
     p.place(keep)
     p.ld(8, LIMIT)
@@ -212,6 +245,15 @@ def frame_spare(p) -> None:
     p.e("R8 = PASS R8;", "AFTER's move, its flags again")
 
 
+def good_p(p) -> None:
+    """stereo lane (De-Pattern's F30): R13 = PERIOD, the last frame length inside PERIOD_LO..PERIOD_HI (entry() stored
+    this frame's there if it was one), or FRAME_CYCLES before any; frame_spare has read the real P already. Keeps R8 and
+    remakes its flags."""
+    p.ld(13, PERIOD)
+    p.ifz(13, "EQ", lambda: p.iconst(13, FRAME_CYCLES))   # none yet: the nominal frame
+    p.e("R8 = PASS R8;", "AFTER's move, its flags again")
+
+
 def tail_limit(p) -> None:
     """v0.32: LIMIT = min(0.6 P, max(P - TAIL - 3P/32, P/4)) (0.648-t11; P/8 until t10), P the frame's length (R9 on entry).
     TAIL: the last frame's busy stretch after our entry (idle_load's AFTER moved on: the idle
@@ -228,6 +270,7 @@ def tail_limit(p) -> None:
     p.st(PREV_AFTER, 8)
     p.e("R8 = R8 - R10;", "AFTER's move: the last stretch from our entry")
     frame_spare(p)                             # 0.648-t15: the last frame's spare time, for the effects
+    good_p(p)                                  # stereo lane (De-Pattern's F30): P for the limit, the last good one
     p.jump("EQ", no)
     p.ld(10, OURS_END)
     p.ld(11, PREV_MARK)
@@ -463,10 +506,62 @@ def perc_limit(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig
     p.st(LIMIT_PERC, 8)
 
 
+def _owe(p, t_word: int, trig: int, owed_key) -> None:
+    """stereo lane, De-Pattern's v1.02 (F21), v1.03 (F24), v1.11 (F51) as his guard.around's skip path: slot t's note
+    struck this block (TRIG's bit 16 + t: the frame's own, or owed) and left out is owed to the next block, with its
+    age (1 on the frame's own trigger, one more each block) and its machine; past OWED_LIFE it is dropped. Clobbers
+    R0, R1, R8 to R12, I1, I4."""
+    from .program import TRIG_WORD
+    p.comment("stereo lane (De-Pattern's F21): a note struck this block and left out is owed to the next")
+    p.ld(9, t_word)
+    p.iconst(10, 1 << 16)
+    p.e("R10 = LSHIFT R10 BY R9;")
+    if p.run:
+        p.setR(10, (1 << 16) << (p.r[9] & 31) & 0xFFFFFFFF)
+    p.ld(8, trig)
+    p.iop(11, 8, "AND", 10)
+
+    def owe():
+        p.iconst(9, OWED_AGES)
+        p.ld(8, t_word)
+        p.lsh(8, 8, 2)
+        p.iop(9, 9, "+", 8)
+        p.seti(4, 9)
+        p.ldi(9, 0, 4)                         # the slot's age so far
+        p.iconst(8, 1)
+        p.iop(9, 9, "+", 8)                    # one block more
+        p.ld(8, TRIG_WORD)
+        p.iop(8, 8, "AND", 10)
+        p.ifz(8, "NE", lambda: p.iconst(9, 1))   # the frame's own trigger: a new note, age 1
+        p.iconst(8, OWED_LIFE + 1)
+        p.iop(8, 9, "-", 8)
+
+        def keep():
+            p.sti(0, 4, 9)
+            p.ld(8, OWED)
+            p.iop(8, 8, "OR", 10)
+            p.st(OWED, 8)
+            p.ld(9, t_word)                    # F51: and the machine it is owed on
+            owed_key()
+            p.ld(9, t_word)
+            p.lsh(9, 9, 2)
+            p.iconst(10, OWED_KEYS)
+            p.iop(9, 10, "+", 9)
+            p.seti(4, 9)
+            p.sti(0, 4, 8)
+
+        def drop():
+            p.iconst(9, 0)
+            p.sti(0, 4, 9)
+        p.ifz(8, "LT", keep, drop)
+    p.ifz(11, "NE", owe)
+
+
 def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = None,
            rest_blocks: int = 0, strikes: int | None = None, steal_at: int = 1,
            limit: int = LIMIT, struck: int | None = None, stop=None, floor: int = FLOOR,
-           settle=None, floor_word: int | None = None, margin_shift: int = 1, extra: int = 0) -> None:
+           settle=None, floor_word: int | None = None, margin_shift: int = 1,
+           trig: int | None = None, owed: bool = False, owed_key=None, extra: int = 0) -> None:
     """VOICE() if it fits, else the slot's buffer zeroed and the skip counted. T_WORD:
     the scratch word holding the slot; COST: the slots' cost words; BUFFERS: the track
     buffers' pointers (0x254a60). v0.36: RESTS (the slots' rest counters) given, a voice
@@ -482,7 +577,10 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     may store a truer cost for the next block (a sample voice's two-note retrigger block). 0.648-t11:
     FLOOR_WORD, when given, the word holding this voice's floor this block (the caller's per-machine
     floor, A2), read in place of FLOOR; MARGIN_SHIFT the expected cost's margin, last + last >> it
-    (1: x 1.5, every voice's; guard.SMP_MARGIN_SHIFT, a sample voice's). EXTRA (ep/va, 2026-12-19): cycles added
+    (1: x 1.5, every voice's; guard.SMP_MARGIN_SHIFT, a sample voice's). Stereo lane (De-Pattern's owed notes):
+    OWED with TRIG (TRIG_EFF, the block's trigger word) and OWED_KEY() (R8 = the slot's machine from R9 = t): a voice
+    left out on a block its trigger is set keeps the note owed (OWED's bit 16 + t, its age at OWED_AGES[t], its machine
+    at OWED_KEYS[t]) for OWED_LIFE blocks; the front door makes the next block's TRIG_EFF from it. EXTRA (ep/va, 2026-12-19): cycles added
     to the expected cost after the floor, work the voice commits that its own measured cost leaves out (the VA's pair
     pass, run after the voice)."""
     skip = p.label("gskip")
@@ -537,6 +635,9 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     p.ld(8, ACTIVE)
     p.iop(8, 8, "AND", 10)
     p.jump("EQ", quiet)
+    if owed:
+        assert trig is not None and owed_key is not None
+        _owe(p, t_word, trig, owed_key)
     if rests is not None:
         def steal():
             p.ld(9, t_word)

@@ -70,7 +70,7 @@ def test_their_cost_and_floor():
     assert all(G.FLOOR_MNM[n] == G.FLOOR == 60_000 for n in NAMES)
     floors = PP.mnm_floors()
     assert floors[24] == floors[25] == floors[26] == G.FLOOR
-    assert {t: v for t, v in floors.items() if t < 24} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 60000,
+    assert {t: v for t, v in floors.items() if t < 24} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 144000,
                                                             18: 53400, 19: 53400, 20: 53400, 22: 60000, 23: 60000}
 
 

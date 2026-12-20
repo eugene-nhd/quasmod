@@ -58,7 +58,7 @@ def slice_table(machine, layout):
     return list(struct.iter_unpack('>III', raw))
 
 
-def expected_editor(pcm, origin, span, slices, selected):
+def expected_editor(pcm, origin, span, slices, selected, peak=127):
     """Wave lanes, selection, marker lines and arrows in panel coordinates."""
     pixels = set()
 
@@ -73,7 +73,11 @@ def expected_editor(pcm, origin, span, slices, selected):
         for channel, center in ((0, 37), (1, 17)):
             values = [frame[channel] for frame in samples]
             def screen_offset(sample):
-                return max(-9, min(9, int(int(sample / 256) * 9 / 127)))
+                # slice.c's vpx at the opening gain (9), against the peak the editor drew with
+                # (slc_vpeak: the scan's loudest |L| or |R| >> 8): C's division truncates to zero.
+                v = int(sample / 256) * 256 * 9 * 2 * 9
+                q = abs(v) // (19 * 256 * peak)
+                return max(-9, min(9, -q if v < 0 else q))
             low, high = screen_offset(min(values)), screen_offset(max(values))
             pixels.update((index + 1, y) for y in range(center + low, center + high + 1))
 
@@ -109,7 +113,7 @@ def expected_editor(pcm, origin, span, slices, selected):
 
 
 def check_motion(machine, panel, layout, pcm, turn, redraw, shot):
-    """Alternate real F/G turns while a previous movement is still in flight."""
+    """Alternate real F/G turns, each drawn 32 and 80 ticks after it."""
     def check(name):
         view = tuple(machine.long(layout[s]) for s in ('slc_vis0', 'slc_visn'))
         selected = machine.long(layout['slc_cur'])
@@ -123,7 +127,8 @@ def check_motion(machine, panel, layout, pcm, turn, redraw, shot):
                          if (x + y) % 2 == 0}
             strip = {(x, y) for x, y in frame if 8 <= y <= 14}
             assert strip == projected, (name, 'viewport overview', view, sorted(strip ^ projected)[:8])
-        expected = expected_editor(pcm, *view, slice_table(machine, layout), selected)
+        expected = expected_editor(pcm, *view, slice_table(machine, layout), selected,
+                                   machine.long(layout['slc_vpeak']))
         actual = {(x, y) for x, y in frame if 1 <= x <= 126 and 16 <= y <= 56}
         difference = sorted(actual ^ expected)
         assert not difference, (name, view, len(difference), difference[:12])
@@ -140,7 +145,11 @@ def check_motion(machine, panel, layout, pcm, turn, redraw, shot):
         for tick in (32, 48):
             advance(tick)
             views.append(check(f'motion-{index}-{tick}'))
-    assert len(set(views)) >= 6 and any(v[0] for v in views), ('zoom/pan stalled', views)
+    # Every turn moves the view, and by its second look it is where the knob set it (close up it
+    # goes straight there: no in-between views to count).
+    ends = [initial] + views[1::2]
+    assert all(a != b for a, b in zip(ends, ends[1:])) and any(v[0] for v in views), ('zoom/pan stalled', views)
+    assert views[-1][0] == machine.long(layout['slc_view0']), ('the view did not land', views)
     turn(5, -64)
     advance(1600)
     assert check('motion-restored') == initial, ('full sample extent', initial, views)
@@ -163,7 +172,7 @@ def check_neighbors(machine, panel, layout, keypress, turn, shot, pcm=None):
             check_reference(pixels, 'empty')
             if pcm is not None:
                 origin, span = (machine.long(layout[k]) for k in ('slc_vis0', 'slc_visn'))
-                expected_wave = expected_editor(pcm, origin, span, [], 0)
+                expected_wave = expected_editor(pcm, origin, span, [], 0, machine.long(layout['slc_vpeak']))
                 actual_wave = {(x, y) for x, y in pixels if 1 <= x <= 126 and 16 <= y <= 56}
                 assert actual_wave == expected_wave, (tag, 'empty table should leave both wave lanes intact',
                                                       sorted(actual_wave ^ expected_wave)[:12])

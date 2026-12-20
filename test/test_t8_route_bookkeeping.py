@@ -45,7 +45,7 @@ def test_routing_bit_identity_and_redundant_ddr_elimination(mode):
                    P.TRACKS + P.TRACK_STRIDE*v + P.TRACK_VOL:
                        bits(rng.choice([0.0, P.VOL_FLOOR, .7385, 1.0]))}
         words = [0, 0x80000000, 1, 0x80000001, bits(.2), bits(-.2), bits(1e-20), bits(-1e-20)]
-        inj = L.bufs + P.BUF_STRIDE*u + P.INJ_OFF
+        inj = P.injection_address(u)
         for i in range(64):
             initial[P.LANES + 256*c + 4*i] = rng.choice(words)
         for i in range(32):

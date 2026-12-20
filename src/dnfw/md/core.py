@@ -378,14 +378,12 @@ def _z_values() -> list[int]:
 def _mnm_values() -> list[int]:
     """v0.26: the Monomachine machines' tables (signed 24-bit), when the owner's
     Monomachine OS is there (dnfw.mnm.rom.table_words; none without it)"""
-    from ..mnm import rom as mnm_rom
-    return list(mnm_rom.packed_words()) if mnm_rom.available() else []
+    return []                                  # quasmod 1.0: no Monomachine machines, so none of their tables
 
 
 def _mnm_pairs() -> int:
     """The Monomachine's (hi, lo) pairs at its tables' start (dnfw.mnm.rom.packed_words)."""
-    from ..mnm import rom as mnm_rom
-    return mnm_rom.WAVE_WORDS // 2 if mnm_rom.available() else 0
+    return 0                                   # quasmod 1.0: no Monomachine tables
 
 
 def _z_width(xs: list[int]) -> int:

@@ -428,7 +428,9 @@ def main() -> int:
             machine.write(SENTINEL + 0x100, bytes(16))
             call(f_t, v << 8, SENTINEL + 0x100)
             tt.append(machine.read(SENTINEL + 0x100, 8).split(b"\0")[0].decode("latin-1"))
-        check("v0.47: the Monomachine's TUNE reads -64..+63, 0 in tune (not a percentage)",
+        from dnfw.mnm import machines as _MM            # quasmod 1.0: no Monomachine machines, no TUNE of theirs
+        if _MM.MACHINES:
+          check("v0.47: the Monomachine's TUNE reads -64..+63, 0 in tune (not a percentage)",
               f_t != stock_t and tt == ["-64", "-32", "0", "+31", "+63"], f"{tt}")
         call(lay["smp_formats"], 1)                          # PERC (record 240 is its PD1)
         f_p = machine.long(REC240 + 0x34)
@@ -460,7 +462,8 @@ def main() -> int:
         for _ in range(5):
             v = func_turn(-1, v)
             down.append(kn(v))
-        check("v0.47: FUNC + turn on the Monomachine's TUNE steps by semitones (+1 semitone is the knob "
+        if _MM.MACHINES:
+          check("v0.47: FUNC + turn on the Monomachine's TUNE steps by semitones (+1 semitone is the knob "
               "+33 or +31: the record has no +32)", up == [33, 63, 63] and down == [31, 0, -32, -64, -64],
               f"up {up}, down {down}")
         put16(snd + 0x14 + 2 * TSLOT, 50 << 8)

@@ -110,9 +110,19 @@ STATE_STRIDE = 256
 BUF_STRIDE = 0x40000                    # v0.642: 256 KB a track (0x20000 until v0.641): the MnM delay's two lines
 BUF_SHIFT = 18
 assert BUF_STRIDE == 1 << BUF_SHIFT
-# v0.642: what is routed to a track this block, for its voice's chain next block (inject): 32 floats at its
-# room's tail, past every effect's lines (Layout checks), so starting an effect never clears it
+# The former DDR slot is reserved for the historical assembly checks. The
+# active 16 x 32 word injection buffers now occupy the zero-filled L1 span
+# before the PERC save area. No delay-line address or length moves.
 INJ_OFF = BUF_STRIDE - 0x100
+INJ_BASE, INJ_SHIFT = 0x2DD600, 7
+
+
+def injection_address(track: int) -> int:
+    if not 0 <= track < 16:
+        raise ValueError("invalid injection track")
+    return INJ_BASE + (track << INJ_SHIFT)
+
+
 INJ_LIMIT = 0x85                        # an INJ word of 64 and more (exponent 0x85), or not finite: none added
 # v0.643 (owner, 2026-11-26: serial routing "quieter each hop"): the target's chain multiplies what comes in by
 # its AMP's VOL gain (stock's track record + 0x228, (VOL / 32768)^2: 0.7385 at the init sound's VOL 110, -2.6 dB
@@ -167,7 +177,8 @@ X_NAMES = ("cnt", "trig16", "effm", "inm", "outm", "trgm", "rv", "i", "v", "t", 
            "amp_mask", *(f"amp_sustain{v}" for v in range(16)),
            "reverb_amp", "reverb_seen",
            "fxpeak",                                # 0.648-t11: the effects' own time, held at its peak (deadline)
-           "fxlast")                                # 0.648-t15: the effects' own time in the last frame (deadline)
+           "fxlast",                                # 0.648-t15: the effects' own time in the last frame
+           *(f"amp_kind{t}" for t in range(16)))    # T19: previous FLTR selection per FX track
 
 
 class Layout:
@@ -1390,39 +1401,25 @@ def _effects_mask(p: Prog, L: Layout) -> None:
         p.if_(0, "EQ", 1, lambda: _effects_scan(p, L), kind="i")
     else:
         _effects_scan(p, L)
-    # Disconnection or a different effect returns REVERB to automatic through.
+    # T19. Keep T8's scratch offsets. A note on the *receiving FX track*
+    # selects stock ADSR until disconnection, effect change or hard stop.
+    # A note on a source or a non-FX recipient never latches a carrier.
     p.ld(0, X["reverb_amp"])
-    p.ld(1, X["reverb_seen"])
+    p.ld(1, X["reverb_seen"])                  # tracks with unchanged FLTR
     p.iop(0, 0, "AND", 1)
+    p.ld(1, X["trgm"])
+    p.iop(0, 0, "OR", 1)
+    for key in ("fxm", "inm"):
+        p.ld(1, X[key])
+        p.iop(0, 0, "AND", 1)
     p.st(X["reverb_amp"], 0)
-
-
-def _reverb_amp_track(p: Prog, L: Layout) -> None:
-    """Remember a routed REVERB FX track's own note. Before such a note it
-    passes audio automatically; afterwards stock AMP owns the envelope, even
-    when release reaches silence. R8 is the track; preserve R2 (filter type)."""
-    X = L.X
-    p.iconst(4, 1)
-    _sh(p, 4, 4, 8)
-    p.ld(0, X["inm"])
-    p.ld(1, X["fxm"])
-    p.iop(0, 0, "AND", 1)
-    p.iop(0, 0, "AND", 4)
-
-    def routed_fx():
-        p.ld(0, X["reverb_seen"])
-        p.iop(0, 0, "OR", 4)
-        p.st(X["reverb_seen"], 0)
-        p.ld(0, X["trgm"])
-        p.iop(0, 0, "AND", 4)
-        p.ld(1, X["reverb_amp"])
-        p.iop(0, 0, "OR", 1)
-        p.st(X["reverb_amp"], 0)
-    p.ifz(0, "NE", routed_fx)
 
 
 def _effects_scan(p: Prog, L: Layout) -> None:
     A, X = L.A, L.X
+    # These IDs are contiguous except for RINGMOD, which runs in the other
+    # pass. Fail generation if another machine makes the range test invalid.
+    assert OURS == tuple(k for k in range(CHORUS, LAST + 1) if k != RINGMOD)
 
     def one():
         p.ld(8, X["t"])
@@ -1433,19 +1430,33 @@ def _effects_scan(p: Prog, L: Layout) -> None:
         def voiced():
             p.iop(10, 9, "+", 9)
             PP.half(p, 2, FILTER_WORD, 10)
-            for kind in OURS:
-                p.iconst(12, kind)
+            p.ld(8, X["t"])
+            p.iconst(4, 1)
+            _sh(p, 4, 4, 8)
 
-                def mark():
-                    p.ld(8, X["t"])
-                    p.iconst(1, 1)
-                    _sh(p, 1, 1, 8)
-                    p.ld(0, X["effm"])
-                    p.iop(0, 0, "OR", 1)
-                    p.st(X["effm"], 0)
-                    if kind == REVERB:
-                        _reverb_amp_track(p, L)
-                p.if_(2, "EQ", 12, mark, kind="i")
+            def mark(key):
+                p.ld(0, X[key])
+                p.iop(0, 0, "OR", 4)
+                p.st(X[key], 0)
+
+            def routed_fx():
+                _at(p, 1, X["amp_kind0"], 8)
+                p.ldi(1, 0, 1)
+                p.sti(0, 1, 2)
+                p.if_(2, "EQ", 1, lambda: mark("reverb_seen"), kind="i")
+            p.ld(0, X["fxm"])
+            p.iop(0, 0, "AND", 4)
+            p.ifz(0, "NE", routed_fx)
+
+            def in_range():
+                p.iconst(12, RINGMOD)
+                p.if_(2, "NE", 12, lambda: mark("effm"), kind="i")
+
+            def above_stock():
+                p.iconst(12, LAST)
+                p.if_(2, "LE", 12, in_range, kind="i")
+            p.iconst(12, CHORUS)
+            p.if_(2, "GE", 12, above_stock, kind="i")
         p.if_(9, "LT", 12, voiced, kind="i")
         p.ld(8, X["t"])
         p.iconst(12, 1)
@@ -1573,7 +1584,35 @@ def _gather(p: Prog, L: Layout) -> None:
         p.iconst(12, 1)
         p.iop(8, 8, "+", 12)
         p.st(X["v"], 8)
-    p.loop(X["i"], 16, voice, fast=True)
+    _gather_owned(p, L, voice)
+
+
+def _gather_owned(p: Prog, L: Layout, voice) -> None:
+    """A single owner is the carrier. Its flags were already processed by
+    _carrier_first. There is no other lane to sum. Retain the FX mono
+    clear and leave both loop counters as the full scan would."""
+    X = L.X
+    p.ld(8, X["seen"])
+    p.ipass(9, 8)
+    p.dec(9)
+    p.iop(0, 8, "AND", 9)
+
+    def single():
+        def clear():
+            p.ld(9, X["c"])
+            _at(p, 1, PP.BUFFERS, 9)
+            p.ldi(0, 0, 1)
+            p.seti(1, 0)
+            p.iconst(0, 0)
+            p.loop_r(10, 32, lambda: p.stpost(1, 0), fast=True)
+        p.ld(0, X["isfx"])
+        p.ifz(0, "NE", clear)
+        p.iconst(0, 16)
+        p.st(X["v"], 0)
+        p.iconst(0, 0)
+        p.st(X["i"], 0)
+    # frame calls _gather only when OWN is nonzero.
+    p.ifz(0, "EQ", single, lambda: p.loop(X["i"], 16, voice, fast=True))
 
 
 def _guard(p: Prog, L: Layout, reset: bool) -> None:
@@ -1651,9 +1690,9 @@ def _gain(p: Prog, d: int, base: int, rv: int) -> None:
 
 
 def _inj(p: Prog, L: Layout, i: int, ru: int) -> None:
-    """Ii = track Ru's routed-in block (INJ: 32 floats at its room's tail). Clobbers R12, R13"""
-    p.lsh(13, ru, BUF_SHIFT)
-    p.iconst(12, L.bufs + INJ_OFF)
+    """Ii = track Ru's 32-float injection block. Clobbers R12, R13."""
+    p.lsh(13, ru, INJ_SHIFT)
+    p.iconst(12, INJ_BASE)
     p.iop(13, 12, "+", 13)
     p.seti(i, 13)
 
@@ -1821,6 +1860,57 @@ def _sig(p: Prog) -> None:
     p.loop_r(10, 32, one, one=12, fast=True)     # 0.648-t10: the count by Rn = Rn - 1 (bit-exact)
 
 
+# After summation the voice compensation in _hop_gain can push a legal FX
+# send over the injection limit. A single word at 64 would lose the entire
+# transfer. Only that case gets a common gain on its 32 samples. Invalid
+# blocks stay invalid for inject(). Keep the original guard independent.
+_FX_FEED_WILD = 0x49000000  # 2**19, above the largest legal compensated sum
+assert 16 * 16 / (LANE_LEVEL * CHAIN_GAIN * VOL_FLOOR) < 2**19
+
+
+def _finish_fx_feed(p: Prog, L: Layout) -> None:
+    """R8 is the destination. Leave in-range transfers and nonfinite data untouched."""
+    _inj(p, L, 1, 8)
+    p.iconst(13, 0x7FFFFFFF)
+    p.iconst(2, 0)
+
+    def peak():
+        p.ldpost(0, 1, "T24 completed FX send")
+        p.iop(0, 0, "AND", 13)
+        p.iop(2, 2, "MAX", 0)
+
+    p.loop_r(10, 32, peak, one=12, fast=True)
+    p.iconst(1, INJ_LIMIT << 23)
+
+    def over():
+        p.iconst(3, _FX_FEED_WILD)
+
+        def scale():
+            # The same reciprocal refinement as _hop_gain. Leave 16 binary32
+            # steps below 64 for rounding in the reciprocal and multiplies.
+            p.iconst(12, RECIP_SEED)
+            p.iop(4, 12, "-", 2)
+            p.fconst(6, 2.0)
+            for _ in range(3):
+                p.fop(5, 2, "*", 4)
+                p.fop(5, 6, "-", 5)
+                p.fop(4, 4, "*", 5)
+            p.fconst(5, 64.0 - 2**-14)
+            p.fop(4, 4, "*", 5)
+            _inj(p, L, 1, 8)
+
+            def apply():
+                p.ldpost(0, 1)
+                p.fop(0, 0, "*", 4)
+                p.sti(-1, 1, 0)
+
+            p.loop_r(10, 32, apply, one=12, fast=True)
+
+        p.if_(2, "LT", 3, scale, kind="i")
+
+    p.if_(2, "GE", 1, over, kind="i")
+
+
 def _signatures(p: Prog, L: Layout) -> None:
     """v0.642, the end of our pass: each voice given a block next block (X injm, injv), its mono block as we
     leave it (sa, sb). A voice that renders nothing (the FX machine, MIDI, PERC before its tables) still has
@@ -1852,7 +1942,13 @@ def _signatures(p: Prog, L: Layout) -> None:
             # loop's clearing, so the clearing is last: still zero.)
             # Non-FX recipients still need the ordinary sample signature.
             _bit(p, 0, X["fxm"], 8)
-            p.ifz(0, "NE", lambda: (p.iconst(8, 0), p.iconst(9, 0)), measured)
+
+            def fx_feed():
+                _finish_fx_feed(p, L)
+                p.iconst(8, 0)
+                p.iconst(9, 0)
+
+            p.ifz(0, "NE", fx_feed, measured)
             p.ld(11, X["t"])
             _at(p, 1, X["sa0"], 11)
             p.sti(0, 1, 8)
@@ -1908,24 +2004,17 @@ def _amp_hold(p: Prog, L: Layout) -> None:
 
 
 def _fx_amp(p: Prog, L: Layout) -> None:
-    """Keep automatic routed FX open, except a REVERB explicitly triggered
-    while routed. Delay and filter-delay keep their established amp behavior."""
-    p.iop(10, 9, "+", 9)
-    PP.half(p, 2, FILTER_WORD, 10)
-    p.iconst(12, REVERB)
-
-    def reverb():
-        p.ld(8, L.X["ju"])
-        _bit(p, 0, L.X["reverb_amp"], 8)
-        p.ipass(4, 0)
-        # Injection precedes the track pass: honor this block's note as well
-        # as the remembered mode, so the first attack is never overwritten.
-        p.iconst(12, 16)
-        p.iop(10, 9, "+", 12)
-        _bit(p, 0, PP.TRIG_WORD, 10)
-        p.iop(0, 0, "OR", 4)
-        p.ifz(0, "EQ", lambda: _amp_hold(p, L))
-    p.if_(2, "EQ", 12, reverb, lambda: _amp_hold(p, L), kind="i")
+    """Stock owns a triggered FX envelope, including the first attack and
+    silence after release. Automatic routes keep their open carrier."""
+    p.ld(8, L.X["ju"])
+    _bit(p, 0, L.X["reverb_amp"], 8)
+    p.ipass(4, 0)
+    # Injection precedes _voices. Check this voice's own note immediately.
+    p.iconst(12, 16)
+    p.iop(10, 9, "+", 12)
+    _bit(p, 0, PP.TRIG_WORD, 10)
+    p.iop(0, 0, "OR", 4)
+    p.ifz(0, "EQ", lambda: _amp_hold(p, L))
 
 
 def _close_fx_amps(p: Prog, L: Layout) -> None:
@@ -2135,6 +2224,11 @@ def dsp_layout() -> Layout:
                   eqs_tables=dsp.EQS_TABLES_DDR)
 
 
+def _quiet_exponent(p: Prog, L: Layout) -> None:
+    """R2 already holds the largest exponent from _guard for every kind.
+    A blown block leaves R2 at zero. No lane write intervenes."""
+
+
 def frame(p: Prog, L: Layout) -> None:
     """v0.640: the voices into tracks (pass 0), the routes, the involved tracks gathered onto their
     carriers (pass 1), then each in the route order (sources before their targets): its effect once,
@@ -2258,12 +2352,7 @@ def frame(p: Prog, L: Layout) -> None:
                     p.ld(0, X["qin"])
 
                     def silent_in():
-                        # REVERB's guard already visited these exact 64 words.
-                        # Keep its exponent (zero after fault clearing) instead
-                        # of scanning a second time during every silent tail.
-                        p.ld(8, W["kind"])
-                        p.iconst(12, REVERB)
-                        p.if_(8, "NE", 12, lambda: _scan(p, L, 2), kind="i")
+                        _quiet_exponent(p, L)
                         p.iconst(12, QUIET_EXP)
 
                         def quiet_out():

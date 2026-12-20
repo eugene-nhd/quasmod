@@ -104,6 +104,36 @@ def warm(s, costs=(35_500, 10_000, 3_700)):
         assert s.block(c) == F
 
 
+def test_fm_dyn_running_floor_requires_the_exact_live_assignment():
+    from dnfw.md import core as K, voice as MDV
+    from dnfw.mnm import machines as MM
+    typ = MM.TYPES[MM.NAMES.index("FM+DYN")]
+    machine = MDV.N + PP.MNM_TYPES[typ]
+    cold = G.FLOOR_MNM["FM+DYN"]
+    assert cold == 53_400 and G.FM_DYN_RUNNING == 30_000
+    for t in (0, 1, 4, 5, 14, 15):
+        for bad in (None, "on", "mach", "want", "chg", "type"):
+            s = Slot(t)
+            shift = 16 * (t & 1)
+            s.type = ((typ + (bad == "type")) << shift) | (typ << (16 - shift))
+            s.mem.put(s.sbase + 4*M.V["on"], int(bad != "on"))
+            base = L.md.state + 1024*t
+            for word, value in (("mach", machine), ("want", machine), ("chg", 0)):
+                s.mem.put(base + 4*K.VW[word], value + (bad == word))
+            assert s.block(17_500, floor=cold, trig=True) == (cold if bad else G.FM_DYN_RUNNING), (t, bad)
+
+
+def test_vo6_full_controls_across_the_short_resampler_block():
+    # T17 sweep shape. On a quiet frame the prior render must survive.
+    s = Slot(4)
+    for c in (36_000, 69_000, 83_000):
+        assert s.block(c, floor=G.VO6_FLOOR) == 144_000
+    assert s.block(3_700, floor=G.VO6_FLOOR) == 103_500
+    assert s.block(96_000, floor=G.VO6_FLOOR) == 124_500
+    s.knobs[0] ^= 1
+    assert s.block(96_000, floor=G.VO6_FLOOR) == 144_000
+
+
 def test_the_settle_words_sit_in_the_monomachine_scratch_after_the_floor_word():
     assert PP.FLOOR_OFF + 4 <= PP.SETTLE_OFF
     assert PP.SETTLE_OFF + 16 * PP.SETTLE_STRIDE <= PP.SETTLE_FRAMES_OFF < PP.SETTLE_ME_OFF

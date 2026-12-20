@@ -36,7 +36,6 @@ ENTRY_LINE = f"JUMP {dsp.COUNT_SW:#x};"           # the block counter, which goe
 IDLE_LINE = f"JUMP {dsp.IDLE_SW:#x};"
 EMARK_LINE = f"JUMP {dsp.EMARK_SW:#x};"
 LOOKUP_LINE = f"I5 = {dsp.LOOKUP16_DM:#x};"
-FMAP_LINE = f"I5 = {dsp.FMAP16_DM:#x};"            # v0.632: the filter map's base (the effects read 0)
 PVMIX_LINE = f"JUMP {dsp.PVMIX_SW:#x};"           # v0.25: the driver's call of 0x1c9d3f, via the preview        # the machine lookup's base (v0.13)
 
 
@@ -73,7 +72,6 @@ def one_jump(line: str, at_sw: int, work: pathlib.Path) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--assemble", action="store_true")
-    ap.add_argument("--mfx2", action="store_true", help="assemble mfx2.asm only (v0.636)")
     ap.add_argument("--ping", action="store_true", help="assemble ping.asm only (v0.636)")
     a = ap.parse_args(argv)
     old = json.loads(dsp.CODE.read_text(encoding="utf-8")) if dsp.CODE.exists() else {}
@@ -95,22 +93,16 @@ def main(argv=None) -> int:
             sjumps = [one_jump(f"CJUMP {ST.CODE_SW + stereo['instruction_offsets'][lab[f'wr_st_t{k}']] // 2:#x} (DB);",
                                site, work) for site, k in ST.SITES]
             sjumps += [one_jump(f"JUMP {ST.CODE_SW + stereo['instruction_offsets'][lab[name]] // 2:#x};", site, work)
-                       for name, site in (("wr_st_smid", ST.MID_SITE), ("wr_st_spre", ST.SUM_PRE_SITE),
-                                          ("wr_st_spost", ST.SUM_POST_SITE), ("wr_st_span", ST.PAN_SITE))]
+                       for name, site, _stock in ST.HOOKS]
             pjump = one_jump(PVMIX_LINE, dsp.PVMIX_SITE_SW, work)
             ejump = one_jump(EMARK_LINE, dsp.CALL_SITE_SW, work)
             ojump = one_jump(f"JUMP {dsp.OUTPUT_MARK_SW:#x};", dsp.OUTPUT_SITE_SW, work)
             lptr = one_jump(LOOKUP_LINE, dsp.LOOKUP_SITE_SW, work)
-            fptr = one_jump(FMAP_LINE, dsp.FMAP_SITE_SW, work)
             jump = one_jump(ENTRY_LINE, dsp.ENTRY_SW, work)
             ijump = one_jump(IDLE_LINE, dsp.IDLE_SITE_SW, work)
-            mfx2 = assemble("mfx2", dsp.MFX2_SW, work)
-            m2jump = one_jump(f"JUMP {dsp.MFX2_SW:#x};", dsp.MFX2_SITE_SW, work)
-            m2stock = one_jump(dsp.MFX2_SITE_STOCK_LINE, dsp.MFX2_SITE_SW, work)
-            mfx2z = assemble("mfx2z", dsp.MFX2Z_SW, work)
-            mzjump = one_jump(f"JUMP {dsp.MFX2Z_SW:#x};", dsp.MFX2Z_SITE_SW, work)
-            mzstock = one_jump(dsp.MFX2Z_SITE_STOCK_LINE, dsp.MFX2Z_SITE_SW, work)
-            mfx2e = assemble("mfx2e", dsp.MFX2E_SW, work)              # 0.648-t18
+            lp0 = assemble("lp0", dsp.LP0_SW, work)                    # the fast link's receiver
+            l1 = assemble("l1", dsp.L1_SW, work)                       # the second link's request task (drive lane)
+            pb0 = one_jump(f"JUMP {dsp.PB0_SW:#x};", dsp.PB0_SITE_SW, work)   # its PB_00 hook
             va = assemble("va", dsp.VA_SW, work)                       # ep/va
         else:
             perc = committed("perc")
@@ -126,43 +118,12 @@ def main(argv=None) -> int:
             ejump = old["emark_jump"]
             ojump = old["output_jump"]
             lptr = old["lookup_ptr"]
-            if "fmap_ptr" not in old:
-                raise SystemExit("no filter map pointer committed yet: run with --assemble")
-            fptr = old["fmap_ptr"]
             if "entry_jump" not in old or "idle_jump" not in old:
                 raise SystemExit("no entry or idle JUMP committed yet: run with --assemble")
             jump, ijump = old["entry_jump"], old["idle_jump"]
-            # v0.636: the post-sum effects (assembled on their own: scripts/gen_mfx2_asm.py, then
-            # `--mfx2`, or everything with --assemble)
-            if a.mfx2 or not (SHARC / "mfx2.json").exists():
-                mfx2 = assemble("mfx2", dsp.MFX2_SW, work)
-            else:
-                mfx2 = committed("mfx2")
-            # v0.638: the site moved (sw 0x1C2557 -> 0x1C304F): the committed pair is kept only for this site
-            here = hex(dsp.MFX2_SITE_SW)
-            m2jump = old.get("mfx2_jump") if (old.get("mfx2_jump") or {}).get("at_sw") == here else None
-            m2jump = m2jump or one_jump(f"JUMP {dsp.MFX2_SW:#x};", dsp.MFX2_SITE_SW, work)
-            m2stock = old.get("mfx2_site_stock") if ((old.get("mfx2_site_stock") or {}).get("at_sw") == here and
-                                                     old["mfx2_site_stock"].get("source") == dsp.MFX2_SITE_STOCK_LINE) else None
-            m2stock = m2stock or one_jump(dsp.MFX2_SITE_STOCK_LINE, dsp.MFX2_SITE_SW, work)
-            # v0.642: the routed sources' zeroing after stock's sends (scripts/gen_mfx2_asm.py writes it too)
-            if a.mfx2 or not (SHARC / "mfx2z.json").exists():
-                mfx2z = assemble("mfx2z", dsp.MFX2Z_SW, work)
-            else:
-                mfx2z = committed("mfx2z")
-            zhere = hex(dsp.MFX2Z_SITE_SW)
-            zline = f"JUMP {dsp.MFX2Z_SW:#x};"
-            mzjump = old.get("mfx2z_jump") if ((old.get("mfx2z_jump") or {}).get("at_sw") == zhere and
-                                               old["mfx2z_jump"].get("source") == zline) else None
-            mzjump = mzjump or one_jump(zline, dsp.MFX2Z_SITE_SW, work)
-            mzstock = old.get("mfx2z_site_stock") if ((old.get("mfx2z_site_stock") or {}).get("at_sw") == zhere and
-                                                      old["mfx2z_site_stock"].get("source") == dsp.MFX2Z_SITE_STOCK_LINE) else None
-            mzstock = mzstock or one_jump(dsp.MFX2Z_SITE_STOCK_LINE, dsp.MFX2Z_SITE_SW, work)
-            # 0.648-t18: MNM DLY's EQ and SRR (scripts/gen_mfx2_asm.py writes it too)
-            if a.mfx2 or not (SHARC / "mfx2e.json").exists():
-                mfx2e = assemble("mfx2e", dsp.MFX2E_SW, work)
-            else:
-                mfx2e = committed("mfx2e")
+            lp0 = committed("lp0")
+            l1 = committed("l1")
+            pb0 = old.get("pb0_jump") or one_jump(f"JUMP {dsp.PB0_SW:#x};", dsp.PB0_SITE_SW, work)
             va = committed("va")
     if dsp.EMARK_SW + emark["instruction_offsets"][6] // 2 != dsp.OUTPUT_MARK_SW:
         raise SystemExit("BUG-04: stock output mark JUMP would miss the second routine in entry_mark.asm")
@@ -177,19 +138,14 @@ def main(argv=None) -> int:
             "emark_jump": ejump,
             "output_jump": ojump,
             "lookup_ptr": lptr,
-            "fmap_ptr": fptr,
             "ping": {k: v for k, v in ping.items() if k != "instruction_offsets"},
             "pvmix": {k: v for k, v in pvmix.items() if k != "instruction_offsets"},
             "pvmix_jump": pjump,
             "stereo": {k: v for k, v in stereo.items() if k != "instruction_offsets"},
             "stereo_jumps": sjumps,
-            "mfx2": {k: v for k, v in mfx2.items() if k != "instruction_offsets"},
-            "mfx2_jump": m2jump,
-            "mfx2_site_stock": m2stock,
-            "mfx2z": {k: v for k, v in mfx2z.items() if k != "instruction_offsets"},
-            "mfx2z_jump": mzjump,
-            "mfx2z_site_stock": mzstock,
-            "mfx2e": {k: v for k, v in mfx2e.items() if k != "instruction_offsets"},
+            "lp0": {k: v for k, v in lp0.items() if k != "instruction_offsets"},
+            "l1": {k: v for k, v in l1.items() if k != "instruction_offsets"},
+            "pb0_jump": pb0,
             "va": {k: v for k, v in va.items() if k != "instruction_offsets"}}
     dsp.CODE.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {dsp.CODE.relative_to(ROOT)}: perc {len(perc['object_parcels_be']) // 2} B, ping {len(ping['object_parcels_be']) // 2} B, entry {len(jump['object_parcels_be']) // 2} B")

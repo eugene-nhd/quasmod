@@ -84,6 +84,7 @@ def render_case(memory, samples, *, grid, selected, length=1, note=60, tune=0, m
     states, audio, steps = [], [], []
     for block in range(blocks):
         guest.poke(cpu.state, pp.TRIG_WORD, 1 << 16 if block == 0 else 0)
+        guest.poke(cpu.state, guard.TRIG_EFF, 1 << 16 if block == 0 else 0)   # stereo lane (owed notes): as the front door builds it
         cpu.state.pc_sw = dsp.SMP_SW
         result = interp.run(cpu, 100_000, fixes, stop_at=(dsp.PING_SW,))
         if result[0] != "stop":

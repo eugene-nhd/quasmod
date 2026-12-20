@@ -238,6 +238,9 @@ def main(argv=None):
         a.json.write_text(json.dumps(report, indent=1) + '\n')
         print('FAIL', report['error'], flush=True)
         return 1
+    # Schedule the 1,300-block cases first. A fresh Fixups per scenario
+    # keeps the rendered audio and the reference comparisons independent.
+    names.sort(key=lambda name: -BY_NAME[name]['blocks'])
     ctx = multiprocessing.get_context('fork')
     with ctx.Pool(max(1, a.jobs), initializer=_worker_init, initargs=(str(a.build),)) as pool:
         for name, got in pool.imap_unordered(render, names):

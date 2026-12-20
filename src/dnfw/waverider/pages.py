@@ -49,7 +49,7 @@ LOAD = 0x4670C000                 # RAM above BSS, clear of every declared range
 # v0.13: the C page renderer is a CODE chunk of its own, well above the others (it outgrew
 # the room after this assembly, LOAD + 0x600 .. PING's chunk)
 C_LOAD = 0x46AC0000                # clear of the emulator harnesses' stack and scratch (0x46a00000..)
-C_SPAN = 0x37000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). ep/va: +4 KB for the factory sounds (218,896 B); +4 KB more for the A4 ports and their DN2 records (2026-12-19: 223,312 B). MD graphics still end below the pool mirror (asserted below).
+C_SPAN = 0x38000                   # T8 input/DCUT controls; T17: +4 KB for GND and SWAVE (the renderer 215,040 B > 0x34000). T27: +4 KB for TRIG MODE SLICES (T26's renderer 217,004 B left 84 B). ep/main on T29: +8 KB for the slice editor changes and the fast link (fastload.c), renderer 225,004 B > 0x36000. This is the ceiling: MD graphics (0x8000) then end at the pool mirror (assert below).
 C_END = 0x46710000                # the platform runtime starts here
 ACTIVE_TRACK = 0x42431A6C         # byte: the UI's active track, 0..15
 KIT_POINTER = 0x800052A0          # the live kit; sound t at + 52 + 1163 t
@@ -322,6 +322,7 @@ def mnm_c_header() -> str:
         "/* is_wr's kind -> the Monomachine machine's index, -1 for any other kind */",
         "static inline int mnm_index(int kind)",
         "{",
+        "    (void)kind;",
         *[f"    if (kind == {kd}) return {k};" for k, kd in enumerate(MNM_KINDS)],
         "    return -1;",
         "}",
@@ -468,17 +469,14 @@ def c_header() -> str:
                **{kd: m for kd, m in zip(MNM_KINDS, mnm)}, _va.KIND: va}
     # v0.635: FLEX's kind 13 (type 17) is no machine now: its row names nothing (LOAD makes such
     # a track a ONESHOT, so no track has it); every other kind 1..n is a machine's
-    retired = _smp.RETIRED_TYPE - 4
-    if retired in by_kind:
-        raise ValueError(f"kind {retired} is a machine's again")
-    by_kind[retired] = {}
-    for kd in [3, 10, 11, 12, 15, 16]:
-        by_kind.setdefault(kd, {})  # ep/va: MnM machines removed, their types load as ONESHOT
+    # quasmod 1.0: and the Monomachine machines' and the FX machine's old kinds (LOAD makes them ONESHOTs too)
+    for retired in (t - 4 for t in _smp.RETIRED_TYPES if t <= _fxm.FX_TYPE and t != _smp.RETIRED_MD):
+        if retired in by_kind:
+            raise ValueError(f"kind {retired} is a machine's again")
+        by_kind[retired] = {}
     # v0.640: the FX machine's kind has no controls: its SYN page is drawn by page.c (fx_page_draw), and
     # every record is "-" for it (wr_lfo_mask leaves those out of the LFO's destinations)
-    if _fxm.FX_TYPE - 4 in by_kind:
-        raise ValueError(f"kind {_fxm.FX_TYPE - 4} is a machine's already")
-    by_kind[_fxm.FX_TYPE - 4] = {r: ("-", "-") for r in order}   # "-": no LFO destination, nothing to name
+    # quasmod 1.0: the FX machine is retired (LOAD makes its tracks ONESHOTs): its kind's row is the retired loop's
     if sorted(by_kind) != list(range(1, len(by_kind) + 1)):
         raise ValueError(f"the kinds are not 1..n: {sorted(by_kind)}")
     kinds = [by_kind[k] for k in sorted(by_kind)]
@@ -523,6 +521,8 @@ def smp_c_header() -> str:
             f"#define SMP_REPITCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('REPITCH')}\n"
             f"#define SMP_BARS_ID {_smp.BARS_REC}\n#define SMP_SEG_ID {_smp.SEG_REC}\n"
             f"#define SMP_MODE_ID {_smp.MODE_REC}\n"
+            f"#define SMP_ST_ID {_smp.ST_REC}\n#define SMP_ST_SLOT {_smp.ST_SLOT}\n#define SMP_ST_TOP {_smp.ST_TOP}\n"
+            f"#define SMP_ST_ON {_smp.ST_ON_VALUE:#x}u\n#define SMP_ST_MONO {_smp.ST_MONO_VALUE:#x}u\n"
             f"static const unsigned short smp_rec_ids[8] = {{{', '.join(str(r) for r in SMP_REC_IDS)}}};\n"
             f"#define SMP_RSRC_ID {_smp.RSRC_REC}\n#define SMP_RCHAN_ID {_smp.RCHAN_REC}\n"
             f"#define SMP_RTHR_ID {_smp.RTHR_REC}\n#define SMP_RDST_ID {_smp.RDST_REC}\n"
@@ -791,7 +791,13 @@ wr_page:
     moveq   #9,%d1
     cmp.l   %d1,%d0
     bcs.w   4f                             | 3..8: a sample machine
-    bra.w   6b                             | any kind added later: the stock empty page
+    moveq   #{_fxm.FX_TYPE - NEW_TYPE},%d1 | FX has no A..H parameters but does own LEVEL
+    cmp.l   %d1,%d0
+    bne.w   6b                             | any kind added later: the stock empty page
+    tst.l   %sp@(16)                       | only SRC page zero exists
+    bne.w   6b
+    move.l  #fx_descriptor,%d0
+    bra.w   2f
 7:  move.l  %sp@(16),%d1                   | the Monomachine machine (d0 its index): its one page
     bne.w   6b
     moveq   #44,%d1
@@ -917,6 +923,12 @@ smp_descriptors:
 {smp_page_data}
 va_descriptors:
 {va_page_data}
+fx_descriptor:
+    .long fx_title, fx_subtitle
+    .long 0, 0, 0, 0, 0, 0, 0, 0
+    .long {TRACK_LEVEL_ID}
+{_rep("fx_title", _fxm.LONG_NAME)}
+{_rep("fx_subtitle", "THRU")}
 {_rep("subtitle", SUBTITLE)}
 {chr(10).join(_rep(f"mnm_title_{k}", t) for k, t in enumerate(MNM_TITLES))}
 {chr(10).join(_rep(f"mnm_subtitle_{k}", t) for k, t in enumerate(MNM_SUBTITLES))}

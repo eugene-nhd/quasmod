@@ -7,9 +7,9 @@ slot 0 with four even slices; the active track a SLICE track on it, SLCE at NOTE
 
 What it checks (each a key of "facts"):
 
-1. live: an edit (START turned) is not sent while the knobs move (the next pass, the clock
-   unmoved), then, 0.2 s after, sent: the DSP's slice area and the +Drive's table are the editor's,
-   and once only;
+1. live: an edit (START turned) goes to the DSP at the next pass, from RAM, the +Drive's
+   table untouched; a second turn goes at the next pass too (its changed words only); the
+   +Drive's table is the editor's only once the knobs rest (0.2 s);
 2. FUNC + END: the end lands on a zero crossing (its frame and the one before of opposite sign),
    the next slice's start with it (linked); END turned without FUNC: no snap (negative control);
 3. deep zoom: ZOOM all the way: the view 128 frames at most a 2nd of that (zmax), the view's own
@@ -21,11 +21,17 @@ What it checks (each a key of "facts"):
 6. CREATE SLICE GRID (Wolljamin, Discord 2026-11-19): FUNC + E jumps SLICES through 2, 4, 8, 16,
    32, 64, a detent a jump, from between stops to the next; E alone moves one (negative control).
 7. BUG-01: sixteen ZOOM detents per octave; a single detent changes the span by only
-   1/32, the drawn view moves with a 96 ms ease-in/out, requests a redraw on each
-   animation tick, never overshoots and lands exactly. POS uses the same easing.
+   1/32, and the drawn view is the one set at the next UI pass (no glide), with a redraw
+   asked for. POS the same.
    The complete overview needs no disk I/O. Two seconds undrawn skips the animation.
 8. v0.631 held arrows: RIGHT held picks the next slice at once, then again after 0.4 s and every
    0.08 s, stopping at the last; a tap moves one slice and no more; FUNC ends a repeat.
+10. A recording (slot 2, its frames in the recordings' area): the deep zoom reaches its last span and
+   shows its own frames, the medium view reads it, FUNC + END snaps.
+11. A finished read is reused when the editor opens again (no +Drive read of the whole sample);
+    a slot whose frames changed is read again (negative control).
+12. START, END and LOOP turned keep their marker inside the view; POS alone may leave it.
+14. The position bar shows the view the knobs set before the waveform has reached it.
 9. Whole-screen, signed stereo detail on a 1,080,317-frame recording across raw/mid
    zoom transitions, repeated panning, both file edges and independent PCM channels.
 """
@@ -72,6 +78,17 @@ def run(cx):
     assert byte_offset == len(img)
     img.extend(encoded.tobytes())
     img = bytearray(img + bytes((-len(img)) % 512))
+    # Slot 2: a saved recording, its frames in the recordings' area (REC_OFFSET), mono int16.
+    rn_, rec_place = 200_000, 512 * 8
+    rec_pcm = array("h", [((i * 61 + i // 97) % 24001) - 12000 for i in range(rn_)])
+    rec_bytes = array("h", rec_pcm)
+    if sys.byteorder != "little": rec_bytes.byteswap()
+    struct.pack_into("<IIfI", img, 8 + 16 * 2, base + SM.REC_OFFSET + rec_place, rn_, 1.0, SM.FMT_I16)
+    if struct.unpack_from("<I", img, 4)[0] < 3: struct.pack_into("<I", img, 4, 3)
+    rec_raw = rec_bytes.tobytes()
+    rec_raw += bytes((-len(rec_raw)) % 512)
+    for k in range(len(rec_raw) // 512):
+        disk[STORE_SECTOR + 1 + (SM.REC_OFFSET + rec_place) // 512 + k] = rec_raw[512 * k:512 * k + 512]
     hdr_dir = bytes(img[:SM.DATA_OFFSET])
 
     def adler(b):
@@ -80,7 +97,7 @@ def run(cx):
             a_ = (a_ + x) & 0xFFFFFFFF
             b_ = (b_ + a_) & 0xFFFFFFFF
         return (b_ << 16 ^ a_) & 0xFFFFFFFF
-    magic, nbytes, ck = 0x444E3251, len(img), adler(hdr_dir)
+    magic, nbytes, ck = 0x444E3251, SM.REC_OFFSET + rec_place + len(rec_raw), adler(hdr_dir)
     disk[STORE_SECTOR] = struct.pack(">5I", magic, 2, nbytes, ck, (~magic ^ nbytes ^ ck) & 0xFFFFFFFF).ljust(512, b"\0")
     for k in range(len(img) // 512):
         disk[STORE_SECTOR + 1 + k] = bytes(img[512 * k:512 * k + 512])
@@ -193,27 +210,64 @@ def run(cx):
                      ((0x78400, 126), (0x79400, 126), (0x7A400, 8192), (0x7C400, 8192)))
     caches_before_zoom = signed_caches()
 
-    # 1. live
+    # 1. live (Eugene, 2026-12-17: a retrigger while turning plays the new point, as on the
+    # DT2): the turn goes to the DSP at once, from RAM, the +Drive untouched; the +Drive's
+    # table only after the knobs rest, then once
     sends0 = long("slc_live_sends")
+    sec = SM.SLICE_AREA // 512
+    def disk_table():
+        return list(struct.unpack("<12I", disk.get(STORE_SECTOR + 1 + sec, bytes(512))[:48]))
+    disk0 = disk_table()
     knob(5, 3)                                  # START of slice 1, three steps on
     after_turn = sl()
     ui_pass()
+    t0 = struct.unpack(">I", m.read(NOW, 4))[0]   # the send's FRAMES
     early = long("slc_live_sends") - sends0
+    dsp_periods = None
+    for p_ in range(600):
+        if long("smp_lstate") == 4 and all(pool.get(SM.SLICE_AREA // 4 + j) == after_turn[j] for j in range(12)):
+            dsp_periods = p_ + 1
+            break
+        period()
+        call("smp_boot")
+    disk_while = disk_table()
+    t1 = struct.unpack(">I", m.read(NOW, 4))[0]
+    knob(5, 1)                                  # a second step: sent at the next pass, its changed words
+    turned2 = sl()
+    clock(10)
+    ui_pass()
+    held = long("slc_live_sends") - sends0
+    dsp_periods2 = None
+    for p_ in range(600):
+        if long("smp_lstate") == 4 and all(pool.get(SM.SLICE_AREA // 4 + j) == turned2[j] for j in range(12)):
+            dsp_periods2 = p_ + 1
+            break
+        period()
+        call("smp_boot")
+    dsp2 = [pool.get(SM.SLICE_AREA // 4 + j) for j in range(12)]
+    disk_while2 = disk_table()
+    sends_turning = long("slc_live_sends") - sends0
     clock(500)
     for _ in range(2):
         ui_pass()
     for _ in range(600):
         period()
         call("smp_boot")
-        if long("smp_lstate") == 4 and all(pool.get(SM.SLICE_AREA // 4 + j) == after_turn[j] for j in range(12)):
+        if long("smp_lstate") == 4 and disk_table() == turned2:
             break
     m.write(buf, bytes(48))
     call("smp_slices_get", 0, buf)
     got = list(struct.unpack(">12I", m.read(buf, 48)))
     dsp_area = [pool.get(SM.SLICE_AREA // 4 + j) for j in range(12)]
-    facts["1 live: not sent while turning; 0.2 s after, the DSP's and the +Drive's table the editor's, once"] = (
-        after_turn[0] > table[0] and early == 0 and long("slc_live_sends") - sends0 == 1
-        and got == after_turn and dsp_area == after_turn)
+    print("live edit: DSP has it", dsp_periods, "then", dsp_periods2, "periods after the turn's pass; the clock ran", t1 - t0,
+          "ticks; early", early, "held", held, "turning", sends_turning, "disk kept", disk_while == disk0,
+          disk_while2 == disk0, "dsp2", dsp2 == turned2, "got", got == turned2, dsp_area == turned2,
+          "disk", disk_table() == turned2, "sends", long("slc_live_sends") - sends0, flush=True)
+    facts["1 live: to the DSP at once, each turn, the +Drive untouched while turning, its table after the rest"] = (
+        after_turn[0] > table[0] and early == 1 and dsp_periods is not None
+        and disk_while == disk0 and held == 2 and dsp_periods2 is not None and dsp2 == turned2 and disk_while2 == disk0
+        and sends_turning == 2 and long("slc_live_sends") - sends0 == 2
+        and got == turned2 and dsp_area == turned2 and disk_table() == turned2)
 
     # 2. FUNC + END: a zero crossing, the next start with it; without FUNC no snap
     snaps0 = long("slc_snaps")
@@ -310,7 +364,7 @@ def run(cx):
     facts["RC3 mono zero-crossing and deep reads preserve recorder and full-sample signed extrema"] = (
         caches_before_zoom == signed_caches())
 
-    # BUG-01: small detents plus a timed ease-in AND ease-out, redraw all the way.
+    # BUG-01: small detents; the view lands at the next pass, with a redraw.
     def vis():
         return long("slc_vis0"), long("slc_visn")
 
@@ -330,18 +384,14 @@ def run(cx):
     knob(6, 1)
     set_n = n - (n - (n >> 1)) // 16
     at_once = vis() == (0, n)
-    ui_pass()                                  # initializes the transition at its current view
-    first = vis()
+    put("smp_overlay_dirty", 0)
+    ui_pass()                                  # the next pass draws the view set: no glide
+    first, asked = vis(), long("smp_overlay_dirty")
     ui_pass()
     held_still = vis() == first
     zin = settle(set_n)
-    widths = [n] + [v[1] for v, _ in zin]
-    deltas = [a - b for a, b in zip(widths, widths[1:])]
-    zoom_in_eased = (at_once and held_still and widths[-1] == set_n
-                     and all(a >= b >= set_n for a, b in zip(widths, widths[1:]))
-                     and 3 <= len(zin) <= 10 and max(deltas) > deltas[0]
-                     and max(deltas) > deltas[-1]
-                     and all(dirty for _, dirty in zin))
+    zoom_in_follows = (at_once and first == (long("slc_view0"), set_n) and asked and held_still
+                       and len(zin) == 1 and zin[0][0] == first)
     # Another fifteen detents halve the span in total; an octave now takes sixteen.
     knob(6, 15)
     ui_pass()
@@ -365,8 +415,8 @@ def run(cx):
     knob(6, -32)
     ui_pass()
     out = settle(n)
-    facts["BUG-01: 16 detents/octave; bounded ease-in/out; redraw during zoom; no disk reads while moving"] = (
-        rest0 and zoom_in_eased and half[-1][0][1] == n >> 1 and pos_eased
+    facts["BUG-01: 16 detents/octave; the view follows at once and lands; redraw during zoom; no disk reads while moving"] = (
+        rest0 and zoom_in_follows and half[-1][0][1] == n >> 1 and pos_eased
         and back[-1][0] == (half_start, n >> 1) and stalled and out[-1][0] == (0, n)
         and long("slc_glides") > glides0 and long("slc_fine_views") == reads7)
 
@@ -435,6 +485,52 @@ def run(cx):
     facts["4 follow: a note on the track's voice picks (note - 24) mod 4; another track's or a fixed SLCE: nothing"] = (
         c1 == 2 and c2 == 1 and c3 == 1 and c4 == 1)
 
+    # Same pitch, two different accepted SLCE locks. No sound or slice-table edit.
+    m.write(VOICE_TRACK, struct.pack(">16I", *vt))
+    locked = []
+    before_table = sl()
+    for raw in (8, 4):
+        put("slm_last_voice", (3 << 16) | raw)
+        put("slm_voiced", long("slm_voiced") + 1)
+        call("slc_poll")
+        locked.append(long("slc_cur"))
+    facts["T29 SLICES: same pitch, two accepted locks, table unchanged"] = locked == [3, 1] and sl() == before_table
+
+    # Feed the firmware real position packets and inspect its 128 x 64 bitmap.
+    # Bit zero of each column is the bottom row. Save the previous guest state.
+    saved = {k: m.read(syms[k], size) for k, size in (("smp_pos",32), ("smp_periods",4), ("smp_pos_at",4))}
+    def overlay(owner, pos, age=0):
+        put("smp_periods", 1000)
+        positions = [65535] * 16
+        positions[owner] = pos
+        m.write(buf, struct.pack(">16H", *positions))
+        call("smp_pos_in", buf)
+        put("smp_periods", 1000 + age)
+        m.write(loading_bitmap, bytes(1024))
+        call("slc_draw", loading_canvas)
+        return struct.unpack(">128Q", m.read(loading_bitmap, 1024))
+    idle = overlay(3, 65535)
+    origin, span = vis()
+    mask = ((1 << 39) - 1) << 17                # rows 8..46 (a column's bit 63 - y): the box's height
+    marks = []
+    for ratio in (1, 3, 2):
+        pos = (origin + span * ratio // 4) * 65534 // n
+        frame = min(n - 1, (pos * n + 32767) // 65534)
+        x = max(1, min(126, (frame - origin) * 126 // span))
+        columns = overlay(3, pos)
+        expected = list(idle)
+        expected[x] = idle[x] ^ mask            # one inverted column, as the DT2's TRIM playhead
+        assert list(columns) == expected, ("position", frame, x, vis(),
+                [(j, hex(a ^ b)) for j, (a,b) in enumerate(zip(columns, expected)) if a != b][:8])
+        marks.append(x)
+    facts["T29 OLED: moving voice cursor, stale, idle and foreign voice controls"] = (
+        marks[0] < marks[2] < marks[1] and overlay(4, pos) == idle and overlay(3, pos, 65) == idle
+        and overlay(3, 65535) == idle)
+    for name, raw in saved.items():
+        m.write(syms[name], raw)
+    m.write(VOICE_TRACK, vt_stock)
+    print("T29 verified cursor columns", marks, flush=True)
+
     # 5. NO closes, the table on the +Drive the editor's last
     last = sl()
     key(12)
@@ -481,6 +577,8 @@ def run(cx):
         if long("slc_state") != 3: break
         ui_pass()
     assert long("slc_state") == 4, "stereo sample did not open in the real slice editor"
+    call("smp_analysis", 0)
+    facts["T29 long stereo: edit before the complete overview"] = d0() == 1
     assert long("slc_ns") == 0, "a new sample must open without fabricated slice markers"
     put("smp_func_held", 1)
     key(15)
@@ -534,8 +632,13 @@ def run(cx):
             end = min(nn, start + (((end-1-start) >> shift)+1 << shift))
             lo_l, hi_l, lo_r, hi_r = [k >> 8 for k in extrema(first, end)]
             waves = set()
+            peak = long("slc_vpeak")
+
+            def vpx(v8):                        # slice.c's vpx at the opening gain (9): C truncates to zero
+                q = abs(v8) * 256 * 9 * 2 * 9 // (19 * 256 * peak)
+                return max(-9, min(9, -q if v8 < 0 else q))
             for center, lo, hi in ((37, lo_l, hi_l), (17, lo_r, hi_r)):
-                waves.update(range(center + int(lo*9/127), center + int(hi*9/127) + 1))
+                waves.update(range(center + vpx(lo), center + vpx(hi) + 1))
             # The single selected slice covers this whole viewport. Hardware
             # leaves one row on either side and draws opaque dotted boundaries.
             expected = set(range(8, 47)) ^ waves
@@ -616,7 +719,7 @@ def run(cx):
         check_stereo()
     near_reads = long("smp_fine_reads") - near_reads_before
     facts["RC3 repeated G near 8192: complete cached frames through reversal with bounded page reads"] = (
-        7500 < near_span <= 8192 and len(near_transitions) >= 30 and near_reads <= 9
+        7500 < near_span <= 8192 and len(near_transitions) >= 12 and near_reads <= 9
         and max(fine_io, default=0) <= 8192 + 512)
     knob(6, -4)
     for _ in range(14):
@@ -644,15 +747,18 @@ def run(cx):
             ui_pass()
             check_stereo()
     local_tiles = long("smp_fine_reads") - initial_tiles
+    landed = []                                 # each turn moved the view, and to where the knob set it
     for enc, delta in ((7, 48), (7, 32), (7, -64), (6, -16), (7, 48), (6, 8), (7, -79)):
         knob(enc, delta)
+        was_ = vis()
         for _ in range(12):
             clock(16)
             ui_pass()
             check_stereo()
+        landed.append(vis()[0] == long("slc_view0") and vis() != was_)
     facts["RC3 stereo F/G: both channels exact in every column across turns, padded tiles reused"] = (
-        len(checked) >= 30 and local_tiles <= 1 and max(x for x, _ in checked) > 1024
-        and len({s for _, s in checked}) >= 6)
+        len(checked) >= 24 and local_tiles <= 1 and max(x for x, _ in checked) > 1024
+        and len({s for _, s in checked}) >= 4 and len(landed) == 7 and all(landed))
     def chord(code):
         put("smp_func_held", 1)
         key(code)
@@ -768,8 +874,163 @@ def run(cx):
     assert long("slc_cur") == 63 and all_slices() == full[:-1]+[(63*width, 64*width, 63*width)]
     facts["RC4 imported 64-slice table: add at capacity preserves loops, last removal and refill are exact"] = True
     key(12)
+
+    # -- 10..12, 14: a recording in the recordings' area, scan reuse, the view kept on the point, the bar --
+    rec_detail = {}
+
+    def open_editor(samp):
+        set_rec(SM.SAMP_REC, samp)
+        put("slc_page_seen", 1)
+        put("slc_seen_draw", long("wr_draws"))
+        put("slc_stock_asked", 0)
+        key(10)
+        key(10)
+        passes = 0
+        for _ in range(1500):
+            if long("slc_state") != 3: break
+            ui_pass()
+            passes += 1
+        assert long("slc_state") == 4, ("editor did not open", samp, long("slc_state"))
+        return passes
+
+    def rest():                                 # past the glide, the edit's send and the page reads
+        still, last_ = 0, None
+        for _ in range(900):
+            clock(16)
+            ui_pass()
+            now_ = (vis(), long("smp_fine_reads"), long("smp_lstate"))
+            still = still + 1 if now_ == last_ and now_[2] == 4 else 0
+            last_ = now_
+            if still >= 30:
+                return
+        raise AssertionError(("the editor never came to rest", last_))
+    rec_at = struct.unpack("<I", m.read(SM.MIRROR + 8 + 16 * 2, 4))[0] - base
+    is_rec = SM.REC_OFFSET <= rec_at < SM.REC_END   # link.c's is_recording, from the directory the firmware holds
+    first_passes = open_editor(3)
+    frames_rec = long("slc_nfr")
+    if long("slc_ns") == 0:
+        chord(15)                               # one slice over the whole recording
+    whole = all_slices()[0]
+    for _ in range(40):
+        knob(6, 8)
+    rest()
+    zm = 0
+    while (rn_ >> (zm + 1)) >= 128: zm += 1
+    deep = vis()
+    rlo = struct.unpack(">126i", m.read(syms["slc_fv_lo"], 504))
+    rhi = struct.unpack(">126i", m.read(syms["slc_fv_hi"], 504))
+    good_cols = long("slc_fv_n") == deep[1]
+    for x in range(126):
+        a_, b_ = deep[0] + x * deep[1] // 126, deep[0] + max((x + 1) * deep[1] // 126, x * deep[1] // 126 + 1)
+        good_cols = good_cols and (rlo[x], rhi[x]) == (min(rec_pcm[a_:b_]), max(rec_pcm[a_:b_]))
+    rec_detail.update(is_rec=is_rec, frames=frames_rec, deep=deep, want_span=rn_ >> zm, cols=good_cols)
+    for _ in range(40):
+        knob(6, -8)
+    rest()
+    knob(6, 68)                                 # 10,938 frames: the medium view's (mid_poll reads it only where
+                                                # the overview's 25-frame bins are too coarse: under 12,600)
+    mid0 = long("slc_mid_views")
+    for _ in range(200):
+        clock(16)
+        ui_pass()
+        if long("slc_mid_views") > mid0: break
+    mid_ok = long("slc_mid_views") > mid0 and 8192 < vis()[1] < rn_
+    knob(8, -5)                                 # END, off the sample's own end
+    snaps_r = long("slc_snaps")
+    put("smp_func_held", 1)
+    knob(8, -1)
+    put("smp_func_held", 0)
+    e_ = all_slices()[0][1]
+    snap_ok = long("slc_snaps") == snaps_r + 1 and (rec_pcm[e_ - 1] < 0) != (rec_pcm[e_] < 0)
+    st_ = long("smp_fine_reads")
+    call("smp_frames_read", 2, 1000, 64)
+    read_ok = d0() != 0 and long("smp_fine_reads") == st_ + 1
+    rec_detail.update(mid_ok=mid_ok, snap_ok=snap_ok, read_ok=read_ok, first_passes=first_passes)
+    facts["10 a recording: deep zoom to its last span with its own frames, medium view read, FUNC + END snaps"] = (
+        is_rec and frames_rec == rn_ and whole[:2] == (0, rn_) and deep[1] == rn_ >> zm and good_cols
+        and mid_ok and snap_ok and read_ok)
+
+    # 12. the view follows START / END / LOOP, not POS
+    def inside(point):
+        v0_, n_ = long("slc_view0"), long("slc_visn")
+        f_ = all_slices()[long("slc_cur")][point]
+        return v0_ <= f_ <= v0_ + n_
+    rest()
+    knob(7, -127)                               # the view at the sample's start
+    rest()
+    end_out = not inside(1)
+    knob(8, -1)
+    rest()
+    end_in = inside(1)
+    tail_moves = []
+    for _ in range(60):
+        knob(8, -1)
+        tail_moves.append(inside(1))
+    rest()
+    start_out = not inside(0)
+    knob(5, 1)
+    rest()
+    start_in = inside(0)
+    knob(7, 127)
+    rest()
+    loop_out = not inside(2)
+    knob(4, 1)
+    rest()
+    loop_in = inside(2)
+    before_pos = all_slices()
+    knob(7, 127)
+    rest()
+    pos_leaves = not inside(2) and all_slices() == before_pos
+    rec_detail.update(follow=[end_out, end_in, all(tail_moves), start_out, start_in, loop_out, loop_in, pos_leaves])
+    facts["12 END, START and LOOP turned come into view and stay in it; POS alone leaves them and edits nothing"] = all(
+        rec_detail["follow"])
+
+    # 14. the position bar over the waveform: where the knobs are, before the waveform gets there
+    def bar():
+        call("slc_draw", canvas)
+        return {x for x in range(128) if struct.unpack(">2I", m.read(bmp + 8 * x, 8))[1] & sum(1 << (31 - y % 32) for y in range(51, 55))}
+    bars = []
+    for enc, dd in ((6, -40), (7, 20), (7, -9), (6, 24)):
+        rest()
+        before = vis()
+        knob(enc, dd)
+        live = bar()                            # no UI pass yet
+        waits = vis() == before
+        rest()
+        a_, b_ = vis()[0] * 127 // rn_, (vis()[0] + vis()[1]) * 127 // rn_
+        bars.append((enc, dd, waits, sorted(live)[:1], sorted(live)[-1:], a_, b_, live == set(range(a_, max(b_, a_ + 1)))))
+    rec_detail.update(bars=bars)
+    facts["14 the position bar shows the view the knobs set at once, before the waveform reaches it"] = all(
+        k[2] and k[7] for k in bars)
+
+    key(12)
+    for _ in range(1500):
+        ui_pass()
+        if long("smp_lstate") == 4: break
+
+    # 11. the finished read is reused; after the slot's frames change it is read again
+    def full_read(samp):
+        sizes_ = []
+        cx["io"]["read_sizes"] = sizes_
+        passes_ = open_editor(samp)
+        del cx["io"]["read_sizes"]
+        return passes_, sum(sizes_)
+    again = full_read(3)
+    key(12)
+    other_slot = full_read(1)                   # another slot: read (and it takes the buffers)
+    key(12)
+    back_again = full_read(3)                   # so this one must be read again
+    key(12)
+    call("smp_trim", 2, 0, rn_ - 64)            # its entry changes: read again
+    trimmed = full_read(3)
+    key(12)
+    rec_detail.update(reuse=again, other_slot=other_slot, back=back_again, trimmed=trimmed)
+    facts["11 a finished read is reused at once; another slot's, or the slot changed, is read in full"] = (
+        again[1] == 0 and again[0] <= 2 and other_slot[1] >= 2 * n
+        and back_again[1] >= 2 * rn_ and trimmed[1] >= 2 * (rn_ - 64))
+    print(f"Recording, reuse, follow and bar: {rec_detail}", flush=True)
     return {"facts": facts, "ok": all(facts.values()),
-            "detail": {"stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
+            "detail": {"recording": rec_detail, "landed": landed, "stereo_spans": sorted({s for _, s in checked}), "stereo_far": max(x for x, _ in checked), "stereo_views": len(checked), "stereo_columns": checked_columns, "medium_views": mid_checks,
                        "max_medium_reads_per_poll": max_reads_per_poll,
                        "max_medium_device_read_bytes": max(medium_io, default=0),
                        "max_fine_device_read_bytes": max(fine_io, default=0),

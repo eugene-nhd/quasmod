@@ -128,6 +128,10 @@ ROUTE_OFFSET = 0xA5A                     # the frame's per-track routing words (
 TDM_TX, TDM_RX = 0x4E6E0100, 0x4E6DF100
 
 
+# the most periods a scenario waits for smp_booted == 2: the RAM check, then the fast link's self-test, whose
+# START this model never answers (csrc/sampler/fastload.c WAIT, 3,000 periods; drive lane, ep/main on t29)
+BOOT_WAIT = 6000
+
 def sample_link_peer(machine, audio_isr, scenario, SL, SM):
     """Decode the firmware's TDM blocks and return its DSP-side checksum replies."""
     # the DSP: its pool as words, the commands it took, the status it answers with
@@ -508,9 +512,28 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         sent_at = len(dsp["cmds"])
         order = []
         area = SM.SLICE_AREA // 4
+        # Eugene 2026-12-17: a power cut after any pass of the save. The +Drive as it would
+        # power on: a header that checks out against its directory, and the slot's count 0
+        # (as before) or 3 with the table already there: never the new count over the old table.
+        cuts = [dict(disk)]
+
+        def as_powered_on(d):
+            h = struct.unpack(">5I", d.get(STORE_SECTOR, bytes(512))[:20])
+            dir_ = b"".join(d.get(STORE_SECTOR + 1 + k, bytes(512)) for k in range(SM.DATA_OFFSET // 512))
+            if h[0] != 0x444E3251 or h[4] != (~h[0] ^ h[2] ^ h[3]) & 0xFFFFFFFF or adler3(dir_) != h[3]:
+                return "header"
+            n_ = dir_[8 + 13]
+            t_ = list(struct.unpack("<9I", d.get(STORE_SECTOR + 1 + SM.SLICE_AREA // 512, bytes(512))[:36]))
+            if n_ == 0:
+                return "old"
+            if n_ == 3 and t_ == table and h[2] >= SM.SLICE_AREA + 36:
+                return "new"
+            return f"count {n_} table {t_[:3]} bytes {h[2]:#x}"
         for _ in range(3000):
             period()
             call("smp_boot")
+            if disk != cuts[-1]:
+                cuts.append(dict(disk))
             got_area = all(pool.get(area + j) == table[j] for j in range(9))
             e = pool.get((8 + 12) // 4, 0)
             if got_area and "area" not in order:
@@ -529,9 +552,12 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                    back=back, disk_table=list(struct.unpack("<9I", on_disk)),
                    entry_word=hex(pool.get((8 + 12) // 4, 0)), routing_changed=route.get("changed", 0))
         near = all(any(abs(o - h) <= 400 for o in ons) for h in hits)
+        states = [as_powered_on(c) for c in cuts]
+        out["power_cuts"] = states
+        cut_ok = states[0] == "old" and states[-1] == "new" and all(x in ("old", "new") for x in states)
         out["ok"] = (loaded and an == 2 and near and len(ons) == 4 and set_rc == 0
                      and order == ["area", "entry"] and back_n == 3 and back == table
-                     and out["disk_table"] == table and not route.get("changed"))
+                     and out["disk_table"] == table and not route.get("changed") and cut_ok)
     elif scenario == "stereo":
         # stereo (v0.54-t1's field reports, docs/stereo-assessment.md): a stereo sample (format 2,
         # int16 L R) on the +Drive beside a mono one, as after a power cycle. Hits 0 and 2 are on
@@ -746,8 +772,10 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 io_["fail_now"] = True
         h_rts = uc.hook_add(UC_HOOK_CODE, at_rts, begin=BLK_READ + 2, end=BLK_READ + 2)
         h_rd = uc.hook_add(UC_HOOK_CODE, at_read, begin=BLK_READ, end=BLK_READ)
-        for _ in range(300):                    # past the boot's RAM check: the directory read,
-            period()                            # the loader starts on the frames (left loading)
+        for _ in range(BOOT_WAIT):              # past the boot's RAM check: the directory read,
+            period()                            # the loader starts on the frames (left loading);
+                                                # (until smp_booted is 2: the fast link's self-test
+                                                # waits 2 s, 3,000 periods, for an answer this model never gives)
             call("smp_boot")
             if long("smp_booted") == 2:
                 break
@@ -910,6 +938,11 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         call("smp_analyse", 1)
         attempt("TRIM's read running, after CLEAR SLICE GRID", "clear")
         attempt("after CLEAR SLICE GRID", "clear")
+        # A finished read of the slot is reused (link.c's an_holds), and the cases below are about
+        # a read under way: another slot's read started first takes the buffers, so the menu's
+        # own must run in full (refused, switched and the waits below prove that it did)
+        def unread():
+            call("smp_analyse", 1)
         # the library: two samples sent; LOAD TO PROJECT queued, a +DRIVE preview
         bufx = SENTINEL + 0x1000
         replies = []
@@ -954,19 +987,26 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         lib_ok = all(x is not None for x in libs)
         if lib_ok:
             call("smp_lib_load", libs[0])
+            unread()
             attempt("LOAD TO PROJECT queued", "edit")
             call("smp_lib_load", libs[1])
+            unread()
             attempt("LOAD TO PROJECT queued", "grid-on")
             call("smp_lib_preview", libs[1])
+            unread()
             attempt("a +DRIVE preview", "grid-off")
             call("smp_lib_preview", libs[0])
+            unread()
             attempt("a +DRIVE preview", "edit")
         # the +Drive refusing reads: two in a row, then five
         io["refuse"] = 2
+        unread()
         attempt("2 chunk reads refused", "edit")
         io["refuse"] = 5
+        unread()
         attempt("5 chunk reads refused", "grid-on")
         io["refuse"] = 10                       # (more than link.c's 8 tries: the menu starts it again)
+        unread()
         attempt("10 chunk reads refused", "grid-off")
         io["refuse"] = 0
         # a take saved into the sliced slot and normalised (its peak 3,000 of 32,767): the
@@ -1000,9 +1040,11 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 if returned_d0() == 0:
                     call("smp_pl_quiesce")
                     sw["done"] = 1
+        unread()
         attempt("a project switch mid-read", "edit", during=switch)
         switched = sw["done"]
         sw["done"] = 0
+        unread()
         attempt("a project switch mid-read", "grid-on", during=switch)
         switched += sw["done"]
         # v0.40 review: while the menu waits (READING THE SAMPLE, up to 2 minutes) the transport
@@ -1024,6 +1066,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             got_["knob E"] = returned_d0()
             tp["got"], tp["waiting"] = got_, state() == S_WAIT
         io["refuse"] = 3                        # (a read that takes a few tries: the wait lasts)
+        unread()
         tr_ = attempt("the transport while it waits", "edit", during=transport)
         io["refuse"] = 0
         g_ = tp.get("got", {})
@@ -1036,6 +1079,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         page_seen()
         machine.write(syms["slc_stock_asked"], bytes(4))
         io["refuse"] = 3
+        unread()
         key(10)
         key(10)
         ui_pass()
@@ -1150,7 +1194,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             st, r = sx(20, struct.pack("<I", adler(data)))
             return (idx, at) if st == 0 else None
 
-        for _ in range(200):                    # past the boot's RAM check: the library is read
+        for _ in range(BOOT_WAIT):                    # past the boot's RAM check: the library is read
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1298,6 +1342,45 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                 lf["a slot with no identity is no sample's"] = slot_of(k2) == -1
                 machine.write(lid, was)
                 lf["its identity on the +Drive's pool image"] = d[SM.LIBID_OFFSET + 4 * s2:SM.LIBID_OFFSET + 4 * s2 + 4] == was != bytes(4)
+                # T29: while a project transfer is in flight, request a long
+                # audition, interrupt it, then audition a different short take.
+                # Measure committed bytes, not the emulator's wall clock.
+                block = 65536
+                take = bytes(rng.randrange(256) for _ in range(block*2 + 4096))
+                large = send("T29 LONG", 0, take)
+                assert large, "cannot seed long +Drive recording"
+                before_load, start_walk = long("smp_lp_done"), long("smp_walk")
+                def pump_until(condition, limit=2400):
+                    for _ in range(limit):
+                        period()
+                        call("smp_boot")
+                        if condition():
+                            return True
+                    return False
+                dsp.pop("previews", None)
+                call("smp_lib_load", large[0])
+                assert pump_until(lambda: long("smp_lp_done") > before_load and long("smp_lstate") == 2)
+                call("smp_lib_preview", large[0])
+                assert returned_d0() == 0
+                def playing():
+                    return [p for p in dsp.get("previews", []) if p[0] == 0xffff and p[2]]
+                assert pump_until(playing), "no early audition"
+                first = playing()[-1][1]
+                lf["preview after one verified project chunk"] = (
+                    long("smp_walk") - start_walk == block and dsp_at(base+first, block) == take[:block]
+                    and long("smp_lstate") not in (0,4))
+                call("smp_lib_preview_stop")
+                call("smp_lib_preview", k3)
+                assert returned_d0() == 0 and pump_until(lambda: len(playing()) == 2)
+                lf["replacement plays only the new take"] = dsp_at(base+playing()[-1][1], len(d3)) == d3
+                call("smp_lib_preview_stop")
+                assert pump_until(lambda: long("smp_lstate") == 4 and long("smp_walk") - start_walk >= len(take))
+                project_slot = slot_of(large[0])
+                assert project_slot >= 0
+                dest = struct.unpack_from("<I", machine.read(SM.MIRROR + 8 + project_slot*16, 4))[0]
+                lf["resumed transfer verified on both sides"] = (
+                    long("smp_walk") - start_walk == len(take) and
+                    img_at(dest,len(take)) == dsp_at(dest,len(take)) == take and len(playing()) == 2)
                 lid_ok = all(lf.values())
             out["lib_identity"] = lf
         out["lib_identity_ok"] = lid_ok
@@ -1405,7 +1488,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
             return run_until(lambda: long("smp_saved") != 0) and run_until(lambda: False, 300) is False
 
         status_out()
-        run_until(lambda: long("smp_booted") == 2, 200)
+        run_until(lambda: long("smp_booted") == 2, BOOT_WAIT)
         facts = {}
         # the scenario's own +Drive: no library on it yet (an earlier scenario's library state in
         # RAM, on a disk since replaced, would otherwise make the first write skip its format)
@@ -1544,7 +1627,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         sys.path.insert(0, str(HERE.parent / "tools"))
         import emu_lib_nest                     # noqa: PLC0415
         from dn2probe import pack7, unpack7     # noqa: PLC0415
-        for _ in range(200):                    # past the boot's RAM check
+        for _ in range(BOOT_WAIT):                    # past the boot's RAM check
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1560,7 +1643,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         # v0.38: per-project sample pools (csrc/sampler/pools.c): scripts/emu_pools.py
         sys.path.insert(0, str(HERE))
         import emu_pools                        # noqa: PLC0415
-        for _ in range(200):                    # the snapshot's own boot first (the RAM check)
+        for _ in range(BOOT_WAIT):                    # the snapshot's own boot first (the RAM check)
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1586,11 +1669,22 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         out.update(res)
         out["ok"] = bool(res["ok"]) and not route.get("changed")
         out["routing_changed"] = route.get("changed", 0)
+    elif scenario == "trimwave":
+        # ep/rec: TRIM's waveform by the slice editor's code, on a real take: scripts/emu_trimwave.py
+        sys.path.insert(0, str(HERE))
+        import emu_trimwave                     # noqa: PLC0415
+        res = emu_trimwave.run({"machine": machine, "call": call, "long": long, "period": period,
+                                "disk": disk, "syms": syms, "SL": SL, "SM": SM, "base": base,
+                                "returned_d0": returned_d0, "scratch": SENTINEL + 0x3400,
+                                "png_dir": os.environ.get("TRIMWAVE_PNG")})
+        disk.clear()
+        out.update(res)
+        out["ok"] = bool(res["ok"]) and not route.get("changed")
     elif scenario == "tune":
         # v0.61: microtuning's record per project (csrc/sampler/tune.c): scripts/emu_tune.py
         sys.path.insert(0, str(HERE))
         import emu_tune                         # noqa: PLC0415
-        for _ in range(200):                    # the snapshot's own boot first (the RAM check)
+        for _ in range(BOOT_WAIT):                    # the snapshot's own boot first (the RAM check)
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1778,7 +1872,7 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
         for k, x in enumerate(recw):
             pool[rec_off // 4 + k] = x
         status_out()
-        for _ in range(200):                    # v0.22: past the boot's RAM check first
+        for _ in range(BOOT_WAIT):                    # v0.22: past the boot's RAM check first
             period()
             call("smp_boot")
             if long("smp_booted") == 2:
@@ -1809,9 +1903,132 @@ def link16(machine, uc, K, guest_call, syms, scenario, SL, SM, WD):
                      and entry[1] == 3000 and entry[3] == 1 and hdr[:4] == b"DN2Q"
                      and name == b"REC041" and count >= slot + 1
                      and not route.get("changed"))
+    elif scenario == "stream":
+        # Eugene 2026-12-18 (the wait after a recording): a take is copied to the +Drive while it
+        # records (smp_stream_recording, each period, as rec.c calls it), so at its end only the
+        # rest is left. The same take saved both ways: the +Drive's frames exact (normalised) and
+        # the same, the same overview, fewer periods after its end; frames past what the DSP has
+        # made are garbage, so a read too early shows. A power cut after any period leaves the
+        # directory as it was (the slot empty, every other entry the same) or the whole take.
+        status_out()
+        for _ in range(BOOT_WAIT):
+            period()
+            call("smp_boot")
+            if long("smp_booted") == 2:
+                break
+        srng = random.Random(7)
+        nfr, pk = 100_000, 8000
+        fr = [srng.randrange(-pk, pk + 1) for _ in range(nfr)]
+        fr[999] = -pk
+        g = (32767 << 16) // pk
+        gi, gf = g >> 16, g & 0xFFFF
+        def scale(v):
+            w = v * gi + ((v * gf) >> 16)
+            return max(-32768, min(32767, w))
+        raw_b = struct.pack(f"<{nfr}h", *fr)
+        norm_b = struct.pack(f"<{nfr}h", *(scale(v) for v in fr))
+        nsec = (nfr * 2 + 511) // 512
+        def sectors(b_):
+            b_ = b_ + bytes(nsec * 512 - len(b_))
+            return [b_[512 * k:512 * k + 512] for k in range(nsec)]
+        raw_s, norm_s = sectors(raw_b), sectors(norm_b)
+
+        def directory(d_):
+            return b"".join(d_.get(STORE_SECTOR + 1 + k, bytes(512)) for k in range(8))
+        res = {}
+        # free room, as the recorder's smp_rec_place finds it: no sample's frames there
+        ram_ = machine.read(SM.MIRROR, 8 + 16 * SM.POOL_SLOTS)
+        used = []
+        for k in range(SM.POOL_SLOTS):
+            a_, n_, _r, f_ = struct.unpack_from("<IIII", ram_, 8 + 16 * k)
+            if a_ >= base and n_:
+                used.append((a_ - base, a_ - base + n_ * (4 if f_ & 0xFF == 2 else 2)))
+        free = [pl for pl in range(0, 32 << 20, 1 << 20)
+                if not any(lo_ < SM.REC_OFFSET + pl + (1 << 20) and hi_ > SM.REC_OFFSET + pl for lo_, hi_ in used)]
+        slots_free = [k for k in range(SM.POOL_SLOTS - 1) if not any(ram_[8 + 16 * k:24 + 16 * k])]
+        out["stream_room"] = {"places_mb": [p_ >> 20 for p_ in free[:2]], "slots": slots_free[:2]}
+        for mode, slot, place in (("stream", slots_free[0], free[0]), ("whole", slots_free[1], free[1])):
+            off = SM.REC_OFFSET + place
+            first = STORE_SECTOR + 1 + off // 512
+            for k in range(nfr // 2 + 0x4000):
+                pool[off // 4 + k] = 0xDEADBEEF        # not made yet
+            dir0 = directory(disk)
+            ram0 = machine.read(SM.MIRROR, 8 + 16 * SM.POOL_SLOTS)   # (the unit's own: a first write brings it)
+            snaps, w0 = [], io["writes"]
+            made = 0
+            while made < nfr:                          # 32 frames a period: 96 KB/s of the link's 170
+                step = min(32, nfr - made)
+                for k in range(made // 2, (made + step) // 2):
+                    pool[off // 4 + k] = (fr[2 * k] & 0xFFFF) | (fr[2 * k + 1] & 0xFFFF) << 16
+                made += step
+                period()
+                if mode == "stream":
+                    call("smp_stream_recording", slot, place, made)
+                call("smp_boot")
+                if io["writes"] != w0:
+                    w0 = io["writes"]
+                    snaps.append(dict(disk))
+            before_end = sum(1 for k in range(nsec) if disk.get(first + k) is not None)
+            call("smp_save_recording", slot, place, nfr)
+            after = 0
+            while after < 30000:
+                period()
+                call("smp_boot")
+                after += 1
+                if io["writes"] != w0:
+                    w0 = io["writes"]
+                    snaps.append(dict(disk))
+                if long("smp_saved"):
+                    break
+            for _ in range(200):
+                period()
+                call("smp_boot")
+            ram_end = machine.read(SM.MIRROR, 8 + 16 * SM.POOL_SLOTS)   # (what the directory write commits)
+            got = [disk.get(first + k, bytes(512)) for k in range(nsec)]
+            got_tail = b"".join(got)[:nfr * 2]
+            cuts = {"old": 0, "new": 0, "bad": []}
+            for i_, d_ in enumerate(snaps):
+                dd = directory(d_)
+                same_others = all(dd[8 + 16 * k:24 + 16 * k] in (dir0[8 + 16 * k:24 + 16 * k], ram0[8 + 16 * k:24 + 16 * k],
+                                                                  ram_end[8 + 16 * k:24 + 16 * k])
+                                  for k in range(SM.POOL_SLOTS) if k != slot)
+                e_ = dd[8 + 16 * slot:24 + 16 * slot]
+                if e_ == dir0[8 + 16 * slot:24 + 16 * slot]:
+                    if same_others:
+                        cuts["old"] += 1
+                    else:
+                        cuts["bad"].append(i_)
+                    continue
+                ent = struct.unpack("<IIII", e_)
+                tail_ = nfr * 2 - 512 * (nsec - 1)       # (past the take's last frame: the pool's)
+                whole = all(d_.get(first + k, bytes(512))[:512 if k < nsec - 1 else tail_]
+                            in (raw_s[k][:512 if k < nsec - 1 else tail_], norm_s[k][:512 if k < nsec - 1 else tail_])
+                            for k in range(nsec))
+                if ent[1] == nfr and ent[0] == base + off and whole and same_others:
+                    cuts["new"] += 1
+                else:
+                    odd = [k for k in range(nsec) if d_.get(first + k, bytes(512))[:64] not in (raw_s[k][:64], norm_s[k][:64])]
+                    diff_ = [(k, dir0[8 + 16 * k:24 + 16 * k].hex(), ram0[8 + 16 * k:24 + 16 * k].hex(), dd[8 + 16 * k:24 + 16 * k].hex())
+                             for k in range(SM.POOL_SLOTS) if k != slot
+                             and dd[8 + 16 * k:24 + 16 * k] not in (dir0[8 + 16 * k:24 + 16 * k], ram0[8 + 16 * k:24 + 16 * k],
+                                                                   ram_end[8 + 16 * k:24 + 16 * k])]
+                    cuts["bad"].append((i_, ent[1], ent[0] == base + off, same_others, odd[:3], len(odd), diff_[:3]))
+            ov = machine.read(SM.MIRROR + 0x1000 + 100 * slot, 100)
+            res[mode] = {"saved": struct.unpack(">i", machine.read(syms["smp_saved"], 4))[0],
+                         "exact": got_tail == norm_b, "sectors_before_end": before_end,
+                         "periods_after_end": after, "overview": ov.hex(), "overview_set": any(ov),
+                         "cuts_old": cuts["old"], "cuts_new": cuts["new"], "cuts_bad": cuts["bad"][:5]}
+        out["stream"] = {m_: {k: v for k, v in r_.items() if k != "overview"} for m_, r_ in res.items()}
+        st_, wh_ = res["stream"], res["whole"]
+        out["stream_same_overview"] = st_["overview"] == wh_["overview"]
+        out["ok"] = bool(all(r_["saved"] == 1 and r_["exact"] and r_["overview_set"] and not r_["cuts_bad"]
+                             and r_["cuts_new"] > 0 and r_["cuts_old"] > 0 for r_ in res.values())
+                         and st_["overview"] == wh_["overview"]
+                         and st_["sectors_before_end"] >= 256 and wh_["sectors_before_end"] == 0
+                         and st_["periods_after_end"] * 2 < wh_["periods_after_end"])
     elif scenario == "norm":
         status_out()
-        for _ in range(200):                    # past the boot's RAM check
+        for _ in range(BOOT_WAIT):                    # past the boot's RAM check
             period()
             call("smp_boot")
             if long("smp_booted") == 2:

@@ -44,7 +44,6 @@ import struct
 
 from . import pages
 from ..mfx import coldfire as mfx_cf
-from ..mfx import pages as mfx_pages
 from dataclasses import dataclass
 
 BASE = 0x40000400
@@ -63,10 +62,10 @@ MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
                  **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)},   # v0.26
                  _va.TYPE: (_va.LONG, _va.SHORT),             # ep/va: the VA synth
-                 _fxm.FX_TYPE: (_fxm.LONG_NAME, _fxm.SHORT_NAME)}                       # v0.640: FX
+                 }                                  # quasmod 1.0: no FX machine (v0.640..0.648: type 21)
 # v0.635: FLEX's type 17 is no machine (dnfw.sampler.machines.RETIRED_TYPE): LOAD makes it a
 # ONESHOT, so no sound in RAM has it; its row in the type tables is ONESHOT's (the same names)
-ROW_OF = {t: t for t in MACHINE_NAMES} | {_smpm.RETIRED_TYPE: _smpm.RETIRED_AS} | {t: 8 for t in [7, 14, 15, 16, 19, 20]}  # ep/va: MnM machines removed, their types load as ONESHOT
+ROW_OF = {t: t for t in MACHINE_NAMES} | {t: _smpm.RETIRED_AS for t in _smpm.RETIRED_TYPES if t in NEW_TYPES}   # quasmod: MnM types too
 if set(ROW_OF) != set(NEW_TYPES):
     raise ImportError(f"machine types {sorted(set(NEW_TYPES) - set(ROW_OF))} have no machine")
 # RESONATOR (2026-10-18): the shims, the name table, the attribute rows and the list
@@ -82,7 +81,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, _fxm.FX_TYPE, 5, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 11, 13, 12, 4)   # v0.19: SLICE before GRID,
+LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 11, 13, 12, 4)   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
 #   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
 #   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
 #   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
@@ -129,37 +128,9 @@ LOAD_TYPE_STOCK = bytes.fromhex("102b00f42200")
 # 4 bytes in and left 4 bytes short, as arpmodes does (docs/memory-map.md).
 # (W5 to v0.5: DATA_CAVE 0x4028e958, CODE_CAVE 0x4029037c, NAME_CAVE 0x4028db24; now unused)
 
-# v0.640: ROUTE AUDIO TO's hooks (csrc/waverider/route.c, route_hooks.S)
-ROUTE_SITES = (
-    (0x4019823E, "4eb9401981ca", "rt_undo_ctor", "initialize the pattern undo object's route snapshot"),
-    (0x400407E8, "068400005d71", "rt_restore_call", "restore this selected sequence's route row on stock undo"),
-    # v0.642 (owner: ROUTE AUDIO TO "should be the first option ... Just move Play Mode and everything below it
-    # down one"): the hook moved from the builder's end (0x400b963e) to just before its first TRACK item (PLAY
-    # MODE): `movea.l (a4),a0 ; movea.l 8(a0),a6`, the append's look-up, becomes a jsr (rt_menu_first)
-    (0x400B8D28, "20542c680008", "rt_menu_first", "SETUP's menu builder, before its first TRACK item: ROUTE AUDIO TO... added first (rt_menu_first)"),
-    (0x400B9C36, "4eb94010f99e", "rt_ctor", "TRACK LAYERING's view made: ours when ROUTE AUDIO TO made it (rt_ctor)"),
-)
-# v0.640: the pending transpose, for our pages' left (mfx_hooks.S tr_pend_stub, md_page.c kit_box)
-TRANS_SITE = (0x4005FBB2, "d7aa021c72dc", "tr_pend_stub",
-              "the track transpose's FUNC + [+]/[-]: its view kept for our pages' left (tr_pend_stub)")
-ROUTE_SLOTS = (
-    (0x40205DC0, 0x401101FC, "rt_key", "TRACK LAYERING's view's keys (vtable +8): route mode's (rt_key)"),
-    (0x40205DC8, 0x4010FB0A, "rt_draw", "TRACK LAYERING's view's draw (vtable +16): route mode's (rt_draw)"),
-    (0x40205E00, 0x4011003A, "rt_leds", "TRACK LAYERING's view's [TRIG] lights (vtable +72): route mode's (rt_leds)"),
-    (0x40205E74, 0x401101F2, "rt_leds_thunk", "... and through its LED interface (+104's vtable +8, rt_leds_thunk)"),
-)
-
 # Read, never written: what the edits rely on.
 GUARDS = (
-    (0x4006EABE, "4fefff9048d77cfc246f0074", "the FLTR page 1 draw (page id 12): lea, movem, its view (v0.633: mfx_f1 replays the first two, then on at 0x4006eac6)"),
-    (0x4006E7D4, "4fefffac48d77cfc246f0058", "the FLTR page 2 draw (page id 13): the same (mfx_f2, on at 0x4006e7dc)"),
     (0x4011D386, "206800104e90", "the screen's draw loop calls a view's draw (vtable +16) and reads no d0 after"),
-    (0x400B8D18, "2f054e922f044e922f034e922f024e92", "v0.642: the SETUP builder's last PATTERN item done (its four dtors) where rt_menu_first goes"),
-    (0x400B8D2E, "42af008848780001", "v0.642: ... then the first TRACK item begins (clr, pea 1): d0, d1, a0, a1 not live"),
-    (0x400B8D9C, "4878000848780002", "v0.642: ... that item is the TRACK section's (2): ours goes in before it"),
-    (0x401101F2, "7098d1af0004", "v0.640: the LED interface's thunk takes 104 off this (rt_leds_thunk does)"),
-    (0x4005FBB8, "202a021c", "v0.640: after the pending transpose's add, it is read back (tr_pend_stub keeps it)"),
-    (0x4005BEB6, "4a280220", "v0.640: the pending transpose's blink reads its flag at +544 (md_page.c kit_box)"),
     (0x4005B7E0, "246f001c", "MACHINE SEL's draw keeps its view (first argument) in a2 (v0.633: msel_pic passes it on)"),
     (0x4005B162, "2f0a2f02206f000c202801a8", "MACHINE SEL's type under the cursor, in the column at view +424 (v0.633: msel_picture asks it)"),
     (0x4005B8B2, "48794028c200", "after the SYN picture's draw: a pea, d0 not read"),
@@ -647,7 +618,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     from .. import slides as SL
     from .. import modversion                   # v0.39: the mod's version (VERSION), shown at the browser's top
     from . import tunings as TU                 # v0.61: the factory tunings
-    cimage, csyms, cbss = compile_c(pages.c_header() + mfx_pages.c_header() + SL.c_header(stock) + TU.c_header()
+    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header()
                                     + modversion.c_define(),
                                      base=pages.C_LOAD)
     if cbss:
@@ -794,6 +765,20 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "panel clock rollover keeps the encoder release debounce in the same epoch",
          bytes.fromhex("23c0466758b0"))
 
+    # T23. Execute the unmodified range check, atomic drain and queue
+    # dispatch on an additional D-only pass while sample selection owns D.
+    _need(content, 0x4011F6FE, bytes.fromhex("b0b94029eb80"), "panel divider compare")
+    _need(content, 0x4011F70E, bytes.fromhex("428247f94000189640c146fc2700"), "stock all-encoder loop")
+    _need(content, 0x4011F730, bytes.fromhex("4292226a000446c14a806746"), "stock atomic read and clear")
+    _need(content, 0x4011F77E, bytes.fromhex("4e93508f5282508a"), "stock queue call and next record")
+    _need(content, 0x4011F78C, bytes.fromhex("42b9445a0d8c4cd70c0c4fef00104e75"), "panel reset and exit")
+    edit(0x4011F704, bytes.fromhex("4ef9") + _long(csyms["smp_panel_due"]) + bytes.fromhex("4e714e71"),
+         "SAMP on SRC can drain pending encoder D on intermediate panel ticks",
+         bytes.fromhex("6500008c45f946675814"))
+    edit(0x4011F786, bytes.fromhex("4ef9") + _long(csyms["smp_panel_next"]),
+         "finish a single D turn without advancing the other encoders or resetting the panel divider",
+         bytes.fromhex("700ab082668a"))
+
     # v0.22: the RECORDER's screen -- its keys and knobs, its draw, FUNC + VOICE
     _need(content, UI_POP_SITE - 6, bytes.fromhex("48794059d214"), "the UI loop pushes its queue")
     _need(content, UI_POP_SITE + 6, bytes.fromhex("588f72292440"), "... then takes the item: moveq #41 ; movea d0,a2")
@@ -818,6 +803,87 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(KEYNOTES_SITE, bytes.fromhex("4eb9") + _long(csyms["slc_keynotes"]),
          "a trig key's notes in KEYBOARD mode: on a SLICE track (SLCE NOTE) slice k, else stock's",
          KEYNOTES_STOCK)
+
+    # 0.648-t27 (owner, 2026-12-13): TRIG MODE SLICES, as the Digitakt II's (csrc/sampler/slice_mode.c, .S).
+    # Stock OS 1.11 carries a fifth trig mode, 1024, that no menu offers ("SLICES" at 0x4021731a); on a
+    # SLICE or GRID track it is offered and made to play, page, light and record slices. Off those
+    # tracks it reads as TRACKS. Stored modes are unchanged (stock saves the low byte: SLICES saves as TRACKS).
+    def _jsr(sym: str) -> bytes:
+        return bytes.fromhex("4eb9") + _long(csyms[sym])
+
+    for va, want, why in (
+            (0x401E2A08, "00000000000000010000000200000003", "TRIG MODE's stock list: TRACKS and the three others"),
+            (0x4021731A, "534c4943455300", "stock's own name of mode 1024"),
+            (0x400739DE, "25420080", "the menu builder stores the items' end"),
+            (0x400739E6, "4e95487800104879401e2a08", "... allocates, then copies 16 bytes of the stock list"),
+            (0x40073A06, "4fef00104282", "... pops the copy's arguments; the entry counter from 0"),
+            (0x40073A32, "48780064", "... the loop's body allocates an item"),
+            (0x40073B74, "5282588f6000feb0", "... the next entry, back to the loop's test"),
+            (0x40073B7C, "4a8b670a", "... the loop's exit frees the list"),
+            (0x40049086, "4e90588f", "the trig mode getter asks for its object"),
+            (0x40049090, "60024280245f4e75", "... and returns it"),
+            (0x40049098, "2f0a70032f02246f000c", "the trig mode setter: the bound 3, the object"),
+            (0x400490A8, "65362052", "... refuses a mode past the bound"),
+            (0x400490C8, "21420118", "... stores the mode at 280"),
+            (0x400582F8, "0c8000000400", "the trig key handler's mode 1024 case"),
+            (0x400583C6, "e98849f30801", "... slice = page x 16 + key + 1, in a4"),
+            (0x400583D4, "6004387cffff78ff", "... goes on to play"),
+            (0x4005859E, "420178ff1d41ff8f", "... its refusal: no note"),
+            (0x40058490, "4ebafa0e", "... plays through 0x40057ea0, the slice its last argument"),
+            (0x40057EA6, "48d73cfc246e0008", "the KeyboardView's play saves its registers"),
+            # T28: stock copies the keyboard slice to the note and the live recorder.
+            (0x40057EC0, "2f2e0024", "KeyboardView forwards its eighth argument"),
+            (0x40057706, "2f0c4878ffff", "keyboard event gets the slice after the preset argument"),
+            (0x40121C40, "222e00282f022d41fffc", "the slice is the event word at +60"),
+            (0x40137D76, "27400014276a000c0004201227400010", "note source, kind and track"),
+            (0x40137DCE, "276a003c0064", "the live event carries its own slice into note+100"),
+            (0x40121E16, "1d6e002bffd5", "recorder message byte 21 holds this slice"),
+            (0x4002D400, "732a0015", "recorder reads that signed byte"),
+            (0x4002D40E, "2d41ffbc", "recorder saves the signed slice"),
+            (0x4002D430, "2f2effbc", "recorder pushes slice as argument ten"),
+            (0x4002D44A, "4eb940045188", "recorder calls the stock placement function"),
+            (0x40045188, "4e56ffb4", "recorder establishes its argument frame"),
+            (0x40026C20, "206effdc202800546714", "voice start dereferences this note and checks its locks"),
+            (0x40026C34, "4eb9400db0924fef000c", "the voice start applies the note's locks"),
+            (0x40026C44, "52876000fdb2", "... then the next voice"),
+            (0x40058A7C, "0c80000004006600fccc", "[PAGE]'s mode 1024 case"),
+            (0x40058A90, "400490e62f2a0094", "... stock's page reset, left behind the branch"),
+            (0x40058750, "2f022f0a4eb94011c674", "[PAGE]'s common exit"),
+            (0x400590C6, "7202b284677e", "the trig LEDs: mode 2's own"),
+            (0x400590D4, "266a00942a0b", "... PRESET POOL's (mode 3)"),
+            (0x4005920A, "48794059cda4", "... the LEDs' common end"),
+            (0x4004538C, "2f2e00242f022f03", "the live recorder pushes ptrack, step and its argument"),
+            (0x4004539A, "4eb94018aa20", "... and goes on")):
+        _need(content, va, bytes.fromhex(want), why)
+    nop = bytes.fromhex("4e71")
+    for va, stock_hex, new, what in (
+            (0x400739E2, "48780010", bytes.fromhex("48780014"),
+             "TRIG MODE's list: room for a fifth entry (20 bytes, was 16)"),
+            (0x40073A00, "4eb940134490", _jsr("slm_menu_copy"),
+             "TRIG MODE's list: stock's four, then SLICES on a SLICE or GRID track"),
+            (0x40073A2A, "7004b0826700014c", _jsr("slm_menu_end_hook") + nop,
+             "TRIG MODE's menu: as many entries as its list holds"),
+            (0x4004908A, "204020280118", _jsr("slm_get_hook"),
+             "the trig mode getter: SLICES (1024) reads as TRACKS off SLICE and GRID tracks"),
+            (0x400490A2, "242f0010b082", _jsr("slm_set_hook"),
+             "the trig mode setter accepts SLICES (1024) besides 0..3"),
+            (0x400583CC, "7001b08c6d0001cc", _jsr("slm_key_hook") + nop,
+             "SLICES: a trig key plays its slice of the shown page; a key past the last slice nothing"),
+            (0x40057EA0, "4e56ffbc707f", bytes.fromhex("4ef9") + _long(csyms["slm_play_hook"]),
+             "the KeyboardView's play: carry the slice on this key's event"),
+            (0x40026C3E, "42b94058e550", _jsr("slm_voice_hook"),
+             "the audio ISR's voice start: only a tagged key locks its own voice's SLCE"),
+            (0x40058A86, "2f2a00944e932f004eb9",
+             _jsr("slm_page_hook") + bytes.fromhex("6000") + ((0x40058750 - 0x40058A8E) & 0xFFFF).to_bytes(2, "big"),
+             "SLICES: [PAGE] shows the next 16 slices, wrapping"),
+            (0x400590CC, "7003b08466000138", _jsr("slm_led_hook") + nop,
+             "SLICES: the slices' keys blue (49), PAGE lit as grid recording's pages"),
+            (0x40045394, "4eb94004f9d2", _jsr("slm_rec_hook"),
+             "live recording: a SLICES key's trig gets its SLCE lock (a new trig, or merged into one)")):
+        edit(va, new, what, bytes.fromhex(stock_hex))
+    from . import cpage as _cpage_t27
+    for name in _cpage_t27.SLM_ENTRIES:
+        layout[name] = csyms[name]
 
     # v0.48 (owner): KEYBOARD mode survives grid recording. Stock keeps KEYBOARD's state when
     # RECORD turns grid recording on and gives it back only when a held RECORD is let go; a
@@ -981,68 +1047,16 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
         n = len(stock_hex) // 2
         edit(va, bytes.fromhex("4eb9") + _long(csyms[label]) + bytes.fromhex("4e71") * ((n - 6) // 2),
              f"slides: copy/paste carries SLD/SLEN ({label})", bytes.fromhex(stock_hex))
-    # v0.633: the effects' FLTR pages drawn as the Monomachine's screen (owner, 2026-11-20;
-    # csrc/waverider/mfx_hooks.S, page.c mfx_fltr_draw, md_page.c mfx_page_draw)
-    for va, stock_hex, label, page in ((0x4006EABE, "4fefff9048d7", "mfx_f1", 1),
-                                       (0x4006E7D4, "4fefffac48d7", "mfx_f2", 2)):
-        edit(va, bytes.fromhex("4ef9") + _long(csyms[label]),
-             f"the FLTR page {page} draw: an effect's track gets the Monomachine's screen ({label})",
-             bytes.fromhex(stock_hex))
-    # v0.633: MACHINE SEL's picture is the cursor's machine's logo on a Monomachine machine (owner,
-    # 2026-11-20, previewed; md_page.c msel_picture, mfx_hooks.S msel_pic)
+    # v0.633: MACHINE SEL's picture (owner, 2026-11-20, previewed); quasmod 1.0: the sample machines' icon only
+    # (msel.c msel_picture, msel_hooks.S msel_pic)
     for va, column in ((0x4005B8AC, "SYN"), (0x4005B992, "FLTR")):
         edit(va, bytes.fromhex("4eb9") + _long(csyms["msel_pic"]),
-             f"MACHINE SEL's {column} picture: a Monomachine machine's logo under the cursor (msel_pic)",
+             f"MACHINE SEL's {column} picture: the sample icon under the cursor (msel_pic)",
              bytes.fromhex("4eb9401157fc"))
-    # v0.637: an effect put on a track by MACHINE SEL starts at the Monomachine's values, WID 127,
-    # TRIG ON, the band filter open (md_page.c mfx_filter_commit)
-    edit(MACHSEL_FCOMMIT_SITE, bytes.fromhex("4eb9") + _long(csyms["mfx_filter_commit"]),
-         "MACHINE SEL's FLTR commit: an effect starts at its own values (mfx_filter_commit)", MACHSEL_FCOMMIT_STOCK)
-    for name in ("mfx_f1", "mfx_f2", "mfx_fltr_draw", "mfx_page_draw", "msel_pic", "msel_picture", "mfx_filter_commit", "mfx_page_shown"):
+    from .cpage import MSEL_ENTRIES             # quasmod 1.0: (the late-block counters were listed with the routes)
+    for name in MSEL_ENTRIES:
         layout[name] = csyms[name]
-    # DCUT's original word now also represents HP values above 0x7fff. The
-    # native readers sign-extend it, causing the next positive turn to clamp
-    # to zero and an existing HP lock to look unassigned. Scope unsigned reads
-    # to slot 78 of actual filter-14 sounds; all other reads and -1 stay stock.
-    for va, stock_hex, label in (
-        (0x40037194, "71702a146002", "mfx_dcut_live_read"),
-        (0x4006414A, "204071702a14", "mfx_dcut_step_read"),
-        (0x4003CE2A, "d481d68271703a02", "mfx_dcut_lock_read"),
-        (0x400DE5C2, "363488026d12", "mfx_dcut_load_word"),
-        (0x4003CEBC, "4a701a026d02", "mfx_dcut_recount"),
-        (0x4003D618, "35827a026d14", "mfx_dcut_track_copy"),
-        (0x400527EE, "3b8218026d16", "mfx_dcut_page_paste"),
-        (0x4005343E, "398218026d16", "mfx_dcut_page_merge"),
-        (0x40053A72, "398198026d16", "mfx_dcut_track_paste"),
-        (0x40137AB8, "7356d0816a04", "mfx_dcut_lfo_mod"),
-        (0x400DB208, "98854c84d884", "mfx_dcut_controller_mod"),
-        (0x400DB2F4, "9c874c86dc86", "mfx_dcut_pitch_mod"),
-        # Complete prologue/argument load and complete shared return setup.
-        # The native loop has no interior incoming branch into either range.
-        (0x400DB12A, "4fefffe448d70c7c266f0020", "mfx_dcut_smooth_enter"),
-        (0x400DB1CA, "4cd70c7c203c800068e4", "mfx_dcut_smooth_exit"),
-    ):
-        stock_read = bytes.fromhex(stock_hex)
-        edit(va, bytes.fromhex("4ef9") + _long(csyms[label])
-             + bytes.fromhex("4e71") * ((len(stock_read) - 6) // 2),
-             f"DCUT unsigned HP word through {label}; other parameters remain signed", stock_read)
-    # Absent-lock branches land directly on this epilogue, skipping the
-    # actual word read. Never consume that landing address in a JMP patch.
-    _need(content, 0x4003CE32, bytes.fromhex("4cd7041c4fef00104e75"), "native lock getter shared return")
-    _need(content, 0x40064150, bytes.fromhex("4cef041c00104fef00204e75"), "native sound getter shared return")
-    _need(content, 0x400DE5C8, bytes.fromhex("37838802"), "native lock loader keeps an assigned word")
-    # The unsigned smoother correction depends on this exact unity-sum
-    # Q31 coefficient pair. Its only native tail is replaced by our own
-    # 32-byte-frame return, leaving the original bytes guarded as evidence.
-    _need(content, 0x400DB136, bytes.fromhex("2a3c7c290000204b2c3c03d70000"), "native smoother coefficients and source move")
-    _need(content, 0x400DB1D4, bytes.fromhex("4fef001c4e75"), "native smoother sole return")
-    _need(content, 0x400DE5DA, bytes.fromhex("52815488"), "native lock loader continues past an absent word")
-    from .cpage import DCUT_READ_ENTRIES
-    for name in DCUT_READ_ENTRIES:
-        layout[name] = csyms[name]
-    # v0.640: ROUTE AUDIO TO (owner, 2026-11-24/25; csrc/waverider/route.c): SETUP's TRACK section gets
-    # the item (the menu builder's end), and TRACK LAYERING's view, made by it, is drawn, keyed and lit
-    # by route.c (its vtable's draw, key and LED slots, and the LED interface's thunk)
+    # quasmod 1.0: no effects' FLTR pages, DCUT readers, ROUTE AUDIO TO, or pending-transpose stub
     # Grid recording's fresh TRIG branch. PAGE normally promotes from a bare
     # tap to its overlay after a delay. Recognize the actual chord immediately
     # and disarm the pending bare-PAGE tap before either key can be released.
@@ -1079,18 +1093,6 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
          "initialize an unassigned held-step lock on the first encoder detent",
          bytes.fromhex("28006700012e"))
     edit(0x4002F256, bytes.fromhex("4eb9") + _long(csyms["sl_panel_dispatch"]), "scope sound lock edits to the panel's encoder dispatch", bytes.fromhex("4eb94002c55c"))
-    edit(0x40198228, bytes.fromhex("4878124c"), "space in the pattern undo object for its routes", bytes.fromhex("48780038"))
-    edit(0x400465A8, bytes.fromhex("4bf9") + _long(csyms["rt_clear_call"]), "route row after stock sequence clear",
-         bytes.fromhex("4bf94003b47e"))
-    for va, stock_hex, sym, what in ROUTE_SITES:
-        edit(va, bytes.fromhex("4eb9") + _long(csyms[sym]), what, bytes.fromhex(stock_hex))
-    for va, stock, sym, what in ROUTE_SLOTS:
-        edit(va, _long(csyms[sym]), what, _long(stock))
-    edit(TRANS_SITE[0], bytes.fromhex("4eb9") + _long(csyms[TRANS_SITE[2]]), TRANS_SITE[3], bytes.fromhex(TRANS_SITE[1]))
-    layout["tr_view"] = csyms["tr_view"]
-    from . import cpage as _cpage
-    for name in _cpage.ROUTE_ENTRIES:
-        layout[name] = csyms[name]
     for name in ("sl_pre_hook", "sl_pre", "sl_apply", "sl_smooth", "sl_build", "sl_clear", "sl_load", "sl_save",
                  "sl_lock_get", "sl_lock_set", "sl_v", "sl_cap", "sl_started", "sl_ticks", "sl_pasted", "sl_tclip", "sl_paste"):
         layout[name] = csyms[name]
@@ -1102,9 +1104,10 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     for name in ("smp_hi", "smp_walk", "smp_booted", "smp_cmds", "smp_tdm_sent", "smp_tdm_heard",
                  "smp_retries", "smp_saved", "smp_boot", "smp_save_recording", "smp_save_mark", "smp_load", "smp_lstate",
                  "rec_overlay", "rec_src", "rec_dest", "smp_ram", "rec_phase", "trim_slot",
-                 "trim_n", "trim_s", "trim_e", "nm_cur", "nm_text", "slc_state", "slc_page_seen", "slc_seen_draw", "slc_letgo", "slc_open_track",
+                 "trim_n", "trim_s", "trim_e", "nm_cur", "nm_text", "slc_state", "slc_vpeak", "slc_page_seen", "slc_seen_draw", "slc_letgo", "slc_open_track",
+                 "smp_panel_due", "smp_panel_next", "smp_d_owner", "smp_list_draw",
                  "smp_analyse", "smp_analysis", "smp_onsets", "smp_slice_grid", "smp_slices_set", "smp_slices_get",
-                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_knob_seq", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
+                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "smp_st_msg_at", "smp_st_msg_mono", "smp_st_tags", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_stream_recording", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_knob_seq", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
                  "jmp_on", "jmp_armed", "jmp_pending", "jmp_count", "jmp_last", "jmp_loaded", "jmp_dirty",
                  "jmp_reads", "jmp_writes", "jmp_to", "jmp_from", "jmp_key", "jmp_poll", "jmp_forced",
                  # v0.38: per-project pools
