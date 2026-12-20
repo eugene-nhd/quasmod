@@ -75,7 +75,8 @@ def test_each_factory_sound_is_the_prototypes(k):
     fl = dict(zip(("ATK", "DEC", "SUS", "REL"), PS.fltr(k)))
     a, steps = B.play(lambda b: v, notes, 50, fl=fl)
     db = apart(a, B.prototype(lambda b: v, notes, 50, exact=False, fl=fl))
-    assert db < (-30 if PS.NAMES[k] == "SELF OSC" else -45) and 0.02 < max(map(abs, a)) < 2.0 and steps < P.FLOOR
+    top = 3.0 if k >= len(PS.PRESETS) - len(PS.A4) else 2.0     # an A4 port: its own levels, under the clip (3.0)
+    assert db < (-30 if PS.NAMES[k] == "SELF OSC" else -45) and 0.02 < max(map(abs, a)) < top and steps < P.FLOOR
     assert all(VM.value(c, w) == x for (c, w), x in zip(PS.words(k).items(), PS.panel(k).values()))
 
 

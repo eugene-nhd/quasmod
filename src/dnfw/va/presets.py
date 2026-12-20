@@ -44,7 +44,57 @@ PRESETS = (
      (0, 20, 0, 13), 1),
     ("SELF OSC", dict(LEV1=20, FRQ=20, RES=124, FTRK=32, DEP=40, DRFT=20), (0, 41, 114, 28), 1),
 )
+
+# 2026-12-19 (Eugene: "try porting the analog four presets", 20-30 first): the A4 ports, when a local list exists
+# (synth-model scripts/a4_pick.py -> a4_presets.json, never committed: Elektron's sound packs). Each also sets the
+# DN2's own filter (the A4's filter 2, on the Multimode), its three LFOs (the A4's two, a destination each) and the
+# sends; every preset now writes those records (EXTRA), the factory ones the DN2's defaults
+import json as _json                             # noqa: E402
+import pathlib as _pl                            # noqa: E402
+
+A4_FILE = _pl.Path(__file__).with_name("a4_presets.json")
+A4 = _json.loads(A4_FILE.read_text()) if A4_FILE.exists() else []
+PRESETS = PRESETS + tuple((r["name"], dict(r["panel"]), tuple(r["amp"]), 0) for r in A4)
 NAMES = tuple(n for n, *_r in PRESETS)
+
+# the records EXTRA writes (entry ids, dnfw params' index + 1), each value its word's high byte
+F2_RECORDS = {"FREQ": 36, "RESO": 37, "TYPE": 38, "ENV": 49, "KEYT": 51}      # the Multimode filter, its ENV depth
+SEND_RECORDS = {"CHO": 67, "DEL": 68, "REV": 69}
+LFO_FIELDS = ("SPD", "MULT", "FADE", "DEST", "WAVE", "SPH", "MODE", "DEP")
+LFO_RECORDS = tuple({f: base + off for f, off in zip(LFO_FIELDS, (0, 1, 2, 3, 4, 6, 7, 8))} for base in (75, 85, 95))
+EXTRA_RECORDS = (*F2_RECORDS.values(), *SEND_RECORDS.values(), *(r[f] for r in LFO_RECORDS for f in LFO_FIELDS))
+F2_DEFAULT = {"FREQ": 127, "RESO": 0, "TYPE": 0, "ENV": 0, "KEYT": 0}
+LFO_DEFAULTS = ({"SPD": 48, "MULT": 1, "FADE": 0, "DEST": None, "WAVE": 1, "SPH": 0, "MODE": 0, "DEP": 0},
+                {"SPD": 48, "MULT": 3, "FADE": 0, "DEST": None, "WAVE": 0, "SPH": 0, "MODE": 0, "DEP": 0},
+                {"SPD": 48, "MULT": 3, "FADE": 0, "DEST": None, "WAVE": 0, "SPH": 0, "MODE": 0, "DEP": 0})
+# an LFO's DEST is the target's slot (docs/fx-master-modulation.md 4b): ours (machines.SLOTS) or the DN2's
+DN2_SLOTS = {"F2FRQ": 67, "F2RES": 68, "F2ENV": 69, "PAN": 89, "VOL": 90, "CHR": 88, "DELS": 86, "REVS": 87}
+
+
+def _dest(name: str | None) -> int:
+    if name is None:
+        return 0
+    return VM.SLOTS[name][1] if name in VM.SLOTS else DN2_SLOTS[name]
+
+
+def _mult(m: int) -> int:
+    """the A4's 36 multipliers (x1..x2k, .1...2k, u1..u2k) -> the DN2's 24 [Guessing: the same order, the u's as the .'s]"""
+    return m if m < 24 else m - 12
+
+
+def extra(k: int) -> tuple[int, ...]:
+    """preset K's EXTRA bytes, EXTRA_RECORDS' order"""
+    a4 = A4[k - (len(PRESETS) - len(A4))] if k >= len(PRESETS) - len(A4) else None
+    f2 = a4["f2"] if a4 else F2_DEFAULT
+    sends = a4["sends"] if a4 else {"CHO": 0, "DEL": 0, "REV": 0}
+    lfos = list(a4["lfos"]) if a4 else []
+    out = [f2["FREQ"], f2["RESO"], f2["TYPE"], f2["ENV"] + 64, f2["KEYT"], sends["CHO"], sends["DEL"], sends["REV"]]
+    for j in range(3):
+        l = lfos[j] if j < len(lfos) else LFO_DEFAULTS[j]
+        out += [l["SPD"], _mult(l["MULT"]), l["FADE"] + 64, _dest(l["DEST"]), l["WAVE"], l["SPH"], l["MODE"],
+                l["DEP"] + 64]
+    assert len(out) == len(EXTRA_RECORDS) and all(0 <= x <= 127 for x in out), (k, out)
+    return tuple(out)
 
 
 def panel(k: int) -> dict[str, int]:
@@ -81,7 +131,8 @@ FLTR = {"INIT": (0, 23, 0, 23), "ACID BASS": (0, 9, 0, 9), "SUB BASS": (0, 13, 0
 
 def fltr(k: int) -> tuple[int, int, int, int]:
     """preset K's FLTR envelope (ATK DEC SUS REL, 0..127)"""
-    return FLTR[PRESETS[k][0]]
+    name = PRESETS[k][0]
+    return FLTR[name] if name in FLTR else tuple(next(r["fltr"] for r in A4 if r["name"] == name))
 
 
 def words(k: int) -> dict[str, int]:
@@ -89,12 +140,14 @@ def words(k: int) -> dict[str, int]:
 
 
 def c_header() -> str:
-    """wr_gen.h: a preset's bytes are its 40 words' high bytes in page order, AMP's ATK DEC SUS REL, FLTR's, VOICES"""
+    """wr_gen.h: a preset's bytes are its 40 words' high bytes in page order, AMP's ATK DEC SUS REL, FLTR's, EXTRA's,
+    VOICES"""
     rows = []
     for k, (name, _knobs, amp, voices) in enumerate(PRESETS):
         w = words(k)
         assert len(name) <= 13 and all(not x & 0xFF and 0 <= x <= 0x7F00 for x in w.values()) and 0 <= voices <= 16
-        rows.append("{" + ", ".join(str(x) for x in (*(w[c] >> 8 for c in VM.CONTROLS), *amp, *fltr(k), voices)) + "}")
+        rows.append("{" + ", ".join(str(x) for x in (*(w[c] >> 8 for c in VM.CONTROLS), *amp, *fltr(k), *extra(k),
+                                                      voices)) + "}")
     q = chr(34)
     return "\n".join([
         "/* the VA's factory sounds (dnfw.va.presets) */",
@@ -103,5 +156,7 @@ def c_header() -> str:
         f"static const unsigned char va_amp_rid[VA_AMPS] = {{{', '.join(map(str, AMP_RECORDS))}}};",
         f"#define VA_FLTS {len(FLT_RECORDS)}",
         f"static const unsigned char va_flt_rid[VA_FLTS] = {{{', '.join(map(str, FLT_RECORDS))}}};",
-        f"static const unsigned char va_preset[VA_PRESETS][VA_N + VA_AMPS + VA_FLTS + 1] = {{{', '.join(rows)}}};",
+        f"#define VA_EXTRAS {len(EXTRA_RECORDS)}",
+        f"static const unsigned char va_extra_rid[VA_EXTRAS] = {{{', '.join(map(str, EXTRA_RECORDS))}}};",
+        f"static const unsigned char va_preset[VA_PRESETS][VA_N + VA_AMPS + VA_FLTS + VA_EXTRAS + 1] = {{{', '.join(rows)}}};",
         f"static const char *const va_preset_name[VA_PRESETS] = {{{', '.join(q + n + q for n in NAMES)}}};", ""])

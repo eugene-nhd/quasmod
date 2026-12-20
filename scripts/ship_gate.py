@@ -3167,7 +3167,7 @@ def main() -> int:
             gs += ["wait:4", "press:16", "wait:4", "press:17", "wait:4", "tap:20", "wait:10", "release:17",
                    "wait:4", "release:16", "wait:30", "png:cleared"]
             gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
-            # [SYN] held, [DOWN] through every factory sound and round to the first, then [UP] to the last (rec.c
+            # [SYN] held, [RIGHT] through every factory sound and round to the first, then [LEFT] to the last (rec.c
             # va_preset_step): each one's 40 words, its AMP envelope
             from dnfw.va import presets as FSp            # noqa: PLC0415
             amp_at = {62: 81, 64: 83, 65: 84, 66: 85}    # AMP ATK DEC SUS REL: record -> slot
@@ -3175,7 +3175,7 @@ def main() -> int:
             psets = [*range(1, len(FSp.PRESETS)), 0, len(FSp.PRESETS) - 1]
             gs += ["press:2", "wait:30"]
             for n, k in enumerate(psets):
-                gs += [f"tap:{14 if n < len(psets) - 1 else 11}", "wait:10", f"png:s{k}"]
+                gs += [f"tap:{15 if n < len(psets) - 1 else 13}", "wait:10", f"png:s{k}"]   # 2026-12-19: RIGHT, LEFT
                 gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
                 gs += [f"mem:{snd0 + 20 + 2 * amp_at[r]:#x}:2" for r in FSp.AMP_RECORDS]
                 gs += [f"mem:{snd0 + 20 + 2 * flt_at[r]:#x}:2" for r in FSp.FLT_RECORDS]

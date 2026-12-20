@@ -659,7 +659,7 @@ void fsc_cleared(u32 track)
         fsc_write_defaults(M, track);
 }
 
-/* ep/va: [SYN] held and [UP] / [DOWN] on a VA track: its next or last factory sound (dnfw.va.presets: its 40
+/* ep/va: [SYN] held and [RIGHT] / [LEFT] (2026-12-19; [UP] / [DOWN] before) on a VA track: its next or last factory sound (dnfw.va.presets: its 40
  * controls, AMP's and (2026-12-15) the FLTR envelope's ATK DEC SUS REL, VOICES;
  * the first is the starting sound), its name over the page. 1: the key was ours. Not while a trig is
  * held (the writes would be its p-locks). Stock gives SYN + an arrow nothing. */
@@ -678,8 +678,9 @@ static int va_preset_step(int dir)
     const u8 *v = va_preset[k];
     extern int fsc_q_off;
     fsc_q_off = 1;
-    for (int j = 0; j < VA_N + VA_AMPS + VA_FLTS; j++) {
-        u32 id = j < VA_N ? M->rid[j] : j < VA_N + VA_AMPS ? va_amp_rid[j - VA_N] : va_flt_rid[j - VA_N - VA_AMPS];
+    for (int j = 0; j < VA_N + VA_AMPS + VA_FLTS + VA_EXTRAS; j++) {
+        u32 id = j < VA_N ? M->rid[j] : j < VA_N + VA_AMPS ? va_amp_rid[j - VA_N]
+            : j < VA_N + VA_AMPS + VA_FLTS ? va_flt_rid[j - VA_N - VA_AMPS] : va_extra_rid[j - VA_N - VA_AMPS - VA_FLTS];
         u32 ps = PARAM_SET(owner, id, track);
         if (ps)
             SET_VALUE(ps, id, (u32)v[j] << 8, track, 0, 0, 1);
@@ -688,7 +689,7 @@ static int va_preset_step(int dir)
     if (ps)
         SET_VALUE(ps, VA_AMP_MODE_ID, VA_AMP_MODE, track, 0, 0, 1);
     fsc_q_off = 0;
-    VOICES_SET(owner + VOICE_ALLOC, track, (u32)v[VA_N + VA_AMPS + VA_FLTS]);
+    VOICES_SET(owner + VOICE_ALLOC, track, (u32)v[VA_N + VA_AMPS + VA_FLTS + VA_EXTRAS]);
     smp_voices_set++;
     slc_note(va_preset_name[k]);
     smp_overlay_dirty = 1;
@@ -1985,16 +1986,17 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         extern void rt_stop_key(u32 code, int down);
         rt_stop_key(code, down && !(flags & F_REPEAT));
     }
-    /* ep/va: SYN held and then nothing but UP and DOWN. smp_held_lo is not enough: MACHINE SEL (FUNC + SYN) keeps SYN's
+    /* ep/va: SYN held and then nothing but LEFT and RIGHT. smp_held_lo is not enough: MACHINE SEL (FUNC + SYN) keeps SYN's
      * release, and its own DOWN then stepped the sounds (the gate's sweep could not leave the VA) */
     static int va_syn __attribute__((section(".data"))) = 0;
     if (it[0] == IT_KEY && code == K_SRC && !(flags & F_REPEAT))
         va_syn = down && !smp_func_held;
-    else if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && code != K_UP && code != K_DOWN)
+    else if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && code != K_LEFT && code != K_RIGHT)
         va_syn = 0;
-    if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && (code == K_UP || code == K_DOWN) && va_syn
+    /* 2026-12-19 (Eugene): SYN + LEFT / RIGHT steps the sounds; SYN + UP / DOWN is left for the pages */
+    if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && (code == K_LEFT || code == K_RIGHT) && va_syn
         && !smp_func_held && !rec_overlay && !smp_fb_open && !smp_lst_open && !smp_question_up() && va_syn_page_up()
-        && va_preset_step(code == K_DOWN ? 1 : -1)) {
+        && va_preset_step(code == K_RIGHT ? 1 : -1)) {
         eaten |= 1u << code;
         it[0] = IT_DROP;
         return (u32)it;
