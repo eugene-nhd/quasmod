@@ -470,12 +470,26 @@ class _Asm:
         self.lines.append("      DM(I7, M7) = 0x0;".ljust(40) + f"// return address - 1: {back}. - 1")
 
 
+HW_LOOP_MIN = 3    # 1.0-t965: bodies this long or longer run as hardware loops
+
+
 def _loop(a: _Asm, name: str, n: int, ops) -> None:
     """N times OPS (each iteration's instructions, post-modifying with M6 = 1, the ABI's).
-    Counts in R15."""
-    a.e(f"R15 = {n};")
+    1.0-t965: as Elektron's own loops (0x1c99ed: LCNTR = n, DO ... UNTIL LCE), a hardware loop when the body has
+    HW_LOOP_MIN instructions or more and no branch: no count or jump an iteration. The loop stack holds an enclosing
+    loop's count (the +4 dB hook's runs inside stock's 0x1c9478 loop). A shorter body keeps the count in R15 (the
+    SHARC+'s short-loop rules not taken on)."""
+    start = len(a.lines)
     a.label(name)
     ops()
+    body = a.lines[start + 2:]
+    ins = [k for k, l in enumerate(body) if l.startswith("      ") and l.split("//")[0].strip().endswith(";")]
+    if n >= 1 and len(ins) >= HW_LOOP_MIN and not any(w in l.split("//")[0] for l in body for w in ("JUMP", "CALL", "RTS", "LCNTR")):
+        last = start + 2 + ins[-1]
+        a.lines[last:last] = [f".GLOBAL {name}_e.;", f"{name}_e.:"]
+        a.lines.insert(start, f"      LCNTR = {n}, DO {name}_e. UNTIL LCE;")
+        return
+    a.lines.insert(start, f"      R15 = {n};")
     a.e("R15 = R15 - 1;")
     a.jump("NE", name)
 
