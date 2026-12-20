@@ -33,3 +33,6 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
 - **2026-12-19** — 1.0-t5: the VA synth (ep/va, merged onto quasmod by the va lane): the VA ladder filter on the
   Digitone II's FLTR envelope, ENV2 on its tables, the guard reserving the VA voice cost, presets stepped with
   SYN + LEFT/RIGHT. Type 18 is the VA's again (no longer retired with the Monomachine types).
+- **2026-12-19** — 1.0-t6: stereo lane's sample reader speed-ups (ep/stereo b758b980, registry F-78): the frames'
+  cache off, stereo CLAIM_COST 6,000, a retriggered note takes its track's older note's slot when none is free,
+  the R reserve back to 12,000.

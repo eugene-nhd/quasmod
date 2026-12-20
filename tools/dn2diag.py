@@ -145,7 +145,7 @@ def guard_names() -> dict[int, str]:
     for base, k in ((G.COST_PERC, "COST_PERC"), (G.COST_SMP, "COST_SMP"), (G.OWED_AGES, "OWED_AGES")):
         for t in range(16):
             names[base + 4 * t] = f"{k}[{t + 1}]"
-    for k in ("BUDGET", "NEWRES", "STMASK", "FBMASK", "CLAIMS", "REFUSED", "STOFF", "ROOM"):
+    for k in ("BUDGET", "NEWRES", "STMASK", "FBMASK", "CLAIMS", "REFUSED", "STOFF", "ROOM", "REFWHY"):
         names[getattr(ST, k)] = "ST." + k
     return names
 
@@ -193,7 +193,7 @@ def say_guard(link: Link, seconds: float) -> None:
     last = first
     while time.time() < end:
         time.sleep(0.25)
-        last = guard_read(link)[0] or last
+        last = {**last, **guard_read(link)[0]}   # 1.0-t963: a window not heard this time keeps its last words
         for k in ("SPARE", "LIMIT"):
             a = getattr(G, k)
             if a in last:
@@ -211,6 +211,10 @@ def say_guard(link: Link, seconds: float) -> None:
         a = getattr(ST, k)
         if a in first and a in last:
             print(f"  {what}: {(last[a] - first[a]) & 0xFFFFFFFF:,}")
+    if ST.REFWHY in first and ST.REFWHY in last:
+        d = [((last[ST.REFWHY] >> 8 * k) - (first[ST.REFWHY] >> 8 * k)) & 0xFF for k in range(4)]
+        print(f"    why, each: no slot free {d[0]}, no room for time {d[1]}, the block's budget {d[2]}, "
+              f"the guard cutting voices {d[3]} (each counts to 255, then wraps)")
     if "SPARE" in lo:
         print(f"  the least spare time seen: {lo['SPARE']:,} cycles ({lo['SPARE'] / G.FRAME_CYCLES:.1%} of a frame;"
               " below 0: a block ran late)")
