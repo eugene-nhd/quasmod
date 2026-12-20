@@ -45,6 +45,8 @@ post-fix), or replaces the step outright:
       differs"). Met in the amp stage sw 0xb80345 at 0xb803ee once a note is
       on. The predicate is evaluated here and, when taken, the loop and PC
       stacks are popped once, as `_apply_loop_abort` does for 9a.
+      (ep/stretch 2026-12-20: only with a runner that still lacks it; the newer sharc_core pops them itself, and both
+      together popped twice: emulator_aborts_8a.)
   G11 FEXT (SE) (ShiftImm opcode 0x12, Types 6b/6a) sign-extends the shifted
       source without masking it to the field first: `_signed(src >> pos, len)`
       returns every bit above the field unchanged, so `fext r7 by 0:16 (se)`
@@ -99,6 +101,25 @@ def bind(tools_dir: str) -> None:
     ACCESS_WIDTHS, UREG_CODES = _aw, _uc
     _dm_read, _dm_write, _simd_active = _r, _w, _sa
     Const, _signed = _c, _s
+
+
+_ABORTS_8A = None
+
+
+def emulator_aborts_8a() -> bool:
+    """G10 is the runner's own only while it is missing: digikit's newer sharc_core (forms_flow._type_25a_direct)
+    passes Type 8a's (LA) bit to the transfer itself, which then pops the loop and PC stacks. G10's pop on top of
+    that popped the PC stack twice: the next return halted ("return target differs from recorded return", the amp
+    stage sw 0xb80345's JUMP (LA) at 0xb803ee once a sample note is on; ep/stretch 2026-12-20)."""
+    global _ABORTS_8A
+    if _ABORTS_8A is None:
+        import inspect  # noqa: PLC0415
+        try:
+            from sharc_core import forms_flow as _ff  # noqa: PLC0415
+            _ABORTS_8A = "loop_abort=loop_abort" in inspect.getsource(_ff._type_25a_direct)
+        except (ImportError, AttributeError, OSError):
+            _ABORTS_8A = False
+    return _ABORTS_8A
 
 
 def F(f, name):
@@ -280,7 +301,7 @@ class Fixups:
                 # and PEy's status stale; stock's chain hits it at 0x1c948f and 0x1c94a1. A
                 # conditional one keeps G6's path. G11's FEXT mask still runs after, on Rn and Sn)
                 return ("replace", lambda r: self.two_pass(r, insn))
-        if t in LOOP_ABORT_FORMS:
+        if t in LOOP_ABORT_FORMS and not emulator_aborts_8a():
             return self.loop_abort(insn, s, pc) if F(f, "a") else None
         if t in ("4b", "3b"):
             return self.long_word(t, f, s, pc)
