@@ -129,6 +129,9 @@ SMP_POOL_DDR = 0x84000000                    # the pool's directory, then its fr
 # v0.18: the DT2 reader's coefficients (dnfw.sampler.program.tables_bytes, from the owner's
 # DT2 image) in DDR; each voice's decimator (12 words) in L1, where Waverider's loop was
 SMP_TABLES_DDR = 0x81218000
+# (stereo lane speed-ups, 2026-12-19: the coefficients were tried in L1 at 0x2e4b00; the emulator caught the
+# stock handler writing records over 0x2e5b48..0x2e65e8, so they stay here. The reader's per-block buffers
+# use 0x2e4b00.. instead: sampler.program.SMP_FAST_DM.)
 SMP_DEC_DM = SMP_LINK_DM + 0x500                        # 16 x 48 bytes, to 0x2e0080 (W2_RND_DM is 0x2e0100)
 # W2's random table (dnfw.waverider.live.rnd_table): Waverider is gone (v0.11), but
 # RESONATOR, CZ and GRAN read it here
