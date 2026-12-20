@@ -94,13 +94,13 @@ def test_every_choice_is_reachable_and_its_detent_lands_on_it():
 
 
 def test_coldfire_type_18():
-    from dnfw.mnm import machines as MM
     from dnfw.waverider import coldfire as CF
     from dnfw.waverider import pages as P
     assert V.TYPE == 18 and V.TYPE in CF.NEW_TYPES and CF.TYPES_LAST == P.TYPES_LAST == 21
     assert CF.MACHINE_NAMES[V.TYPE] == (V.LONG, V.SHORT)
     lst = list(CF.LIST_NEW)
-    assert lst.index(V.TYPE) == lst.index(MM.TYPES[-1]) + 1 == lst.index(8) - 1   # after the MnM's, before the samples
+    # quasmod: no Machinedrum or Monomachine machines; the VA after the stock synths (SWARMER, 3), before the samples
+    assert lst.index(V.TYPE) == lst.index(3) + 1 == lst.index(8) - 1
     assert not CF.SAMPLER_FIRST <= V.TYPE <= CF.SAMPLER_LAST                      # the synth group: no divider
     assert f"cmpi.l  #{V.TYPE},%d0" in CF.SHIMS and f"cmpi.l  #{V.TYPE},%d3" in CF.SHIMS2
 
