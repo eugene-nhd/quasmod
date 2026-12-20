@@ -58,7 +58,7 @@ wr_va_else_5.:
       R10 = 0x7530;
       R9 = R9 + R10;
       R8 = R8 + R9;
-      R10 = DM(0x2de0d8);
+      R10 = DM(0x2de000);
       COMP(R8, R10);
       IF GT JUMP 0xbefe5b;                   // -> wr_va_gskip_6.
       R0 = 0x2e6400;

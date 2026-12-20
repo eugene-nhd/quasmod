@@ -51,6 +51,11 @@ def group_tracks(group: str) -> dict:
         return {4 + i: ("mnm", k) for i, k in enumerate(range(10, 13))}
     if group == "mnmDX":                                                    # 0.648-t17: the same, heaviest, top note
         return {4 + i: ("mnmx", k) for i, k in enumerate(range(10, 13))}
+    if group == "mix3":                                                     # ep/va, Eugene 2026-12-19: 3 VAs, a
+        return {1: ("va", "va"), 2: ("va", "va"), 3: ("va", "va"), 4: ("smp", "ONESHOT"),   # second ONESHOT (track 0
+                5: ("stock", 0)}                                            # holds one), an FM Tone
+    if group == "mix3p":                                                    # the same with the heavier VA panel
+        return {1: ("va", "vap"), 2: ("va", "vap"), 3: ("va", "vap"), 4: ("smp", "ONESHOT"), 5: ("stock", 0)}
     if group.startswith("va"):                                              # ep/va: N VA voices of a panel of VA_PANELS
         return {t: ("va", group.rstrip("0123456789")) for t in range(1, 1 + int(group.lstrip("vapxi")))}
     if group == "smpA":
@@ -90,6 +95,9 @@ def install(tracks: dict, rec: list) -> None:
                         f.param(t, slot, w)
                     if kind == "mnmx":
                         f.header(FR.NOTE, t, TOP_NOTE)
+                elif kind == "stock":
+                    f.header(FR.MACHINE, t, k)
+                    f.header(FR.NOTE, t, (48 + 3 * t) << 8)
                 else:
                     f.header(FR.MACHINE, t, SM.TYPE_OF[k])
                     f.sound(t, {**machines.get(1, {}), R.TUN1: R.TUN1_ZERO, **R.smp_words({SM.SAMP_REC: 4})})

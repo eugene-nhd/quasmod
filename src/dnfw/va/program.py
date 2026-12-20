@@ -2170,7 +2170,10 @@ def program(L: Layout, next_sw: int, prefix: str = "va") -> str:
     p.jump("NE", other)
     G.around(p, L.t, L.cost, PP.BUFFERS, lambda: prep(p, L), rests=PP.MNM_SCRATCH + PP.RESTS_OFF,
              rest_blocks=PP.MNM_QUIET_BLOCKS, strikes=PP.MNM_SCRATCH + PP.STRIKES_OFF, steal_at=PP.STEAL_STRIKES,
-             limit=G.LIMIT_PERC, floor=OWN_FLOOR, extra=FLUSH)
+             limit=G.LIMIT, floor=OWN_FLOOR, extra=FLUSH)   # 2026-12-19: LIMIT, not LIMIT_PERC: the VA runs after the
+                                                                # sample voices (smp.asm's tail), whose RESERVE is spent by then
+                                                                # (Eugene: 3 VAs, 2 ONESHOTs, an FM: VA dropouts; emulator: 4 left
+                                                                # out at load 0.78)
     p.ld(8, L.n)
     p.iconst(12, 2)
     p.if_(8, "GE", 12, lambda: p.jump("", full), kind="i")
