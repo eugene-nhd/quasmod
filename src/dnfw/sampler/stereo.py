@@ -196,6 +196,9 @@ REFWHY = HOT_L1 + 0x39C         # 1.0-t963: why stereo notes played mono, cumula
 WHY_SLOT, WHY_ROOM, WHY_BUDGET, WHY_CUTTING = 1, 1 << 8, 1 << 16, 1 << 24     # no slot free; no room for time; the
                                 # block's budget spent; the guard cut voices lately (CUT_AGE < CUT_QUIET)
 HTRACK = HOT_L1 + 0x3A0         # 1.0-t964: the claiming voice's track, while the claim looks for a slot to hand over
+SBLK = HOT_L1 + 0x3A4           # 1.0-t965: [slot] its voice's block (VOICE_BLOCK[VOICE[slot]]), set when the slot is taken
+                                # and at each block's start (program.stereo_rblk_clear), for the wrappers and the hooks
+assert SBLK + 4 * SLOTS <= HOT_L1 + 0x480     # SUM_STATUS
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
 RBLK = DATA_L2 + _O_RBLK         # [slot]: R's block, 32 float32
 LAMP = DATA_L2 + _O_LAMP         # [slot]: L's block as the amp left it (the post-amp ramps, below)
@@ -259,6 +262,12 @@ assert RING_STATE + 16 * SLOTS <= DATA_L2 + DATA_BYTES
 assert DATA_L2 + DATA_BYTES <= 0x200C0000          # the front door's code (dsp.PERC_L2_LOAD)
 
 SAVED = [f"R{r}" for r in range(16)] + ["I0", "I1", "I3", "I4"]
+# 1.0-t965: the registers a stock stage changes, traced in the emulator (builds/wip/stereo-run/p4/regtrace.py: every
+# wrapped call of one stereo voice, each filter type, 291 calls): the calling convention's scratch registers. Of
+# SAVED, these: R0 R1 R2 R4 R8 R12 I4 (and I12 I13 M4 M12 B13 S2, which the wrapper never kept). Every other
+# register came back as it went in. The flags of both elements are kept as L's call left them (in SIMD a stage
+# changes ASTATY: the hook ABI check's SIMD case).
+STAGE_SCRATCH = ("R0", "R1", "R2", "R4", "R8", "R12", "I4")
 STATUS = ("ASTATX", "ASTATY", "STKYX", "STKYY")
 LENGTHS = ("L0", "L1", "L3", "L4")
 # Three independent frames: input snapshot (used twice), stock L return and inline sum hooks.
@@ -482,12 +491,7 @@ def _voice_block_r3(a: _Asm) -> None:
     """R3 = the running slot's voice's block (stock's table). Clobbers R12..R14, I1."""
     a.e(f"R14 = DM({SLOT:#x});")
     a.e("R12 = LSHIFT R14 BY 2;")
-    a.e(f"R13 = {VOICE:#x};")
-    a.e("R13 = R13 + R12;")
-    a.e("I1 = R13;")
-    a.e("R14 = DM(0, I1);", "the slot's voice")
-    a.e("R12 = LSHIFT R14 BY 2;")
-    a.e(f"R13 = {VOICE_BLOCK:#x};")
+    a.e(f"R13 = {SBLK:#x};", "1.0-t965: the slot's voice's block, kept (SBLK)")
     a.e("R13 = R13 + R12;")
     a.e("I1 = R13;")
     a.e("R3 = DM(0, I1);", "the voice's block")
@@ -643,6 +647,22 @@ def program() -> str:
         a.jump("EQ", f"wr_st_bypass{k}")
         a.e("R0 = PASS R4;", "a free slot's entry is 0: R4 = 0 matches none")
         a.jump("EQ", f"wr_st_bypass{k}")
+        # 1.0-t965: R4's voice, (R4 - the table's base) / its stride (a multiply by 2^20 / stride rounded up, exact for
+        # a column), and its STMASK bit: clear, the voice holds no slot (a slot's L column is always its voice's, and
+        # STMASK has its bit while it does). Any other R4 gives some bit or none; the compares below decide.
+        _b, _st = STAGES[k][2], STAGES[k][3]
+        a.e(f"DM({SAVE_IN + 4:#x}) = R1;")
+        a.e(f"R0 = {_b:#x};")
+        a.e("R0 = R4 - R0;")
+        a.e(f"R1 = {-(-(1 << 20) // _st):#x};", f"2^20 / {_st:#x}, up")
+        a.e("R0 = R0 * R1 (SSI);")
+        a.e("R0 = LSHIFT R0 BY -20;", "the voice")
+        a.e("R1 = 1;")
+        a.e("R1 = LSHIFT R1 BY R0;")
+        a.e(f"R0 = DM({STMASK:#x});")
+        a.e("R0 = R0 AND R1;")
+        a.e(f"R1 = DM({SAVE_IN + 4:#x});")
+        a.jump("EQ", f"wr_st_bypass{k}")
         for s_ in range(SLOTS):
             # the slot's voice's L column in this call's table (0 for a free slot)
             a.e(f"R0 = DM({laddr(s_, tab):#x});")
@@ -721,7 +741,8 @@ def program() -> str:
     _push_and_go(a, CURTL)
     a.label("wr_st_gl")
     a.e(f"I7 = DM({SAVE_I7:#x});", "the copies off")
-    a.save(SAVE_OUT)
+    a.save(SAVE_OUT, live=STAGE_SCRATCH)        # 1.0-t965: what L's call can have changed; the rest is SAVE_IN's
+    a.status(SAVE_OUT, ("ASTATY", "STKYY"))       # and the second element's flags (a stage run in SIMD sets them)
     _flag(a, 3, "wr_st_notcomb")
     a.jump("", "wr_st_after")                      # the comb: no R call
     a.label("wr_st_notcomb")
@@ -769,7 +790,7 @@ def program() -> str:
         a.e("DM(I1, M6) = R0;")
     _loop(a, "wr_st_ones", BLOCK, ones)
     a.label("wr_st_out")
-    a.restore(SAVE_OUT)
+    _restore_out(a)
     a.e("I12 = DM(-1, I6);", "back to the body: the routine's own return")
     a.e("JUMP (M14, I12) (DB);")
     a.e("I7 = I6;")
@@ -783,6 +804,22 @@ def program() -> str:
     _sum_hooks(a)
     a.lines += [".wr_stereo..end:"]
     return "\n".join(a.lines) + "\n"
+
+
+def _restore_out(a: _Asm) -> None:
+    """1.0-t965: the registers as L's call left them. A stage changes only STAGE_SCRATCH (and flags), so those come
+    from SAVE_OUT and every other register from SAVE_IN, its value at L's call (the stage kept it); then both
+    elements' flags as L's call left them and the core mode, as restore(SAVE_OUT) did (the hook ABI check, SIMD
+    case: a stage changes ASTATY too)."""
+    for k, reg in enumerate(SAVED):
+        if k not in (0, 16):
+            a.e(f"{reg} = DM({(SAVE_OUT if reg in STAGE_SCRATCH else SAVE_IN) + 4 * k:#x});")
+    for k, reg in enumerate(LENGTHS, 5):
+        src = SAVE_OUT if "I" + reg[1:] in STAGE_SCRATCH else SAVE_IN
+        a.e(f"{reg} = DM({frame_status(src) + 4 * k:#x});")
+    a.status(SAVE_OUT, STATUS, restore=True)
+    a.e(f"R0 = DM({SAVE_OUT:#x});")
+    a.restore_mode(SAVE_OUT)
 
 
 def _slot_base(a: _Asm, base: int, i: int, shift: int = 10) -> None:
@@ -802,12 +839,7 @@ def _rblk_to_i3(a: _Asm) -> None:
 
 def _voice_block_i4(a: _Asm, sl: int) -> None:
     """I4 = slot SL's voice's block (stock's table). Clobbers R0, R12..R14."""
-    a.e(f"R14 = DM({VOICE + 4 * sl:#x});", "the voice")
-    a.e("R12 = LSHIFT R14 BY 2;")
-    a.e(f"R13 = {VOICE_BLOCK:#x};")
-    a.e("R13 = R13 + R12;")
-    a.e("I4 = R13;")
-    a.e("R0 = DM(0, I4);")
+    a.e(f"R0 = DM({SBLK + 4 * sl:#x});", "1.0-t965: the slot's voice's block, kept (SBLK)")
     a.e("I4 = R0;", "the voice's block")
 
 
@@ -865,12 +897,7 @@ def _scale_hook(a: _Asm, name: str, site: int, const: int, where: str) -> None:
         a.e(f"R0 = DM({laddr(sl, 0):#x});")
         a.e("R0 = PASS R0;")
         a.jump("EQ", f"{name}_n{sl}")
-        a.e(f"R14 = DM({VOICE + 4 * sl:#x});")
-        a.e("R12 = LSHIFT R14 BY 2;")
-        a.e(f"R13 = {VOICE_BLOCK:#x};")
-        a.e("R13 = R13 + R12;")
-        a.e("I1 = R13;")
-        a.e("R0 = DM(0, I1);")
+        a.e(f"R0 = DM({SBLK + 4 * sl:#x});", "1.0-t965: the slot's voice's block, kept (SBLK)")
         a.e("COMP(R0, R2);")
         a.jump("NE", f"{name}_n{sl}")
         a.e(f"R0 = {RBLK + 4 * BLOCK * sl:#x};")
@@ -917,12 +944,7 @@ def _pan_hook(a: _Asm) -> None:
         a.e(f"R0 = DM({laddr(sl, 0):#x});")
         a.e("R0 = PASS R0;")
         a.jump("EQ", f"wr_st_pn_next{sl}")
-        a.e(f"R14 = DM({VOICE + 4 * sl:#x});", "the voice")
-        a.e("R12 = LSHIFT R14 BY 2;")
-        a.e(f"R13 = {VOICE_BLOCK:#x};")
-        a.e("R13 = R13 + R12;")
-        a.e("I4 = R13;")
-        a.e("R0 = DM(0, I4);")
+        a.e(f"R0 = DM({SBLK + 4 * sl:#x});", "1.0-t965: the slot's voice's block, kept (SBLK)")
         a.e("I4 = R0;", "the voice's block: the second ramp")
         a.e(f"R0 = {LAMP + 4 * BLOCK * sl:#x};")
         a.e("I1 = R0;", "L as the amp left it")

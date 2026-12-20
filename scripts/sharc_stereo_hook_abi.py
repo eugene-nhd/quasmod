@@ -42,6 +42,17 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
                 runner.state.status_stack.append(tuple(fx.Const(value) for value in previous))
         for address, value in words.items():
             voice.poke(runner.state, address, value)
+        # 1.0-t965: what a claim leaves beside a slot's columns, derived from the slots set up here: STMASK has
+        # the bit of each slot's voice, SBLK[slot] its voice's block (VOICE_BLOCK[VOICE[slot]])
+        mask = 0
+        for slot in range(st.SLOTS):
+            v = voice.word(runner.state, st.VOICE + 4 * slot) or 0
+            if v < 16 and any(voice.word(runner.state, st.laddr(slot, t)) for t in range(len(st.TABLES))):
+                mask |= 1 << v
+            if v < 16:
+                voice.poke(runner.state, st.SBLK + 4 * slot, voice.word(runner.state, st.VOICE_BLOCK + 4 * v) or 0)
+        if st.STMASK not in words:
+            voice.poke(runner.state, st.STMASK, mask)
         return runner
 
     def read(runner, names):

@@ -4130,6 +4130,17 @@ def _assign(p: Prog, L: Layout) -> None:
         p.ld(9, L.C["t"])
         _slot_pointer(p, ST.VOICE, 4, 2)
         p.sti(0, 2, 9)
+        p.lsh(1, 9, 2)                        # 1.0-t965: its voice's block (SBLK) and a silent R block
+        p.iconst(12, ST.VOICE_BLOCK)
+        p.iop(1, 12, "+", 1)
+        p.seti(1, 1)
+        p.ldi(1, 0, 1)
+        _slot_pointer(p, ST.SBLK, 4, 2)
+        p.sti(0, 2, 1)
+        _slot_pointer(p, ST.RBLK, 4 * ST.BLOCK, 2)
+        p.iconst(1, 0)
+        p.loop(ST.STCTR, ST.BLOCK, lambda: p.stpost(2, 1))
+        p.ld(9, L.C["t"])
         _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
         for base, stride in ST.TABLES:
             p.iconst(12, stride)
@@ -4196,9 +4207,20 @@ def stereo_rblk_clear(p: Prog) -> None:
 
     def clear():
         rloud(p)
-        p.iconst(12, ST.RBLK)
-        p.seti(2, 12)
-        p.loop(ST.STCTR, ST.SLOTS * 32, lambda: (p.iconst(0, 0), p.stpost(2, 0)))
+        for sl in range(ST.SLOTS):               # 1.0-t965: the slots in use only (a slot's block is zeroed
+            def used(sl=sl):                     # when it is taken too: _assign)
+                p.ld(0, ST.VOICE + 4 * sl)       # its voice's block, kept for the wrappers and hooks (SBLK)
+                p.lsh(0, 0, 2)
+                p.iconst(12, ST.VOICE_BLOCK)
+                p.iop(12, 12, "+", 0)
+                p.seti(2, 12)
+                p.ldi(0, 0, 2)
+                p.st(ST.SBLK + 4 * sl, 0)
+                p.iconst(12, ST.RBLK + 4 * ST.BLOCK * sl)
+                p.seti(2, 12)
+                p.loop(ST.STCTR, ST.BLOCK, lambda: (p.iconst(0, 0), p.stpost(2, 0)))
+            p.ld(0, ST.laddr(sl, 0))
+            p.ifz(0, "NE", used)
     p.ld(0, ST.ANY)
     p.ifz(0, "NE", clear)
 
