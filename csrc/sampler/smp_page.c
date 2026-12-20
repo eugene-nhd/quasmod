@@ -651,6 +651,56 @@ void smp_knob_page(void *view, void *c, const unsigned short *ids, const char *c
     }
 }
 
+/* v0.45: the pages of a machine with a wr_mach_t (De-Pattern's FASCIA, RIFT's ORGAN; ep/va: the VA
+ * synth, dnfw.va.machines; page.c sends such a track here): the Elektron grid of smp_knob_page, eight
+ * cells at the DT2's centres, each its label under it. A continuous control is the knob; a choice its
+ * option's name in a box. A p-locked control's cell is inverted as stock lights it (cell(), above),
+ * and with SYN held each label is the value, as the header's formatter writes it (fmt.c). */
+void fsc_page_draw(void *view, void *c, int page, int kind)
+{
+    const wr_mach_t *M = wr_mach_kind(kind);
+    if (!M)
+        return;
+    for (int i = 0; i < 8; i++) {
+        int j = M->place ? M->place[8 * page + i] : 8 * page + i;   /* ep/va: -1 an empty place */
+        if (j < 0)
+            continue;
+        if (j >= M->n)
+            break;
+        u32 id = M->rid[j];
+        int x = CELL_X(i & 3), y = i < 4 ? TOP_Y : BOT_Y;
+        int top, v = value(view, id, &top), n = M->choices[j], o = 0;
+        if (n) {                                /* a choice: its name in a box, as the DT2's */
+            int k = top == 127 ? v : (v * 254 + top) / (2 * top), cx = x + 12;
+            o = (k * n) >> 7;
+            if (o > n - 1)
+                o = n - 1;
+            box(c, cx - 11, y + 3, cx + 11, y + 13, 0);
+            LABEL(c, cx, y + 6, "%.4s", M->choice_box[M->choice_at[j] + o]);
+        } else {
+            if (top != M->top[j]) {             /* a part of its record's range (the VA's tunes) */
+                v += (RECORD(id)[2] >> 8) - M->lo[j];
+                top = M->top[j];
+                v = v < 0 ? 0 : v > top ? top : v;
+            }
+            w_knob_at(c, x, y, v, top, 0);
+        }
+        if (smp_values_held() && n)             /* SYN held: a choice's short name (the header */
+            LABEL(c, x + 12, y - 7, "%.4s", M->choice_box[M->choice_at[j] + o]);   /* has it whole) */
+        else if (smp_values_held()) {           /* SYN held: the value (O14) */
+            char vb[32];
+            u8 flag;
+            vb[0] = 0;
+            ((void (*)(int, char *))RECORD_FMT(id))(GET_VALUE(view, id, &flag), vb);
+            vb[6] = 0;
+            LABEL(c, x + 12, y - 7, "%s", vb);
+        } else
+            LABEL(c, x + 12, y - 7, "%.5s", NAME_SHORT(id));
+        if (locked(view, id))
+            invert(c, x - 1, y - 8, x + 24, y + 19);
+    }
+}
+
 /* the waveform strip: the slot's sound, peak per column, from X0 across SRC_WAVE_COLUMNS at
  * CY; 0 drawn if the slot is off or empty (a flat dotted line) */
 #define SRC_WAVE_COLUMNS 96

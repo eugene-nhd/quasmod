@@ -29,7 +29,7 @@ TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
 RETIRED_TYPE, RETIRED_AS = 17, TYPE_OF["ONESHOT"]
 # quasmod 1.0 (Eugene, 2026-12-17): the Monomachine machines are out too. Their old types (6, 7, 14..16, 18..20,
 # 22..26) load as a ONESHOT with no sample, as FLEX's does (hooks.S smp_load_type tests RETIRED_MASK)
-RETIRED_MNM = (6, 7, 14, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26)
+RETIRED_MNM = (6, 7, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26)   # ep/va: not 18, the VA's (dnfw.va.machines.TYPE)
 RETIRED_MD = 5                            # and the Machinedrum's (PERC's type): out of MACHINE SEL, loads as a ONESHOT
 RETIRED_FX = 21                         # quasmod 1.0: the FX machine (dnfw.mfx.fxmachine), with the effects and routing
 RETIRED_TYPES = (RETIRED_MD, RETIRED_TYPE, *RETIRED_MNM, RETIRED_FX)

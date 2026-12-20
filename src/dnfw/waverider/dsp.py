@@ -237,6 +237,18 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # 0.648-t18: mfx2e.asm (wr_m2e_eqs, MNM DLY's EQ and SRR: dnfw.mfx2.program.eqs_program), a leaf subroutine of
 # mfx2.asm's (whose span had 1,182 bytes left), right after PERC's span: in 0x200e4000..0x200ea000, where the sample
 # machines' code ran on units v0.59..v0.73, below _check_l2's ceiling
+# ep/va: the VA synth (type 18, dnfw.va.program, va.asm), a program of its own as De-Pattern's FASCIA was
+# (54e78434): smp.asm's tail jumps to it, it jumps on to the shared tail at PING_SW. quasmod: its code in the free
+# 80 KB after the sample machines' span (0x200d2000..0x200e6000, above); its 16 slots' state in the free L2 below the
+# Machinedrum's old state (where FASCIA's voices 0..7 were); the block's scratch in L1, P-I's (they are out) and on to
+# REGION's end (ping.asm's zeros)
+VA_L2_LOAD = SMP_L2_LOAD + SMP_L2_SPAN         # 0x200d2000
+VA_L2_SPAN = 0xA000                            # 40 KB, to 0x200dc000
+VA_SW = 0xB80000 + (VA_L2_LOAD - 0x20000000) // 2
+VA_STATE_L2 = 0x20098400                       # 16 x 512 bytes, then the guard's cost words and the loop's index
+VA_STATE_BYTES = 0x2080
+VA_SCRATCH_DM = PI_SCRATCH_DM                  # 0x2e6400: the P-I machines' (out in quasmod) and on to REGION's end
+assert VA_L2_LOAD + VA_L2_SPAN <= 0x200E6000
 MFX2E_L2_LOAD = 0x200E6000                   # (quasmod step 4: the effects are out; kept as it was, not emitted)
 MFX2E_L2_SPAN = 0x1000
 MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
@@ -290,11 +302,16 @@ LOOKUP16_DM = 0x2DEE04                       # 16 words; 0x2dee00 is the [-1] gu
 from ..mnm import machines as _mnm_types    # noqa: E402
 from ..sampler import machines as _smp_types
 from ..mfx import fxmachine as _fxm           # noqa: E402
-MACHINE_TYPES = max(16, max(_mnm_types.TYPES, default=0) + 1, max(_smp_types.TYPES) + 1, _fxm.FX_TYPE + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
+from ..va import machines as _va_types  # noqa: E402
+MACHINE_TYPES = max(16, max(_mnm_types.TYPES, default=0) + 1, max(_smp_types.TYPES) + 1, _fxm.FX_TYPE + 1, _va_types.TYPE + 1)   # v0.26: 17 with a Monomachine machine at 16; v0.59: 21, FM+ at 18..20
 SMP_ENGINE_SLOT = 5                          # the engine slot the sample machines borrow
 SMP_TYPES = _smp_types.TYPES                 # ONESHOT WERP STRETCH REPITCH GRID SLICE (v0.19); v0.44..v0.634 BOUNCE/FLEX (17)
 ENGINES = {5: "PERC", 8: "ONESHOT", 12: "GRID"}   # types with an engine of ours
 MNM_TYPES = _mnm_types.TYPES                 # v0.26: the Monomachine machines (PERC's voice, so PERC's slot)
+# ep/va: the VA synth (type 18) borrows PERC's engine slot too, so the stock code takes the one
+# proven path (a zero lookup word is FM Tone's engine, on the VA's records); its own program, va.asm,
+# chained after smp.asm, renders it
+VA_TYPES = (_va_types.TYPE,)
 
 # v0.632, the Monomachine effects in the filter slot (dnfw.mfx, docs/mfx.md): the frame's filter
 # type indexes a stock map to the DSP's filter number unmasked (sw 0x1c2c43, after `I5 = 0x25d728`
@@ -338,7 +355,7 @@ def lookup16() -> bytes:
     the frame's own type word; one whose machine has no renderer yet stays silent on that
     slot. Any other type reads 0 (FM Tone), as stock answers 5-7."""
     table = [t if t < 5 or t in ENGINES and t < 8 else
-             SMP_ENGINE_SLOT if t in SMP_TYPES or t in MNM_TYPES or t == _fxm.FX_TYPE else 0
+             SMP_ENGINE_SLOT if t in SMP_TYPES or t in MNM_TYPES or t == _fxm.FX_TYPE or t in VA_TYPES else 0
              for t in range(MACHINE_TYPES)]   # v0.640: FX on PERC's slot, which renders nothing for it
     return struct.pack(f"<{1 + MACHINE_TYPES}I", 0, *table)
 
@@ -367,7 +384,7 @@ def objects() -> dict[str, bytes]:
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "ping",
-                         "pvmix", "pvmix_jump", "lp0", "l1", "pb0_jump")}   # quasmod 1.0: no effects (mfx2*) and no filter map
+                         "pvmix", "pvmix_jump", "lp0", "l1", "pb0_jump", "va")}   # quasmod 1.0: no effects (mfx2*) and no filter map
 
 
 def pvmix_object() -> bytes:
@@ -563,7 +580,8 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
     for what, name, at, span in (("perc.asm (wr_perc), in L2", "perc", PERC_L2_LOAD, PERC_L2_SPAN),
                                  ("smp.asm (wr_smp), in L2", "smp", SMP_L2_LOAD, SMP_L2_SPAN),
                                  ("lp0.asm (lp0_cmd, the fast link's receiver), in L2", "lp0", LP0_L2_LOAD, LP0_L2_SPAN),
-                                 ("l1.asm (l1_cmd, the second link's request task), in L2", "l1", L1_L2_LOAD, L1_L2_SPAN)):
+                                 ("l1.asm (l1_cmd, the second link's request task), in L2", "l1", L1_L2_LOAD, L1_L2_SPAN),
+                                 ("va.asm (wr_va), in L2 (ep/va)", "va", VA_L2_LOAD, VA_L2_SPAN)):
         code = obj[name]
         if name == "smp":                       # v0.25: wr_pvmix in the span's last 1 KB
             room = PVMIX_L2_LOAD - at
@@ -579,6 +597,7 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         if span - len(code) < 64:
             raise DspError(f"{name}.asm ({len(code)} bytes) leaves fewer than 64 bytes of its L2 span")
         out.append((what, at, code + bytes(span - len(code))))
+    out.append(("the VA synth's 16 slots, in L2 (zeros; ep/va)", VA_STATE_L2, bytes(VA_STATE_BYTES)))
     # v0.32: the voices' working state (zeros)
     # quasmod 1.0: no Machinedrum voices or DPRO tables; the scratch keeps the voice order the sample machines read
     out.append(("the front door's scratch and the voice order, in L2 (zeros; v0.32)", MNM_SCRATCH_L2,

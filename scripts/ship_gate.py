@@ -61,6 +61,11 @@ failure:
    interrupt no longer delivered, or audio frames overrunning their budget fail a seed.
 6s. **parameter slides** (`emu_slides.py`, the build and stock 1.11): a slide's ramp exact per
    frame and landing on the locks; SLIDE off and every lock table identical to stock's.
+   ep/va: the VA synth's continuous controls slide onto the lock (one on FM Tone's slot 58), a choice steps.
+6f. **the VA synth** (ep/va, `emu_waverider_menu.py`, dnfw.va.machines): MACHINE SEL's commit to it
+   writes its defaults, and TRK + CLEAR brings them back; its five pages drawn (labels, knobs,
+   choice boxes); a p-locked control lit as stock lights one (a WaveTone and an FM Tone record); SYN
+   held shows its values; each of its 40 records named for the LFO list.
 7. **unit tests** (`pytest -m "not slow"` on the safety, mod, PERC and filter tests; v0.38: on
    both cores, pytest-xdist `-n 2 --dist load`, the same tests and the same pass line).
 
@@ -199,7 +204,8 @@ TESTS = ["test/test_safety.py", "test/test_mods_list.py", "test/test_mods_platfo
          "test/test_ddrw_dispatch.py",
          "test/test_mnmchain.py",
          "test/test_mfx2_tracks.py",                        # v0.640: one effect a track, ROUTE AUDIO TO, FX machine
-         "test/test_route_layout.py"]                       # v0.640: the routing screen's layout (native build)                           # v0.637: MNM FILT and MNM DLY (dnfw.mfx2.mnmchain)                      # v0.637: DDRW's own host (TIME, BR)
+         "test/test_route_layout.py",
+         "test/test_va_coldfire.py"]                       # v0.640: the routing screen's layout (native build)                           # v0.637: MNM FILT and MNM DLY (dnfw.mfx2.mnmchain)                      # v0.637: DDRW's own host (TIME, BR)
 # v0.647: item regressions remain part of the future exact-file gate.
 TESTS += [
     "test/test_bug03_lock_delta.py",
@@ -389,6 +395,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("stfmt", "stereo format 2 (ColdFire)"),
        ("question", "stock questions and held keys (ColdFire)"),
        ("mnmdefaults", "Monomachine start values (ColdFire)"),
+       ("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)"),
        ("alloc", "GRID allocate slice locks (ColdFire)"),
        ("multisel", "multi-select delete (ColdFire)"),
        ("unused", "SELECT UNUSED (ColdFire)"),
@@ -1223,7 +1230,8 @@ def main() -> int:
         # (scripts/emu_waverider_menu.py's link16 step)
         from dnfw.mods import waverider as W        # noqa: PLC0415
         lay = W.SPEC.get("layout", {})
-        snap = ROOT.parent / "digikit/out/snapshots/dn2-1.11/ui800M-v014.snap"
+        # ep/va: DNFW_GATE_UI_SNAP names another UI snapshot (worktrees side by side share ../digikit's links)
+        snap = pathlib.Path(os.environ.get("DNFW_GATE_UI_SNAP") or ROOT.parent / "digikit/out/snapshots/dn2-1.11/ui800M-v014.snap")
         EMU_ENV = {"DT2_MAIN_IMG": str(pathlib.Path(os.environ["DT2_SECTIONS"]) / "section_3_MAIN_OS.bin"),
                    "DNFW_EMU_FLAGS": '{"weakptr": false}',
                    "DNFW_LOWTRAP": "1"}   # v0.46: every emulator step traps wild reads (emulib/lowtrap.py)
@@ -2506,8 +2514,8 @@ def main() -> int:
             st = ["wait:2", "png:stock"]
             for ty in MMx.TYPES:
                 st += [f"poke:{snd0 + 0xDE:#x}:{ty:02x}", "wait:20", f"png:m{ty}"]
-            wslot = PMx.PARAMS[3][1]             # DPRO-WAVE's WPRS: the fourth place
-            st += [f"poke:{snd0 + 0xDE:#x}:{MMx.TYPES[MMx.NAMES.index('DPRO-WAVE')]:02x}",
+            wslot = PMx.PARAMS[2][1]             # SID's PWRS: the third place (ep/va: DPRO-WAVE is out)
+            st += [f"poke:{snd0 + 0xDE:#x}:{MMx.TYPES[0]:02x}",
                    f"poke:{snd0 + 0x14 + 2 * wslot:#x}:0000", "wait:4"]
             st += [f"call:{lay['smp_quant']:#x}:sound0:{wslot}:0x100"] * 4
             # v0.60 (zuzsw, Thos Grol on v0.59): the page each Monomachine type gets from the
@@ -2530,11 +2538,11 @@ def main() -> int:
                     shots = {n: pathlib.Path(r["screens"][n]).read_bytes() for n in r["screens"]}
                     pages = [shots[f"m{ty}"] for ty in MMx.TYPES]
                     d0 = [c["d0"] for c in r["direct_calls"]]
-                    top = PMx.PARAMS[3][3]
+                    top = PMx.PARAMS[2][3]
                     on = (95 * 2 * top + 127) // 254 << 8
                     facts = {"each machine its own page, none the stock grid":
                              len(set(pages)) == len(pages) and shots["stock"] not in pages,
-                             "WPRS: three detents keep OFF, the fourth gives ON": d0[:4] == [0, 0, 0, on],
+                             "PWRS: three detents keep OFF, the fourth gives ON": d0[:4] == [0, 0, 0, on],
                              "each Monomachine type its own page record (FM+ included, v0.60)":
                              d0[4:] == [mdesc + 44 * k for k in range(len(MMx.TYPES))]}
                     good = all(facts.values())
@@ -2707,7 +2715,7 @@ def main() -> int:
             snd0 = kit + 52
             clock, memcpy = 0x4058E8D4, 0x40134490
             ptch, other = PMf.PARAMS[0][1], PMf.PARAMS[2][1]
-            wprs, wlo, wtop = PMf.PARAMS[3][1], PMf.PARAMS[3][2], PMf.PARAMS[3][3]
+            wprs, wlo, wtop = PMf.PARAMS[2][1], PMf.PARAMS[2][2], PMf.PARAMS[2][3]   # ep/va: SID's PWRS (DPRO-WAVE is out)
             w_on = wlo + (95 * 2 * wtop + 127) // 254
             w_off = wlo + (31 * 2 * wtop + 127) // 254
             dwave = dict(zip(MMf.NAMES, MMf.TYPES)).get("DPRO-WAVE")   # quasmod 1.0: None (its cases left out)
@@ -2718,6 +2726,8 @@ def main() -> int:
             rid = {sl: r for r, sl, _lo, _t in PMf.PARAMS}
             rid[play] = SMf.PLAY_REC
             lfo_rec, lfo_slot = 94, 60                # v0.33: an LFO record (stock's, LFO3's first)
+            from dnfw.va import machines as FSf       # noqa: PLC0415  (ep/va: the VA synth, type 18)
+            frid = {sl: r for r, sl, _lo, _t in FSf.SLOTS.values()}
 
             def fcase(ty, slot, old, held, knob, fresh, value, filt=0, a_old=None):
                 s = [f"poke:{snd0 + 0xDE:#x}:{ty:02x}", f"poke:{snd0 + 0xDF:#x}:{filt & 0xFF:02x}",
@@ -2729,7 +2739,7 @@ def main() -> int:
                      f"poke:{lay['smp_knob_d']:#x}:{knob & 0xFFFFFFFF:08x}"]
                 s += [f"call:{memcpy:#x}:{lay['smp_knob_at']:#x}:{clock:#x}:4"] if fresh else \
                      [f"poke:{lay['smp_knob_at']:#x}:80000000"]   # (half the clock away: stale)
-                r = lfo_rec if slot == lfo_slot else rid[slot]       # (the setter passes the record: v0.33 reads it)
+                r = lfo_rec if slot == lfo_slot else frid[slot] if ty == FSf.TYPE else rid[slot]       # (the setter passes the record: v0.33 reads it)
                 s += [f"call:{lay['smp_quant']:#x}:sound0:{slot}:{value:#x}:{r}"]
                 if a_old is not None:                # A, read back (0x40116018 returns the long at its arg + 12)
                     a_at = snd0 + 20 + 2 * rec_slot(45)
@@ -2791,8 +2801,8 @@ def main() -> int:
                       (1, rec_slot(46), 0x2000, 1, per(46), True, 0x2100, P2f.CHORUS), travel(0x20, per(46), 46)),
                      ("v0.640: CHORUS, FUNC + A (stock: the envelope's delay, record 44): the delay stays",
                       (1, rec_slot(44), 0x1000, 1, per(45), True, 0x7F00, P2f.CHORUS, 0x1000), 0x1000),
-                     ("DPRO WAVE's WPRS, right: the next choice in one click", (dwave, wprs, w_off << 8, 1, 1, True, 0x0000), w_on << 8),
-                     ("DPRO WAVE's WPRS, left: back in one click", (dwave, wprs, w_on << 8, 1, -1, True, 0x7F00), w_off << 8),
+                     ("SID's PWRS, right: the next choice in one click", (dwave, wprs, w_off << 8, 1, 1, True, 0x0000), w_on << 8),
+                     ("SID's PWRS, left: back in one click", (dwave, wprs, w_on << 8, 1, -1, True, 0x7F00), w_off << 8),
                      ("ONESHOT's PLAY, right: the next mode in one click", (8, play, p_from << 8, 1, 1, True, 0x0000), p_to << 8),
                      ("no FUNC: as it is", (5, other, 0x2000, 0, 1, True, 0x2100), 0x2100),
                      ("a stale knob: as it is", (5, other, 0x2000, 1, 1, False, 0x2100), 0x2100),
@@ -2800,6 +2810,43 @@ def main() -> int:
                      ("v0.33: an LFO control on PERC: stock's FUNC jump kept", (5, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000),
                      ("v0.33: an LFO control on a Monomachine track: stock's", (dwave, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000),
                      ("v0.33: an LFO control on ONESHOT: stock's", (8, lfo_slot, 0x2000, 1, 1, True, 0x4000), 0x4000)]
+            # ep/va: the VA synth (as De-Pattern's FASCIA). With FUNC, a choice steps one a click (WAV1
+            # right, ENV2's DST left), a knob goes by the quarters of its travel, a tune by octaves inside
+            # -24..+24; without FUNC each choice takes four detents, up from its first option and down
+            # from its last (three keep it, the fourth moves it), a jump lands in the choice it reaches,
+            # and a tune stops at +-24
+            fsl = {c: FSf.SLOTS[c][1] for c in FSf.CONTROLS}
+            frep = FSf.rep_word
+            ft = FSf.TYPE
+            q_l, q_f = per(FSf.SLOTS["LEV1"][0]), per(FSf.SLOTS["SNC"][0])
+            cases += [("the VA's WAV1, FUNC right: the next choice in one click",
+                       (ft, fsl["WAV1"], frep("WAV1", 0), 1, 1, True, 0x0000), frep("WAV1", 1)),
+                      ("the VA's DST (ENV2), FUNC left: back one choice in one click",
+                       (ft, fsl["DST2"], frep("DST2", len(FSf.CHOICES["DST2"]) - 1), 1, -1, True, 0x7F00),
+                       frep("DST2", len(FSf.CHOICES["DST2"]) - 2)),
+                      ("the VA's LEV1 (a knob), FUNC, a quarter's travel: the next quarter",
+                       (ft, fsl["LEV1"], 0x2000, 1, q_l, True, 0x7F00), travel(0x20, q_l, FSf.SLOTS["LEV1"][0])),
+                      ("the VA's SNC (FM Tone's record), FUNC, a quarter's travel: the next quarter",
+                       (ft, fsl["SNC"], 0x2000, 1, q_f, True, 0x7F00), travel(0x20, q_f, FSf.SLOTS["SNC"][0])),
+                      ("the VA's TUN1, FUNC right: an octave up", (ft, fsl["TUN1"], 0x4000, 1, 1, True, 0x4100), 0x4C00),
+                      ("the VA's TUN1, FUNC right from +20: held at +24", (ft, fsl["TUN1"], 0x5400, 1, 1, True, 0x5500), 0x5800),
+                      ("the VA's TUN2, FUNC left: an octave down", (ft, fsl["TUN2"], 0x4000, 1, -1, True, 0x3F00), 0x3400),
+                      ("the VA's TUN1 without FUNC: as it is", (ft, fsl["TUN1"], 0x4000, 0, 1, True, 0x4100), 0x4100),
+                      ("the VA's TUN1 past +24: held", (ft, fsl["TUN1"], 0x5800, 0, 1, True, 0x5900), 0x5800),
+                      ("the VA's TUN2 past -24: held", (ft, fsl["TUN2"], 0x2800, 0, -1, True, 0x2700), 0x2800)]
+            for c in (c for c in FSf.CONTROLS if FSf.is_choice(c)):
+                n = len(FSf.CHOICES[c])
+                lo_w, hi_w = frep(c, 0), frep(c, n - 1)
+                for k in range(4):
+                    cases.append((f"the VA's {c} up, detent {k + 1} of 4", (ft, fsl[c], lo_w, 0, 1, True, lo_w + 0x100),
+                                  frep(c, 1) if k == 3 else lo_w))
+                for k in range(4):
+                    cases.append((f"the VA's {c} down, detent {k + 1} of 4", (ft, fsl[c], hi_w, 0, -1, True, hi_w - 0x100),
+                                  frep(c, n - 2) if k == 3 else hi_w))
+                # (on a record of a few steps every move is a small one: there a jump is a write with no
+                # knob turned just before it, a MIDI CC's)
+                cases.append((f"the VA's {c}: a jump lands in the choice it reaches",
+                              (ft, fsl[c], lo_w, 0, 1, FSf.SLOTS[c][3] > 8, frep(c, n - 1) & 0xFF00), frep(c, n - 1)))
             cases = [c for c in cases if c[1][0] is not None]      # quasmod 1.0: no DPRO WAVE, no cases of it
             fs = ["wait:3"]
             for _n, args, _w in cases:
@@ -3220,6 +3267,158 @@ def main() -> int:
                 return good, ("MACHINE SEL to SID: its eight controls at its own start (PULS, PW at the middle)"
                               if good else why)
             later("mnmdefaults", "Monomachine start values (ColdFire)", "Monomachine start values (ColdFire)", [o_cmd, sorted(EMU_ENV.items())], o_body)
+
+        # 6f. ep/va: the VA synth (type 18, dnfw.va.machines), De-Pattern's FASCIA and ORGAN steps on its
+        # table. The snapshot booted on v0.14, so its MACHINE SEL list is v0.14's (the list is copied at
+        # boot; 6o's reason): a real MACHINE SEL first (ONESHOT to the next sample machine, its commit's
+        # arguments kept), then that commit (rec.c smp_machine_commit) called for track 1 to the VA: track 1
+        # is the VA and its 40 controls hold their DEFAULTS. NO: its six pages, each its own and none the
+        # stock grid (pngs p0..p4), the sixth page key back at the first. A p-lock on step 1 of LEV1
+        # (WaveTone's record) and FIN1 (FM Tone's 208, slot 58): with [TRIG 1] held their two cells are
+        # inverted, no other changes. SYN held: values for labels. The LFO list: each record named as its
+        # control, and offered (but NO_LFO's three). TRK + CLEAR: the machine's defaults come back
+        if "smp_machine_commit" in lay and "wr_lfo_mask" in lay:
+            from dnfw.va import machines as FSg          # noqa: PLC0415
+            kit = 0x4210C08C
+            snd0 = kit + 52
+            tyg = snd0 + 0xDE
+            tb0 = 0x4121898C + 97872                     # pattern 0's lock table (6i2's)
+            recs = 0x401F7F94
+            hard, dust = FSg.SLOTS["LEV1"][1], FSg.SLOTS["FIN1"][1]
+            lk_hard, lk_dust = 0x7F00, 0x7F00
+            cm = lay["smp_machine_commit"]
+            gs = [f"wait:3,poke:{tyg:#x}:01", "wait:4", "tap:2", "wait:10", "png:wt",
+                  f"poke:{tyg:#x}:08", f"poke:{snd0 + 20 + 2 * 43:#x}:0500", "wait:4", "tap:2", "wait:6",
+                  "func-src", "wait:20", "down", "wait:4", "yes", "wait:20",
+                  f"call:{cm:#x}:arg1@{cm:#x}:0:{FSg.TYPE}:arg4@{cm:#x}:arg5@{cm:#x}", "wait:10", "types"]
+            gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
+            npg = len(FSg.PAGES)
+            gs += ["no", "wait:10", "png:p0"]
+            for pg in range(1, npg):
+                gs += ["tap:2:0.3", "wait:10", f"png:p{pg}"]   # (a short press: the page; a longer one shows values)
+            gs += ["tap:2:0.3", "wait:10", "png:r0"]
+            # (as stock p-locks: RECORD on (grid recording), a trig placed on step 1, the locks
+            # written into the playing pattern's table, then [TRIG 1] held; emu_slides' way)
+            gs += ["tap:19", "wait:10", "tap:25", "wait:10", "mem:0x42c5a9a0:4",
+                   f"poke:{tb0 + 20640:#x}:" + "ff" * (101 * 16),
+                   f"poke:{tb0 + 258 * 78:#x}:{hard:02x}00{lk_hard:04x}" + "ffff" * 127,
+                   f"poke:{tb0 + 258 * 79:#x}:{dust:02x}00{lk_dust:04x}" + "ffff" * 127,
+                   f"poke:{tb0 + 20640 + hard:#x}:4e", f"poke:{tb0 + 20640 + dust:#x}:4f",
+                   "wait:4", "png:r1", "press:25", "wait:10", "png:l0", "release:25", "wait:10",
+                   "tap:19", "wait:10", "png:r2", "press:2", "wait:30", "png:v0", "release:2", "wait:10"]
+            named = [FSg.SLOTS[c][0] for c in FSg.CONTROLS]
+            gs += [f"mem:{recs + 60 * r + 0x30:#x}:4" for r in named + list(FSg.UNUSED_RECORDS)]
+            gs += [f"mem:{recs + 60 * r + 0x28:#x}:4" for r in named]
+            gs += [f"call:{lay['wr_lfo_mask']:#x}:{r}" for r in named + list(FSg.UNUSED_RECORDS)]
+            # RIFT v0.4: TRK + CLEAR (hooks.S fsc_clear_hook): every control's word moved off its
+            # default, then [TRK] held with [FUNC] + [PLAY] (CLEAR): the machine's defaults come back
+            # (stock's would leave WaveTone's and FM Tone's; no clear would leave the moved words)
+            dwm = FSg.default_words()
+            gs += [f"poke:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:{(dwm[c] ^ 0x1000) & 0xFFFF:04x}" for c in FSg.CONTROLS]
+            gs += ["wait:4", "press:16", "wait:4", "press:17", "wait:4", "tap:20", "wait:10", "release:17",
+                   "wait:4", "release:16", "wait:30", "png:cleared"]
+            gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
+            # [SYN] held, [RIGHT] through every factory sound and round to the first, then [LEFT] to the last (rec.c
+            # va_preset_step): each one's 40 words, its AMP envelope
+            from dnfw.va import presets as FSp            # noqa: PLC0415
+            amp_at = {62: 81, 64: 83, 65: 84, 66: 85}    # AMP ATK DEC SUS REL: record -> slot
+            flt_at = {45: 71, 46: 72, 47: 73, 48: 74}    # 2026-12-15: FLTR's envelope ATK DEC SUS REL: record -> slot
+            psets = [*range(1, len(FSp.PRESETS)), 0, len(FSp.PRESETS) - 1]
+            gs += ["press:2", "wait:30"]
+            for n, k in enumerate(psets):
+                gs += [f"tap:{15 if n < len(psets) - 1 else 13}", "wait:10", f"png:s{k}"]   # 2026-12-19: RIGHT, LEFT
+                gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
+                gs += [f"mem:{snd0 + 20 + 2 * amp_at[r]:#x}:2" for r in FSp.AMP_RECORDS]
+                gs += [f"mem:{snd0 + 20 + 2 * flt_at[r]:#x}:2" for r in FSp.FLT_RECORDS]
+            gs += ["release:2", "wait:40", "png:after"]
+            # MACHINE SEL opened on the VA (FUNC + SYN: it keeps SYN's release): its UP moves in its list (the snapshot's has
+            # no VA: the cursor is on its last row), and DOWN on
+            # the page again, SYN let go, loads nothing
+            gs += ["func-src", "wait:20", "png:ms0", "tap:11", "wait:10", "png:ms1", "no", "wait:20", "tap:14", "wait:10"]
+            gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
+            gjs, gsf = work / "va.json", work / "va.steps"
+            gsf.write_text(",".join(gs))
+            g_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
+                     "--snapshot", snap, "--args-at", hex(cm), "--steps", f"@{gsf}", "--png-dir", work / "va",
+                     "--json", gjs]
+
+            def g_body(tdir):
+                rc, out = run("va", g_cmd, logs, env=EMU_ENV, trace=tdir)
+                why, good = out[-800:], False
+                if rc == 0 and gjs.exists():
+                    import numpy as np                     # noqa: PLC0415
+                    from PIL import Image                  # noqa: PLC0415
+                    r = json.loads(gjs.read_text())
+                    m = r["memory"]
+                    shots = {n: np.array(Image.open(f).convert("L")) > 128 for n, f in r["screens"].items()}
+                    sc = shots["p0"].shape[1] // 128
+
+                    def cell(img, i):                      # cell i's area (smp_page.c: x - 1..x + 24, y - 8..y + 19)
+                        x0 = 20 + 26 * (i & 3)             # screen rows (y down): the top row's canvas 53..26,
+                        y0, h = (10, 28) if i < 4 else (38, 26)   # the bottom row's 25..0 (its own, unshared)
+                        return img[y0 * sc:(y0 + h) * sc, x0 * sc:(x0 + 26) * sc]
+                    keys = [k for k in m if not k.startswith("types") and not k.startswith("0x42c5a9a0")]
+                    words = [int(m[k], 16) for k in keys[:len(FSg.CONTROLS)]]
+                    playing = int(m.get("0x42c5a9a0", "0") or "0", 16)
+                    want = [FSg.default_words()[c] for c in FSg.CONTROLS]
+                    types = m.get("types@0") or [None]
+                    flip = [float((cell(shots["l0"], i) != cell(shots["r1"], i)).mean()) for i in range(8)]
+                    page = FSg.CONTROLS[:8]
+                    locked = {page.index("LEV1"), page.index("FIN1")}
+                    vals = [int(m[k], 16) for k in keys[len(FSg.CONTROLS):]]
+                    nn = len(named) + len(FSg.UNUSED_RECORDS)
+                    short_p, long_p = vals[:nn], vals[nn:nn + len(named)]
+                    blobs = list(platform.runtime(sec3))
+
+                    def cstr(ptr):
+                        for va, blob in blobs:
+                            if va <= ptr < va + len(blob):
+                                end = blob.index(b"\0", ptr - va)
+                                return blob[ptr - va:end].decode("ascii", "replace")
+                        return f"<{ptr:#x}: not ours>"
+                    shorts = [cstr(x) for x in short_p]
+                    longs = [cstr(x) for x in long_p]
+                    masks = [c["d0"] for c in r["direct_calls"] if int(str(c["fn"]), 0) == lay["wr_lfo_mask"]]
+                    each = len(FSg.CONTROLS) + len(FSp.AMP_RECORDS) + len(FSp.FLT_RECORDS)
+                    after_ms = [int(m[k], 16) for k in keys[-len(FSg.CONTROLS):]]
+                    tail = [int(m[k], 16) for k in keys[-(each * len(psets) + 2 * len(FSg.CONTROLS)):-len(FSg.CONTROLS)]]
+                    cleared = tail[:len(FSg.CONTROLS)]
+                    sounds = [tail[len(FSg.CONTROLS) + each * n:][:each] for n in range(len(psets))]
+                    meant = [[FSp.words(k)[c] for c in FSg.CONTROLS] + [x << 8 for x in FSp.PRESETS[k][2]]
+                             + [x << 8 for x in FSp.fltr(k)] for k in psets]
+                    facts = {
+                        "MACHINE SEL's commit to the VA: track 1 is the VA": types[0] == FSg.TYPE,
+                        "its 40 controls at their DEFAULTS": words == want,
+                        f"{npg} pages, each its own, none the stock grid":
+                        len({shots[f"p{k}"].tobytes() for k in range(npg)}) == npg
+                        and not any((shots[f"p{k}"] == shots["wt"]).all() for k in range(npg)),
+                        "the last page key comes back to the first page's cells":
+                        all((cell(shots["r0"], i) == cell(shots["p0"], i)).all() for i in range(8)),
+                        "the playing pattern is the one whose table holds the locks": playing + 97872 == tb0,
+                        "[TRIG 1] held: LEV1's and FIN1's cells inverted (p-locked)": all(flip[i] > 0.6 for i in locked),
+                        "... and no other cell changed": all(flip[i] < 0.02 for i in range(8) if i not in locked),
+                        "SYN held: the labels give way to the values": float((shots["v0"] != shots["r2"]).mean()) > 0.005,
+                        "the LFO list names each control (short)": shorts[:len(named)] == [FSg.label(c) for c in FSg.CONTROLS],
+                        "... and long": longs == [FSg.LONG_NAMES[c] for c in FSg.CONTROLS],
+                        "... and its unused records -": all(x == "-" for x in shorts[len(named):]),
+                        "every control an LFO destination, but NO_LFO's and the spares": len(masks) == nn
+                        and all((x != 0) == (c not in FSg.NO_LFO + FSg.SPARE) for c, x in zip(FSg.CONTROLS, masks[:len(named)])),
+                        "... the unused records left out": all(x == 0 for x in masks[len(named):]),
+                        "TRK + CLEAR: every control back at its machine's defaults, not stock's": cleared == want,
+                        "MACHINE SEL on the VA: UP moves in its list, and no sound is loaded there or after it":
+                        after_ms == meant[-1][:len(FSg.CONTROLS)] and not (shots["ms0"] == shots["ms1"]).all(),
+                        "SYN + DOWN / UP: every factory sound, 40 controls and the AMP's envelope": sounds == meant,
+                        "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees"),
+                    }
+                    good = all(facts.values())
+                    why = (json.dumps({k: v for k, v in facts.items() if not v}) + f" types={types[:2]} words="
+                           f"{[hex(w) for w in words]} cleared={[hex(w) for w in cleared]} flip={[round(f, 2) for f in flip]} shorts={shorts} longs={longs} masks={masks}")[:1500]
+                return good, ("the VA: MACHINE SEL's commit gives it its defaults (the snapshot's list is v0.14's: the real "
+                              f"list is not driven here); its {npg} pages drawn, each its own; p-locked LEV1 and FIN1 lit as "
+                              "stock lights a lock, nothing else; SYN held shows values; its 40 records named and offered "
+                              "to the LFOs (but SLI, BND, the filter's TRK); TRK + CLEAR brings its defaults back" if good else why)
+            later("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)",
+                  "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)", [g_cmd, sorted(EMU_ENV.items())], g_body)
 
         # 6p. v0.33: our overlays let go when the page under them goes (docs/freeze-hunt.md).
         # The sample list opened on track 1 (a SAMP turn), then TRK + [TRIG 2] to track 2, a

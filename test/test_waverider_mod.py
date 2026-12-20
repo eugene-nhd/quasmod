@@ -129,7 +129,8 @@ def test_the_list_offers_our_machines_then_the_sample_machines_before_midi(appli
     # v0.640: the FX machine (21, silent, its own trigs and p-locks) after the Monomachine's; v0.645 (owner):
     # after Swarmer instead, a section of its own before Machinedrum's
     from dnfw.mfx.fxmachine import FX_TYPE
-    assert types == [0, 2, 1, 3, FX_TYPE, 5, *MM.TYPES, 8, 9, 10, 11, 13, 12, 4]
+    from dnfw.va import machines as FM
+    assert types == [0, 2, 1, 3, FX_TYPE, 5, *MM.TYPES, *([18] if FM.LISTED else []), 8, 9, 10, 11, 13, 12, 4]
     n = 4 * len(types)
     assert at(main, CF.LIST_ALLOC, 4) == bytes.fromhex("4878") + n.to_bytes(2, "big")   # v0.19: 14 longs
     assert at(main, CF.LIST_CAP, 4) == bytes.fromhex("41e8") + n.to_bytes(2, "big")
@@ -141,7 +142,7 @@ def test_rows_5_to_12_of_the_name_table(applied):
     # v0.26: 6, 7 (and 14..) the Monomachine's machines (RESONATOR's and CZ's until v0.25)
     # v0.634: PERC is MACHINEDRUM (owner)
     assert CF.MACHINE_NAMES[5] == ("Machinedrum", "MD") and CF.MACHINE_NAMES[13] == ("Slice", "SLC")
-    assert CF.MACHINE_NAMES[6] == ("SID 6581", "SID") and CF.MACHINE_NAMES[7] == ("DPRO Wave", "DPW")
+    assert CF.MACHINE_NAMES[6] == ("SID 6581", "SID") and 7 not in CF.MACHINE_NAMES   # ep/va: only SID kept
     for row in CF.NEW_TYPES:
         # v0.635: FLEX's type 17 is no machine: its row is ONESHOT's, the same two strings
         lo, sh = (n.encode() + b"\0" for n in CF.MACHINE_NAMES[CF.ROW_OF[row]])

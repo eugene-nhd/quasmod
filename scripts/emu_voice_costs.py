@@ -28,6 +28,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "src")]
 import emu_fx_load as E                              # noqa: E402
 from dnfw.mnm import machines as MMx                 # noqa: E402
 from dnfw.perc import program as PP                  # noqa: E402
+from dnfw.va import bench as VAB, machines as VAM, program as VAP      # noqa: E402  (ep/va)
 
 R, FR, SM, G, dsp, m2 = E.R, E.FR, E.SM, E.G, E.dsp, E.m2
 NOTE = 8
@@ -50,11 +51,32 @@ def group_tracks(group: str) -> dict:
         return {4 + i: ("mnm", k) for i, k in enumerate(range(10, 13))}
     if group == "mnmDX":                                                    # 0.648-t17: the same, heaviest, top note
         return {4 + i: ("mnmx", k) for i, k in enumerate(range(10, 13))}
+    if group == "mix3":                                                     # ep/va, Eugene 2026-12-19: 3 VAs, a
+        return {1: ("va", "va"), 2: ("va", "va"), 3: ("va", "va"), 4: ("smp", "ONESHOT"),   # second ONESHOT (track 0
+                5: ("stock", 0)}                                            # holds one), an FM Tone
+    if group == "mix3p":                                                    # the same with the heavier VA panel
+        return {1: ("va", "vap"), 2: ("va", "vap"), 3: ("va", "vap"), 4: ("smp", "ONESHOT"), 5: ("stock", 0)}
+    if group in ("big", "bigx", "big0"):                                    # ep/va, Eugene 2026-12-19 (va-batch5: a
+        va = {} if group == "big0" else {t: ("va", "vax" if group == "bigx" else "vap") for t in range(1, 5)}  # runaway at 13)
+        return {**va, 5: ("smp", "ONESHOT"), 6: ("smp", "ONESHOT"), **{t: ("stock", 0) for t in range(7, 11)},
+                11: ("stock", 3), 12: ("stock", 3), 13: ("stock", 2)}  # 4 VAs, 3 ONESHOTs, 4 FM Tone, 2 SWARMER, FM DRUM
+    if group.startswith("va"):                                              # ep/va: N VA voices of a panel of VA_PANELS
+        return {t: ("va", group.rstrip("0123456789")) for t in range(1, 1 + int(group.lstrip("vapxi")))}
     if group == "smpA":
         return {4 + i: ("smp", n) for i, n in enumerate(SMP_NAMES[:3])}
     if group == "smpB":
         return {4 + i: ("smp", n) for i, n in enumerate(SMP_NAMES[3:])}
     raise SystemExit(f"unknown group {group}")
+
+
+VA_PANELS = {                                           # one oscillator; a usual full sound; every part at its dearest
+    "va": dict(PW1=30, RES=100, DEP=40, FRQ=90, DST2="FRQ", DEP2=30),   # (2026-12-18: ENV2 for SHP)
+    "vai": dict(),                                      # never played: what idle VA tracks cost
+    "vap": dict(PW1=30, RES=100, DEP=40, DST2="PW1", DEP2=30, FRQ=70, WAV2="PULS", LEV2=100, FIN2=8, SUB1="1OCT", DRFT=30, PWM2=30),
+    "vax": dict(WAV1="PULS", WAV2="SAW", PW2=30, LEV2=100, SUB1="2PUL", SUB2="2PUL", PWM1=60, PWM2=60, SMD="METAL",
+                AM1=1, AM2=1, NLEV=80, NCOL=-30, NFAD=20, NSH=127, OVR=40, RES=100, FRQ=90, DEP=40, DST2="PIT", DEP2=40, DRFT=64, BND=30,
+                SLI=60, DET1=20, DET2=40, TUN2=19),
+}
 
 
 def install(tracks: dict, rec: list) -> None:
@@ -65,16 +87,25 @@ def install(tracks: dict, rec: list) -> None:
             for t in range(1, 16):
                 f.header(FR.MACHINE, t, E.MIDI)
             for t, (kind, k) in tracks.items():
-                if kind in ("mnm", "mnmx"):
+                if kind == "va":
+                    ws = VAB.words(**VA_PANELS[k])
+                    f.header(FR.MACHINE, t, VAP.TYPE)
+                    f.header(FR.NOTE, t, (36 + 5 * t) << 8)
+                    for c, w in ws.items():
+                        f.param(t, VAM.SLOTS[c][1], w)
+                elif kind in ("mnm", "mnmx"):
                     f.header(FR.MACHINE, t, MMx.TYPES[k])
                     for slot, w in R.mnm_words(k, HEAVY[MMx.NAMES[k]] if kind == "mnmx" else None).items():
                         f.param(t, slot, w)
                     if kind == "mnmx":
                         f.header(FR.NOTE, t, TOP_NOTE)
+                elif kind == "stock":
+                    f.header(FR.MACHINE, t, k)
+                    f.header(FR.NOTE, t, (48 + 3 * t) << 8)
                 else:
                     f.header(FR.MACHINE, t, SM.TYPE_OF[k])
                     f.sound(t, {**machines.get(1, {}), R.TUN1: R.TUN1_ZERO, **R.smp_words({SM.SAMP_REC: 4})})
-                if noted:
+                if noted and not (kind == "va" and k == "vai"):
                     f.trigger(t)
             for v in range(16):
                 f.put(0xA5A + 2 * v, v)
@@ -91,6 +122,7 @@ def install(tracks: dict, rec: list) -> None:
             if prev:
                 prev(r)
             rec.append({"perc": [m2.word(r.state, G.COST_PERC + 4 * t) or 0 for t in range(16)],
+                        "va": [m2.word(r.state, VAP.layout().cost + 4 * t) or 0 for t in range(16)],
                         "smp": [m2.word(r.state, G.COST_SMP + 4 * t) or 0 for t in range(16)],
                         "skips": m2.word(r.state, G.SKIPS) or 0})
         hooks[dsp.PING_SW] = at_ping
@@ -122,8 +154,8 @@ def main(argv=None) -> int:
     timed = rec[a.blocks:2 * a.blocks]                  # emu_fx_load runs the clock still, then timed
     res = {"group": a.group, "note_every": NOTE, "blocks": a.blocks, "voices": {}}
     for t, (kind, k) in sorted(tracks.items()) + [(0, ("smp", "ONESHOT"))]:
-        key = "perc" if kind in ("mnm", "mnmx") else "smp"
-        name = MMx.NAMES[k] if kind in ("mnm", "mnmx") else k
+        key = "va" if kind == "va" else "perc" if kind in ("mnm", "mnmx") else "smp"
+        name = MMx.NAMES[k] if kind in ("mnm", "mnmx") else f"{k} {t}" if kind == "va" else k
         seq = [row[key][t] for row in timed]
         res["voices"][name] = {"slot": t, "kind": "mnm" if kind == "mnmx" else kind, "worst": max(seq),
                                "per_block": seq}
@@ -138,6 +170,9 @@ def main(argv=None) -> int:
                 # the new admission reserve for the full-control sweep.
                 facts["VO-6: default patch still within the T17 budget"] = 0 < v["worst"] * 5 <= 60_000 * 4
             facts[f"{name}: worst block {v['worst']} x 1.25 within its floor {fl}"] = v["worst"] * 5 <= fl * 4 and v["worst"] > 0
+        elif v["kind"] == "va":
+            facts[f"{name}: worst block {v['worst']}, x 1.25, within its own floor {VAP.OWN_FLOOR} (the guard adds a pair's {VAP.FLUSH})"] = (
+                v["worst"] > 0 and v["worst"] * 5 <= VAP.OWN_FLOOR * 4)
         else:
             seq = v["per_block"]
             retrig = [b for b in range(len(seq)) if b % NOTE == 1 and b > 1]

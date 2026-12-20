@@ -94,7 +94,9 @@ static int wr_active(void)
 #define STOCK_MASK ((u32 (*)(u32))0x400DC30Eu)
 u32 wr_lfo_mask(u32 rec)
 {
-    if (rec >= 238u && rec <= 262u && wr_active()) {
+    /* v0.45: from WR_NAMED_LO: a VA sound also has FM Tone's records on slots 50..64
+     * (dnfw.waverider.pages va_named) */
+    if (rec >= WR_NAMED_LO && rec <= WR_NAMED_HI && wr_active()) {
         const char *sh = NAME_SHORT(rec);
         if (sh && sh[0] == '-' && sh[1] == 0)
             return 0;
@@ -289,12 +291,22 @@ void wr_page_draw(void *view, void *canvas)
     int page = ((int (*)(void *))method(view, 132))(view);
     int kind = wr_active();
     int smp = SMP_IDX(kind) >= 0;   /* a sample machine's */
-    if (page < 0 || page >= (smp ? 2 : WR_PAGES))
+    const wr_mach_t *fm = wr_mach_kind(kind);   /* v0.45: FASCIA; ep/va: the VA synth */
+    if (page < 0 || page >= (smp ? 2 : fm ? fm->pages : WR_PAGES))
         page = 0;
     wr_names();
     if (smp) {                                  /* the DT2's SRC pages 1 and 2 (v0.22: the recorder is FUNC + VOICE) */
         extern void smp_page_draw(void *view, void *canvas, int kind, int wave);
         smp_page_draw(view, canvas, kind, page == 1);
+        ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
+        int n = PAGE_COUNT(view);
+        if (n > 1)
+            PAGE_DOTS(view, canvas, n, page, 7);
+        return;
+    }
+    if (fm) {                                   /* v0.45: FASCIA, the DT2/Elektron grid (smp_page.c); ep/va: the VA */
+        extern void fsc_page_draw(void *view, void *canvas, int page, int kind);
+        fsc_page_draw(view, canvas, page, kind);
         ((void (*)(void *, void *, int))method(view, 184))(view, canvas, 0);
         int n = PAGE_COUNT(view);
         if (n > 1)
