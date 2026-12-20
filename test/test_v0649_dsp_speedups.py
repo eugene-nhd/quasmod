@@ -132,14 +132,15 @@ def test_quiet_retire(rest):
 
 @pytest.mark.parametrize("gate", [0, 1])
 def test_quiet_count_held_by_the_gate(gate):
-    """PERC's entry: a quiet post-chain block counts only with the slot's gate at 0; the
-    Machinedrum's and the Monomachine's slots (gate 0, never written) count as before"""
+    """PERC's entry: a quiet post-chain block counts only with the slot's gate at 0; a slot whose gate is never
+    written (0) counts as before. quasmod 1.0: the Monomachine's machines are gone (type 6 is no engine's now), so
+    the second slot is another sample machine's"""
     from dnfw.perc import live, machines, program
     from dnfw.sampler import machines as SM
     p = Prog("run")
     layout = live.layout()
     scratch = layout.md.mnm.scratch
-    kinds = [SM.TYPES[0], 6]                                       # a sample machine, a Monomachine one
+    kinds = [SM.TYPES[0], SM.TYPES[1]]                            # two sample machines; slot 1's gate never written
     for slot, kind in enumerate(kinds):
         word = machines.FRAME + 148 + 2 * slot
         p.mem.put(word & ~3, p.mem.get(word & ~3) | (kind << (16 if word & 2 else 0)))
