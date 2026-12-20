@@ -140,12 +140,13 @@ def test_a_voice_does_not_rest_while_the_fltr_envelope_waits():
     rests = PPm.MNM_SCRATCH + PPm.RESTS_OFF
     d = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
     fl = dict(ATK=30, DEC=60, SUS=127, REL=40, DEL=40, RST=1)
-    out = []
-    for b in range(200):
-        out.append(max(abs(x) for x in d.block(0, B.words(FRQ=20, DEP=60), 48.0, b == 0, False, 0, fl)))
+    def blk(dd, b, off):                       # (2026-12-20: the count put back each block, as PERC's entry counts on:
+        dd.mem.put(rests, PPm.MNM_QUIET_BLOCKS)     # the VA's note now clears it, as mnm_ages does)
+        return max(abs(x) for x in dd.block(0, B.words(FRQ=20, DEP=60), 48.0, b == 0, off, 0, fl))
+    out = [blk(d, b, False) for b in range(200)]
     assert max(out[180:]) > 0.0
     d2 = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
-    seen = [max(abs(x) for x in d2.block(0, B.words(FRQ=20, DEP=60), 48.0, b == 0, b == 10, 0, fl)) for b in range(200)]
+    seen = [blk(d2, b, b == 10) for b in range(200)]
     assert max(seen[150:]) == 0.0
 
 

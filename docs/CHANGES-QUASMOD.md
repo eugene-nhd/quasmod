@@ -36,3 +36,6 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
 - **2026-12-19** — 1.0-t6: stereo lane's sample reader speed-ups (ep/stereo b758b980, registry F-78): the frames'
   cache off, stereo CLAIM_COST 6,000, a retriggered note takes its track's older note's slot when none is free,
   the R reserve back to 12,000.
+- **2026-12-20** — 1.0-t7: owed notes for the VA (a VA voice the guard leaves out keeps its note and its note-off
+  for the next block; an owed note clears its voice's rest and strike counts); VA presets as Digitone II sound
+  files (.dn2pst, computer-side tool, no firmware change).
