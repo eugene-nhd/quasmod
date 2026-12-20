@@ -45,25 +45,30 @@ def test_decim_block_is_32_calls_of_the_per_sample_decimator():
 ST_SAMPLE = [(0.3 * ((k * 7 % 101) / 101 - 0.5), -0.25 * ((k * 3 % 53) / 53 - 0.5)) for k in range(3000)]
 
 
-def _play(kind, note, play, monkeypatch, cache):
+def _play(kind, note, play, monkeypatch, cache, frames=3000, junk=False):
     if not cache:
         monkeypatch.setattr(P, "CACHE_MAX_FILL", 0)    # CN 0 every block: every tick reads DDR, as before
     if kind == "stereo":
-        h = SL.Harness(samples=[ST_SAMPLE], rates=[1.0], fmts=[SM.FMT_I16S])
+        h = SL.Harness(samples=[ST_SAMPLE[:frames]], rates=[1.0], fmts=[SM.FMT_I16S])
         h.stereo = True
     else:
-        h = SL.Harness(samples=[[a for a, _ in ST_SAMPLE]], rates=[1.0], fmts=[SM.FMT_I16 if kind == "i16" else 0])
+        h = SL.Harness(samples=[[a for a, _ in ST_SAMPLE[:frames]]], rates=[1.0], fmts=[SM.FMT_I16 if kind == "i16" else 0])
     h.defaults()
     h.set(SM.PLAY_REC, play)
     reads = []
     get = dsl.Mem.get
 
     def counting(self, a):
-        if (a & 0xFFFFFFFF) >= 0x80000000:
+        if (a & 0xFFFFFFFF) >= 0x84000000:          # the sample pool (dsp.SMP_POOL_DDR): frames, not coefficients
             reads.append(a)
         return get(self, a)
     monkeypatch.setattr(dsl.Mem, "get", counting)
-    out = [h.block(SM.TYPE_OF["ONESHOT"], note, b in (0, 7)) for b in range(12)]
+    out = []
+    for b in range(12):
+        if junk:                       # the cache's words before a block: whatever an earlier voice left there
+            for k in range(P.CACHE_WORDS):
+                h.mem.put(P.CBUF + 4 * k, 0x3F800000 + 977 * (k + b))
+        out.append(h.block(SM.TYPE_OF["ONESHOT"], note, b in (0, 7)))
     return out, len(reads)
 
 
@@ -80,8 +85,23 @@ def test_the_frames_cache_changes_no_output_and_saves_ddr_reads(kind, play, note
     assert fast_reads * 3 < slow_reads
 
 
-def test_the_buffers_fit_the_l1_region_after_the_coefficients():
+@pytest.mark.parametrize("kind", ("i16", "f32", "stereo"))
+@pytest.mark.parametrize("note", (61.0, 75.0, 50.0))
+@pytest.mark.parametrize("frames", (101, 150, 211))
+def test_a_window_end_short_of_the_taps_reads_ddr_not_the_cache(kind, note, frames, monkeypatch):
+    """1.0-t962: a refill stops at the window's end; a tick whose taps run past it read words an earlier fill
+    left in the cache (the emulator's FR-02 KICK: one -0 for +0). Now they read DDR, as without the cache."""
+    with monkeypatch.context() as m:
+        slow, _ = _play(kind, note, 127, m, cache=False, frames=frames)
+    with monkeypatch.context() as m:
+        fast, _ = _play(kind, note, 127, m, cache=True, frames=frames, junk=True)
+    assert [[bits(x) for x in b] for b in fast] == [[bits(x) for x in b] for b in slow]
+    assert any(any(b) for b in fast)
+
+
+def test_the_buffers_fit_below_the_stock_records_and_the_coefficients_stay_in_ddr():
     from dnfw.waverider import dsp
-    assert dsp.SMP_TABLES_DM + len(P.tables_bytes()) <= P.SMP_FAST_DM < P.SMP_FAST_END <= dsp.REGION[1]
-    assert dsp.MFX_STATE_DM + 16 * dsp.MFX_STATE_STRIDE <= dsp.SMP_TABLES_DM      # after RING MOD's state
-    assert SL.layout().T["poly"] == dsp.SMP_TABLES_DM
+    assert dsp.MFX_STATE_DM + 16 * dsp.MFX_STATE_STRIDE <= P.SMP_FAST_DM            # after RING MOD's state
+    assert P.SMP_FAST_END <= P.STOCK_WRITES_DM <= dsp.REGION[1]
+    assert SL.layout().T["poly"] == dsp.SMP_TABLES_DDR
+    assert P.CACHE_WORDS >= P.CACHE_MAX_FILL

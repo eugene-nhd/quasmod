@@ -1511,13 +1511,20 @@ def render(p: Prog, L: Layout) -> None:
 # fades into the output. The same operations on the same values in the same order as the per-sample loop
 # before (sample(), sample_dual()), so every output word is the same. Plus the frames' cache (CBUF): the
 # ticks of a block read overlapping frames, so a tick whose frames lie in the cache reads L1, not DDR.
-SMP_FAST_DM = 0x2E6340                     # after the coefficients (dsp.SMP_TABLES_DM 0x2e4b00 + 6,164 bytes)
+# In L1 where GRAN's state was (0x2e4b00, after RING MOD's), per-block scratch only: every word is written in
+# the block before it is read. 1.0-t962: below 0x2e5b48, where the emulator saw the stock handler (sw
+# 0x1c26da..0x1c26e9) store 32 records of 84 bytes in sharc:stereo's block 3 (its reply records, through a
+# pointer the harness leaves to chance); the coefficients went back to DDR (dsp.SMP_TABLES_DDR): a table
+# that must persist cannot sit where stock code may write.
+SMP_FAST_DM = 0x2E4B00
+STOCK_WRITES_DM = 0x2E5B48
 TB = SMP_FAST_DM                           # 8 words of history (4 even/odd pairs), then the block's 64 ticks
 TB_R = TB + 4 * 72
 DB = TB_R + 4 * 72                         # the 32 decimated samples
 DB_R = DB + 4 * 32
 CBUF = DB_R + 4 * 32                       # the frames' cache
-CACHE_WORDS = 512
+CACHE_MAX_FILL = 256                       # words: past it (a high pitch) a block reads DDR as before
+CACHE_WORDS = CACHE_MAX_FILL               # a refill copies at most CN <= CACHE_MAX_FILL words
 CBASE = CBUF + 4 * CACHE_WORDS             # the cached span's DDR address
 CLEN = CBASE + 4                           # its length, bytes (0: empty)
 CN = CBASE + 8                             # bytes a refill takes this block (0: no cache this block)
@@ -1525,8 +1532,7 @@ FG_SAVE = CBASE + 12                       # fg, fig as the block began (a dual 
 CA = FG_SAVE + 8                           # _cached: the tick's DDR address
 RLOUD = CA + 4                             # [stereo slot]: R rang after the chain last block (rloud)
 SMP_FAST_END = RLOUD + 4 * 8
-assert TB_R - TB == 4 * 72 and SMP_FAST_END <= 0x2E7000   # dsp.REGION's end
-CACHE_MAX_FILL = 256                       # words: past it (a high pitch) a block reads DDR as before
+assert TB_R - TB == 4 * 72 and SMP_FAST_END <= STOCK_WRITES_DM
 
 
 def ticks(p: Prog, L: Layout, dual: bool) -> None:
@@ -1725,7 +1731,14 @@ def _cached(p: Prog, L: Layout, need: int) -> None:
         p.ld(0, CBASE)
         p.ld(12, CA)
         p.iop(0, 12, "-", 0)                 # off
-        p.iconst(6, 1)
+        # the copy can stop short of A + need (the window's end) or start past A (its start): then the
+        # tick reads DDR, as before; a hit only when the copy holds all NEED bytes (1.0-t962's fix: the
+        # emulator's FR-02 run read a KICK's last taps from words an earlier fill left in the cache)
+        p.ld(1, CLEN)
+        p.iconst(12, need)
+        p.iop(5, 12, "+", 0)
+        p.iconst(6, 0)
+        p.ifz(0, "GE", inside)
 
     def miss():
         p.ld(1, CN)

@@ -128,12 +128,10 @@ SMP_LINK_DM = SMP_STAGE_DM + 0x80            # the fast link's scratch, then its
 SMP_POOL_DDR = 0x84000000                    # the pool's directory, then its frames
 # v0.18: the DT2 reader's coefficients (dnfw.sampler.program.tables_bytes, from the owner's
 # DT2 image) in DDR; each voice's decimator (12 words) in L1, where Waverider's loop was
-SMP_TABLES_DDR = 0x81218000                  # (until the stereo lane's 1.0 speed-ups: now SMP_TABLES_DM)
-# stereo lane (DSP speed-ups, 2026-12-19): the reader's coefficients in L1, in the room quasmod 1.0 freed
-# (GRAN's state, the Monomachine render scratch, P-I's scratch: their engines are out), after RING MOD's
-# state (MFX_STATE_DM, 16 x 256 bytes, to 0x2e4b00). Each voice read 6 of them from DDR a 96 kHz tick.
-# Then the reader's block buffers (sampler.program.SMP_FAST_DM: ticks, decimated, the frames' cache).
-SMP_TABLES_DM = 0x2E4B00
+SMP_TABLES_DDR = 0x81218000
+# (stereo lane speed-ups, 2026-12-19: the coefficients were tried in L1 at 0x2e4b00; the emulator caught the
+# stock handler writing records over 0x2e5b48..0x2e65e8, so they stay here. The reader's per-block buffers
+# use 0x2e4b00.. instead: sampler.program.SMP_FAST_DM.)
 SMP_DEC_DM = SMP_LINK_DM + 0x500                        # 16 x 48 bytes, to 0x2e0080 (W2_RND_DM is 0x2e0100)
 # W2's random table (dnfw.waverider.live.rnd_table): Waverider is gone (v0.11), but
 # RESONATOR, CZ and GRAN read it here
@@ -431,9 +429,6 @@ def spans() -> list[tuple[str, int, bytes]]:
         # machine of ours returns through it). PING's state span went with it; the stub pads
         # with zeros to REGION's end, so those bytes still load as zeros.
         ("ping.asm (wr_ping: the shared tail)", PING_CODE_DM, obj["ping"]),
-        # stereo lane speed-ups: the DT2 reader's coefficients in L1 (was DDR), then zeros (the reader's buffers)
-        ("the DT2 sample reader's coefficients, in L1 (from the owner's DT2 image; v0.18)", SMP_TABLES_DM,
-         _smp_tables()),
     ]
     out = []
     for k, (what, at, payload) in enumerate(raw):
@@ -472,6 +467,8 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
         # v0.29 and v0.30). The sine only; test_waverider_dsp checks every table PERC reads
         # is loaded by a span.
         ("PERC tables", PERC_TABLES_DDR, _perc_tables()),
+        ("the DT2 sample reader's coefficients (from the owner's DT2 image; v0.18)", SMP_TABLES_DDR,
+         _smp_tables()),
         # quasmod 1.0: no Machinedrum, so no MD tables or P-I delay lines
         ("sample pool: its empty directory's magic and count (v0.17: no test sounds; the +Drive's load in)",
          SMP_POOL_DDR, _smp_pool()[:8]),
