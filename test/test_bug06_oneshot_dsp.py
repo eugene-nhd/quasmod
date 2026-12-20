@@ -69,6 +69,4 @@ def test_loop_boundary_taps_identical_and_cheaper(fmt, mode, pos, fraction):
     if wraps:
         assert got[1][1] < got[0][1], "BUG-06 wrapping taps must read fmt only once"
     else:
-        # stereo lane speed-ups (2026-12-19): the fast path asks the frames' cache first (program._cached), a
-        # few instructions that save its six DDR reads when the cache holds the frames (here: no cache, CN 0)
-        assert got[0][1] < got[1][1] <= got[0][1] + 16, "BUG-06 fast-path cost: the old one and the cache's check"
+        assert got[1][1] == got[0][1], "BUG-06 unchanged fast-path cost"
