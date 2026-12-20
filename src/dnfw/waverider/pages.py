@@ -731,8 +731,8 @@ wr_count:
 3:  moveq   #2,%d1                         | d0 = kind - 1: 1, 2 and 9.. the Monomachine's
     cmp.l   %d1,%d0
     bls.s   4f
-    moveq   #8,%d1
-    cmp.l   %d1,%d0
+    moveq   #{SMP_FIRST_KIND - 2 + len(_smp.NAMES)},%d1   | ep/stretch: every sample machine (was 8: SLICE's kind 9 the last,
+    cmp.l   %d1,%d0                        | so SMEAR's 10 and TSTRETCH's 11 had one page, their page 2 unreachable)
     bls.s   5f
 4:  moveq   #1,%d0                         | a Monomachine machine: its one page
     rts

@@ -2041,7 +2041,7 @@ def main() -> int:
             rows = [ln for ln in PGs.smr_defaults_header().splitlines() if "smr_" in ln]
             rids = [int(x) for x in rows[0].split("{")[1].split("}")[0].split(",")]
             dws = [int(x) for x in rows[1].split("{")[1].split("}")[0].split(",")]
-            ss = [f"wait:3,poke:{ty_:#x}:08", f"poke:{snd0 + 20 + 2 * 43:#x}:0500", "wait:4", "tap:2", "wait:6",
+            ss = ["wait:300", f"wait:3,poke:{ty_:#x}:08",   # (wait:300: quasmod 1.0's start, FACTORY PROJECT >> +DRIVE, ends first) f"poke:{snd0 + 20 + 2 * 43:#x}:0500", "wait:4", "tap:2", "wait:6",
                   "func-src", "wait:20", "down", "wait:4", "yes", "wait:20",
                   f"call:{cm:#x}:arg1@{cm:#x}:0:{smr}:arg4@{cm:#x}:arg5@{cm:#x}", "wait:10", "types"]
             ss += [f"mem:{snd0 + 20 + 2 * SMs.RECORDS[r][0]:#x}:2" for r in rids]
@@ -2100,7 +2100,7 @@ def main() -> int:
             rows = [ln for ln in PGs.tst_defaults_header().splitlines() if "tst_" in ln]
             rids = [int(x) for x in rows[0].split("{")[1].split("}")[0].split(",")]
             dws = [int(x) for x in rows[1].split("{")[1].split("}")[0].split(",")]
-            ss = [f"wait:3,poke:{ty_:#x}:08", f"poke:{snd0 + 20 + 2 * 43:#x}:0500", "wait:4", "tap:2", "wait:6",
+            ss = ["wait:300", f"wait:3,poke:{ty_:#x}:08",   # (wait:300: quasmod 1.0's start, FACTORY PROJECT >> +DRIVE, ends first) f"poke:{snd0 + 20 + 2 * 43:#x}:0500", "wait:4", "tap:2", "wait:6",
                   "func-src", "wait:20", "down", "wait:4", "yes", "wait:20",
                   f"call:{cm:#x}:arg1@{cm:#x}:0:{smr}:arg4@{cm:#x}:arg5@{cm:#x}", "wait:10", "types"]
             ss += [f"mem:{snd0 + 20 + 2 * SMs.RECORDS[r][0]:#x}:2" for r in rids]

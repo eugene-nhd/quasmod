@@ -76,3 +76,14 @@ def test_the_host_engine_plays_a_stereo_note_and_its_r_run_reuses_it():
     assert 0.1 < peak < 1.0                    # sounding, at the sample's level (12000 / 32768)
     assert mem.get(mb + 4 * TH.MB_ENDED) == 0  # (a looping note never ends)
     TH.reset()
+
+
+def test_every_sample_machine_has_two_syn_pages():
+    """wr_count gave two pages only up to kind 9 (SLICE), so SMEAR (10) and TSTRETCH (11) had one: their page 2
+    was unreachable. The bound now follows the machine list (is_wr: kind = type - 4; wr_count compares kind - 1)."""
+    from dnfw.waverider import pages as P
+    src = P.source(0)
+    body = src[src.index("wr_count:"):src.index("rts", src.index("5:  moveq   #2,%d0"))]
+    last_kind = P.SMP_FIRST_KIND + len(SM.NAMES) - 1
+    assert last_kind == SM.TYPE_OF["TSTRETCH"] - 4
+    assert f"moveq   #{last_kind - 1},%d1" in body
