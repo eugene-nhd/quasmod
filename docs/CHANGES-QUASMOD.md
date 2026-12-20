@@ -1,0 +1,30 @@
+# Changes in quasmod
+
+As the AGPL requires, a dated record of what quasmod changes from its base: kittito's DN2MK2-MNMFX
+v0.648-t29 (github.com/marky1389/mnm-fx-and-routing-fork, commit d043d27e here, 2026-12-14). The commits
+themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes, by kittito, De-Pattern and
+Ángel Linares, are in `FIRMWARE.md`, the `docs/CHANGELOG-*.md` files and `docs/CHANGES-FROM-UPSTREAM.md`.
+
+- **2026-12-13** — on kittito's t14: the SLICES trig mode, as the Digitakt II's, written up for kittito
+  (he built his own in t27). Not in this tree as our code; t27's is.
+- **2026-12-14 to 2026-12-16** — slice editor (`csrc/sampler/slice.c`, `link.c`): recordings zoom all the
+  way in; no zoom/pan glide; the view follows START, END and LOOP; the position bar follows the knob; a close
+  view waiting for its pages; the active track's sample loads first; gate checks for each.
+- **2026-12-14 to 2026-12-16** — +Drive loading over the fast link (`csrc/sampler/fastload.c`, link port 0):
+  test builds proving the wire, the link and the +Drive's reading speed; loading in a task of its own, in the
+  Digitakt II's shape; checked chunks; previews that start at once.
+- **2026-12-17** — the fork, quasmod 1.0: the Monomachine machines and their tables, the Machinedrum, the
+  Monomachine effects, routing and the FX machine taken out (steps 1 to 4b); our own DSP front door in
+  PERC's place.
+- **2026-12-17 to 2026-12-18** — slice editor: the DT2's vertical zoom and playhead; slice edits heard at once
+  (to the DSP while turning, the +Drive after a rest); the SRC page's ends and centre line; a take copied to the
+  +Drive while it records.
+- **2026-12-18** — recorder: the live waveform scaled as the DT2's; TRIM's bars and waveform (the slice
+  editor's code); previews 6 dB lower.
+- **2026-12-18 to 2026-12-19** — recordings saved over the second link (DSPI1 to SPI1, the Digitakt II's
+  request 4).
+- **2026-12-19** — stereo: stereo sample voices by spare DSP time (8 slots, the guard's owed notes, ported
+  from De-Pattern's v0.76), stereo recording, per-track STEREO / MONO (FUNC + D), stereo +Drive preview, full
+  sample names in pools without a long-name table.
+- **2026-12-19** — kittito's `handover/*.syx` (firmware images holding Elektron's OS) removed from the
+  history; this file and the README's credits added.

@@ -1,3 +1,34 @@
+# quasmod
+
+**A Digitone II firmware mod by Eugene Park**, for Digitone II OS 1.11. Test builds 1.0-tN; not yet released.
+
+quasmod starts from kittito's DN2MK2-MNMFX v0.648-t29 and keeps its Digitakt II sample machines. It removes
+the Monomachine and Machinedrum machines, the Monomachine effects and routing, and adds its own slice editor
+work, +Drive loading and saving, recorder fixes and stereo samples. A VA synth is next. What changed, by date:
+[`docs/CHANGES-QUASMOD.md`](docs/CHANGES-QUASMOD.md).
+
+No Elektron firmware is in this repository. Builds are made from your own copy of Elektron's OS.
+
+## Credits
+
+quasmod is the fourth in a line of forks, each AGPL-3.0:
+
+1. **[dn2_firmware_explore](https://github.com/xrcstrecords/dn2_firmware_explore)** by Ángel Linares: the
+   firmware map, the build tooling and the first new machine.
+2. **[DN2mod](https://github.com/De-Pattern/dn2mk2-firmware)** by De-Pattern: the Digitakt sample machines,
+   the +Drive sample pools, the recorder, the slice editor, the ship gate and most of the machines, to v0.648.
+3. **[DN2MK2-MNMFX](https://github.com/marky1389/mnm-fx-and-routing-fork)** by kittito: the Monomachine and
+   Machinedrum work (removed here), his rework of the sample machines, and the SLICES trig mode (t27), built
+   from our write-up of it.
+4. **quasmod** by Eugene Park, with Claude: everything in `docs/CHANGES-QUASMOD.md`.
+
+The third-party projects in [`THIRD-PARTY.md`](THIRD-PARTY.md), and the external tools digikit and selache,
+are credited as upstream credits them (see "Credits" below). Not affiliated with Elektron.
+
+---
+
+*kittito's README follows.*
+
 # DN2MK2-MNMFX: Monomachine FX and routing for Digitone II
 
 **[v0.648-t29 · newest verified test build](https://github.com/marky1389/mnm-fx-and-routing-fork/releases/tag/v0.648-t29)** · [SysEx](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx) · [Gate receipt](handover/DN2mod_v0.648-t29_MNMFX_OS1.11.syx.gate.json) · [Build locally](patcher/) · [Hardware checks](FIRMWARE.md#v0648-t29)
