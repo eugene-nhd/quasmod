@@ -119,7 +119,17 @@ _QSITES = {0x1C9151: ("I15", 0x254B14), 0x1C9268: ("I15", 0x254B18), 0x1C929B: (
            **{s_: ("I2", 0x254AD8) for s_ in (0x1C9BB6, 0x1C9BD1, 0x1C9BE9, 0x1C9C4F, 0x1C9C08)}}
 QUICK = {k: _QSITES[site] for k, (site, *_r) in enumerate(STAGES) if site in _QSITES}
 assert len(QUICK) == len(_QSITES) == 21 and not set(QUICK) & LANE_STAGES
-VW_D = 7                         # sw from wr_st_qb<k> to wr_st_qs<k> (checked against the assembly: tests, hook ABI)
+VW_D = 7                          # sw from wr_st_qb<k> to wr_st_qs<k> (checked against the assembly: tests, hook ABI)
+# 1.0-t965 phase 2: parameter stages whose R call is L's call over again (no audio in, the same words out): R's words
+# are L's, copied, and R's call not made. The words each writes (byte offsets in its table's column), traced on every
+# call of 6 filter types with the parameters moving (p4/wset.py) and complete: every instruction of the routine ran
+# (p4/cover.py), each store always lands on the same word, and the code not run (a shared maths helper of 21's) has no
+# store. R's words were L's on every block (p4/phase2.py, R = -L/2). 19 (36 words, in a loop) and 23/25/27 (code with
+# stores not run) keep R's call.
+COPY_R = {3: (0x0, 0x4, 0x8, 0xC, 0x10, 0x14),                   # table 9
+          4: (0x0, 0x4, 0x8, 0xC, 0x10, 0x14, 0x18),             # table 12
+          21: (0x0, 0x4, 0x8, 0xC, 0x10, 0x38, 0x3C, 0x40)}      # table 8
+COPY_FLAG = 4                     # CURFL's bit: L's call, then COPY_R's words; CURTR holds the copy's address - 1
 
 
 def entry_label(k: int) -> str:
@@ -772,7 +782,7 @@ def program() -> str:
         a.label(f"wr_st_c{k}")
         a.e(f"DM({SLOT:#x}) = R1;")
         flags = ((1 if site == FIRST_SITE else 0) | (2 if site == AMP_SITE else 0)    # 4: set below, at run time
-                 | (8 if site == COMB_SITE else 0))
+                 | (8 if site == COMB_SITE else 0) | ((1 << COPY_FLAG) if k in COPY_R else 0))
         for at, v in ((CURK, DIDX.get(k, 15)), (CURN, SIZES[k] // 4), (CUROFF, OFF[k]), (CURFL, flags)):
             a.e(f"R0 = {v:#x};")
             a.e(f"DM({at:#x}) = R0;")
@@ -787,11 +797,23 @@ def program() -> str:
             for r in (2, 12, 13):
                 a.e(f"R{r} = DM({SAVE_IN + 4 * r:#x});")
             a.e(f"I0 = DM({SAVE_IN + 4 * 16:#x});")
-        for at, lab in ((CURTL, f"wr_st_cl{k}"), (CURTR, f"wr_st_cr{k}")):
+        rlab = f"wr_st_w{k}" if k in COPY_R else f"wr_st_cr{k}"
+        for at, lab in ((CURTL, f"wr_st_cl{k}"), (CURTR, rlab)):
             a.lines.append("      R0 = 0x0;".ljust(40) + f"// return address - 1: {lab}. - 1")
             a.e(f"DM({at:#x}) = R0;")
         a.jump("", "wr_st_gen")
-        for lab, back in ((f"wr_st_cl{k}", "wr_st_gl"), (f"wr_st_cr{k}", "wr_st_gr")):
+        if k in COPY_R:
+            # 1.0-t965 phase 2: R's words = L's (L's column: R4 as called), R's call not made
+            a.label(rlab)
+            a.e("BIT CLR MODE1 0x200000;", "scalar: one word a transfer (the mode comes back at wr_st_out)")
+            a.e(f"R0 = DM({SAVE_IN + 4 * 4:#x});", "L's column (R4 as called)")
+            a.e("I0 = R0;")
+            _r_column(a, 1)
+            for w in COPY_R[k]:
+                a.e(f"R0 = DM({w // 4:#x}, I0);")
+                a.e(f"DM({w // 4:#x}, I1) = R0;")
+            a.jump("", "wr_st_after")
+        for lab, back in ((f"wr_st_cl{k}", "wr_st_gl"),) + (() if k in COPY_R else ((f"wr_st_cr{k}", "wr_st_gr"),)):
             a.label(lab)                               # the routine returns just after its call,
             a.e(f"CJUMP {t} (DB);")                   # as everywhere (the runner checks it)
             a.e("DM(I7, M7) = R2;")
@@ -836,6 +858,10 @@ def program() -> str:
     a.save(SAVE_OUT, live=STAGE_SCRATCH)        # 1.0-t965: what L's call can have changed; the rest is SAVE_IN's
     a.status(SAVE_OUT, ("ASTATY", "STKYY"))       # and the second element's flags (a stage run in SIMD sets them)
     a.e(f"L4 = DM({frame_status(SAVE_OUT) + 4 * (5 + LENGTHS.index('L4')):#x});", "1.0-t965: the body's L4 for R's call")
+    _flag(a, COPY_FLAG, "wr_st_nocopy")            # 1.0-t965 phase 2: R's words copied (COPY_R), no R call
+    a.e(f"I12 = DM({CURTR:#x});")
+    a.e("JUMP (M14, I12);", "not delayed (M14 = 1, the body's): to wr_st_w<k>")
+    a.label("wr_st_nocopy")
     _flag(a, 3, "wr_st_notcomb")
     a.jump("", "wr_st_after")                      # the comb: no R call
     a.label("wr_st_notcomb")
@@ -1084,7 +1110,7 @@ def _pan_hook(a: _Asm) -> None:
     a.label("wr_st_span")
     a.e(PAN_STOCK, "the displaced instruction")
     a.e("NOP;")
-    live = "R0 R1 R2 R5 R6 R12 R13 R14 R15 I0 I1 I3 I4".split()
+    live = "R0 R1 R2 R3 R5 R6 R12 R13 R14 R15 I0 I1 I3 I4".split()
     a.save(SAVE_SUM, live=live)
     a.e(f"R0 = DM({ANY:#x});")
     a.e("R0 = PASS R0;")
@@ -1104,16 +1130,15 @@ def _pan_hook(a: _Asm) -> None:
         a.e("I0 = R0;", "the first ramp")
 
         def one():
+            # 1.0-t965: the same products in the same order, a load or store beside a multiply (8 a sample, was 10)
             a.e("F1 = DM(I0, M6);", "r1")
             a.e("F2 = DM(0, I4);", "r2 (the block, from 1.0)")
             a.e("F0 = DM(I1, M6);")
-            a.e("F0 = F1 * F0;", "stock's order: ramp x sample, r1 then r2")
+            a.e("F0 = F1 * F0, F3 = DM(0, I3);", "stock's order: ramp x sample, r1 then r2; R's sample")
             a.e("F0 = F2 * F0;")
-            a.e("DM(I4, M6) = F0;")
-            a.e("F0 = DM(0, I3);")
-            a.e("F0 = F1 * F0;")
-            a.e("F0 = F2 * F0;")
-            a.e("DM(I3, M6) = F0;")
+            a.e("F3 = F1 * F3, DM(I4, M6) = F0;")
+            a.e("F3 = F2 * F3;")
+            a.e("DM(I3, M6) = F3;")
         _loop(a, f"wr_st_pn_s{sl}", BLOCK, one)
         # the R gain and its step: the voice's words (PAN_STRIDE apart: 32 v - 4 v)
         assert PAN_STRIDE == 0x1C
@@ -1139,8 +1164,7 @@ def _pan_hook(a: _Asm) -> None:
         a.e("DM(I4, M6) = F0;")
 
         def rest():
-            a.e("F5 = F5 + F6;")
-            a.e("F0 = DM(I1, M6);")
+            a.e("F5 = F5 + F6, F0 = DM(I1, M6);", "1.0-t965: the step and the load in one")
             a.e("F0 = F5 * F0;")
             a.e("DM(I4, M6) = F0;")
         _loop(a, f"wr_st_pn_g{sl}", BLOCK - 1, rest)
