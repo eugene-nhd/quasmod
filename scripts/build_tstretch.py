@@ -34,8 +34,8 @@ from dnfw.waverider import dsp  # noqa: E402
 SRC = ROOT / "csrc" / "tstretch"
 OUT = SRC / "tst.json"
 BIN = pathlib.Path(os.environ.get("SELACHE_BIN", "/work/builds/wip/stretch-run/rust/target/release"))
-C_FILES = ("tst.c", "kf.c", "kf_grow_lo.c", "tkeo.c")
-S_FILES = ("bridge.s", "kf_run.s", "kf_grow_hi.s", "tk_fast.s")
+C_FILES = ("tst.c", "kf.c", "tkeo.c")          # (kf_grow_lo.c: the host bench's; the DSP's is kf_grow_lo.s, 2026-12-20)
+S_FILES = ("bridge.s", "kf_run.s", "kf_grow_hi.s", "kf_grow_lo.s", "tk_fast.s")
 # the stock's encodings (section 7 of DN2 1.11 holds 248 of the first form and 99 of the second)
 SHIFT_PROBE = ("R0 = LSHIFT R1 BY -16;", "023e7800f001"), ("R0 = ASHIFT R1 BY -16;", "023e7801f001")
 
