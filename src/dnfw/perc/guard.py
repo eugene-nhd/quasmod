@@ -561,7 +561,7 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
            rest_blocks: int = 0, strikes: int | None = None, steal_at: int = 1,
            limit: int = LIMIT, struck: int | None = None, stop=None, floor: int = FLOOR,
            settle=None, floor_word: int | None = None, margin_shift: int = 1,
-           trig: int | None = None, owed: bool = False, owed_key=None, extra: int = 0) -> None:
+           trig: int | None = None, owed: bool = False, owed_key=None, extra: int = 0, skipped=None) -> None:
     """VOICE() if it fits, else the slot's buffer zeroed and the skip counted. T_WORD:
     the scratch word holding the slot; COST: the slots' cost words; BUFFERS: the track
     buffers' pointers (0x254a60). v0.36: RESTS (the slots' rest counters) given, a voice
@@ -582,7 +582,8 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     left out on a block its trigger is set keeps the note owed (OWED's bit 16 + t, its age at OWED_AGES[t], its machine
     at OWED_KEYS[t]) for OWED_LIFE blocks; the front door makes the next block's TRIG_EFF from it. EXTRA (ep/va, 2026-12-19): cycles added
     to the expected cost after the floor, work the voice commits that its own measured cost leaves out (the VA's pair
-    pass, run after the voice)."""
+    pass, run after the voice). SKIPPED (ep/va, 2026-12-20), when given, runs on the skip path after the owed note
+    (an active slot only): the VA owes its note-off there."""
     skip = p.label("gskip")
     done = p.label("gdone")
     quiet = p.label("gquiet")
@@ -638,6 +639,8 @@ def around(p, t_word: int, cost: int, buffers: int, voice, rests: int | None = N
     if owed:
         assert trig is not None and owed_key is not None
         _owe(p, t_word, trig, owed_key)
+    if skipped is not None:
+        skipped()
     if rests is not None:
         def steal():
             p.ld(9, t_word)

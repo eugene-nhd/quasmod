@@ -151,6 +151,7 @@ F_AM, F_DRIVE = 1, 2                             # `flags`: a waiting lane wants
 class Layout:
     def __init__(self, state: int, scratch: int, cost: int, order_i: int):
         self.state, self.scratch, self.cost, self.order_i = state, scratch, cost, order_i
+        self.offs = order_i + 4                  # 2026-12-20: bit t: slot t's note-off, owed from a block it was left out
         self.t = scratch + 4 * W["t"]
         self.pairs, self.buf = scratch + PAIR_AT, scratch + BUF_AT   # the buffer: HIST old samples, then NB, in pairs
         self.o2, self.nz = scratch + O2_AT, scratch + NZ_AT
@@ -1925,9 +1926,15 @@ def prep(p: Prog, L: Layout) -> None:
     p.iconst(1, 1)
     PP._shift_by(p, 1, 9)
     p.ld(0, PP.TRIG_WORD + 4)                    # the frame's +36, a bit a voice: note off
+    p.ld(2, L.offs)                              # 2026-12-20: or one owed from a block this slot was left out
+    p.iop(0, 0, "OR", 2)
     p.iop(0, 0, "AND", 1)
     p.st(L.scratch + 4 * W["goff"], 0)
-    p.ld(0, PP.TRIG_WORD)                        # its +34, note on
+    p.iop(2, 2, "OR", 1)
+    p.iop(2, 2, "-", 1)                          # taken: this block sees it (a new note wins over it, as ever)
+    p.st(L.offs, 2)
+    from ..perc import guard as G
+    p.ld(0, G.TRIG_EFF)                          # its +34, note on; 2026-12-20: or owed (quasmod's owed notes)
     p.lsh(0, 0, -16)
     p.iop(0, 0, "AND", 1)
     p.st(L.scratch + 4 * W["trig"], 0)
@@ -1958,6 +1965,19 @@ def prep(p: Prog, L: Layout) -> None:
         p.sti(SW["gate"], 1, 0)
         zero_out(p)
     p.ifz(2, "NE", rest, lambda: _play(p, L))
+
+
+def owe_off(p: Prog, L: Layout) -> None:
+    """2026-12-20: slot L.t left out this block: its note-off this block, if any, kept in OFFS for the block it plays.
+    Clobbers R8 to R10."""
+    p.ld(9, L.t)
+    p.iconst(10, 1)
+    PP._shift_by(p, 10, 9)
+    p.ld(8, PP.TRIG_WORD + 4)
+    p.iop(8, 8, "AND", 10)
+    p.ld(9, L.offs)
+    p.iop(9, 9, "OR", 8)
+    p.st(L.offs, 9)
 
 
 def slot_state(p: Prog, d: int, L: Layout, word: int) -> None:
@@ -2139,7 +2159,7 @@ def layout() -> Layout:
     """where the build puts it (dnfw.waverider.dsp)"""
     from ..waverider import dsp
     end = dsp.VA_STATE_L2 + 16 * STRIDE
-    assert end + 0x44 <= dsp.VA_STATE_L2 + dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
+    assert end + 0x48 <= dsp.VA_STATE_L2 + dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
     return Layout(state=dsp.VA_STATE_L2, scratch=dsp.VA_SCRATCH_DM, cost=end, order_i=end + 0x40)
 
 
@@ -2170,7 +2190,10 @@ def program(L: Layout, next_sw: int, prefix: str = "va") -> str:
     p.jump("NE", other)
     G.around(p, L.t, L.cost, PP.BUFFERS, lambda: prep(p, L), rests=PP.MNM_SCRATCH + PP.RESTS_OFF,
              rest_blocks=PP.MNM_QUIET_BLOCKS, strikes=PP.MNM_SCRATCH + PP.STRIKES_OFF, steal_at=PP.STEAL_STRIKES,
-             limit=G.LIMIT, floor=OWN_FLOOR, extra=FLUSH)   # 2026-12-19: LIMIT, not LIMIT_PERC: the VA runs after the
+             limit=G.LIMIT, floor=OWN_FLOOR, extra=FLUSH,
+             trig=G.TRIG_EFF, owed=True, owed_key=lambda: PP.owed_key(p), skipped=lambda: owe_off(p, L))
+    # 2026-12-20 (Eugene: the VA's dropped notes): a VA voice left out on its note's block owes the note (quasmod's
+    # owed notes, as the sample voices), and its note-off (OFFS), so neither is lost   # 2026-12-19: LIMIT, not LIMIT_PERC: the VA runs after the
                                                                 # sample voices (smp.asm's tail), whose RESERVE is spent by then
                                                                 # (Eugene: 3 VAs, 2 ONESHOTs, an FM: VA dropouts; emulator: 4 left
                                                                 # out at load 0.78)

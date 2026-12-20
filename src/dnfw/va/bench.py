@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 
+from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Mem, bits, flt
 from . import machines as VM
@@ -62,6 +63,7 @@ class Dsp:
         self.half(P.VEL_OFFSET + 2 * t, vel << 8)    # 0: none sent (full level)
         self.frame[PP.TRIG_WORD] = 1 << (16 + t) if trig else 0
         self.frame[PP.TRIG_WORD + 4] = 1 << t if off else 0
+        self.mem.put(G.TRIG_EFF, self.frame[PP.TRIG_WORD])   # as the front door builds it (no note owed here)
         fk = {**FL0, **(fl or {})} if fl is not None else FL0
         env = self.fenv.setdefault(t, _dn2env())         # the stock code's tick, before ours reads it
         if trig:
