@@ -32,6 +32,7 @@ MACHINE_TYPE = 5
 # voice: type -> index in dnfw.mnm.machines.MACHINES
 from ..mnm import machines as _mnm_types   # noqa: E402
 MNM_TYPES = {t: k for k, t in enumerate(_mnm_types.TYPES)}   # 6, 7 (CZ's and RESONATOR's until v0.25), 14..
+from ..va.machines import TYPE as VA_TYPE  # noqa: E402  (ep/va: its own program, dnfw.va.program)
 MNM_LEVEL = 0.25                         # a Monomachine machine's full scale on a DN2 track
 # v0.27: each machine's own (owner: MNM-1 was quiet). 0.25 put SID's default sound at a peak
 # of 0.046 on its track's buffer, DPRO Wave's 0.022, DDRW's 0.26, DENS's 0.13, VO-6's 0.015,
@@ -423,7 +424,7 @@ def mnm_ages(p: Prog, L: M.Layout) -> None:
     # I2 points to that slot's key, and the remaining tables are word offsets from it.
     # A binary search of the machine type changes the unrolled per-slot comparison
     # chain into at most four comparisons, including stock and unknown machine types.
-    owned = {typ: 0 for typ in (MACHINE_TYPE, *SMx.TYPES)}
+    owned = {typ: 0 for typ in (MACHINE_TYPE, *SMx.TYPES, VA_TYPE)}   # ep/va: the VA's slots: their order and rests
     owned.update({typ: MNM_COST[MNM.NAMES[k]] for typ, k in MNM_TYPES.items()})
     starts = sorted({0, *owned, *(typ + 1 for typ in owned)})
     classes = []
@@ -1044,6 +1045,61 @@ def fx(p: Prog, L: M.Layout) -> None:
     p.ifz(0, "NE", run)
 
 
+def owed_key(p: Prog) -> None:
+    """stereo lane (De-Pattern's v1.11, audit F51): R8 = slot t's machine as an owed note keeps it, the frame's type
+    word (quasmod: sample machines only, each its own type word). Needs t in R9 (kept); clobbers R0, R1, R10, R12, I1."""
+    raw_type(p, 8)
+
+
+def drop_changed_owed(p: Prog) -> None:
+    """stereo lane (De-Pattern's v1.11, audit F51): before TRIG_EFF is built, each owed note whose track's machine is no
+    longer the one it was owed on is dropped from OWED. Run only on a block with an owed note. Clobbers R0, R1, R4,
+    R8 to R13, I1, I4."""
+    from . import guard as G
+
+    def one():
+        p.ld(9, G.OWED_I)
+        p.dec(9)                               # t: 15 down to 0
+        p.iconst(10, 1 << 16)
+        _shift_by(p, 10, 9)
+        p.ld(11, G.OWED)
+        p.iop(11, 11, "AND", 10)
+
+        def check():
+            owed_key(p)
+            p.ld(9, G.OWED_I)
+            p.dec(9)
+            p.lsh(11, 9, 2)
+            p.iconst(12, G.OWED_KEYS)
+            p.iop(11, 12, "+", 11)
+            p.seti(4, 11)
+            p.ldi(11, 0, 4, "the machine it was owed on")
+
+            def drop():
+                p.iconst(10, 1 << 16)
+                _shift_by(p, 10, 9)
+                p.ld(11, G.OWED)
+                p.iop(11, 11, "-", 10)         # the bit is set: take it away
+                p.st(G.OWED, 11)
+            p.if_(8, "NE", 11, drop, kind="i")
+        p.ifz(11, "NE", check)
+    p.loop(G.OWED_I, 16, one)
+
+
+def build_trig_eff(p: Prog) -> None:
+    """stereo lane (De-Pattern's v1.02, F21): TRIG_EFF = this block's triggers | the notes owed (after F51's drop); OWED
+    cleared (a voice left out again owes its note again). Clobbers R0, R1, R4, R8 to R13, I1, I4."""
+    from . import guard as G
+    p.ld(1, G.OWED)
+    p.ifz(1, "NE", lambda: drop_changed_owed(p))
+    p.ld(0, TRIG_WORD)
+    p.ld(1, G.OWED)
+    p.iop(0, 0, "OR", 1)
+    p.st(G.TRIG_EFF, 0)
+    p.iconst(1, 0)
+    p.st(G.OWED, 1)
+
+
 def _shift_by(p: Prog, d: int, s: int) -> None:
     """Rd = LSHIFT Rd BY Rs."""
     p.e(f"R{d} = LSHIFT R{d} BY R{s};")
@@ -1075,12 +1131,13 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     mnm_ages(p, L)                             # v0.29: the newest Monomachine voices first
     from . import guard as G
     G.entry(p)                                 # v0.27: the frame's length and the time our voices have
+    build_trig_eff(p)                          # stereo lane (De-Pattern's owed notes): this block's triggers | owed
     from ..sampler import machines as SMx2
     from ..sampler.program import V as SV
     from ..waverider import dsp as DSPx
     G.perc_limit(p, [SMx2.TYPE_OF[n] for n in SMx2.ENGINED], DSPx.SMP_STATE_DM, DSPx.SMP_STATE_STRIDE,
-                 SV["on"], TRIG_WORD, lambda p, d, k: half(p, d, 148, k),   # v0.49: the samples' time first
-                 perc_types=(MACHINE_TYPE, *MNM_TYPES), rests=L.md.mnm.scratch + RESTS_OFF,   # v0.646: and which
+                 SV["on"], G.TRIG_EFF, lambda p, d, k: half(p, d, 148, k),   # v0.49: the samples' time first (an owed note too)
+                 perc_types=(MACHINE_TYPE, *MNM_TYPES, VA_TYPE), rests=L.md.mnm.scratch + RESTS_OFF,   # v0.646: and which
                  quiet_blocks=MNM_QUIET_BLOCKS)                                              # voices are playing
     p.ld(0, L.md.mnm.scratch + SETTLE_FRAMES_OFF)   # T17 round 2: one frame more (the settle stamps' clock)
     p.iconst(12, 1)

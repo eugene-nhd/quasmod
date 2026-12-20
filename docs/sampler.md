@@ -142,7 +142,7 @@ The third SYN page of every sample machine, laid out as the DT2's RECORDER (its 
 | place | control | |
 |---|---|---|
 | A | **SRC** | IN, MAIN, TRK1..TRK16, with the channel under it |
-| B | **CHAN** | MONO L+R, MONO L, MONO R (the DN2's tracks are mono: no STEREO) |
+| B | **CHAN** | MONO L+R, MONO L, MONO R, and (stereo lane, 2026-12-19) STEREO, shown "L R" as the DT2's: the take is a stereo sample (format 2), half the seconds |
 | C | **RECORD NOW** / **MON** | the dotted box: **YES** records at once; YES again stops. v0.59: the knob is MON (OFF / ON), "MON" in the box's top right when on |
 | D | **THRES** | 0..120, ticked on the meter |
 | E | **DEST** | SAMP 124..127 (the DT2 has MON here; the DN2 monitors its inputs itself) |

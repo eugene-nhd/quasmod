@@ -85,10 +85,13 @@ def _slp():
 @pytest.mark.parametrize("level, stereo, on, walive, want", [
     (0.5, False, 1, 0, 0), (-0.5, False, 1, 0, 0), (2.0 ** -9, False, 1, 0, 0),   # sounding: the count may grow
     (2.0 ** -11, False, 1, 0, 1), (0.0, False, 1, 0, 1),                          # its own block quiet: held at 0
-    (0.5, True, 1, 0, 1),                                                         # a stereo slot plays it: held
+    (0.5, "rloud", 1, 0, 1),                                                      # a stereo slot whose R rang after the chain: held
+    (0.5, True, 1, 0, 0),                                                         # stereo lane speed-ups: its R quiet: as a mono voice
+    (2.0 ** -11, True, 1, 0, 1),                                                  # ... and its own block quiet: held
     (0.0, False, 0, 1, 1),                                                        # WERP between segments: still a voice
     (0.0, False, 0, 0, 7), (0.5, True, 0, 0, 7),                                  # ended: nothing written (PERC cleared it)
-], ids=["loud", "loud-neg", "just-above", "under", "silent", "stereo", "werp-gap", "ended", "ended-stereo"])
+], ids=["loud", "loud-neg", "just-above", "under", "silent", "stereo-r-rang", "stereo-r-quiet", "stereo-under",
+        "werp-gap", "ended", "ended-stereo"])
 def test_quiet_gate(level, stereo, on, walive, want):
     from dnfw.perc import program as PP
     from dnfw.sampler import stereo as ST
@@ -103,6 +106,7 @@ def test_quiet_gate(level, stereo, on, walive, want):
     p.mem.put(PP.BUFFERS + 4 * t, buf)
     p.mem.put(buf + 4 * 8, bits(level))                            # every fourth sample is looked at
     p.mem.put(ST.STSL, 2 if stereo else 0xFFFFFFFF)
+    p.mem.put(P.RLOUD + 4 * 2, 1 if stereo == "rloud" else 0)
     p.mem.put(PP.MNM_SCRATCH + PP.GATE_OFF + 4 * t, 7)
     P.quiet_gate(p, L)
     assert p.mem.get(PP.MNM_SCRATCH + PP.GATE_OFF + 4 * t) == want
@@ -128,14 +132,15 @@ def test_quiet_retire(rest):
 
 @pytest.mark.parametrize("gate", [0, 1])
 def test_quiet_count_held_by_the_gate(gate):
-    """PERC's entry: a quiet post-chain block counts only with the slot's gate at 0; the
-    Machinedrum's and the Monomachine's slots (gate 0, never written) count as before"""
+    """PERC's entry: a quiet post-chain block counts only with the slot's gate at 0; a slot whose gate is never
+    written (0) counts as before. quasmod 1.0: the Monomachine's machines are gone (type 6 is no engine's now), so
+    the second slot is another sample machine's"""
     from dnfw.perc import live, machines, program
     from dnfw.sampler import machines as SM
     p = Prog("run")
     layout = live.layout()
     scratch = layout.md.mnm.scratch
-    kinds = [SM.TYPES[0], 6]                                       # a sample machine, a Monomachine one
+    kinds = [SM.TYPES[0], SM.TYPES[1]]                            # two sample machines; slot 1's gate never written
     for slot, kind in enumerate(kinds):
         word = machines.FRAME + 148 + 2 * slot
         p.mem.put(word & ~3, p.mem.get(word & ~3) | (kind << (16 if word & 2 else 0)))
@@ -216,3 +221,21 @@ def test_sample_voice_ends_after_its_amp_closes_not_in_its_own_silence():
     # its own silence is never taken for a closed AMP: the sound still comes at block 150
     ended, heard = _run_with_amp([lead], 127, lambda b: 1.0, 160)
     assert ended is None and max(heard[150:]) > 0.01
+
+
+@pytest.mark.parametrize("peak, tail, want", [(0.5, 1, 1), (-2.0 ** -15, 1, 1), (2.0 ** -17, 1, 0), (0.0, 1, 0),
+                                              (0.5, 0, 0)])
+def test_rloud_reads_r_after_the_chain(peak, tail, want):
+    """stereo lane speed-ups: a stereo slot's R block, as the chain left it, at or over PERC's quiet level (every
+    second sample) sets RLOUD; a slot the sum hook saw nothing on (TAIL 0) is not scanned"""
+    from dnfw.perc import program as PP
+    from dnfw.sampler import stereo as ST
+    p = Prog("run")
+    sl = 3
+    p.mem.put(ST.RBLK + 4 * 32 * sl + 4 * 6, bits(peak))
+    p.mem.put(ST.TAIL + 4 * sl, tail)
+    for k in range(ST.SLOTS):
+        p.mem.put(P.RLOUD + 4 * k, 7)
+    P.rloud(p)
+    assert [p.mem.get(P.RLOUD + 4 * k) for k in range(ST.SLOTS)] == [want if k == sl else 0 for k in range(ST.SLOTS)]
+    assert PP.MNM_QUIET_LEVEL == 2.0 ** -16

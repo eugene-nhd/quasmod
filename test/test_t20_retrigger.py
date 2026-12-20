@@ -59,11 +59,12 @@ def test_tap_words(step, pos, mode, delta):
     ref.i[2] = L.state
     for k in range(64):
         s._tick(ref,L)
-        assert p.mem.get(s.PHASE_TICKS+4*k) == ref.r[7]
+        assert p.mem.get(s.TB+32+4*k) == ref.r[7]   # (stereo lane speed-ups: TB, was PHASE_TICKS)
         s.advance(ref,L)
     for k in s.V.values():
         assert p.mem.get(L.state+4*k) == ref.mem.get(L.state+4*k)
-    assert all(s.PHASE_ROWS <= a < s.PHASE_END or a == L.state+4*s.V["pos"] for a in p.mem.w)
+    assert all(s.PHASE_ROWS <= a < s.PHASE_TICKS or s.TB + 32 <= a < s.TB + 32 + 256 or a == L.state+4*s.V["pos"]
+               for a in p.mem.w)
     assert p.steps < ref.steps
 
 
@@ -97,7 +98,7 @@ def test_linear_pcm_reader_through_retrigger(monkeypatch, rate):
     def observe(p, layout):
         original(p, layout)
         if p.r[8]:
-            hits.append(tuple(p.mem.get(s.PHASE_TICKS + 4*k) for k in range(64)))
+            hits.append(tuple(p.mem.get(s.TB + 32 + 4*k) for k in range(64)))
 
     def state(voice):
         return tuple(voice.mem.get(base + k) for base, size in

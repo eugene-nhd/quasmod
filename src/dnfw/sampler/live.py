@@ -7,6 +7,7 @@ import math
 import struct
 
 from ..perc import machines as PM
+from ..perc import guard as G
 from ..perc import program as PP
 from ..perc.dsl import Mem, bits, flt
 from . import machines as SM
@@ -159,6 +160,8 @@ class Harness:
         tb = P.tables_bytes()                   # v0.18: the DT2 reader's coefficients
         self.words.update({self.L.T["poly"] + 4 * k: struct.unpack_from("<I", tb, 4 * k)[0]
                            for k in range(len(tb) // 4)})
+        from . import stereo as ST                # 1.0-t964: voice v on track v (one voice a track), as a unit
+        self.words.update({ST.VOICE_TRACK + 4 * w: 2 * w | (2 * w + 1) << 16 for w in range(8)})
         self.mem = Mem(lambda a: self.words.get(a, 0))
         self.steps = 0
 
@@ -241,6 +244,12 @@ class Harness:
         self.mem.put(a & ~3, (w & 0xFFFF) | (mtype << 16) if a & 2 else (w & 0xFFFF0000) | mtype)
         self.mem.put(PP.NOTE_CELLS + 4 * t, bits(note))
         self.mem.put(PP.TRIG_WORD, (1 << (16 + t)) if trig else 0)
+        self.mem.put(G.TRIG_EFF, ((1 << (16 + t)) if trig else 0)   # stereo lane (owed notes): as the front door builds it
+                     | (getattr(self, "other_trigs", 0) & 0xFFFF) << 16)   # (stereo budget tests: other voices' new notes)
+        if SM.STEREO and not getattr(self, "_cut_seeded", False):   # t961: as on a unit long past its last cut
+            from . import stereo as _ST
+            self.mem.put(_ST.CUT_AGE, _ST.CUT_QUIET)
+            self._cut_seeded = True
         self.mem.put(PP.BUFFERS + 4 * t, BUF)
         for k in range(32):
             self.mem.put(BUF + 4 * k, bits(0.0))
@@ -256,6 +265,7 @@ class Harness:
         if getattr(self, "stereo", False):           # stereo stage 2b: the voice through stereo_voice
             from ..perc.dsl import Prog
             P.stereo_rblk_clear(Prog("run", mem=self.mem))  # the real program's frame-start clear
+            P.stereo_budget_start(Prog("run", mem=self.mem))  # ... and its stereo budget (stereo lane)
             p, _ = P.run_stereo_voice(self.L, t, mtype, self.mem)
         else:
             p, _ = P.run_voice(self.L, None, t, mtype, mem=self.mem)
@@ -301,6 +311,24 @@ def pos_decode(word_at) -> list[int] | None:
     if u[0] != SM.POS_MAGIC or u[63] != (SM.LINK_SEED + sum(u[:63])) & 0xFFFF:
         return None
     return u[1:17]
+
+
+from .stereo import guard_win_base   # noqa: E402,F401  (the runner's and tools/dn2diag.py's: stereo.py, light to import)
+
+
+def guard_window(word_at) -> tuple[int, list[int]] | None:
+    """stereo lane (De-Pattern's v0.97): the idle packet's window of guard words (machines.GUARD_WIN_*), checked:
+    (window, words), or None (not an idle packet, or no window in it)"""
+    u = []
+    for i in range(SM.TX_UNITS):
+        w = word_at(64 * (i >> 1) + 4 * (i & 1))
+        if w >> 24 != SM.TDM_TAG:
+            return None
+        u.append((w >> 8) & 0xFFFF)
+    k0 = SM.GUARD_WIN_UNIT
+    if u[0] != SM.POS_MAGIC or u[63] != (SM.LINK_SEED + sum(u[:63])) & 0xFFFF or u[k0] >= SM.GUARD_WINS:
+        return None
+    return u[k0], [u[k0 + 1 + 2 * k] | u[k0 + 2 + 2 * k] << 16 for k in range(SM.GUARD_WIN_WORDS)]
 
 
 def tx_decode(word_at) -> list[int] | None:

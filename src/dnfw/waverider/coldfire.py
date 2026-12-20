@@ -53,7 +53,8 @@ from ..mnm import machines as _mnm           # noqa: E402
 # the Digitakt II's sample machines (docs/sampler.md, 8..13): all WaveTone clones
 from ..sampler import machines as _smpm         # noqa: E402
 from ..mfx import fxmachine as _fxm         # noqa: E402
-NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES, _fxm.FX_TYPE) + 1))   # v0.59: to 20, FM+; v0.640: 21, FX
+from ..va import machines as _va               # noqa: E402  (ep/va: the VA synth, type 18)
+NEW_TYPES = tuple(range(5, max(13, *_mnm.TYPES, _fxm.FX_TYPE, _va.TYPE) + 1))   # v0.59: to 20, FM+; v0.640: 21, FX
 CLONE = 1                               # WaveTone
 LONG_NAME, SHORT_NAME = "Machinedrum", "MD"     # v0.11: PERC in Waverider's place; v0.634: named MACHINEDRUM (owner)
 MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
@@ -62,6 +63,7 @@ MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  14: ("Smear", "SMR"),              # ep/stretch: De-Pattern's RIFT machine (dnfw.smear)
                  15: ("TStretch", "TST"),           # ep/stretch: heavylight's keyframe stretch (csrc/tstretch)
                  **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)},   # v0.26
+                 _va.TYPE: (_va.LONG, _va.SHORT),             # ep/va: the VA synth
                  }                                  # quasmod 1.0: no FX machine (v0.640..0.648: type 21)
 # v0.635: FLEX's type 17 is no machine (dnfw.sampler.machines.RETIRED_TYPE): LOAD makes it a
 # ONESHOT, so no sound in RAM has it; its row in the type tables is ONESHOT's (the same names)
@@ -81,7 +83,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, 8, 9, 10, 15, 11, 13, 12, 14, 4)   # ep/stretch: TSTRETCH after STRETCH, SMEAR after GRID   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
+LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 15, 11, 13, 12, 14, 4)   # ep/stretch: TSTRETCH after STRETCH, SMEAR after GRID   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
 #   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
 #   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
 #   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
@@ -272,6 +274,8 @@ SHIMS = f"""
 | param_set_slot_to_id, entered from {SLOT_HOOK:#010x}: the two loads it displaced,
 | then types {NEW_TYPE}..{TYPES_LAST} -> {CLONE} (WaveTone), then back. d2 is saved at entry and
 | overwritten before it is read ({SLOT_TO_ID + 0x16:#010x}).
+| v0.45 (De-Pattern's FASCIA), ep/va: a VA sound ({_va.TYPE}) has FM Tone's records (type 0) on slots {_va.FM_SLOT_FIRST}..{_va.FM_SLOT_LAST}, where
+| WaveTone has none: fifteen of its controls ride them (dnfw.va.machines). a0 is the slot.
 slot_shim:
     move.l  %sp@(12),%d0
     movea.l %sp@(16),%a1
@@ -279,7 +283,17 @@ slot_shim:
     blt.s   1f
     cmpi.l  #{TYPES_LAST},%d0
     bgt.s   1f
-    moveq   #{CLONE},%d0
+    cmpi.l  #{_va.TYPE},%d0
+    bne.s   2f
+    moveq   #{_va.FM_SLOT_FIRST},%d0
+    cmp.l   %a0,%d0
+    bgt.s   2f
+    moveq   #{_va.FM_SLOT_LAST},%d0
+    cmp.l   %a0,%d0
+    blt.s   2f
+    moveq   #0,%d0
+    bra.s   1f
+2:  moveq   #{CLONE},%d0
 1:  jmp     {SLOT_RESUME:#010x}
 
 | A one-argument per-machine UI accessor whose first two instructions were
@@ -400,13 +414,26 @@ SHIMS2 = f"""
 | from {VALID_SITE:#010x} by jsr: the type byte into d3, {NEW_TYPE}..{TYPES_LAST} read as {CLONE}, then
 | the displaced `move.l %d2,-(%sp)` under the return address. a1 is free: the jsr
 | that follows (0x400dbce8) is a scratch-register call.
+| v0.45 (De-Pattern's FASCIA), ep/va: a VA sound also owns FM Tone's records on slots {_va.FM_SLOT_FIRST}..{_va.FM_SLOT_LAST} (ids
+| {_va.FM_OWNED[0][0]}..{_va.FM_OWNED[0][1]}, {_va.FM_OWNED[1][0]}..{_va.FM_OWNED[1][1]}: record page 0), as slot_shim gives them; d2 is the parameter id.
 canon_valid:
     mvs.b   %a0@(222),%d3
     cmpi.l  #{NEW_TYPE},%d3
     blt.s   1f
     cmpi.l  #{TYPES_LAST},%d3
     bgt.s   1f
-    moveq   #{CLONE},%d3
+    cmpi.l  #{_va.TYPE},%d3
+    bne.s   3f
+    moveq   #0,%d3
+    cmpi.l  #{_va.FM_OWNED[1][0]},%d2
+    blt.s   4f
+    cmpi.l  #{_va.FM_OWNED[1][1]},%d2
+    ble.s   1f
+4:  cmpi.l  #{_va.FM_OWNED[0][0]},%d2
+    blt.s   3f
+    cmpi.l  #{_va.FM_OWNED[0][1]},%d2
+    ble.s   1f
+3:  moveq   #{CLONE},%d3
 1:  movea.l %sp@+,%a1
     move.l  %d2,%sp@-
     jmp     %a1@
@@ -494,6 +521,7 @@ KEY_SLOT = 0x401D49A8                    # the parameter page view's key handler
 KEY_STOCK = 0x40016480                   # stock's: code 2 cycles the pages, the rest to its base
 QUANT_SITE = 0x40037BE6                  # the setter's write: movea.l %d0,%a0 ; move.w %d3,14(%a0,%d2.l*2)
 QUANT_STOCK = bytes.fromhex("204031832a14")
+CLEAR_SITE, CLEAR_STOCK = 0x40071F1E, "4fef001c4a00"   # RIFT v0.4: TRK + CLEAR, after 0x4004d5f0 re-inits the sound
 MUTE_SITE, MUTE_STOCK = 0x400275B0, "4eb940134490"   # v0.52: the frame ISR, after its voice loop: jsr 0x40134490 (a copy)
 TDM_SITE = 0x40026098                    # the SSI ISR, its transmit fill done: move.l %fp,%d2 ; addi.l #-72,%d2 (v0.16)
 TDM_STOCK = bytes.fromhex("240e0682ffffffb8")
@@ -995,6 +1023,12 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(SL.APPLY_SITE, bytes.fromhex("4ef9") + _long(csyms["sl_apply"]) + bytes.fromhex("4e71"),
          "slides: the lock applier 0x400db092 through sl_apply (stock's, then the trig's slide)",
          bytes.fromhex(SL.APPLY_STOCK))
+    # RIFT v0.4 (De-Pattern, 50c80151): TRK + CLEAR (0x40071e80): after 0x4004d5f0 has re-initialised the
+    # sound from stock's record defaults, a VA track gets its own (hooks.S fsc_clear_hook, rec.c fsc_cleared)
+    _need(content, CLEAR_SITE - 6, bytes.fromhex("4eb94004d5f0"), "TRK + CLEAR's jsr 0x4004d5f0 (the sound re-initialised)")
+    edit(CLEAR_SITE, bytes.fromhex("4eb9") + _long(csyms["fsc_clear_hook"]),
+         "TRK + CLEAR: a cleared VA track gets its machine's defaults, not stock's (fsc_clear_hook)",
+         bytes.fromhex(CLEAR_STOCK))
     # (v0.632: MUTE_SITE, v0.52's FLEX MUTE SRC hook in the frame ISR, is stock's again: FLEX is out)
     _need(content, SL.SMOOTH_SITE - 10, bytes.fromhex("487980003af02d42ff64"), "the ISR pushes the smoother's source")
     edit(SL.SMOOTH_SITE, bytes.fromhex("4eb9") + _long(csyms["sl_smooth"]),
@@ -1075,7 +1109,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "trim_n", "trim_s", "trim_e", "nm_cur", "nm_text", "slc_state", "slc_vpeak", "slc_page_seen", "slc_seen_draw", "slc_letgo", "slc_open_track",
                  "smp_panel_due", "smp_panel_next", "smp_d_owner", "smp_list_draw",
                  "smp_analyse", "smp_analysis", "smp_onsets", "smp_slice_grid", "smp_slices_set", "smp_slices_get",
-                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_stream_recording", "wr_lfo_mask", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_knob_seq", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
+                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "smp_st_msg_at", "smp_st_msg_mono", "smp_st_tags", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_stream_recording", "wr_lfo_mask", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_knob_seq", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
                  "jmp_on", "jmp_armed", "jmp_pending", "jmp_count", "jmp_last", "jmp_loaded", "jmp_dirty",
                  "jmp_reads", "jmp_writes", "jmp_to", "jmp_from", "jmp_key", "jmp_poll", "jmp_forced",
                  # v0.38: per-project pools
@@ -1091,7 +1125,9 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "slc_pop", "slc_poll", "slc_draw", "slc_stock_asked", "slc_fails", "slc_linked", "smp_norm_state",
                  "smp_pl_quiesce", "smp_analysis_slot", "smp_slot_frames", "smp_slot_fmt", "smp_lst_lock", "smp_knob_code", "wr_draws", "smp_pos_in", "smp_playhead",
                  # v0.40: folders inside folders
-                 "smp_lib_fpar", "smp_fb_titletext", "smp_fb_delete"):   # the sample link's state (v0.15)
+                 "smp_lib_fpar", "smp_fb_titletext", "smp_fb_delete",
+                 # ep/va: the VA synth (the gate's "va" step asks the LFO list's mask lookup)
+                 "wr_lfo_mask", "fsc_q_off", "fsc_clear_hook", "fsc_cleared"):   # the sample link's state (v0.15)
         layout[name] = csyms[name]
     # v0.45: PING removed (owner, 2026-11-08). Private v0.632 (docs/mfx.md): its chunk is back as the
     # Monomachine effects' (dnfw.mfx.coldfire): filter types 6..10 in the FLTR list, their names, the

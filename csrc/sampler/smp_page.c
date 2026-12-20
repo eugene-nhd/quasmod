@@ -653,6 +653,56 @@ void smp_knob_page(void *view, void *c, const unsigned short *ids, const char *c
     }
 }
 
+/* v0.45: the pages of a machine with a wr_mach_t (De-Pattern's FASCIA, RIFT's ORGAN; ep/va: the VA
+ * synth, dnfw.va.machines; page.c sends such a track here): the Elektron grid of smp_knob_page, eight
+ * cells at the DT2's centres, each its label under it. A continuous control is the knob; a choice its
+ * option's name in a box. A p-locked control's cell is inverted as stock lights it (cell(), above),
+ * and with SYN held each label is the value, as the header's formatter writes it (fmt.c). */
+void fsc_page_draw(void *view, void *c, int page, int kind)
+{
+    const wr_mach_t *M = wr_mach_kind(kind);
+    if (!M)
+        return;
+    for (int i = 0; i < 8; i++) {
+        int j = M->place ? M->place[8 * page + i] : 8 * page + i;   /* ep/va: -1 an empty place */
+        if (j < 0)
+            continue;
+        if (j >= M->n)
+            break;
+        u32 id = M->rid[j];
+        int x = CELL_X(i & 3), y = i < 4 ? TOP_Y : BOT_Y;
+        int top, v = value(view, id, &top), n = M->choices[j], o = 0;
+        if (n) {                                /* a choice: its name in a box, as the DT2's */
+            int k = top == 127 ? v : (v * 254 + top) / (2 * top), cx = x + 12;
+            o = (k * n) >> 7;
+            if (o > n - 1)
+                o = n - 1;
+            box(c, cx - 11, y + 3, cx + 11, y + 13, 0);
+            LABEL(c, cx, y + 6, "%.4s", M->choice_box[M->choice_at[j] + o]);
+        } else {
+            if (top != M->top[j]) {             /* a part of its record's range (the VA's tunes) */
+                v += (RECORD(id)[2] >> 8) - M->lo[j];
+                top = M->top[j];
+                v = v < 0 ? 0 : v > top ? top : v;
+            }
+            w_knob_at(c, x, y, v, top, 0);
+        }
+        if (smp_values_held() && n)             /* SYN held: a choice's short name (the header */
+            LABEL(c, x + 12, y - 7, "%.4s", M->choice_box[M->choice_at[j] + o]);   /* has it whole) */
+        else if (smp_values_held()) {           /* SYN held: the value (O14) */
+            char vb[32];
+            u8 flag;
+            vb[0] = 0;
+            ((void (*)(int, char *))RECORD_FMT(id))(GET_VALUE(view, id, &flag), vb);
+            vb[6] = 0;
+            LABEL(c, x + 12, y - 7, "%s", vb);
+        } else
+            LABEL(c, x + 12, y - 7, "%.5s", NAME_SHORT(id));
+        if (locked(view, id))
+            invert(c, x - 1, y - 8, x + 24, y + 19);
+    }
+}
+
 /* the waveform strip: the slot's sound, peak per column, from X0 across SRC_WAVE_COLUMNS at
  * CY; 0 drawn if the slot is off or empty (a flat dotted line) */
 #define SRC_WAVE_COLUMNS 96
@@ -2582,6 +2632,76 @@ static void smr_page2(void *view, void *c)
     }
 }
 
+/* stereo lane (2026-12-19, Eugene): the track's STEREO / MONO (rec.c, FUNC + SAMP's knob pushed; machines.ST_REC).
+ * On the SRC page, while the slot's sample is stereo: in C's dotted box two rings (stereo) or one (mono); C itself
+ * stays without a control (the DT2's hidden Crossfade is there). For a second after a toggle, a box saying which. */
+#define KIT_NOW (*(volatile u32 *)0x800052A0u)
+u32 smp_st_msg_at __attribute__((section(".data"))) = 0;    /* the time of the last toggle (0: none) */
+int smp_st_msg_mono __attribute__((section(".data"))) = 0;
+
+int smp_st_mono(int track)                      /* the track's sound is set MONO */
+{
+    if (track < 0 || track > 15 || !KIT_NOW)
+        return 0;
+    volatile u16 *w = (volatile u16 *)(KIT_NOW + 52u + 1163u * (u32)track + 0x14u + 2u * SMP_ST_SLOT);
+    return (*w >> 8) >= SMP_ST_TOP;
+}
+
+int smp_src_on_screen(int track)                /* TRACK's SRC page (1 or 2) is what the screen last drew */
+{
+    u32 now = *(volatile u32 *)0x4058E8D4u;
+    return smp_list_view && lst_seen_draw == wr_draws && list_trk == track && now - lst_seen_at < 3000u;
+}
+
+/* stereo lane (Eugene, 2026-12-19: "a small tag in the title bar"; knob C's empty box left alone, it may hold the
+ * DT2's Crossfade one day): MONO, at the title bar's right end, dark on its light bar, only on a track set MONO
+ * (FUNC + D) whose sample is stereo: the one case where the track plays other than the file */
+int smp_st_tags __attribute__((section(".data"))) = 0;   /* tags drawn (the gate reads it) */
+/* t960 (Eugene: the title bar is the page's name overlay, and its right end holds the tempo): a 3 x 5 letter in the
+ * column right of the SAMP box, at the top row's height (rows 15..19, x 124..126), above the page boxes (rows 32..42),
+ * on both pages: M a stereo sample set MONO, S a stereo sample played STEREO; a mono sample: nothing */
+static u32 st_tag_at __attribute__((section(".data"))) = 0;      /* the draw (wr_draws + 1) whose page asked for it */
+static int st_tag_m __attribute__((section(".data"))) = 0;
+static void st_tag(void *c, int slot)           /* the page asks; drawn after the stock screen (page.c) */
+{
+    extern int smp_slot_fmt(int k);
+    (void)c;
+    if (slot > 0 && smp_slot_fmt(slot - 1) == 2) {
+        st_tag_at = wr_draws + 1u;
+        st_tag_m = smp_st_mono(UI_TRACK);
+    }
+}
+
+void smp_st_tag_draw(void *c)                   /* page.c, after the stock screen */
+{
+    static const u8 M[5] = {5, 7, 7, 5, 5}, S[5] = {3, 4, 2, 1, 6};   /* rows, bit 2 the left column */
+    if (st_tag_at != wr_draws + 1u)
+        return;
+    const u8 *g = st_tag_m ? M : S;
+    for (int r = 0; r < 5; r++)
+        for (int k = 0; k < 3; k++)
+            if (g[r] & (4 >> k))
+                on(c, 124 + k, 63 - (15 + r)); /* y from the bottom */
+    smp_st_tags++;
+}
+
+static void st_message(void *c)
+{
+    u32 now = *(volatile u32 *)0x4058E8D4u;
+    if (!smp_st_msg_at)
+        return;
+    if ((int)(now - smp_st_msg_at) > 1500) {    /* a second: the clock counts 1,500 a second; signed: the time is
+                                                 * stored | 1 (0: none), a tick past an even now */
+        smp_st_msg_at = 0;
+        smp_overlay_dirty = 1;                  /* once more, without it */
+        return;
+    }
+    ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, 37, 23, 91, 39, 0);
+    box(c, 38, 24, 90, 38, 0);
+    LABEL(c, 64, 29, "%s", smp_st_msg_mono ? "MONO" : "STEREO");
+    smp_overlay_dirty = 1;                      /* drawn again until the second is up */
+}
+
 void smp_page_draw(void *view, void *c, int kind, int wave)
 {
     u32 ids[8];
@@ -2607,7 +2727,9 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
             cell(c, view, kind, ids[i], CELL_X(i & 3), i < 4 ? TOP_Y : BOT_Y, 1, 0);
         }
         cell_i = -1;
+        st_tag(c, slot);
         sample_list(view, slot, kind);
+        st_message(c);
         return;
     }
     /* page 2: the top row, unlabelled, raised a little; the waveform; the bottom labels */
@@ -2717,7 +2839,9 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
     for (int i = 4; i < 8; i++)
         if (ids[i] && locked(view, ids[i]))
             invert(c, CELL_X(i - 4) - 1, 0, CELL_X(i - 4) + 24, 6);
+    st_tag(c, slot);
     sample_list(view, slot, kind);
+    st_message(c);
 }
 
 /* v0.22: the RECORDER, the DT2's SAMPLING screen as the DN2 has room for it, over the
@@ -3045,7 +3169,7 @@ void rec_screen_draw(void *c)
         int cy0 = 41, cy1 = 47;
         for (int k = 0; k < 2; k++) {
             int x0 = 6 + 8 * k, x1 = x0 + 6;
-            int lit = ch == 0 || ch == k + 1;   /* L+R, or this side */
+            int lit = ch == 0 || ch == 3 || ch == k + 1;   /* L+R, STEREO, or this side */
             if (lit) {
                 fill(c, x0, cy0, x1, cy1);
                 glyph(c, x0 + 2, cy0 + 1, k ? 'R' : 'L', 0);
@@ -3054,6 +3178,10 @@ void rec_screen_draw(void *c)
                 glyph(c, x0 + 2, cy0 + 1, k ? 'R' : 'L', 1);
             }
         }
+        /* stereo lane: L+R (one mono take) is the two cells joined, STEREO (3, the DT2's "L R") the
+         * two apart, both lit */
+        if (ch == 0)
+            fill(c, 13, cy0, 13, cy1);
     }
 
     /* the RECORD box: what YES does, or what the recorder is doing */
@@ -3083,7 +3211,8 @@ void rec_screen_draw(void *c)
         glyph(c, bx0 + 14, by0 + 16, 'S', 0);
         LABEL(c, cx + 11, by0 + 16, "%s", state == 3 ? "AGAIN" : "RECORD");
         /* v0.48: three lines inside the box (rows 24..28, 30..34, 38..42): the third sat on the border */
-        u32 secs = rec_room / 96000u;           /* int16 at 48 kHz */
+        extern u32 rec_frame_bytes(void);
+        u32 secs = rec_room / (48000u * rec_frame_bytes());   /* int16 at 48 kHz (STEREO: L R) */
         LABEL(c, cx, by0 + 8, "%d S FREE", (int)(secs > 999 ? 999 : secs));
         if (as_done >= 0 && rec_saved_slot >= 0)
             LABEL(c, cx, by0 + 2, "%d ON TRK %d", rec_saved_slot + 1, as_done + 1);

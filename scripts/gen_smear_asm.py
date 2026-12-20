@@ -24,7 +24,7 @@ OUT = ROOT / "csrc" / "waverider" / "sharc" / "smear.asm"
 
 
 def build() -> str:
-    return SG.program(dsp.smear_layout(), dsp.PING_SW)
+    return SG.program(dsp.smear_layout(), dsp.VA_SW)   # (quasmod 1.0-t7: on to the VA, which goes on to PING)
 
 
 def main(argv=None) -> int:

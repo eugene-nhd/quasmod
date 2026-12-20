@@ -46,7 +46,7 @@ def test_mon_on_in_armed_adds_the_input():
 
 
 def test_mon_on_any_channel_setting_hears_both_sides():
-    for chan in (0, 1, 2):
+    for chan in (0, 1, 2, SM.REC_CHAN_STEREO):              # (stereo lane: STEREO too)
         assert _mix_after(SM.CMD_NOW, 0, chan | MON) == HEARD
 
 

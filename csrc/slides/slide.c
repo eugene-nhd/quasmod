@@ -246,6 +246,8 @@ static int continuous(int type, u32 slot, u32 v)
      * mid-note. Choices, and controls taken only at the note, never slide */
     if (type >= 8 && type <= 15)                /* ep/stretch: 14 SMEAR, 15 TSTRETCH */
         return (sl_samp[type - 8][slot >> 5] >> (slot & 31)) & 1;
+    if (type == SL_VA_TYPE)                         /* ep/va: the VA synth's continuous controls */
+        return (sl_va[slot >> 5] >> (slot & 31)) & 1;
     if (type == SL_PERC_TYPE) {
         if ((sl_perc_fx[slot >> 5] >> (slot & 31)) & 1)
             return 1;

@@ -185,10 +185,18 @@ int rec_visible(void)
 /* the DSP's source and channel: v0.33, SRC (IN, MAIN, TRK1..16: the DSP's 0, 1, 2 + t) and
  * CHAN (L+R, L, R) apart, as the DT2's newer OS */
 int rec_chan __attribute__((section(".data"))) = 0;
+/* stereo lane: CHAN 3 is STEREO ("L R", the DT2's): the DSP records L and R apart, format 2, a frame
+ * 4 bytes; rec_take_fmt is the running take's format (1 int16, 2 int16 L R), for its save */
+#define REC_CHAN_STEREO 3
+u32 rec_take_fmt __attribute__((section(".data"))) = 1;
 static void src_of(int s, u32 *src, u32 *chan)
 {
     *src = (u32)(s < 0 ? 0 : s);
-    *chan = (u32)(rec_chan < 0 ? 0 : rec_chan > 2 ? 2 : rec_chan);
+    *chan = (u32)(rec_chan < 0 ? 0 : rec_chan > REC_CHAN_STEREO ? REC_CHAN_STEREO : rec_chan);
+}
+u32 rec_frame_bytes(void)                       /* the chosen CHAN's: 4 STEREO, else 2 */
+{
+    return rec_chan == REC_CHAN_STEREO ? 4u : 2u;
 }
 
 /* the frames R.LEN asks for: MAX the most the DSP records (66 s), else that many sixteenth
@@ -281,6 +289,7 @@ static void send(int cmd)
             return;
         rec_taken = rec_dest;
         rec_off = place;
+        rec_take_fmt = chan == REC_CHAN_STEREO ? 2u : 1u;
         extern void smp_count_cover(int k);
         smp_count_cover(rec_dest);              /* v0.38: so the DSP plays it as it records */
     }
@@ -289,8 +298,8 @@ static void send(int cmd)
         /* v0.41: never past the room found (v0.22..v0.40 sent R.LEN alone, and the DSP stops
          * only at the area's end: a long take in a fragmented area ran into the recording
          * after it, in the DSP's RAM, until the next power-on) */
-        if (len > rec_room / 2u)
-            len = (rec_room / 2u) & ~31u;
+        if (len > rec_room / rec_frame_bytes())  /* (stereo lane: a frame's bytes) */
+            len = (rec_room / rec_frame_bytes()) & ~31u;
     }
     /* (v0.631: no buffer takes, no Q.REC, no take GAIN: FLEX is out, docs/flex-removal.md) */
     u32 m = rec_mon ? MON_BIT : 0u;             /* v0.59 MON */
@@ -543,7 +552,7 @@ __attribute__((optimize("no-jump-tables"))) static void knob(int index, int delt
     if (index == 1)
         rec_src = clamp(rec_src + rec_choice_step(1, delta), 0, SMP_REC_SOURCES - 1);
     else if (index == 2) {
-        rec_chan = clamp(rec_chan + rec_choice_step(2, delta), 0, 2);   /* v0.33: CHAN */
+        rec_chan = clamp(rec_chan + rec_choice_step(2, delta), 0, REC_CHAN_STEREO);   /* v0.33: CHAN; 3 STEREO */
         mon_known = 0;
     } else if (index == 4)
         rec_thres = clamp(rec_thres + delta, 0, 120);
@@ -646,6 +655,69 @@ int smp_turn_samp(int track, int value)
     return set_samp(track, value, 1);
 }
 
+/* RIFT (De-Pattern, 50c80151): a machine's own defaults (its wr_mach_t) written into TRACK's sound:
+ * MACHINE SEL's commit, below, and TRK + CLEAR's. The choices as written, not stepped to a detent. */
+static u8 va_at[16] __attribute__((section(".data"))) = {0};    /* ep/va: each track's factory sound (below) */
+static void fsc_write_defaults(const wr_mach_t *M, u32 track)
+{
+    va_at[track] = 0;
+    extern int fsc_q_off;
+    u32 owner = UI_OWNER();
+    fsc_q_off = 1;
+    for (int j = 0; owner && j < M->n; j++) {
+        u32 ps = PARAM_SET(owner, M->rid[j], track);
+        if (ps)
+            SET_VALUE(ps, M->rid[j], (u32)M->def[j], track, 0, 0, 1);
+    }
+    fsc_q_off = 0;
+}
+
+/* RIFT v0.4: TRK + CLEAR has re-initialised TRACK's sound from stock's record defaults (hooks.S
+ * fsc_clear_hook): a VA track gets its machine's own instead */
+void fsc_cleared(u32 track)
+{
+    const wr_mach_t *M = track < 16 && KIT ? wr_mach_type(SOUND_TYPE(track)) : 0;
+    if (M)
+        fsc_write_defaults(M, track);
+}
+
+/* ep/va: [SYN] held and [RIGHT] / [LEFT] (2026-12-19; [UP] / [DOWN] before) on a VA track: its next or last factory sound (dnfw.va.presets: its 40
+ * controls, AMP's and (2026-12-15) the FLTR envelope's ATK DEC SUS REL, VOICES;
+ * the first is the starting sound), its name over the page. 1: the key was ours. Not while a trig is
+ * held (the writes would be its p-locks). Stock gives SYN + an arrow nothing. */
+static int va_preset_step(int dir)
+{
+    extern void slc_note(const char *m);
+    extern u32 smp_held_lo, smp_held_hi;
+    u32 track = UI_TRACK_NOW;
+    const wr_mach_t *M = track < 16 && KIT ? wr_mach_type(SOUND_TYPE(track)) : 0;
+    u32 owner = UI_OWNER();
+    if (!M || !owner || (smp_held_lo >> 25) || (smp_held_hi & 0x1FFu))
+        return 0;
+    int k = va_at[track] + dir;
+    k = k < 0 ? VA_PRESETS - 1 : k >= VA_PRESETS ? 0 : k;
+    va_at[track] = (u8)k;
+    const u8 *v = va_preset[k];
+    extern int fsc_q_off;
+    fsc_q_off = 1;
+    for (int j = 0; j < VA_N + VA_AMPS + VA_FLTS + VA_EXTRAS; j++) {
+        u32 id = j < VA_N ? M->rid[j] : j < VA_N + VA_AMPS ? va_amp_rid[j - VA_N]
+            : j < VA_N + VA_AMPS + VA_FLTS ? va_flt_rid[j - VA_N - VA_AMPS] : va_extra_rid[j - VA_N - VA_AMPS - VA_FLTS];
+        u32 ps = PARAM_SET(owner, id, track);
+        if (ps)
+            SET_VALUE(ps, id, (u32)v[j] << 8, track, 0, 0, 1);
+    }
+    u32 ps = PARAM_SET(owner, VA_AMP_MODE_ID, track);
+    if (ps)
+        SET_VALUE(ps, VA_AMP_MODE_ID, VA_AMP_MODE, track, 0, 0, 1);
+    fsc_q_off = 0;
+    VOICES_SET(owner + VOICE_ALLOC, track, (u32)v[VA_N + VA_AMPS + VA_FLTS + VA_EXTRAS]);
+    smp_voices_set++;
+    slc_note(va_preset_name[k]);
+    smp_overlay_dirty = 1;
+    return 1;
+}
+
 /* v0.30: MACHINE SEL's commit (its call at 0x4005bba0): from one sample machine to another
  * the sample stays (the owner: switching between DT2 machines lost it; the commit resets the
  * sound to the new machine's defaults, SAMP to OFF). Anything else is stock's. */
@@ -673,6 +745,15 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
         u32 ps = owner && *len > 0x7800 ? PARAM_SET(owner, SMP_LEN_ID, track) : 0;
         if (ps)
             SET_VALUE(ps, SMP_LEN_ID, 0x7800u, track, 0, 0, 1);
+    }
+    /* stereo lane (2026-12-19): a track that becomes a sample machine starts STEREO (machines.ST_REC at its default,
+     * whatever the machine before left there), and a sample machine changed to another keeps its setting */
+    if (track < 16 && KIT && SOUND_TYPE(track) == (int)type && was != (int)type && SAMP_MACHINE((int)type)
+        && !SAMP_MACHINE(was)) {
+        u32 owner = UI_OWNER();
+        u32 ps = owner ? PARAM_SET(owner, SMP_ST_ID, track) : 0;
+        if (ps)
+            SET_VALUE(ps, SMP_ST_ID, SMP_ST_ON, track, 0, 0, 0);
     }
     /* v0.33: a Monomachine machine starts as its own (dnfw.mnm DEFAULTS: SID on a square
      * wave), not at the shared records' defaults (the owner: SID silent at first, on MIX) */
@@ -722,6 +803,11 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
             smp_voices_set++;
         }
     }
+    /* v0.45: a machine with a wr_mach_t starts at its own DEFAULTS (ep/va: dnfw.va.machines), not at the
+     * records' own (WaveTone's and FM Tone's, for other machines' controls) */
+    const wr_mach_t *M = track < 16 ? wr_mach_type((int)type) : 0;
+    if (M && KIT && SOUND_TYPE(track) == M->type && was != M->type)
+        fsc_write_defaults(M, track);
     return r;
 }
 
@@ -1696,6 +1782,25 @@ int smp_question_up(void)
     return smp_modal_views(0);
 }
 
+/* ep/va: the SYN page is up: a view of class 0x401d49a0 is in the screen's list (measured: the FLTR, AMP and FX
+ * pages have their own class in its place; MACHINE SEL and the settings replace the whole list) */
+#define SYN_PAGE_VTABLE 0x401D49A0u
+static int va_syn_page_up(void)
+{
+    extern void *wr_screen_obj;
+    u32 s = (u32)wr_screen_obj;
+    if (!ram_ok(s))
+        return 0;
+    u32 node = *(volatile u32 *)(s + 28);
+    for (int n = 0; n < 32 && ram_ok(node) && node != s + 20; n++) {
+        u32 v = *(volatile u32 *)(node + 8);
+        if (ram_ok(v) && *(volatile u32 *)v == SYN_PAGE_VTABLE)
+            return 1;
+        node = *(volatile u32 *)node;
+    }
+    return 0;
+}
+
 /* v0.30: the keys held now (codes 0..63), every key item seen here: TRIG + YES (stock's
  * sound preview) opened GRID's lock menu (a user's report); a YES with another key held is
  * stock's */
@@ -1729,6 +1834,31 @@ int smp_knob_d __attribute__((section(".data"))) = 0;       /* v0.32: the last k
 u32 smp_knob_at __attribute__((section(".data"))) = 0;
 u32 smp_knob_seq __attribute__((section(".data"))) = 0;     /* 0.648-t3: one more each knob event (fmt.c, FUNC + DTIM) */
 int smp_knob_code __attribute__((section(".data"))) = 0;     /* v0.48: which knob (1..8: A..H), its value shown */
+
+/* stereo lane: FUNC + SAMP's knob pushed (smp_ui_pop): where it is ours, and what it does */
+static int st_eaten __attribute__((section(".data"))) = 0;   /* its push taken: its repeats and release too */
+static int st_toggle_here(void)
+{
+    extern int slc_visible(void), tn_visible(void), smp_src_on_screen(int track);
+    extern int smp_lst_open;
+    int track = (int)UI_TRACK_NOW;
+    return track < 16 && KIT && SAMP_MACHINE(SOUND_TYPE(track)) && !rec_overlay && !smp_fb_open && !smp_lst_open
+        && !slc_visible() && !tn_visible() && !smp_question_up() && smp_src_on_screen(track);
+}
+static void st_toggle(int track)
+{
+    extern int smp_st_mono(int track), smp_st_msg_mono;
+    extern u32 smp_st_msg_at;
+    int mono = smp_st_mono(track);
+    u32 owner = UI_OWNER();
+    u32 ps = owner ? PARAM_SET(owner, SMP_ST_ID, (u32)track) : 0;
+    if (!ps)
+        return;
+    SET_VALUE(ps, SMP_ST_ID, mono ? SMP_ST_ON : SMP_ST_MONO, (u32)track, 0, 0, 0);
+    smp_st_msg_mono = smp_st_mono(track);
+    smp_st_msg_at = *(volatile u32 *)0x4058E8D4u | 1u;
+    smp_overlay_dirty = 1;
+}
 
 u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock receive returns it */
 {
@@ -1811,6 +1941,24 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
             smp_overlay_dirty = 1;
         }
         smp_func_held = down;
+    }
+    /* stereo lane (2026-12-19, Eugene: "only apply to the sample machines and perhaps only on the SRC page"): FUNC +
+     * SAMP's knob (D) pushed toggles the track's STEREO / MONO (machines.ST_REC, saved with the sound), and only on a
+     * sample machine's SRC page (1 or 2) with no list, browser, menu, question, SLICE or TUNE window over it. There
+     * the push and its release are ours (stock never sees them); anywhere else, untouched. */
+    if (it[0] == IT_KEY && code == K_ENC_A + 3) {
+        if (st_eaten) {
+            if (!down)
+                st_eaten = 0;
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
+        if (down && smp_func_held && !(flags & F_REPEAT) && st_toggle_here()) {
+            st_toggle((int)UI_TRACK_NOW);
+            st_eaten = 1;
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
     }
     if (it[0] == IT_KEY && !down && code == rpt_code)
         rpt_code = 0;                           /* v0.27: the held arrow let go */
@@ -1928,6 +2076,21 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
          * went elsewhere (a stock screen takes some keys' releases itself, as MACHINE SEL
          * does SRC's). v0.25..v0.32 handed this press, and every later one, to stock until
          * a release came through: our menus on that key went dead. It is a new press. */
+    }
+    /* ep/va: SYN held and then nothing but LEFT and RIGHT. smp_held_lo is not enough: MACHINE SEL (FUNC + SYN) keeps SYN's
+     * release, and its own DOWN then stepped the sounds (the gate's sweep could not leave the VA) */
+    static int va_syn __attribute__((section(".data"))) = 0;
+    if (it[0] == IT_KEY && code == K_SRC && !(flags & F_REPEAT))
+        va_syn = down && !smp_func_held;
+    else if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && code != K_LEFT && code != K_RIGHT)
+        va_syn = 0;
+    /* 2026-12-19 (Eugene): SYN + LEFT / RIGHT steps the sounds; SYN + UP / DOWN is left for the pages */
+    if (it[0] == IT_KEY && down && !(flags & F_REPEAT) && (code == K_LEFT || code == K_RIGHT) && va_syn
+        && !smp_func_held && !rec_overlay && !smp_fb_open && !smp_lst_open && !smp_question_up() && va_syn_page_up()
+        && va_preset_step(code == K_RIGHT ? 1 : -1)) {
+        eaten |= 1u << code;
+        it[0] = IT_DROP;
+        return (u32)it;
     }
     if (it[0] == IT_KEY && smp_question_up()) {
         extern int slc_stock_asked;             /* v0.30: a stock question's keys; its */

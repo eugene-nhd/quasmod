@@ -39,6 +39,7 @@ GROUPS = (("wipe",), ("stock",), ("mfx",),                 # v0.632: the Monomac
           ("garbage",), ("stress",), ("chords",), ("smp",), ("stereo",),
           ("smear", "mstress"),                            # ep/stretch: SMEAR (De-Pattern's RIFT machine)
           ("tstretch",),                                   # ep/stretch: TSTRETCH (heavylight's keyframe stretch)
+          ("owed",),                                       # stereo lane: De-Pattern's owed notes, F30's late frame
           ("mnm", "frame"), ("decode", "map", "voice", "guard"), ("link", "rec", "mainrec", "pvmix", "tdm"),
           ("recwhole",))          # v0.39: whole takes with the link at work (about 70 min)
 

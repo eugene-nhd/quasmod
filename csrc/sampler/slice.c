@@ -238,6 +238,11 @@ static void note(const char *m)
     msg_at = FRAMES;
 }
 
+void slc_note(const char *m)                    /* ep/va: the VA's factory sounds' names (rec.c) */
+{
+    note(m);
+}
+
 static int track_slot(void)                     /* the active track's sample, if it is on SLICE */
 {
     u32 t = ACTIVE_TRACK;

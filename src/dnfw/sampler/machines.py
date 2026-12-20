@@ -30,8 +30,8 @@ TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
 RETIRED_TYPE, RETIRED_AS = 17, TYPE_OF["ONESHOT"]
 # quasmod 1.0 (Eugene, 2026-12-17): the Monomachine machines are out too. Their old types (6, 7, 14..16, 18..20,
 # 22..26) load as a ONESHOT with no sample, as FLEX's does (hooks.S smp_load_type tests RETIRED_MASK)
-# ep/stretch: 14 is SMEAR's now, 15 TSTRETCH's
-RETIRED_MNM = (6, 7, 16, 18, 19, 20, 22, 23, 24, 25, 26)
+# ep/stretch: 14 is SMEAR's now, 15 TSTRETCH's; ep/va: not 18, the VA's (dnfw.va.machines.TYPE)
+RETIRED_MNM = (6, 7, 16, 19, 20, 22, 23, 24, 25, 26)
 RETIRED_MD = 5                            # and the Machinedrum's (PERC's type): out of MACHINE SEL, loads as a ONESHOT
 RETIRED_FX = 21                         # quasmod 1.0: the FX machine (dnfw.mfx.fxmachine), with the effects and routing
 RETIRED_TYPES = (RETIRED_MD, RETIRED_TYPE, *RETIRED_MNM, RETIRED_FX)
@@ -132,6 +132,14 @@ PLAY_MODES = ("REV", "REVL", "FWDL", "FWD")        # PLAY 0..127 in four, FWD at
 GRIDS = (4, 8, 16, 32, 64)                         # GRID 0..120 in five
 LEV_UNITY = 100                                    # LEV 100 plays the sample at its level
 
+# stereo lane (2026-12-19, Eugene): each track's STEREO / MONO, toggled by FUNC + SAMP's knob (D) pushed on a sample
+# machine's SRC page (rec.c), saved with the sound. Record 246 (OFS1, frame slot 28): WaveTone's, never on a sample
+# machine's page (Waverider's MPOS, the drum machines' AMF, both on their own tracks only). MONO only at its top (100):
+# its default 50 (the sample machines' commit sets it, rec.c) and 0 (a frame that never held it) are stereo. The DT2
+# keeps its C (encoder C, the dotted box) for a hidden Crossfade (OS 1.17's tables), so C stays free.
+ST_REC, ST_SLOT, ST_TOP = 246, 28, 100
+ST_ON_VALUE, ST_MONO_VALUE = 0x3200, 0x6400        # as setValue takes them (value << 8)
+
 # -- the sample pool, in the DSP's DDR (docs/sampler.md) -------------------------------------
 POOL_MAGIC = 0x31504D53                    # 'SMP1'
 POOL_SLOTS = 128
@@ -200,7 +208,9 @@ TRK_BUF = 0x259F68                         # track t's audio, panned, the last b
 TRK_STRIDE = 0x100                         # + 0x100 k, R at + 0x80 (Overbridge's per-track source B),
 TRK_ROUTE = 0x257898                       # k = the s16 at TRK_ROUTE + 2t (the ColdFire's slot map)
 TRK_GAIN = 11.627                          # 0x1c244d's gain into that buffer, between triggers
-REC_STAGE = 0x2DF800                       # 32 floats of the block being recorded (dnfw.waverider.dsp)
+REC_STAGE = 0x2DF800                       # 32 floats of the block being recorded (dnfw.waverider.dsp);
+                                           # CHAN STEREO: 32 words, int16 L low, R high (format 2)
+REC_CHAN_STEREO = 3                        # the channel word's bits 0..1: 0 L+R, 1 L, 2 R, 3 STEREO (stereo lane)
 # v0.59 MON (the RECORDER's C): the command's channel word's bit MON_BIT, kept here by every
 # recorder command (in the gap the decimators leave before W2_RND_DM: dnfw.waverider.dsp); with
 # it, SRC IN and the recorder armed or recording, pvmix adds the input (IN_BUF, L and R) to the
@@ -259,7 +269,7 @@ REC_PAGE = ((252, "SRC", "Rec Source"), (259, "CHAN", "Rec Channel"), (0, "-", "
 # DSP's source numbers: 0, 1, 2 + t); CHAN MONO L+R, MONO L, MONO R for any of them (the DSP
 # records one channel; the DT2's STEREO L R is not here). Choice k of SRC is source k.
 SRC_NAMES = ("IN", "MAIN") + tuple(f"TRK{t}" for t in range(1, 17))
-CHAN_NAMES = ("L+R", "L", "R")
+CHAN_NAMES = ("L+R", "L", "R", "L R")       # stereo lane: "L R" STEREO, the DT2's SamplerView string (REC_CHAN_STEREO)
 RLEN_MAX = 0                               # R.LEN 0 is MAX, 1..127 steps of the sequencer
 
 # -- one detent a choice (v0.15) -------------------------------------------------------------
@@ -337,7 +347,17 @@ LINK_BUF = 0x2DF980                         # a packet's 256 units, decoded
 LINK_WORDS = ("u", "v", "w", "sum", "bad", "good", "lseq", "nbad", "sbusy", "spos", "send",
               "sseq", "cnt", "off", "a", "pg",
               "vpos", "vend", "vsum", "vsum2", "vdone", "vseq",       # VERIFY: the running sum of a word range
-              "vmode", "vstart")                                      # v0.34 SCAN: 1 while scanning; the range's first address
+              "vmode", "vstart",                                      # v0.34 SCAN: 1 while scanning; the range's first address
+              "dwin")                                                 # stereo lane: the guard window the idle packet sends next
+# stereo lane (2026-12-19, Eugene: take De-Pattern's v0.97 readout): the idle packet's units 25..57 carry a window of
+# GUARD_WIN_WORDS words: unit 25 the window w, then each word low half, high half. Windows 0..4: the guard's 80 words
+# (dnfw.perc.guard GUARD .. GUARD + 0x140, as his); window 5: the owed notes' ages (guard.OWED_AGES); window 6: the stereo
+# budget's words (stereo.STATUS_WIN: BUDGET, NEWRES, STMASK, FBMASK, CLAIMS, REFUSED, ...); sampler.live.guard_win_base.
+# An odd count (t956 on the unit: the ColdFire, hearing every other idle packet, only ever heard windows 1, 3 and 5 of
+# six). The ColdFire keeps the latest of each (link.c smp_gwin) for SysEx 37 GUARDW, read only (tools/dn2diag.py guard).
+GUARD_WIN_WORDS = 16
+GUARD_WINS = 7
+GUARD_WIN_UNIT = 25
 VERIFY_CHUNK = 1024                          # words a block VERIFY adds up
 
 # v0.33: SLCE at NOTE picks slice (note - SLICE_NOTE_BASE) mod the slices: from C1 (MIDI 24),

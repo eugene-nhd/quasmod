@@ -122,8 +122,9 @@ def test_voice_order_and_costs_after_one_complete_slot_scan(seed):
     rng.shuffle(kinds)
     trigger_mask = (0, 0xFFFF, 0x8001, 0x5555)[seed]
     p.mem.put(program.TRIG_WORD, trigger_mask << 16)
-    lookup = {6: 60000, 7: 34000, 14: 78000, 15: 70000, 16: 75000,
-              18: 30000, 19: 40000, 20: 30000}
+    # ep/va: of the Monomachine's only SID (6) is left; 8..13 the sample machines; 18 the VA, whose own guard
+    # expects its cost. (t18: 5..16 and 18..20.)
+    ours, lookup = (5, 6, 8, 9, 10, 11, 12, 13, 18), {6: 60000}
     expected = {}
     keys = []
     for slot, kind in enumerate(kinds):
@@ -143,7 +144,7 @@ def test_voice_order_and_costs_after_one_complete_slot_scan(seed):
             p.mem.put(address + offset, value)
 
         cost = lookup.get(kind, 0)
-        if 5 <= kind <= 16 or 18 <= kind <= 20:
+        if kind in ours:
             if trigger_mask & (1 << slot):
                 age, strikes, rest = 0, 0, 0
             else:

@@ -113,12 +113,12 @@ def test_the_eight_patches_and_nothing_else_in_the_stock_blocks(stock7, built):
     # the sample machines (8..13) and the Monomachine's (6, 7, 14..) borrow PERC's engine
     # slot; nothing reads past slot 7
     assert dsp.SMP_ENGINE_SLOT == 5
-    assert all(lookup[1 + t] == 5 for t in (*dsp.SMP_TYPES, *dsp.MNM_TYPES))
+    assert all(lookup[1 + t] == 5 for t in (*dsp.SMP_TYPES, *dsp.MNM_TYPES, *dsp.VA_TYPES))
     # v0.640: the FX machine on PERC's slot too, where nothing renders it (dnfw.mfx.fxmachine)
     from dnfw.mfx import fxmachine as FXM
     assert lookup[1 + FXM.FX_TYPE] == 5
     assert all(v in (0, k) for k, v in enumerate(lookup[1:])
-               if k not in dsp.SMP_TYPES and k not in dsp.MNM_TYPES and k != FXM.FX_TYPE) and max(lookup) <= 7
+               if k not in dsp.SMP_TYPES and k not in dsp.MNM_TYPES and k != FXM.FX_TYPE and k not in dsp.VA_TYPES) and max(lookup) <= 7
     assert bootstream.read_span(built, dsp.sw_to_load(dsp.LOOKUP_SITE_SW), 6) == dsp.objects()["lookup_ptr"]
     # v0.632: the stock filter map stays stock; its base pointer (sw 0x1c2c37) moves to a 16-entry
     # copy, stock's value for every type but the Monomachine effects' (6..10), which read 0 (no filter)
@@ -254,12 +254,18 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
     assert len(eqs) == 1
     _w, at, payload = eqs[0]
     code = dsp.objects()["mfx2e"]
-    assert at == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN and len(payload) == dsp.MFX2E_L2_SPAN
+    assert at == dsp.VA_L2_LOAD + dsp.VA_L2_SPAN and len(payload) == dsp.MFX2E_L2_SPAN
     assert payload[:len(code)] == code and not any(payload[len(code):]) and len(payload) - len(code) >= 64
     assert at + len(payload) <= dsp.L2_NOCACHE - 0x10000
     assert bootstream.read_span(built, at, len(payload)) == payload
     assert dsp.l2_sw_to_load(dsp.MFX2E_SW) == dsp.MFX2E_L2_LOAD
-    spans = [x for x in spans if x[1] != dsp.MFX2E_L2_LOAD]
+    # ep/va: va.asm (the VA synth) between PERC's span and it
+    (_w, at, payload), = [x for x in spans if x[1] == dsp.VA_L2_LOAD]
+    code = dsp.objects()["va"]
+    assert at == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN and len(payload) == dsp.VA_L2_SPAN
+    assert payload[:len(code)] == code and not any(payload[len(code):]) and len(payload) - len(code) >= 64
+    assert bootstream.read_span(built, at, len(payload)) == payload and dsp.l2_sw_to_load(dsp.VA_SW) == at
+    spans = [x for x in spans if x[1] not in (dsp.MFX2E_L2_LOAD, dsp.VA_L2_LOAD)]
     data = spans[2:]                             # v0.32: the voices' state, zeros, below the code
     spans = spans[:2]
     assert [(at, len(pl)) for _, at, pl in spans] == [(dsp.PERC_L2_LOAD, dsp.PERC_L2_SPAN),
@@ -267,7 +273,7 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
     for _w, at, payload in data:
         assert dsp.L2_IMAGE_END + 0x10000 <= at and at + len(payload) <= dsp.PERC_L2_LOAD
         assert bootstream.read_span(built, at, len(payload)) == payload
-    assert dsp.SMP_L2_LOAD == 0x200B8000 and dsp.SMP_L2_LOAD + dsp.SMP_L2_SPAN <= dsp.PERC_L2_LOAD   # stereo: below PERC
+    assert dsp.SMP_L2_LOAD == 0x200C2000 and dsp.SMP_L2_LOAD == dsp.PERC_L2_LOAD + dsp.PERC_L2_SPAN   # stereo lane: after the front door
     for (what, at, payload), name in zip(spans, ("perc", "smp")):
         code = dsp.objects()[name]
         if name == "smp":                        # v0.25: wr_pvmix in the span's last 1 KB
@@ -285,7 +291,7 @@ def test_perc_code_is_in_l2_above_the_stock_image_and_below_the_uncached_window(
         if b.count and 0x20000000 <= b.target < 0x20100000:
             assert b.target + b.count <= dsp.L2_IMAGE_END
     assert dsp.PERC_SW == 0xBE0000 and dsp.l2_sw_to_load(dsp.PERC_SW) == dsp.PERC_L2_LOAD
-    assert dsp.SMP_SW == 0xBDC000 and dsp.l2_sw_to_load(dsp.SMP_SW) == dsp.SMP_L2_LOAD   # v0.59 (0xbf1800 before)
+    assert dsp.SMP_SW == 0xBE1000 and dsp.l2_sw_to_load(dsp.SMP_SW) == dsp.SMP_L2_LOAD   # stereo lane (0xbdc000 FR-02, 0xbf1800 before)
 
 
 def test_the_region_is_written_end_to_end_and_code_is_nop_padded():
@@ -386,12 +392,56 @@ def _code_lines(name):
     return [ln for ln in lines if ln and not ln.startswith(".") and not ln.endswith(":")]
 
 
-def test_smp_hands_on_to_ping_and_writes_only_saved_registers():
+def test_smp_hands_on_to_the_va_and_writes_only_saved_registers():
+    # ep/stretch: smp -> SMEAR's stage (smear.asm) -> the VA (ep/va) -> PING
+    _hands_on("smp", dsp.SMEAR_SW)
+    assert f"JUMP {dsp.VA_SW:#x};" in _code_lines("smear")
+
+
+def test_the_va_hands_on_to_ping_and_writes_only_saved_registers():
+    _hands_on("va", dsp.PING_SW, subs=True, pairs=True)
+    # two voices at once: PEYEN on only between a BIT SET and its BIT CLR, two NOPs after each, no way in or out of
+    # the stretch but its own loop; PEy's registers all stored before the first is written and loaded after the last
+    lines = _code_lines("va")
+    import re
+    on, spans = None, []
+    for k, ln in enumerate(lines):
+        if "MODE1" in ln:
+            assert ln == ("BIT SET MODE1 0x200000;" if on is None else "BIT CLR MODE1 0x200000;")
+            assert lines[k + 1:k + 3] == ["NOP;", "NOP;"]
+            if on is None:
+                on = k
+            else:
+                spans.append((on, k))
+                on = None
+    assert on is None and len(spans) == 7                    # save, mix (2), ladder (2), halfband, restore
+    for a, b in spans:
+        jumps = [ln for ln in lines[a:b] if re.search(r"JUMP|CALL|RTS", ln)]
+        assert len(jumps) <= 1 and all(ln.startswith("IF NE JUMP") for ln in jumps)
+    (a0, b0), *_mid, (a3, b3) = spans
+    assert lines[a0 + 3:b0] == [f"DM({2 * k}, I3) = R{k};" for k in range(16)]
+    assert lines[a3 + 3:b3] == [f"R{k} = DM({2 * k}, I3);" for k in range(16)]
+    # selas takes a step by a number, DM(I4, 2), for DM(2, I4): only an M register steps a pointer
+    assert not [ln for ln in lines if re.search(r"DM\(I\d+, *-?\d", ln)]
+    seconds = [k for k, ln in enumerate(lines) if re.search(r"\bS\d+\b", ln)]
+    assert b0 < min(seconds) and max(seconds) < a3
+    # the branches between (which mix, which ladder) stay between the store and the load
+    raw = (SHARC / "va.asm").read_text().splitlines()
+    peyen = [k for k, ln in enumerate(raw) if "MODE1" in ln]
+    spans = list(zip(peyen[::2], peyen[1::2]))
+    spots = {ln.strip()[:-1]: k for k, ln in enumerate(raw) if ln.strip().endswith(".:")}
+    for k in range(spans[0][1], spans[-1][0]):
+        if "JUMP" in raw[k] and not any(a < k < b for a, b in spans):
+            to = spots[re.search(r"-> (\S+)", raw[k])[1]]
+            assert k < to < spans[-1][0] and not any(a < to < b for a, b in spans)
+
+
+
+def _hands_on(name, to, subs=False, pairs=False):
+    """the program jumps to the next and writes only the registers PERC saved"""
     # v0.13: PERC -> the sample machines -> (v0.26) PING, whose tail restores what PERC saved
-    # ep/stretch: -> SMEAR's stage (smear.asm) -> PING
-    lines = _code_lines("smp")
-    assert f"JUMP {dsp.SMEAR_SW:#x};" in lines
-    assert f"JUMP {dsp.PING_SW:#x};" in _code_lines("smear")
+    lines = _code_lines(name)
+    assert f"JUMP {to:#x};" in lines
     import re
     for ln in lines:
         m = re.match(r"(I|M|L|B)(\d+) =", ln)
@@ -399,10 +449,13 @@ def test_smp_hands_on_to_ping_and_writes_only_saved_registers():
             # v0.18: I0 (the DT2 decimator's coefficients), I3 (its interpolator's row) and I5
             # (its state): saved by PERC; used only pre-modified, DM(k, In), which no circular
             # buffer (L) touches
-            assert f"{m.group(1)}{m.group(2)}" in ("I0", "I1", "I2", "I3", "I4", "I5", "I12"), ln
+            assert f"{m.group(1)}{m.group(2)}" in ("I0", "I1", "I2", "I3", "I4", "I5", "I12", *(("M0", "M1", "M3", "M4") if pairs else ())), ln
+        if pairs and "MODE1" in ln:
+            continue
         assert not re.search(r"\b(R1[6-9]|R[2-9]\d|F1[6-9]|USTAT|MODE1|MODE2|LCNTR)\b", ln), ln
         assert not re.search(r"DM\(I[035], M", ln), ln
-    assert not any(re.search(r"\bCALL\b|\bDO\b|\bRTS\b", ln) for ln in lines)
+    if not subs:
+        assert not any(re.search(r"\bCALL\b|\bDO\b|\bRTS\b", ln) for ln in lines)
 
 
 def test_perc_saves_what_ping_restores_and_hands_on_to_resonator():

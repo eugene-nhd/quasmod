@@ -1621,7 +1621,7 @@ wr_smr_else_19.:
       L0 = DM(0x200a2828);              // given back
       L3 = DM(0x200a282c);              // given back
       L5 = DM(0x200a2830);              // given back
-      JUMP 0x170280;                    // ep/stretch: the shared tail (ping.asm's wr_ping)
+      JUMP 0xbe9000;                    // ep/stretch: the shared tail (ping.asm's wr_ping)
 .GLOBAL wr_smr_sub_smr_kfr.;
 wr_smr_sub_smr_kfr.:
       DM(0x200a00e0) = R0;

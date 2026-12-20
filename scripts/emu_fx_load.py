@@ -201,7 +201,7 @@ VOICES = 13                                  # the voices tapped: the source and
 def clock_sites() -> list[tuple[int, str]]:
     """every `Rn = EMUCLK;` of our code that runs in the per-block routine: (the sw of the next instruction, Rn)"""
     out = []
-    for name in ("block_count", "perc", "smp", "ping", "mfx2"):
+    for name in ("block_count", "perc", "smp", "va", "ping", "mfx2"):
         if not (R.SHARC / f"{name}.json").exists():   # quasmod 1.0: no mfx2 (the effects are out)
             continue
         spec = json.loads((R.SHARC / f"{name}.json").read_text(encoding="utf-8"))
@@ -356,7 +356,7 @@ def run(init, sound, machines, name, blocks, timed, counts):
              **R.lane_fix_hooks()}
     # where the block's time goes: the cost clock at each landmark (instructions and weighted accesses so far)
     marks = {}
-    landmarks = {"dispatch": m3.DISPATCH, "perc": dsp.PERC_SW, "smp": dsp.SMP_SW, "ping": dsp.PING_SW,
+    landmarks = {"dispatch": m3.DISPATCH, "perc": dsp.PERC_SW, "smp": dsp.SMP_SW, "va": dsp.VA_SW, "ping": dsp.PING_SW,
                  "rejoin": R.LOOP_RESUME, "voices_back": m3.DISPATCH_RETURN, "fx_in": dsp.MFX2_SW,
                  "fx_out": P2.RETURN, "mixer": R.MIX_FROM, "zero": P2.ZERO_SITE, "mixed": R.MIX_TO}
 

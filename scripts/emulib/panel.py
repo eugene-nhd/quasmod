@@ -105,10 +105,10 @@ class Panel:
         return done
 
     # --- input --------------------------------------------------------------
-    def tap(self, key, after=SETTLE):
+    def tap(self, key, after=SETTLE, dwell=TAP):
         channel, bit = key
         self.m.pc = self.panelin.press(self.receiver, self.profile, channel, bit)
-        self.settle(TAP)
+        self.settle(dwell)
         self.m.pc = self.panelin.release(self.receiver, self.profile, channel, bit)
         return self.settle(after)
 
