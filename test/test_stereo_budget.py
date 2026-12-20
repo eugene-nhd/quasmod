@@ -206,10 +206,12 @@ def test_each_refusal_counts_its_reason():
     h.mem.put(G.SKIPS, 5)
     h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
     assert why(h) == [0, 0, 0, 1]
-    h = _stereo()                                         # every slot taken
+    h = _stereo()                                         # every slot taken, by voices of other tracks
     h.mem.put(G.SPARE, 0)
+    _tracks(h, {v: v for v in range(16)})
     for sl in range(ST.SLOTS):                            # each slot's L column set: in use
         h.mem.put(ST.laddr(sl, 0), 0x1234)
+        h.mem.put(ST.VOICE + 4 * sl, 4 + sl)
     h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
     assert why(h) == [1, 0, 0, 0] and h.mem.get(ST.CLAIMS) == 0
     h = _stereo(voice=3)                                  # a claim counts no reason
@@ -221,3 +223,48 @@ def test_each_refusal_counts_its_reason():
 def test_the_reasons_word_is_in_the_readouts_window():
     from dnfw.sampler import machines as SM2
     assert ST.STATUS_WIN <= ST.REFWHY < ST.STATUS_WIN + 4 * SM2.GUARD_WIN_WORDS
+
+
+def _tracks(h, of):
+    """VOICE_TRACK: voice v on track of[v] (packed u16, two voices a word)"""
+    for w in range(8):
+        h.mem.put(ST.VOICE_TRACK + 4 * w, of.get(2 * w, 0) | of.get(2 * w + 1, 0) << 16)
+
+
+def _full(h, voices):
+    for sl, v in enumerate(voices):
+        h.mem.put(ST.laddr(sl, 0), 0x1234)
+        h.mem.put(ST.VOICE + 4 * sl, v)
+    h.mem.put(ST.ANY, len(voices))
+
+
+def test_a_retrigger_takes_its_tracks_older_slot_when_none_is_free():
+    """1.0-t964 (t963 on the unit: 15 of 47 stereo notes mono for want of a slot): voice 3 on track 5; voice 9, in
+    slot 6, plays track 5's older note. Every slot taken: voice 3 claims slot 6, voice 9 loses its stereo bit"""
+    h = _stereo(voice=3)
+    h.mem.put(G.SPARE, 0)
+    of = {v: v for v in range(16)}
+    of[3] = of[9] = 5
+    _tracks(h, of)
+    voices = [4, 5, 6, 7, 8, 10, 9, 11]
+    _full(h, voices)
+    h.mem.put(ST.STMASK, sum(1 << v for v in voices))
+    h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+    assert h.mem.get(ST.STSL) == 6 and h.mem.get(ST.VOICE + 4 * 6) == 3
+    assert (h.mem.get(ST.CLAIMS), h.mem.get(ST.REFUSED), h.mem.get(ST.REFWHY)) == (1, 0, 0)
+    assert h.mem.get(ST.STMASK) == sum(1 << v for v in voices if v != 9) | 1 << 3
+    assert h.mem.get(ST.ANY) == ST.SLOTS
+    assert [h.mem.get(ST.VOICE + 4 * sl) for sl in range(ST.SLOTS)] == [4, 5, 6, 7, 8, 10, 3, 11]
+
+
+def test_no_handover_from_another_track_or_without_a_track():
+    for t3, t_other in ((15, 14), (0xFFFF, 0xFFFF)):     # track 15: no slot's voice plays it
+        h = _stereo(voice=3)
+        h.mem.put(G.SPARE, 0)
+        of = {v: v for v in range(16)}
+        of[3], of[9] = t3, t_other
+        _tracks(h, of)
+        _full(h, [4, 5, 6, 7, 8, 10, 9, 11])
+        h.block(SM.TYPE_OF["ONESHOT"], 60.0, True)
+        assert h.mem.get(ST.CLAIMS) == 0 and h.mem.get(ST.REFWHY) == ST.WHY_SLOT, t3
+        assert h.mem.get(ST.VOICE + 4 * 6) == 9

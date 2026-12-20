@@ -160,6 +160,8 @@ class Harness:
         tb = P.tables_bytes()                   # v0.18: the DT2 reader's coefficients
         self.words.update({self.L.T["poly"] + 4 * k: struct.unpack_from("<I", tb, 4 * k)[0]
                            for k in range(len(tb) // 4)})
+        from . import stereo as ST                # 1.0-t964: voice v on track v (one voice a track), as a unit
+        self.words.update({ST.VOICE_TRACK + 4 * w: 2 * w | (2 * w + 1) << 16 for w in range(8)})
         self.mem = Mem(lambda a: self.words.get(a, 0))
         self.steps = 0
 

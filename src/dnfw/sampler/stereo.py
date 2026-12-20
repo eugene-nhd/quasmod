@@ -195,6 +195,7 @@ REFWHY = HOT_L1 + 0x39C         # 1.0-t963: why stereo notes played mono, cumula
                                 # the readout's difference over its seconds): window 6's last word
 WHY_SLOT, WHY_ROOM, WHY_BUDGET, WHY_CUTTING = 1, 1 << 8, 1 << 16, 1 << 24     # no slot free; no room for time; the
                                 # block's budget spent; the guard cut voices lately (CUT_AGE < CUT_QUIET)
+HTRACK = HOT_L1 + 0x3A0         # 1.0-t964: the claiming voice's track, while the claim looks for a slot to hand over
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
 RBLK = DATA_L2 + _O_RBLK         # [slot]: R's block, 32 float32
 LAMP = DATA_L2 + _O_LAMP         # [slot]: L's block as the amp left it (the post-amp ramps, below)
@@ -288,8 +289,9 @@ BUDGET = HOT_L1 + 0x360
 # one started mono 20,081..21,449 (COST_SMP): the R side adds ~1-5k since B4 reads both channels in one pass, not the
 # runner's pre-B4 53.7k. With 60k, 96 of 112 stereo notes in 30 s played mono. About twice the largest measured.
 # 1.0-t962 (Eugene's unit, 2026-12-19, 8 stereo tracks): in stereo 20,205..21,471 cycles, the mix 20,160..20,225
-# (COST_SMP): R adds ~1.3k at most now. 6,000: about four times that.
-CLAIM_COST = 6_000
+# (COST_SMP): R adds ~1.3k at most now. 1.0-t963 tried 6,000: with 8 stereo tracks the stock's chain after the voices
+# (TAIL) took 312k against 224k in mono, ~11k a stereo voice, and the guard left out 229 notes in 30 s. Back to 12,000.
+CLAIM_COST = 12_000
 # 1.0-t958 on the unit (2026-12-19, 8 stereo tracks starting together): no claim in 30 s. Each new note of the block was
 # reserved at the guard's FLOOR_SMP (30,000); the unit measured a note at 20,071..22,667 (COST_SMP). NEW_EST: what the
 # claim reserves for each other new note, and for its own (with CLAIM_COST): the largest measured, rounded up.

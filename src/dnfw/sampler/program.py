@@ -4303,6 +4303,45 @@ def _st_count(p: Prog, word: int) -> None:
     p.st(word, 0)
 
 
+def _track_of(p: Prog, vreg: int, out: int) -> None:
+    """R[out] = voice R[vreg]'s track (stereo.VOICE_TRACK, packed u16, two voices a word), 0..15, or 0xFFFF and up:
+    none. Clobbers R12, I2."""
+    p.lsh(12, vreg, -1)
+    p.lsh(12, 12, 2)
+    p.iconst(out, ST.VOICE_TRACK)
+    p.iop(12, out, "+", 12)
+    p.seti(2, 12)
+    p.ldi(out, 0, 2)
+    p.iconst(12, 1)
+    p.iop(12, vreg, "AND", 12)
+    p.ifz(12, "NE", lambda: p.lsh(out, out, -16))
+    p.iconst(12, 0xFFFF)
+    p.iop(out, out, "AND", 12)
+
+
+def _handover(p: Prog, L: Layout) -> None:
+    """1.0-t964: no slot free. A slot whose voice plays an older note of voice t's own track (the note this one
+    retriggers, fading out) is freed for this one: STSL that slot, freed, else STSL stays -1. The older voice plays its
+    mix from its next block, as a note past the cap (its tail narrows; t963 on the unit: 15 of 47 stereo notes went
+    mono for want of a slot). Clobbers R0, R1, R9, R11, R12, I2."""
+    p.ld(9, L.C["t"])
+    _track_of(p, 9, 11)
+    p.st(ST.HTRACK, 11)
+    def scan():
+        for sl in range(ST.SLOTS):
+            def same(sl=sl):
+                p.ld(9, ST.VOICE + 4 * sl)
+                _track_of(p, 9, 11)
+                p.ld(1, ST.HTRACK)
+                p.if_(11, "EQ", 1, lambda: (p.iconst(0, sl), p.st(ST.STSL, 0)), kind="i")
+            p.ld(0, ST.laddr(sl, 0))
+            p.ifz(0, "NE", same)
+        p.ld(0, ST.STSL)
+        p.ifz(0, "GE", lambda: _free(p))
+    p.iconst(12, 16)
+    p.if_(11, "LT", 12, scan, kind="i")       # a voice with no track hands nothing over
+
+
 def _claim_at_start(p: Prog, L: Layout) -> None:
     """stereo lane: a stereo voice without a slot claims one only in its note's first block (its trigger bit) and only
     if the block's budget holds CLAIM_NEED; a claim takes CLAIM_COST from it. Past the cap or the budget the note
@@ -4319,6 +4358,8 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
 
     def claim():
         _assign(p, L)
+        p.ld(0, ST.STSL)
+        p.ifz(0, "LT", lambda: (_handover(p, L), _assign(p, L)))   # 1.0-t964: its track's older note's slot
 
         def charge():
             p.ld(0, ST.BUDGET)
