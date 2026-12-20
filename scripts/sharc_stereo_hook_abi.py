@@ -19,6 +19,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
     secondary = tuple(f"S{i}" for i in range(16))
     status = ("ASTATX", "ASTATY", "MODE1", "MMASK")
     observed = gprs + secondary + ("I0", "I1", "I2", "I3", "I4", "L0", "L1", "L3", "L4",
+                                  "I13", "M13", "I15",          # 1.0-t965: the quick entry's
                                   "STKYX", "STKYY") + status
     flags = {"ASTATX": 0x00010029, "ASTATY": 0x00020112, "MMASK": 0x00e0b003,
              "STKYX": 0x01000015, "STKYY": 0x0000002a, "MODE1": 0x01011800}
@@ -30,7 +31,7 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
         registers.update({name: 0x38010000 + i for i, name in enumerate(secondary)})
         registers.update(I0=0x28a120, I1=0x28a140, I2=0x28a160, I3=0x28a180, I4=0x28a1a0,
                          I6=0x2dfc00, I7=0x2dfe00, L0=0, L1=0, L3=0, L4=0, L7=0,
-                         M5=0, M6=1, M7=0xffffffff, M14=1)
+                         M5=0, M6=1, M7=0xffffffff, M14=1, I13=0x2412a0, M13=0, I15=0x254b14)
         registers.update(flags)
         registers.update(initial)
         if stacked:
@@ -53,6 +54,8 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
                 voice.poke(runner.state, st.SBLK + 4 * slot, voice.word(runner.state, st.VOICE_BLOCK + 4 * v) or 0)
         if st.STMASK not in words:
             voice.poke(runner.state, st.STMASK, mask)
+        for v in range(16):                  # 1.0-t965: the quick entry's table, as the claims leave it
+            voice.poke(runner.state, st.VW + 4 * v, st.VW_D if mask >> v & 1 else 0)
         return runner
 
     def read(runner, names):
@@ -133,7 +136,11 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
             words = fixture(base, any_stereo)
             for slot in range(st.SLOTS):
                 words[st.laddr(slot, st.TABLE_OF[stage])] = match if slot == 0 else 0
-            compare(f"stage{stage}@{site:x}/{name}", site, target, {"R4": state, "R12": buffer},
+            inputs = {"R4": state, "R12": buffer}
+            if stage in st.QUICK:            # 1.0-t965: the body's voice pointer at this site, for voice 0
+                reg, vbase = st.QUICK[stage]
+                inputs[reg] = vbase
+            compare(f"stage{stage}@{site:x}/{name}", site, target, inputs,
                     words, nested_call=name == "matched-left")
 
     # 1.0-t965: the lane hooks at the ends of the stage loops (no slot in use: every register as stock's)
@@ -141,7 +148,22 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
         for active in (0, 1):
             words = {st.ANY: active}
             words.update({st.laddr(i, st.TABLE_OF[0]): 0 for i in range(st.SLOTS)})
-            compare(f"{lname}/active-{active}", lsite, lsite + 3, {"MODE1": 0x01011800}, words)
+            # a hook that does stock's compare again (LANE_REDO) starts at that compare, as the program always runs it
+            # just before the site (the flags at the site are its): stock's own 16-bit instruction at site - 1
+            start = lsite - 1 if lname in st.LANE_REDO else lsite
+            compare(f"{lname}/active-{active}", start, lsite + 3, {"MODE1": 0x01011800}, words)
+
+    # 1.0-t965: the +4 dB hook inside stock's voice loop (I4 = VOICE_BLOCK + 4 (voice + 1), SIMD on: the displaced
+    # instruction turns it off): no slot, a slot on another voice (the quick path), and its own voice's (the full one)
+    k4 = next(h for h in st.SCALES if h[0] == st.K4DB_QUICK)
+    for name, voice_, owner in (("none", 0, None), ("other", 1, 0), ("own", 0, 0)):
+        words = fixture(st.STAGES[0][2], 0 if owner is None else 1)
+        words.update({st.laddr(i, t): 0 for i in range(st.SLOTS) for t in range(len(st.TABLES))})
+        words.update({st.VOICE_BLOCK + 4 * v: buffer for v in range(16)})
+        if owner is not None:
+            words[st.laddr(0, 0)] = st.STAGES[0][2]
+        compare(f"k4db/{name}", k4[1], k4[1] + 3, {"I4": st.VOICE_BLOCK + 4 * (voice_ + 1), "MODE1": 0x01211800,
+                                                   "R2": buffer}, words)
 
     for name, site in (("middle", st.MID_SITE), ("pan", st.PAN_SITE),
                        ("pre", st.SUM_PRE_SITE), ("post", st.SUM_POST_SITE)):
@@ -246,9 +268,46 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
         one_move(f"stock/data-to-shared-{tag}", memories[0], 0xb82525, mode,
                  {"R4": buffer, "S4": 0x28a160, "I3": 0x28a120}, {"I3": buffer, "S4": 0x28a160})
 
-    return {"passed": all(not row["mismatch"] for row in rows),
+    widths = stereo_width_mismatches(digikit)
+    quick = quick_spacing_errors()
+    return {"passed": all(not row["mismatch"] for row in rows) and not widths and not quick, "quick_spacing": quick,
             "stock": hashlib.sha256(stock).hexdigest(), "section7": hashlib.sha256(candidate).hexdigest(),
-            "cases": rows}
+            "cases": rows, "width_mismatches": widths}
+
+
+def quick_spacing_errors() -> list:
+    """1.0-t965: the quick entry jumps VW[voice] short words past wr_st_qb<k>: the sampler writes VW_D for a voice
+    with a slot, which must land on wr_st_qs<k> in the assembled code, for every QUICK stage."""
+    import json as _json
+    import sharc_resolve_jumps as RJ
+    from dnfw.sampler import stereo as st
+    root = Path(__file__).resolve().parents[1] / "csrc/waverider/sharc"
+    offs = _json.loads((root / "stereo.json").read_text())["instruction_offsets"]
+    lab = RJ.labels((root / "stereo.asm").read_text())
+    bad = [k for k in st.QUICK if (offs[lab[f"wr_st_qs{k}"]] - offs[lab[f"wr_st_qb{k}"]]) // 2 != st.VW_D]
+    q = st.K4DB_QUICK
+    if (offs[lab[f"{q}_qs"]] - offs[lab[f"{q}_qb"]]) // 2 != st.VW_D:
+        bad.append(q)
+    return bad
+
+
+def stereo_width_mismatches(digikit) -> list:
+    """1.0-t965: every stereo.asm instruction's length as the runner decodes it (its successor-confidence width
+    correction) against the assembler's. A 16-bit add the runner reads as 32 bits stepped it into the middle of the next
+    instruction (the slot loop, sp13); the hardware decodes by the encoding, so the two must agree for any run here to
+    mean anything."""
+    import json as _json
+    from dnfw.image import sharc_object
+    from sharc_core.sequencer import decode_at
+    spec = _json.loads((Path(__file__).resolve().parents[1] / "csrc/waverider/sharc/stereo.json").read_text())
+    code = sharc_object.load_bytes(bytes.fromhex(spec["object_parcels_be"]))
+    offs = spec["instruction_offsets"] + [len(code)]
+    out = []
+    for i in range(len(offs) - 1):
+        n = decode_at(code, 0, offs[i] // 2).length_bytes
+        if n != offs[i + 1] - offs[i]:
+            out.append({"index": i, "offset": offs[i], "runner": n, "assembler": offs[i + 1] - offs[i]})
+    return out
 
 
 def main():

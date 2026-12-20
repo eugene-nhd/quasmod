@@ -107,6 +107,24 @@ LANE_STAGES = {k for k, (site, *_r) in enumerate(STAGES) if site in (0x1C9459, 0
                                                                        0x1C99CC)}
 assert len(LANE_STAGES) == 6
 SITES = [(site, k) for k, (site, *_r) in enumerate(STAGES) if k not in LANE_STAGES]
+# 1.0-t965: the stages every voice calls every block. At their calls a body pointer walks a voice table, 4 bytes a
+# voice (traced, p4/vreg.py, vreg2.py: every voice, filter types 0..5, notes on voices 0, 4 and 9, triggers): in the
+# parameter half I15 = 0x254B14 + 4 v at stage 0 (and 1), 0x254B18 + 4 v from stage 2 on; in the filter/machine
+# dispatch I2 = 0x254AD8 + 4 v. Their sites enter at wr_st_q<k>, which reads VW[voice] through that pointer and jumps
+# without an ALU operation (no flag, no mode saved). Not here: 1 and 10..17 (a trigger's, rare), 35..37 (not seen).
+_QSITES = {0x1C9151: ("I15", 0x254B14), 0x1C9268: ("I15", 0x254B18), 0x1C929B: ("I15", 0x254B18),
+           0x1C92B0: ("I15", 0x254B18), 0x1C98AF: ("I2", 0x254AD8),
+           **{s_: ("I15", 0x254B18) for s_ in (0x1C9716, 0x1C9733, 0x1C9747, 0x1C975E, 0x1C976F, 0x1C97B7, 0x1C97CD,
+                                               0x1C9831, 0x1C9842, 0x1C988B, 0x1C989F)},
+           **{s_: ("I2", 0x254AD8) for s_ in (0x1C9BB6, 0x1C9BD1, 0x1C9BE9, 0x1C9C4F, 0x1C9C08)}}
+QUICK = {k: _QSITES[site] for k, (site, *_r) in enumerate(STAGES) if site in _QSITES}
+assert len(QUICK) == len(_QSITES) == 21 and not set(QUICK) & LANE_STAGES
+VW_D = 7                         # sw from wr_st_qb<k> to wr_st_qs<k> (checked against the assembly: tests, hook ABI)
+
+
+def entry_label(k: int) -> str:
+    """the label stage K's call site jumps to"""
+    return f"wr_st_q{k}" if k in QUICK else f"wr_st_t{k}"
 # the block calls' index for the per-slot scale memory (DMEM: 16 a slot)
 DIDX = {}
 for _k, (_site, *_r) in enumerate(STAGES):
@@ -205,6 +223,11 @@ WHY_SLOT, WHY_ROOM, WHY_BUDGET, WHY_CUTTING = 1, 1 << 8, 1 << 16, 1 << 24     # 
                                 # block's budget spent; the guard cut voices lately (CUT_AGE < CUT_QUIET)
 HTRACK = HOT_L1 + 0x3A0         # 1.0-t964: the claiming voice's track, while the claim looks for a slot to hand over
 SBLK = HOT_L1 + 0x3A4           # 1.0-t965: [slot] its voice's block (VOICE_BLOCK[VOICE[slot]]), set when the slot is taken
+# 1.0-t965 (the quick entry): [voice] 0, the voice holds no slot (its calls go straight to the stock routine), or VW_D,
+# it does (the full entry, wr_st_t<k>). Kept with STMASK by the sampler's claim and free (program._vw_put). In the hot
+# gap after PANTMP, zero at boot; QSAVE: I0, I13, M13 while the quick entry runs.
+VW = HOT_L1 + 0x100
+QSAVE = VW + 4 * 16
                                 # and at each block's start (program.stereo_rblk_clear), for the wrappers and the hooks
 assert SBLK + 4 * SLOTS <= HOT_L1 + 0x480     # SUM_STATUS
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
@@ -294,6 +317,7 @@ CUT_AGE = RIGHT_ARG + 8                     # blocks since SKIPS last moved (at 
 CUT_QUIET = 750                             # half a second of 0.67 ms blocks
 assert CUT_AGE + 4 == HOT_L1 + HOT_BYTES <= 0x2E2500
 assert SAVE_IN + 29 * 4 <= SAVE_OUT and SAVE_OUT + 29 * 4 <= SAVE_SUM
+assert PANTMP + 4 * 32 <= VW and QSAVE + 12 <= SAVE_IN
 
 def frame_status(at: int) -> int:
     return SUM_STATUS if at == SAVE_SUM else at + 20 * 4
@@ -644,6 +668,43 @@ def _l_to_r(a: _Asm) -> None:
     _copy(a, f"wr_st_l2r{len(a.lines)}", BLOCK)
 
 
+def _quick_entry(a: _Asm, k: int, target: str) -> None:
+    """1.0-t965: stage K's site, for a voice with no slot, straight to the stock routine in 8 to 12 instructions and
+    no flag, mode or register changed (the full entry's test was 36, with MODE1 and the flags saved round it).
+    VW[voice] (through the body's voice pointer, QUICK) is the jump's offset from wr_st_qb<k>: 0 there, VW_D the full
+    entry. Only I0 (for I15, a DAG2 register, which cannot address DM here), I13 and M13 change, put back (I13 in the
+    jump's delay slot: the jump has its address by then); no register is used for an address in the instruction after
+    it is loaded."""
+    reg, base = QUICK[k]
+    assert (VW - base) % 4 == 0
+    off = ((VW - base) // 4) & 0xFFFFFFFF        # in words: the core scales an indexed displacement by 4 here
+    a.label(f"wr_st_q{k}")
+    if reg == "I15":
+        a.e(f"DM({QSAVE:#x}) = I0;")
+        a.e("I0 = I15;", f"the body's voice pointer: {base:#x} + 4 x the voice")
+        ix = "I0"
+    else:
+        ix = reg                                  # DAG1: addresses DM itself
+    a.e(f"DM({QSAVE + 4:#x}) = I13;")
+    a.e(f"DM({QSAVE + 8:#x}) = M13;")
+    a.lines.append("      I13 = 0x0;".ljust(40) + f"// address: wr_st_qb{k}.")
+    a.e(f"M13 = DM({off:#x}, {ix});", f"VW[voice] ({ix} = {base:#x} + 4 x the voice): 0, or VW_D (it holds a slot)")
+    if reg == "I15":
+        a.e(f"I0 = DM({QSAVE:#x});")
+    else:
+        a.e("NOP;")
+    a.e("JUMP (M13, I13) (DB);")
+    a.e(f"I13 = DM({QSAVE + 4:#x});")
+    a.e("NOP;")
+    a.label(f"wr_st_qb{k}")
+    a.e(f"JUMP {target} (DB);", "no slot: the stock routine")
+    a.e(f"M13 = DM({QSAVE + 8:#x});")
+    a.e("NOP;")
+    a.label(f"wr_st_qs{k}")
+    a.e(f"M13 = DM({QSAVE + 8:#x});")
+    a.jump("", f"wr_st_t{k}")
+
+
 def program() -> str:
     a = _Asm()
     a.lines += ["// stereo.asm -- the R pass through stock's voice chain (docs/stereo-assessment.md).",
@@ -655,6 +716,8 @@ def program() -> str:
         t = f"{target:#x}"
         tab = TABLE_OF[k]
         # -- the entry: no stereo voice, or not this one: straight on to the routine --
+        if k in QUICK:
+            _quick_entry(a, k, t)
         a.label(f"wr_st_t{k}")
         a.probe_save(SAVE_IN)
         a.e(f"R0 = DM({ANY:#x});", "stereo slots in use")
@@ -934,10 +997,31 @@ SCALES = [("wr_st_k4db", 0x1C94B0, 0x3FCADE01, "R2 = DM(-1, I4);"),     # +4 dB,
 SCALE_STOCK = "BIT CLR MODE1 0x200000;"
 
 
+K4DB_QUICK = "wr_st_k4db"              # 1.0-t965: its voice through the loop's I4 (VOICE_BLOCK + 4 (v + 1), where)
+
+
 def _scale_hook(a: _Asm, name: str, site: int, const: int, where: str) -> None:
     a.label(name)
     a.e(SCALE_STOCK, "the displaced instruction")
     a.e("NOP;")
+    if name == K4DB_QUICK:
+        # 1.0-t965: the +4 dB loop visits all 16 voices every block; a voice with no slot goes straight back to it
+        # (VW[voice], as the stage sites' quick entry: no flag or mode touched), one with a slot to the full hook
+        off = ((VW - (VOICE_BLOCK + 4)) // 4) & 0xFFFFFFFF
+        a.e(f"DM({QSAVE + 4:#x}) = I13;")
+        a.e(f"DM({QSAVE + 8:#x}) = M13;")
+        a.lines.append("      I13 = 0x0;".ljust(40) + f"// address: {name}_qb.")
+        a.e(f"M13 = DM({off:#x}, I4);", "VW[voice]: I4 = VOICE_BLOCK + 4 (voice + 1) here")
+        a.e("NOP;")
+        a.e("JUMP (M13, I13) (DB);")
+        a.e(f"I13 = DM({QSAVE + 4:#x});")
+        a.e("NOP;")
+        a.label(f"{name}_qb")
+        a.e(f"JUMP {site + 3:#x} (DB);", "no slot: on, as stock")
+        a.e(f"M13 = DM({QSAVE + 8:#x});")
+        a.e("NOP;")
+        a.label(f"{name}_qs")
+        a.e(f"M13 = DM({QSAVE + 8:#x});")
     live = "R0 R1 R2 R12 R13 R14 R15 I1 I3".split()
     a.save(SAVE_SUM, live=live)
     a.e(f"R0 = DM({ANY:#x});")
@@ -995,6 +1079,7 @@ def _pan_hook(a: _Asm) -> None:
         a.e(f"R0 = DM({laddr(sl, 0):#x});")
         a.e("R0 = PASS R0;")
         a.jump("EQ", f"wr_st_pn_next{sl}")
+        a.e(f"R14 = DM({VOICE + 4 * sl:#x});", "the voice (its gain and stereo buffer, below; 13707c0a lost this load)")
         a.e(f"R0 = DM({SBLK + 4 * sl:#x});", "1.0-t965: the slot's voice's block, kept (SBLK)")
         a.e("I4 = R0;", "the voice's block: the second ramp")
         a.e(f"R0 = {LAMP + 4 * BLOCK * sl:#x};")
@@ -1233,7 +1318,13 @@ STAGE_AT = {site: k for k, (site, *_r) in enumerate(STAGES)}
 HOOKS += [(name, site, enc) for name, site, _txt, enc, _ks in LANE_HOOKS]
 
 
-LANE_REGS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15)     # what the lanes change of R0..R15 (R0: probe_save's)
+LANE_REGS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15)
+# 1.0-t965: h5 sits between stock's COMP(R9, R11) (0x1c946a, a 16-bit compute) and its IF EQ JUMP (0x1c946e: an empty
+# block skips the +4 dB loop). The hook puts the flags back from its word save, exact on the unit; in the runner a
+# partly known ASTATX is not stored, the restore read an older hook's word, and stock skipped its +4 dB loop. Doing
+# stock's compare again on the restored registers sets those same flag bits to the same values on the unit, and to
+# known ones in the runner. (hm's and ha's sites: no flag read before the next flag write, traced.)
+LANE_REDO = {"wr_st_h5": "COMP(R9, R11);"}     # what the lanes change of R0..R15 (R0: probe_save's)
 
 
 def _lane_len(reg: str) -> int:
@@ -1310,14 +1401,14 @@ def _lane_call(a: _Asm, k: int, pushes: list[str], tag: str) -> None:
     a.e("R12 = R7;")
     for reg in ("L0", "L4"):
         a.e(f"{reg} = DM({_lane_len(reg):#x});", "the body's, for the stage")
-    a.e("MODIFY(I7, -1);", "the word the body reserves")
+    a.e("MODIFY(I7, -1) (NW);", "the word the body reserves (NW: a word, as stock's; plain is one byte here)")
     for r in pushes:
         a.e(f"DM(I7, M7) = {r};")
     a.e(f"CJUMP {STAGES[k][1]:#x} (DB);")
     a.e("DM(I7, M7) = R2;")
     a.lines.append("      DM(I7, M7) = 0x0;".ljust(40) + f"// return address - 1: {tag}. - 1")
     a.label(tag)
-    a.e(f"MODIFY(I7, {1 + len(pushes)});")
+    a.e(f"MODIFY(I7, {1 + len(pushes)}) (NW);", "as stock after its calls (0x1c9464: 19a scaled)")
     a.e("L0 = 0;")
     a.e("L4 = 0;")
 
@@ -1347,6 +1438,17 @@ def _lane_copy(a: _Asm, src_sblk: bool, dst: int | None, tag: str, ones: bool = 
     _loop(a, tag, BLOCK, one)
 
 
+def _lane_slot_regs(a: _Asm) -> None:
+    """R5 R6 R7 for slot R3 (R10, its LADDR row, is set at the loop's top). Clobbers R13."""
+    a.e("R5 = LSHIFT R3 BY 2;")
+    a.e(f"R6 = LSHIFT R3 BY {RSLOT_SHIFT};")
+    a.e(f"R13 = {RST:#x};")
+    a.e("R6 = R13 + R6;")
+    a.e("R7 = LSHIFT R3 BY 7;")
+    a.e(f"R13 = {RBLK:#x};")
+    a.e("R7 = R13 + R7;")
+
+
 def _lane_hooks(a: _Asm) -> None:
     for name, site, txt, _enc, stages in LANE_HOOKS:
         amp = name == "wr_st_ha"
@@ -1357,15 +1459,16 @@ def _lane_hooks(a: _Asm) -> None:
         a.jump("EQ", f"{name}_fast")
         _lane_save(a)
         a.e("R3 = 0;")
-        a.e("R5 = 0;")
-        a.e(f"R6 = {RST:#x};")
-        a.e(f"R7 = {RBLK:#x};")
-        a.e(f"R10 = {LADDR:#x};")
         a.label(f"{name}_slot")
+        a.e(f"R13 = {4 * len(TABLES):#x};")
+        a.e("R10 = R3 * R13 (SSI);")
+        a.e(f"R13 = {LADDR:#x};")
+        a.e("R10 = R13 + R10;", "the slot's LADDR row")
         a.e("I4 = R10;")
         a.e("R0 = DM(0, I4);", "the slot in use? (its first L column)")
         a.e("R0 = PASS R0;")
         a.jump("EQ", f"{name}_next")
+        _lane_slot_regs(a)
         _at_slot(a, VOICE)
         a.e("R14 = DM(0, I4);", "its voice")
         _at_slot(a, MONO)
@@ -1405,22 +1508,17 @@ def _lane_hooks(a: _Asm) -> None:
             _lane_copy(a, True, LAMP, f"{name}_lamp")
             _lane_copy(a, True, None, f"{name}_ones", ones=True)
         a.label(f"{name}_next")
-        a.e("R13 = 4;")
-        a.e("R5 = R5 + R13;")
-        a.e(f"R13 = {RSLOT:#x};")
-        a.e("R6 = R6 + R13;")
-        a.e(f"R13 = {4 * BLOCK:#x};")
-        a.e("R7 = R7 + R13;")
-        a.e(f"R13 = {4 * len(TABLES):#x};")
-        a.e("R10 = R10 + R13;")
+        # the next slot's registers from its number (an add then a constant load decodes 32 bits wide in the runner)
         a.e("R13 = 1;")
-        a.e("R3 = R3 + R13;")
+        a.e("R3 = R13 + R3;")
         a.e(f"R13 = {SLOTS};")
         a.e("COMP(R3, R13);")
         a.jump("LT", f"{name}_slot")
         _lane_restore(a)
         a.label(f"{name}_fast")
         a.probe_restore(LANE_SAVE)
+        if name in LANE_REDO:
+            a.e(LANE_REDO[name], "stock's own compare again (its flags are what the branch after the site reads)")
         a.e(txt, "the displaced instruction")
         a.jump_abs("", site + 3, "on, as stock")
         a.lines.append("")

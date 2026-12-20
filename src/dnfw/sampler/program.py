@@ -4189,6 +4189,7 @@ def _free(p: Prog) -> None:
     p.iop(0, 0, "OR", 12)
     p.iop(0, 0, "-", 12)
     p.st(ST.STMASK, 0)
+    _vw_put(p, 11, False)                          # R11: the voice
     _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
     p.iconst(1, 0)
     p.loop(ST.STCTR, len(ST.TABLES), lambda: p.stpost(2, 1))
@@ -4317,6 +4318,17 @@ def _st_mark(p: Prog, L: Layout, word: int, on: bool) -> None:
     p.st(word, 0)
 
 
+def _vw_put(p: Prog, v: int, on: bool) -> None:
+    """1.0-t965: stereo.VW[voice R<v>] = VW_D (ON: it holds a slot) or 0, with its STMASK bit (the quick entry's
+    table). Clobbers R0, R12, I2."""
+    p.lsh(12, v, 2)
+    p.iconst(0, ST.VW)
+    p.iop(12, 12, "+", 0)
+    p.seti(2, 12)
+    p.iconst(0, ST.VW_D if on else 0)
+    p.sti(0, 2, 0)
+
+
 def _st_count(p: Prog, word: int) -> None:
     """WORD + 1. Clobbers R0, R12."""
     p.ld(0, word)
@@ -4389,6 +4401,7 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
             p.iop(0, 0, "-", 12)
             p.st(ST.BUDGET, 0)
             _st_mark(p, L, ST.STMASK, True)
+            _vw_put(p, 9, True)                    # R9: the voice (_st_mark's)
             _st_mark(p, L, ST.FBMASK, False)
             _st_count(p, ST.CLAIMS)
         p.ld(0, ST.STSL)
