@@ -770,6 +770,13 @@ def main(argv=None):
             print("     ", sow["numbers"])
             del sow
             gc.collect()
+            print("\nstep 3ow-va (ep/va): the VA's owed notes and note-offs")
+            svo = step_va_owed(warm(), sound, machines)
+            results["3ow_va_owed"] = svo
+            show(svo)
+            print("     ", svo["numbers"])
+            del svo
+            gc.collect()
 
         if "stereo" in steps and SM.STEREO:
             print("\nstep 3st FR-02: stereo samples through stock's chain (stages 2b-4)")
@@ -1537,6 +1544,129 @@ def step_owed(init, sound, machines, blocks: int = 13) -> dict:
             and (w[4]["SPARE"] ^ 0x80000000) - 0x80000000 < 0,
         "F30 control: a frame of 700,000 (inside 0.9..1.1) sets PERIOD and moves LIMIT":
             ok and len(w) > 7 and w[7]["PERIOD"] == 700_000 and w[7]["LIMIT"] != w[6]["LIMIT"],
+    }
+    return {"ok": all(checks.values()), "checks": checks, "numbers": n}
+
+
+def step_va_owed(init, sound, machines, blocks: int = 13) -> dict:
+    """ep/va (2026-12-20, Eugene: the VA's dropped notes): a VA voice (type 18) on track 15, its note struck on block 1,
+    the guard made to leave it out (the clock fed as if the frame were spent before its voice) on the blocks in FORCED,
+    as step_owed does for an ONESHOT. The VA's buffer is its voice before stock's AMP (never silent: the oscillators
+    run), so a note is told by its GATE word; DEP 0, so the DN2's FLTR envelope (stock's, run whether the voice is or
+    not) moves nothing and a late note is bit for bit the still run's, late.
+    - left out on block 1: it plays from block 2, the still run's buffers one block late, nothing owed after;
+    - left out on blocks 1..OWED_LIFE it plays from OWED_LIFE + 1; one block more, it is dropped (gate never set);
+    - owed, and its track an ONESHOT from block 2: dropped, the ONESHOT not struck by it;
+    - its note-off (block 4) left out: the note ends on block 5, the still run's buffers from block 4 one block late;
+    - an owed note-off and a new note on the block it plays: the new note holds, the owed off used up."""
+    from dnfw.perc import guard as G
+    from dnfw.va import bench as VAB, machines as FSx           # noqa: PLC0415
+    T, OFF = 15, 4
+    one = SM.TYPE_OF["ONESHOT"]
+    sites = _emuclk_sites("va")
+    s_before = [a for a, nxt in sites if nxt == f"DM({G.START:#x}) = R8;"]
+    s_after = [a for a, nxt in sites if nxt == f"R9 = DM({G.START:#x});"]
+    assert len(s_before) == len(s_after) == 1, (s_before, s_after)
+    gate_at = VA_L.slot(T) + 4 * VAP.SW["gate"]
+    ws = VAB.words(DEP=0)
+
+    def frames(on=(1,), off=(), change=False):
+        def fb(b):
+            typ = one if change and b >= 2 else FSx.TYPE
+            f = base_frame(sound, machines, t0=0, trigger=False, others={T: typ})
+            if typ == FSx.TYPE:
+                f.header(FR.NOTE, T, 48 << 8)
+                for c, v in ws.items():
+                    f.param(T, FSx.SLOTS[c][1], v)
+            else:
+                for slot, w in smp_words({SM.SAMP_REC: 4}).items():
+                    f.param(T, slot, w)
+            if b in on:
+                f.put(34, 1 << T)
+            if b in off:
+                f.put(36, 1 << T)
+            return f.to_bytes()
+        return fb
+
+    def run(forced=(), **kw):
+        bb = {"b": -1, "words": []}
+
+        def entry(r):
+            bb["b"] += 1
+
+        def after(r):
+            bb["words"].append({"gate": m2.word(r.state, gate_at) or 0, "offs": m2.word(r.state, VA_L.offs) or 0,
+                                "owed": m2.word(r.state, G.OWED) or 0})
+
+        def before_h(r):
+            if (m2.word(r.state, VA_L.t) or 0) == T and bb["b"] in forced:
+                mark0 = m2.word(r.state, G.MARK0) or 0
+                lim = m2.word(r.state, G.LIMIT) or 0
+                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((mark0 + lim) & 0xFFFFFFFF)
+
+        def after_h(r):
+            if (m2.word(r.state, VA_L.t) or 0) == T and bb["b"] in forced:
+                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const(m2.word(r.state, G.START) or 0)
+        rr = run_blocks(init, frames(**kw), blocks, extra_hooks={dsp.PERC_SW: entry, dsp.PING_SW: after,
+                                                                 s_before[0]: before_h, s_after[0]: after_h})
+        rr["owed_end"] = m2.word(rr["state"].state, G.OWED) if rr["ok"] else None
+        rr["words"] = bb["words"]
+        rr["gate"] = [w["gate"] for w in bb["words"]]
+        rr["out"] = [blk.get(T, {}).get("out", []) for blk in rr.get("va", [])] if rr["ok"] else []
+        rr["smp_out"] = [blk.get(T, {}).get("out", []) for blk in rr.get("smp", [])] if rr["ok"] else []
+        rr.pop("state", None)
+        return rr
+
+    life = G.OWED_LIFE
+    still = run()
+    late1 = run(forced={1})
+    late_life = run(forced=set(range(1, life + 1)))
+    dropped = run(forced=set(range(1, life + 2)))
+    changed = run(forced={1}, change=True)
+    off_still = run(off=(OFF,))
+    off_late = run(forced={OFF}, off=(OFF,))
+    renote = run(forced={OFF}, on=(1, OFF + 1), off=(OFF,))
+    so = still["out"]
+    silent = lambda o: bool(o) and all(x == 0.0 for x in o)            # noqa: E731
+    on_ = lambda g: g != 0                                              # noqa: E731
+
+    def shifted(rr, ref, by, start=1):
+        o, r0 = rr["out"], ref["out"]
+        return (len(o) == len(r0) == blocks and all(silent(o[b]) for b in range(start, start + by))
+                and all(o[b] == r0[b] for b in range(start))
+                and all(o[b + by] == r0[b] for b in range(start, blocks - by)))
+
+    def gate_from(rr, b0):
+        g = rr["gate"]
+        return len(g) == blocks and not any(on_(x) for x in g[:b0]) and all(on_(x) for x in g[b0:])
+    n = {"gate": {k: [int(on_(x)) for x in r["gate"]] for k, r in (("still", still), ("late1", late1),
+         ("late_life", late_life), ("dropped", dropped), ("changed", changed), ("off_still", off_still),
+         ("off_late", off_late), ("renote", renote))},
+         "owed_end": {k: r["owed_end"] for k, r in (("late1", late1), ("late_life", late_life), ("dropped", dropped),
+                                                    ("changed", changed))},
+         "offs": [w["offs"] for w in off_late["words"]]}
+    ok = all(r["ok"] for r in (still, late1, late_life, dropped, changed, off_still, off_late, renote))
+    og, lg = off_still["gate"], off_late["gate"]
+    checks = {
+        "VA control: with the clock still the note starts on block 1": ok and gate_from(still, 1),
+        "VA: a note left out on its strike block starts on the next, bit for bit the still run's one block late; "
+        "nothing owed after":
+            ok and gate_from(late1, 2) and shifted(late1, still, 1) and late1["owed_end"] == 0,
+        f"VA: left out on blocks 1..{life} (OWED_LIFE) it still starts, on block {life + 1}, bit for bit":
+            ok and gate_from(late_life, life + 1) and shifted(late_life, still, life),
+        f"VA: left out one block more ({life + 1} blocks) it is dropped: never struck, nothing owed":
+            ok and not any(on_(x) for x in dropped["gate"]) and dropped["owed_end"] == 0,
+        "VA: owed, and its track an ONESHOT from block 2: dropped, the ONESHOT silent (not struck by it), nothing owed":
+            ok and all(silent(o) for o in changed["smp_out"][2:]) and len(changed["smp_out"]) == blocks
+            and changed["owed_end"] == 0,
+        f"VA: its note-off left out (block {OFF}) ends the note on block {OFF + 1}, the still run's from block {OFF} "
+        "one block late; nothing left owed":
+            ok and len(og) == len(lg) == blocks and on_(og[OFF - 1]) and not on_(og[OFF])
+            and on_(lg[OFF]) and not any(on_(x) for x in lg[OFF + 1:]) and shifted(off_late, off_still, 1, OFF)
+            and off_late["words"][OFF]["offs"] == 1 << T and off_late["words"][-1]["offs"] == 0,
+        "VA: an owed note-off and a new note on the block it plays: the new note holds, the off used up":
+            ok and len(renote["gate"]) == blocks and all(on_(x) for x in renote["gate"][1:])
+            and renote["words"][-1]["offs"] == 0,
     }
     return {"ok": all(checks.values()), "checks": checks, "numbers": n}
 

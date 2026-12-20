@@ -96,3 +96,18 @@ def test_a_note_owed_past_its_life_is_dropped():
         p = Prog("run", mem=d.mem)
         G._owe(p, d.L.t, G.TRIG_EFF, lambda: PP.owed_key(p))
     assert d.mem.get(G.OWED) == 0
+
+
+def test_an_owed_note_on_a_voice_stolen_while_it_waited_clears_its_rest():
+    """SHARC runner, 2026-12-20: left out 8 blocks, the voice was stolen (rests = MNM_QUIET_BLOCKS); its owed note
+    started on block 9 and rested again on block 10, as mnm_ages clears a rest on the frame's own triggers only"""
+    d = B.Dsp()
+    _skip(d, trig=True, off=False)
+    for off in (PP.RESTS_OFF, PP.STRIKES_OFF):
+        d.mem.put(PP.MNM_SCRATCH + off + 4 * T, PP.MNM_QUIET_BLOCKS if off == PP.RESTS_OFF else PP.STEAL_STRIKES)
+    _play(d)
+    assert d.state(T, "gate", raw=True) != 0
+    assert d.mem.get(PP.MNM_SCRATCH + PP.RESTS_OFF + 4 * T) == 0
+    assert d.mem.get(PP.MNM_SCRATCH + PP.STRIKES_OFF + 4 * T) == 0
+    _play(d)                                       # the next block, no note: it keeps playing (gate held)
+    assert d.state(T, "gate", raw=True) != 0

@@ -1938,6 +1938,16 @@ def prep(p: Prog, L: Layout) -> None:
     p.lsh(0, 0, -16)
     p.iop(0, 0, "AND", 1)
     p.st(L.scratch + 4 * W["trig"], 0)
+
+    def fresh():                                 # 2026-12-20: a note (an owed one too) clears its rest and strikes;
+        for off in (PP.RESTS_OFF, PP.STRIKES_OFF):   # mnm_ages does it for the frame's own triggers only, so an owed
+            p.lsh(12, 9, 2)                      # note on a voice stolen while it waited rested again a block later
+            p.iconst(11, PP.MNM_SCRATCH + off)
+            p.iop(12, 11, "+", 12)
+            p.seti(1, 12)
+            p.iconst(12, 0)
+            p.sti(0, 1, 12)
+    p.ifz(0, "NE", fresh)
     # resting: silent since its AMP closed (PERC's entry counts) or stolen, and no note now
     p.lsh(12, 9, 2)
     p.iconst(11, PP.MNM_SCRATCH + PP.RESTS_OFF)
