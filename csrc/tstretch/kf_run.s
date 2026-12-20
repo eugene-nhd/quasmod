@@ -57,8 +57,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R11,R2);
     IF GE JUMP .L_kr_bh_2;
-    R1 = R11 + 1;
-    R2=DM (9,I0);
+    R1 = R11 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -84,8 +83,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_bh_4;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -112,8 +110,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R3,R2);
     IF GE JUMP .L_kr_bh_6;
-    R1 = R3 + 1;
-    R2=DM (9,I0);
+    R1 = R3 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -168,8 +165,7 @@ kf_run.:
     IF GT JUMP .L_kr_m_held;
 .L_kr_m_leash:
     R3 = R11 - R15;
-    R3 = ABS R3;
-    R1=DM (3,I0);
+    R3 = ABS R3, R1=DM (3,I0);
     COMP (R3,R1);
     IF GT JUMP .L_kr_out0;
     R2 = R8 - R12;
@@ -203,8 +199,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R5 = PASS R1;
     R4 = R12 + R2;
-    R6 = R14 + R2;
-    R0=DM (7,I0);
+    R6 = R14 + R2, R0=DM (7,I0);
 .L_kr_w1_7:
     COMP (R6,R0);
     IF LT JUMP .L_kr_w2_8;
@@ -222,8 +217,7 @@ kf_run.:
     R0=DM (4,I0);
     COMP (R4,R0);
     IF LT JUMP .L_kr_out0;
-    R0=DM (6,I0);
-    R1 = R10 + R10;
+    R1 = R10 + R10, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -234,21 +228,18 @@ kf_run.:
     IF NE JUMP .L_kr_rodd_10;
     R7 = LSHIFT R2 BY 16;
     R7 = ASHIFT R7 BY -16;
-    R1 = R10 + 1;
-    R0=DM (7,I0);
+    R1 = R10 + 1, R0=DM (7,I0);
     COMP (R1,R0);
     IF GE JUMP .L_kr_rtwo_11;
     R2 = ASHIFT R2 BY -16;
     JUMP .L_kr_rfl_12;
 .L_kr_rodd_10:
     R7 = ASHIFT R2 BY -16;
-    R1 = R10 + 1;
-    R0=DM (7,I0);
+    R1 = R10 + 1, R0=DM (7,I0);
     COMP (R1,R0);
 .L_kr_rtwo_11:
     IF GE R1 = R1 - R0;
-    R1 = R1 + R1;
-    R0=DM (6,I0);
+    R1 = R1 + R1, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -267,8 +258,7 @@ kf_run.:
     R0 = 0x33800000;
     F1 = F1 * F0;
     F2 = F1 * F2;
-    F2 = F7 + F2;
-    F0=DM (2,I0);
+    F2 = F7 + F2, F0=DM (2,I0);
     F3 = F2 * F0;
     DM (32,I1)=F3;
     DM (I1,M6)=F3;
@@ -279,8 +269,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R9 = PASS R1;
     R8 = R8 + R2;
-    R10 = R10 + R2;
-    R0=DM (7,I0);
+    R10 = R10 + R2, R0=DM (7,I0);
 .L_kr_w1_13:
     COMP (R10,R0);
     IF LT JUMP .L_kr_w2_14;
@@ -302,8 +291,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R11,R2);
     IF GE JUMP .L_kr_sb_17;
-    R1 = R11 + 1;
-    R2=DM (9,I0);
+    R1 = R11 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -347,8 +335,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R11,R2);
     IF GE JUMP .L_kr_bh_21;
-    R1 = R11 + 1;
-    R2=DM (9,I0);
+    R1 = R11 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -360,8 +347,7 @@ kf_run.:
 .L_kr_sx_19:
     R12 = PASS R4;
     R13 = PASS R5;
-    R14 = PASS R6;
-    R0=DM (-20,I6);
+    R14 = PASS R6, R0=DM (-20,I6);
     COMP (R0,R12);
     IF GT JUMP .L_kr_sf_22;
     R0=DM (-21,I6);
@@ -371,8 +357,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_sb_23;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -416,8 +401,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_bh_27;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -440,8 +424,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R5 = PASS R1;
     R4 = R12 + R2;
-    R6 = R14 + R2;
-    R0=DM (7,I0);
+    R6 = R14 + R2, R0=DM (7,I0);
 .L_kr_w1_28:
     COMP (R6,R0);
     IF LT JUMP .L_kr_w2_29;
@@ -460,8 +443,7 @@ kf_run.:
     COMP (R4,R0);
     IF LT JUMP .L_kr_out1;
     R11=DM (28,I0);
-    R0=DM (6,I0);
-    R1 = R11 + R11;
+    R1 = R11 + R11, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -472,21 +454,18 @@ kf_run.:
     IF NE JUMP .L_kr_rodd_31;
     R7 = LSHIFT R2 BY 16;
     R7 = ASHIFT R7 BY -16;
-    R1 = R11 + 1;
-    R0=DM (7,I0);
+    R1 = R11 + 1, R0=DM (7,I0);
     COMP (R1,R0);
     IF GE JUMP .L_kr_rtwo_32;
     R2 = ASHIFT R2 BY -16;
     JUMP .L_kr_rfl_33;
 .L_kr_rodd_31:
     R7 = ASHIFT R2 BY -16;
-    R1 = R11 + 1;
-    R0=DM (7,I0);
+    R1 = R11 + 1, R0=DM (7,I0);
     COMP (R1,R0);
 .L_kr_rtwo_32:
     IF GE R1 = R1 - R0;
-    R1 = R1 + R1;
-    R0=DM (6,I0);
+    R1 = R1 + R1, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -499,20 +478,17 @@ kf_run.:
 .L_kr_rfl_33:
     F7 = FLOAT R7;
     F2 = FLOAT R2;
-    F2 = F2 - F7;
-    R1=DM (27,I0);
+    F2 = F2 - F7, R1=DM (27,I0);
     R1 = LSHIFT R1 BY -8;
     F1 = FLOAT R1;
     R0 = 0x33800000;
     F1 = F1 * F0;
     F2 = F1 * F2;
-    F2 = F7 + F2;
-    F0=DM (2,I0);
+    F2 = F7 + F2, F0=DM (2,I0);
     F3 = F2 * F0;
     DM (-26,I6)=F3;
     DM (-25,I6)=F3;
-    R0=DM (6,I0);
-    R1 = R10 + R10;
+    R1 = R10 + R10, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -523,21 +499,18 @@ kf_run.:
     IF NE JUMP .L_kr_rodd_34;
     R7 = LSHIFT R2 BY 16;
     R7 = ASHIFT R7 BY -16;
-    R1 = R10 + 1;
-    R0=DM (7,I0);
+    R1 = R10 + 1, R0=DM (7,I0);
     COMP (R1,R0);
     IF GE JUMP .L_kr_rtwo_35;
     R2 = ASHIFT R2 BY -16;
     JUMP .L_kr_rfl_36;
 .L_kr_rodd_34:
     R7 = ASHIFT R2 BY -16;
-    R1 = R10 + 1;
-    R0=DM (7,I0);
+    R1 = R10 + 1, R0=DM (7,I0);
     COMP (R1,R0);
 .L_kr_rtwo_35:
     IF GE R1 = R1 - R0;
-    R1 = R1 + R1;
-    R0=DM (6,I0);
+    R1 = R1 + R1, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -556,8 +529,7 @@ kf_run.:
     R0 = 0x33800000;
     F1 = F1 * F0;
     F2 = F1 * F2;
-    F2 = F7 + F2;
-    F0=DM (2,I0);
+    F2 = F7 + F2, F0=DM (2,I0);
     F3 = F2 * F0;
     DM (-28,I6)=F3;
     DM (-27,I6)=F3;
@@ -582,8 +554,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R9 = PASS R1;
     R8 = R8 + R2;
-    R10 = R10 + R2;
-    R0=DM (7,I0);
+    R10 = R10 + R2, R0=DM (7,I0);
 .L_kr_w1_37:
     COMP (R10,R0);
     IF LT JUMP .L_kr_w2_38;
@@ -605,8 +576,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R7 = PASS R1;
     R3 = R3 + R2;
-    R11 = R11 + R2;
-    R0=DM (7,I0);
+    R11 = R11 + R2, R0=DM (7,I0);
 .L_kr_w1_40:
     COMP (R11,R0);
     IF LT JUMP .L_kr_w2_41;
@@ -632,8 +602,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R7,R2);
     IF GE JUMP .L_kr_sb_44;
-    R1 = R7 + 1;
-    R2=DM (9,I0);
+    R1 = R7 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -677,8 +646,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R7,R2);
     IF GE JUMP .L_kr_bh_48;
-    R1 = R7 + 1;
-    R2=DM (9,I0);
+    R1 = R7 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -695,8 +663,7 @@ kf_run.:
     DM (32,I0)=F0;
     R12 = PASS R4;
     R13 = PASS R5;
-    R14 = PASS R6;
-    R0=DM (-20,I6);
+    R14 = PASS R6, R0=DM (-20,I6);
     COMP (R0,R12);
     IF GT JUMP .L_kr_sf_49;
     R0=DM (-21,I6);
@@ -706,8 +673,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_sb_50;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -751,8 +717,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_bh_54;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -814,8 +779,7 @@ kf_run.:
     IF GT JUMP .L_kr_s_held;
 .L_kr_s_leash:
     R3 = R11 - R15;
-    R3 = ABS R3;
-    R1=DM (3,I0);
+    R3 = ABS R3, R1=DM (3,I0);
     COMP (R3,R1);
     IF GT JUMP .L_kr_out0;
     R2 = R8 - R12;
@@ -849,8 +813,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R5 = PASS R1;
     R4 = R12 + R2;
-    R6 = R14 + R2;
-    R0=DM (7,I0);
+    R6 = R14 + R2, R0=DM (7,I0);
 .L_kr_w1_55:
     COMP (R6,R0);
     IF LT JUMP .L_kr_w2_56;
@@ -872,8 +835,7 @@ kf_run.:
     R1 = LSHIFT R10 BY 2;
     R1 = R1 + R0;
     I4=R1;
-    R2=DM (I4,M5);
-    R1 = R10 + 1;
+    R1 = R10 + 1, R2=DM (I4,M5);
     R0=DM (7,I0);
     COMP (R1,R0);
     IF GE R1 = R1 - R0;
@@ -892,8 +854,7 @@ kf_run.:
     F1 = FLOAT R1;
     F1 = F1 - F0;
     F1 = F7 * F1;
-    F0 = F0 + F1;
-    F1=DM (2,I0);
+    F0 = F0 + F1, F1=DM (2,I0);
     F0 = F0 * F1;
     DM (32,I1)=F0;
     R0 = LSHIFT R2 BY 16;
@@ -904,8 +865,7 @@ kf_run.:
     F1 = FLOAT R1;
     F1 = F1 - F0;
     F1 = F7 * F1;
-    F0 = F0 + F1;
-    F1=DM (2,I0);
+    F0 = F0 + F1, F1=DM (2,I0);
     F0 = F0 * F1;
     DM (I1,M6)=F0;
     R0=DM (49,I0);
@@ -915,8 +875,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R9 = PASS R1;
     R8 = R8 + R2;
-    R10 = R10 + R2;
-    R0=DM (7,I0);
+    R10 = R10 + R2, R0=DM (7,I0);
 .L_kr_w1_58:
     COMP (R10,R0);
     IF LT JUMP .L_kr_w2_59;
@@ -938,8 +897,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R11,R2);
     IF GE JUMP .L_kr_sb_62;
-    R1 = R11 + 1;
-    R2=DM (9,I0);
+    R1 = R11 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -983,8 +941,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R11,R2);
     IF GE JUMP .L_kr_bh_66;
-    R1 = R11 + 1;
-    R2=DM (9,I0);
+    R1 = R11 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -996,8 +953,7 @@ kf_run.:
 .L_kr_sx_64:
     R12 = PASS R4;
     R13 = PASS R5;
-    R14 = PASS R6;
-    R0=DM (-20,I6);
+    R14 = PASS R6, R0=DM (-20,I6);
     COMP (R0,R12);
     IF GT JUMP .L_kr_sf_67;
     R0=DM (-21,I6);
@@ -1007,8 +963,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_sb_68;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -1052,8 +1007,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_bh_72;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -1076,8 +1030,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R5 = PASS R1;
     R4 = R12 + R2;
-    R6 = R14 + R2;
-    R0=DM (7,I0);
+    R6 = R14 + R2, R0=DM (7,I0);
 .L_kr_w1_73:
     COMP (R6,R0);
     IF LT JUMP .L_kr_w2_74;
@@ -1100,8 +1053,7 @@ kf_run.:
     R1 = LSHIFT R11 BY 2;
     R1 = R1 + R0;
     I4=R1;
-    R2=DM (I4,M5);
-    R1 = R11 + 1;
+    R1 = R11 + 1, R2=DM (I4,M5);
     R0=DM (7,I0);
     COMP (R1,R0);
     IF GE R1 = R1 - R0;
@@ -1121,8 +1073,7 @@ kf_run.:
     F1 = FLOAT R1;
     F1 = F1 - F0;
     F1 = F7 * F1;
-    F0 = F0 + F1;
-    F1=DM (2,I0);
+    F0 = F0 + F1, F1=DM (2,I0);
     F0 = F0 * F1;
     DM (-26,I6)=F0;
     R0 = LSHIFT R2 BY 16;
@@ -1133,16 +1084,14 @@ kf_run.:
     F1 = FLOAT R1;
     F1 = F1 - F0;
     F1 = F7 * F1;
-    F0 = F0 + F1;
-    F1=DM (2,I0);
+    F0 = F0 + F1, F1=DM (2,I0);
     F0 = F0 * F1;
     DM (-25,I6)=F0;
     R0=DM (-24,I6);
     R1 = LSHIFT R10 BY 2;
     R1 = R1 + R0;
     I4=R1;
-    R2=DM (I4,M5);
-    R1 = R10 + 1;
+    R1 = R10 + 1, R2=DM (I4,M5);
     R0=DM (7,I0);
     COMP (R1,R0);
     IF GE R1 = R1 - R0;
@@ -1161,8 +1110,7 @@ kf_run.:
     F1 = FLOAT R1;
     F1 = F1 - F0;
     F1 = F7 * F1;
-    F0 = F0 + F1;
-    F1=DM (2,I0);
+    F0 = F0 + F1, F1=DM (2,I0);
     F0 = F0 * F1;
     DM (-28,I6)=F0;
     R0 = LSHIFT R2 BY 16;
@@ -1173,8 +1121,7 @@ kf_run.:
     F1 = FLOAT R1;
     F1 = F1 - F0;
     F1 = F7 * F1;
-    F0 = F0 + F1;
-    F1=DM (2,I0);
+    F0 = F0 + F1, F1=DM (2,I0);
     F0 = F0 * F1;
     DM (-27,I6)=F0;
     F7=DM (-26,I6);
@@ -1198,8 +1145,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R9 = PASS R1;
     R8 = R8 + R2;
-    R10 = R10 + R2;
-    R0=DM (7,I0);
+    R10 = R10 + R2, R0=DM (7,I0);
 .L_kr_w1_76:
     COMP (R10,R0);
     IF LT JUMP .L_kr_w2_77;
@@ -1221,8 +1167,7 @@ kf_run.:
     IF LT R2 = R2 + 1;
     R7 = PASS R1;
     R3 = R3 + R2;
-    R11 = R11 + R2;
-    R0=DM (7,I0);
+    R11 = R11 + R2, R0=DM (7,I0);
 .L_kr_w1_79:
     COMP (R11,R0);
     IF LT JUMP .L_kr_w2_80;
@@ -1248,8 +1193,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R7,R2);
     IF GE JUMP .L_kr_sb_83;
-    R1 = R7 + 1;
-    R2=DM (9,I0);
+    R1 = R7 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -1293,8 +1237,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R7,R2);
     IF GE JUMP .L_kr_bh_87;
-    R1 = R7 + 1;
-    R2=DM (9,I0);
+    R1 = R7 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -1311,8 +1254,7 @@ kf_run.:
     DM (32,I0)=F0;
     R12 = PASS R4;
     R13 = PASS R5;
-    R14 = PASS R6;
-    R0=DM (-20,I6);
+    R14 = PASS R6, R0=DM (-20,I6);
     COMP (R0,R12);
     IF GT JUMP .L_kr_sf_88;
     R0=DM (-21,I6);
@@ -1322,8 +1264,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_sb_89;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);
@@ -1367,8 +1308,7 @@ kf_run.:
     R2=DM (-13,I6);
     COMP (R15,R2);
     IF GE JUMP .L_kr_bh_93;
-    R1 = R15 + 1;
-    R2=DM (9,I0);
+    R1 = R15 + 1, R2=DM (9,I0);
     R1 = R1 AND R2;
     R1 = LSHIFT R1 BY 2;
     R2=DM (8,I0);

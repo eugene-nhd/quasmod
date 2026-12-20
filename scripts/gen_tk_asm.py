@@ -18,6 +18,10 @@ s->i is the event's frame (its common part done), or the next frame. R2, R3, R5.
 
     python scripts/gen_tk_asm.py      (writes csrc/tstretch/tk_fast.s)"""
 import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import sharc_pair  # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "csrc" / "tstretch" / "tk_fast.s"
 
@@ -373,7 +377,9 @@ def gen() -> str:
     e("RFRAME")
     e("NOP")
     lab(".tk_onset.end")
-    return "\n".join(out) + "\n"
+    paired, n = sharc_pair.pair(out)              # (ep/stretch 2026-12-20: a compute and its neighbouring access in one)
+    print(f"tk_fast.s: {n} pairs")
+    return "\n".join(paired) + "\n"
 
 
 def main() -> int:

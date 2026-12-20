@@ -37,8 +37,7 @@ kf_grow_hi.:
     JUMP .L_kr_gw2_96;
 .L_kr_gw3_97:
     DM (15,I0)=R10;
-    R0=DM (6,I0);
-    R1 = R10 + R10;
+    R1 = R10 + R10, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -54,8 +53,7 @@ kf_grow_hi.:
 .L_kr_gst_94:
     R7=DM (17,I0);
     R9=DM (13,I0);
-    R9 = R9 + 1;
-    R10=DM (15,I0);
+    R9 = R9 + 1, R10=DM (15,I0);
     R10 = R10 + 1;
     COMP (R10,R5);
     IF GE R10 = R10 - R5;
@@ -63,8 +61,7 @@ kf_grow_hi.:
     R4 = R4 - 1;
     R4 = PASS R4;
     IF LT R4 = R4 + R5;
-    R0=DM (6,I0);
-    R1 = R4 + R4;
+    R1 = R4 + R4, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -77,8 +74,7 @@ kf_grow_hi.:
     R4 = R10 - 1;
     R4 = PASS R4;
     IF LT R4 = R4 + R5;
-    R0=DM (6,I0);
-    R1 = R4 + R4;
+    R1 = R4 + R4, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -88,8 +84,7 @@ kf_grow_hi.:
     R0 = R1 AND R0;
     IF EQ R13 = LSHIFT R13 BY 16;
     R13 = ASHIFT R13 BY -16;
-    R0=DM (6,I0);
-    R1 = R10 + R10;
+    R1 = R10 + R10, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -102,8 +97,7 @@ kf_grow_hi.:
     R3 = R10 + 1;
     COMP (R3,R5);
     IF GE R3 = R3 - R5;
-    R0=DM (6,I0);
-    R1 = R3 + R3;
+    R1 = R3 + R3, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -137,10 +131,8 @@ kf_grow_hi.:
     IF LT JUMP .L_kr_gnf_98;
     R4=DM (10,I0);
     R4 = R4 + 1;
-    DM (10,I0)=R4;
-    R1 = R1 - 1;
-    DM (11,I0)=R1;
-    R4 = R4 AND R2;
+    R1 = R1 - 1, DM (10,I0)=R4;
+    R4 = R4 AND R2, DM (11,I0)=R1;
     R4 = LSHIFT R4 BY 2;
     R6=DM (8,I0);
     R4 = R4 + R6;
@@ -157,8 +149,7 @@ kf_grow_hi.:
     R6=DM (8,I0);
     R4 = R4 + R6;
     I4=R4;
-    DM (I4,M5)=R9;
-    R1 = R1 + 1;
+    R1 = R1 + 1, DM (I4,M5)=R9;
     DM (11,I0)=R1;
     R1=DM (36,I0);
     R1 = R1 + 1;
@@ -175,8 +166,7 @@ kf_grow_hi.:
     R3 = R10 + 1;
     COMP (R3,R5);
     IF GE R3 = R3 - R5;
-    R0=DM (6,I0);
-    R1 = R3 + R3;
+    R1 = R3 + R3, R0=DM (6,I0);
     R1 = R1 + R0;
     R0 = -0x4;
     R0 = R1 AND R0;
@@ -224,8 +214,7 @@ kf_grow_hi.:
 .L_kr_gst_99:
     R7=DM (17,I0);
     R9=DM (13,I0);
-    R9 = R9 + 1;
-    R10=DM (15,I0);
+    R9 = R9 + 1, R10=DM (15,I0);
     R10 = R10 + 1;
     COMP (R10,R5);
     IF GE R10 = R10 - R5;
@@ -311,10 +300,8 @@ kf_grow_hi.:
     IF LT JUMP .L_kr_gnf_103;
     R4=DM (10,I0);
     R4 = R4 + 1;
-    DM (10,I0)=R4;
-    R1 = R1 - 1;
-    DM (11,I0)=R1;
-    R4 = R4 AND R2;
+    R1 = R1 - 1, DM (10,I0)=R4;
+    R4 = R4 AND R2, DM (11,I0)=R1;
     R4 = LSHIFT R4 BY 2;
     R6=DM (8,I0);
     R4 = R4 + R6;
@@ -331,8 +318,7 @@ kf_grow_hi.:
     R6=DM (8,I0);
     R4 = R4 + R6;
     I4=R4;
-    DM (I4,M5)=R9;
-    R1 = R1 + 1;
+    R1 = R1 + 1, DM (I4,M5)=R9;
     DM (11,I0)=R1;
     R1=DM (36,I0);
     R1 = R1 + 1;

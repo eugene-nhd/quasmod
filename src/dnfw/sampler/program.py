@@ -2090,27 +2090,42 @@ def render_tstretch(p: Prog, L: Layout) -> None:
         vs(p, "fg", 0)
         p.ld(0, mb("out"))
         p.seti(1, 0, "the pass's block: L, then R 32 words on")
+        # (ep/stretch 2026-12-20) the loop's constants loaded once, not each sample: the weights, LEV, 0.5, the fade
+        # and add flags, the fade's gain (back to the voice after the loop). The same operations on the same values
+        # as faded() and out(): ~12 instructions a sample fewer
+        if SM.STEREO:
+            p.ld(10, ST.STW_L)
+            p.ld(11, ST.STW_R)
+        p.ld(15, C["lev"])
+        p.fconst(2, 0.5)
+        v(p, 0, "fade")
+        p.ld(1, C["add"])
+        v(p, 5, "fg")
+        p.fconst(6, 1.0 / 31.0)
 
         def sample():
             p.ldi(7, 32, 1)                   # R
             p.ldpost(3, 1)                    # L
             p.fop(4, 3, "+", 7)
-            p.fconst(12, 0.5)
-            p.fop(4, 4, "*", 12)              # (L + R) / 2
+            p.fop(4, 4, "*", 2)               # (L + R) / 2
             if SM.STEREO:                     # + (WL L + WR R) / 2: the mix, L or R (fetch's weights)
-                p.ld(12, ST.STW_L)
-                p.fop(8, 3, "*", 12)
-                p.ld(12, ST.STW_R)
-                p.fop(9, 7, "*", 12)
+                p.fop(8, 3, "*", 10)
+                p.fop(9, 7, "*", 11)
                 p.fop(8, 8, "+", 9)
-                p.fconst(12, 0.5)
-                p.fop(8, 8, "*", 12)
+                p.fop(8, 8, "*", 2)
                 p.fop(4, 4, "+", 8)
-            p.ld(3, C["lev"])
-            p.fop(4, 4, "*", 3)
-            faded(p, L, 4)
-            out(p, L, 4)
+            p.fop(4, 4, "*", 15)              # LEV
+
+            def ramp():                       # faded(): fg steps 1 -> 0 over the block
+                p.fop(4, 4, "*", 5)
+                p.fop(5, 5, "-", 6)
+                p.fconst(9, 0.0)
+                p.fop(5, 5, "MAX", 9)
+            p.ifz(0, "NE", ramp)
+            p.ifz(1, "NE", lambda: (p.ldi(13, 0, 4), p.fop(4, 4, "+", 13)))   # out(): a retrigger's second pass adds
+            p.stpost(4, 4)
         p.loop_r(14, 32, sample)
+        vs(p, "fg", 5)
 
     def rest():
         def zero():

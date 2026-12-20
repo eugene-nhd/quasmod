@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import tst_asm_lib as G  # noqa: E402
+import sharc_pair  # noqa: E402
 
 from tst_asm_lib import (BASE, COUNT, E, EB, FORCE, GAIN, HI, K, KC2, LO, MASK, N, PCM, PLAY, RD, REF,  # noqa: E402
                        RING, S, SB, SIG, SIG_F, SIG_I, SPARSE_MIN, SPLICING, T, TAU_F, TAU_I, TEMP, ZE, ZS, INC,
@@ -303,7 +304,9 @@ def emit_run():
     e("RFRAME")
     e("NOP")
     lab(".kf_run.end")
-    (OUT / "kf_run.s").write_text("\n".join(out) + "\n")
+    paired, n = sharc_pair.pair(out)          # (ep/stretch 2026-12-20: a compute and its neighbouring access in one)
+    (OUT / "kf_run.s").write_text("\n".join(paired) + "\n")
+    print(f"kf_run.s: {n} pairs")
 
 
 def x_at(st, r, dst, t):
@@ -477,7 +480,9 @@ def emit_grow():
     e("RFRAME")
     e("NOP")
     lab(".kf_grow_hi.end")
-    (OUT / "kf_grow_hi.s").write_text("\n".join(out) + "\n")
+    paired, n = sharc_pair.pair(out)          # (ep/stretch 2026-12-20: a compute and its neighbouring access in one)
+    (OUT / "kf_grow_hi.s").write_text("\n".join(paired) + "\n")
+    print(f"kf_grow_hi.s: {n} pairs")
 
 
 if __name__ == "__main__":
