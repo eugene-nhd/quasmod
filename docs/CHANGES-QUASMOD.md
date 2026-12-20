@@ -30,3 +30,6 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   history; this file and the README's credits added.
 - **2026-12-19** — 1.0-t4: the mod's start-up animation off (`START_ANIMATION = False`, as v0.634): the
   Digitone II's own intro plays.
+- **2026-12-19** — 1.0-t5: the VA synth (ep/va, merged onto quasmod by the va lane): the VA ladder filter on the
+  Digitone II's FLTR envelope, ENV2 on its tables, the guard reserving the VA voice cost, presets stepped with
+  SYN + LEFT/RIGHT. Type 18 is the VA's again (no longer retired with the Monomachine types).
