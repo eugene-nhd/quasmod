@@ -49,7 +49,9 @@ SPEC = json.loads((pathlib.Path(__file__).with_name("waverider_code.json")).read
 # (no intro hook, stamp or ANIZ frames: the stock intro). v0.635: back, as the owner's Elektron logo
 # animation (dnfw.bootanim.ANIMATION), looping, without the version label. The gate checks the
 # animation only when this module has _boot (scripts/ship_gate.py).
-START_ANIMATION = True
+# quasmod 1.0-t4 (Eugene, 2026-12-19: "restore the default elektron logo animation"): off, as v0.634: the
+# stock intro plays; no intro hook, stamp or ANIZ frames. bootanim_elektron.json is unused.
+START_ANIMATION = False
 if START_ANIMATION:
     def _boot():
         """v0.37: the start-up animation (dnfw.bootanim, by s!Rwa²; v0.39: his own frames) through the boot-screen

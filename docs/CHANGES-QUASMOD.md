@@ -28,3 +28,5 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   sample names in pools without a long-name table.
 - **2026-12-19** — kittito's `handover/*.syx` (firmware images holding Elektron's OS) removed from the
   history; this file and the README's credits added.
+- **2026-12-19** — 1.0-t4: the mod's start-up animation off (`START_ANIMATION = False`, as v0.634): the
+  Digitone II's own intro plays.
