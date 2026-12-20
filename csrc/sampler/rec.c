@@ -585,7 +585,7 @@ static int closes(u32 code)
 
 #define ONESHOT 8                               /* dnfw.sampler.machines.TYPE_OF; the sample machines
                                                  * are 8..13 (14 is a Monomachine machine) */
-#define SAMP_MACHINE(ty) ((ty) >= ONESHOT && (ty) <= 14)   /* ep/stretch: 14 SMEAR */
+#define SAMP_MACHINE(ty) ((ty) >= ONESHOT && (ty) <= 15)   /* ep/stretch: 14 SMEAR, 15 TSTRETCH */
 #define MD_TYPE 5                               /* v0.634: PERC, shown as MACHINEDRUM */
 #define VOICE_ALLOC 0x43B8u                     /* v0.637: the voice allocator in the UI root (VOICE SETUP) */
 #define VOICES_SET ((void (*)(u32, u32, u32))0x40029094u)   /* stock: (allocator, track, voices), 0 = DYN */
@@ -693,6 +693,15 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
             u32 ps = PARAM_SET(owner, smr_rid[j], track);
             if (ps)
                 SET_VALUE(ps, smr_rid[j], (u32)smr_default[j], track, 0, 0, 1);
+        }
+    }
+    /* ep/stretch: TSTRETCH starts at its own SIZE (70: K 128) and HITS OFF (pages.tst_defaults_header) */
+    if (track < 16 && KIT && (int)type == SMP_TSTRETCH_KIND + 4 && SOUND_TYPE(track) == (int)type && was != (int)type) {
+        u32 owner = UI_OWNER();
+        for (int j = 0; owner && j < TST_N; j++) {
+            u32 ps = PARAM_SET(owner, tst_rid[j], track);
+            if (ps)
+                SET_VALUE(ps, tst_rid[j], (u32)tst_default[j], track, 0, 0, 1);
         }
     }
     /* v0.637 (owner, 2026-11-23: "by default, unison should be set to 1 for each brand-new

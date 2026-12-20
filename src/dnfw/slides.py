@@ -66,7 +66,9 @@ SAMPLE_SLIDE = {8: (25, 30, 26, 45, 44),          # ONESHOT
                 13: (25, 30),                     # SLICE
                 # ep/stretch, SMEAR (RIFT v0.16): every knob, every block (TUNE LEV STRT SPD BLND DENS SIZE
                 # OVLP SPRY PRND); WIN (49) and FRZ (28), choices: no
-                14: (25, 30, 26, 41, 42, 44, 45, 47, 36, 48)}
+                14: (25, 30, 26, 41, 42, 44, 45, 47, 36, 48),
+                # ep/stretch, TSTRETCH: TUNE and LEV (the engine takes STRT, LEN and SIZE at the note)
+                15: (25, 30)}
 # PERC (type 5): the Machinedrum's machines (dnfw.md). Their eight controls (dnfw.perc.machines
 # PARAMS: frame slots 25, 31, 41, 30, 43, 44, 47, 29) reach the MD's own DSP code through its
 # host words, recomputed on a block with a change; whether a change is heard while the note
@@ -158,7 +160,7 @@ def c_header(stock: bytes) -> str:
         return "{" + ", ".join(f"0x{(m >> (32 * k)) & 0xFFFFFFFF:08x}u" for k in range(4)) + "}"
     rows = ",\n ".join(words(m) for m in machine)
     from .md import machines as MD
-    samp = ",\n ".join(words(sum(1 << x for x in SAMPLE_SLIDE[t])) for t in range(8, 15))   # ep/stretch: 14 SMEAR
+    samp = ",\n ".join(words(sum(1 << x for x in SAMPLE_SLIDE[t])) for t in range(8, 16))   # ep/stretch: 14 SMEAR, 15 TSTRETCH
     md_bits = ", ".join(str(sum(1 << k for k, c in enumerate(MD_MIDNOTE[M.NAME]) if c == "1"))
                         for M in MD.MACHINES)
     fx = words(sum(1 << x for x in PERC_FX_SLOTS))
@@ -176,4 +178,4 @@ def c_header(stock: bytes) -> str:
             f"static const unsigned char sl_perc_slot[8] = {{{', '.join(map(str, PERC_SLOTS))}}};\n"
             f"static const unsigned char sl_perc_bits[{len(MD.MACHINES)}] = {{{md_bits}}};\n"
             f"static const unsigned int sl_perc_fx[4] = {fx};\n"
-            f"static const unsigned int sl_samp[7][4] = {{\n {samp}}};\n#endif\n")
+            f"static const unsigned int sl_samp[8][4] = {{\n {samp}}};\n#endif\n")

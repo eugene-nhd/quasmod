@@ -75,7 +75,7 @@ STATE_DM, STATE_BYTES = 0x2DDE00, 0x380      # save area, PERC's scratch, idle_l
 # 0x200fa000..0x200fdfff; the I-cache (enabled by the startup, docs/waverider-dsp-silence.md)
 # serves it. Its voices' state and scratch stay in L1, its tables in DDR.
 PERC_L2_LOAD = 0x200C0000
-PERC_L2_SPAN = 0x26000                       # 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
+PERC_L2_SPAN = 0x1000                        # ep/stretch: 4 KB (quasmod 1.0: its code 2 KB; TSTRETCH after it). 152 KB (0.648-t17: GND, SWAVE; 144 KB v0.59..t16, FM+; 140 KB v0.24..v0.58, with P-I; 80 KB v0.17..v0.23)
 # 0.648-t17: it ends at 0x200e6000, inside 0x200e4000..0x200ea000, where the sample machines' code ran on units
 # v0.59..v0.73, and below _check_l2's ceiling (64 KB under the non-cacheable window)
 PERC_SW = 0xB80000 + (PERC_L2_LOAD - 0x20000000) // 2       # 0xbe0000
@@ -230,7 +230,7 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # 0.648-t18: mfx2e.asm (wr_m2e_eqs, MNM DLY's EQ and SRR: dnfw.mfx2.program.eqs_program), a leaf subroutine of
 # mfx2.asm's (whose span had 1,182 bytes left), right after PERC's span: in 0x200e4000..0x200ea000, where the sample
 # machines' code ran on units v0.59..v0.73, below _check_l2's ceiling
-MFX2E_L2_LOAD = PERC_L2_LOAD + PERC_L2_SPAN   # 0x200e6000
+MFX2E_L2_LOAD = 0x200E6000                   # (PERC_L2_LOAD + its 152 KB span until ep/stretch)
 MFX2E_L2_SPAN = 0x1000
 MFX2E_SW = 0xB80000 + (MFX2E_L2_LOAD - 0x20000000) // 2       # 0xbf3000
 # lp0.asm (lp0_cmd, the fast link's receiver: csrc/lp0, dnfw.sampler.fastlink); its words in the
@@ -277,6 +277,22 @@ SMEAR_VTABLES_DDR = SMEAR_DDR + 0x2A000      # the voice's tables and grain wind
 SMEAR_QSIN_DDR = SMEAR_DDR + 0x2C000         # the quarter sine (the image)
 SMEAR_PAIRS_DDR = SMEAR_DDR + 0x2D000        # the transform's swap pairs (the image)
 SMEAR_DDR_END = SMEAR_DDR + 0x30000
+# ep/stretch: TSTRETCH (type 15; csrc/tstretch, heavylight's keyframe engine, AGPL-3.0; notes/STRETCH.md): its object
+# (scripts/build_tstretch.py, selcc) in the room PERC's span left (code ran there on units, v0.59..0.648): code from
+# TST_SW, entered from smp.asm by tst_entry; then its data (the mailbox, 16 engines' state and buffers, the bridge's
+# save area and stack). In DDR, after SMEAR's: 16 keyframe rings (8 KB each), the slots' transient cuts, the detector
+TST_L2_LOAD = 0x200C1000
+TST_CODE_SPAN = 0x14000                      # 80 KB
+TST_SW = 0xB80000 + (TST_L2_LOAD - 0x20000000) // 2          # 0xbe0800
+TST_DATA_L2 = TST_L2_LOAD + TST_CODE_SPAN    # 0x200d5000
+TST_DATA_SPAN = 0x8000                       # 32 KB, to 0x200dd000
+TST_DDR = 0x82040000
+TST_RINGS_DDR = TST_DDR                      # 16 x 2048 words
+TST_CUTS_DDR = TST_DDR + 0x20000             # 128 slots x 272 B
+TST_DET_DDR = TST_DDR + 0x30000              # tk_state (8.3 KB)
+TST_DETEV_DDR = TST_DDR + 0x34000            # 2048 events x 12 B
+TST_DETSCR_DDR = TST_DDR + 0x3A000           # 2048 words
+TST_DDR_END = TST_DDR + 0x3C000
 IDLE_DM = 0x2DEA00                           # idle_load.asm
 IDLE_SW = IDLE_DM // 2                       # 0x16f500
 IDLE_STATE_DM = 0x2DE100                     # its save area and counters (state block tail)
@@ -608,6 +624,11 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
     if SMEAR_L2_SPAN - len(code) < 256:
         raise DspError(f"smear.asm ({len(code)} bytes) leaves fewer than 256 bytes of its L2 room")
     out.append(("smear.asm (wr_smr), in L2 (ep/stretch)", SMEAR_L2_LOAD, code + bytes(256)))
+    tst = tst_object()                           # ep/stretch: TSTRETCH's code and data
+    out.append(("TSTRETCH's code (csrc/tstretch, selcc; ep/stretch)", TST_L2_LOAD,
+                tst["code"] + bytes(TST_CODE_SPAN - len(tst["code"]))))
+    out.append(("TSTRETCH's data (the mailbox, the engines; ep/stretch)", TST_DATA_L2,
+                tst["data"] + bytes(TST_DATA_SPAN - len(tst["data"]))))
     out.append(("SMEAR's stage words, in L2 (zeros: the power-on flag; ep/stretch)", SMEAR_SCR_L2, bytes(128)))
     # v0.32: the voices' working state (zeros)
     # quasmod 1.0: no Machinedrum voices or DPRO tables; the scratch keeps the voice order the sample machines read
@@ -624,6 +645,17 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         out.append(("stereo.asm (the R pass), in L2", ST.CODE_L2, code + bytes(room - len(code))))
         out.append(("the R pass's channel histories and blocks, in L2 (zeros)", ST.DATA_L2, bytes(ST.DATA_BYTES)))
     return out
+
+
+def tst_object() -> dict:
+    """ep/stretch: TSTRETCH's object (csrc/tstretch/tst.json, scripts/build_tstretch.py): code (memory order), data,
+    symbols (name -> address)"""
+    spec = json.loads((pathlib.Path(__file__).resolve().parents[3] / "csrc" / "tstretch" / "tst.json").read_text())
+    if int(spec["code_sw"], 16) != TST_SW or int(spec["data_load"], 16) != TST_DATA_L2:
+        raise DspError("csrc/tstretch/tst.json was built for other addresses: run scripts/build_tstretch.py")
+    return {"code": sharc_object.load_bytes(bytes.fromhex(spec["object_parcels_be"])),
+            "data": bytes.fromhex(spec["data"]),
+            "symbols": {k: int(v, 16) for k, v in spec["symbols"].items()}}
 
 
 def stereo_object() -> bytes:
@@ -711,6 +743,7 @@ def runtime_ddr() -> list[tuple[str, int, int]]:
         ("the sample pool (its directory, the samples of bank A, the recordings, the slice and table areas)",
          SMP_POOL_DDR, SMP_POOL_DDR + _SM.POOL_BYTES),
         ("SMEAR's tables, voice states and lanes (ep/stretch)", SMEAR_DDR, SMEAR_DDR_END),
+        ("TSTRETCH's keyframe rings, transient cuts and detector (ep/stretch)", TST_DDR, TST_DDR_END),
     ]
 
 

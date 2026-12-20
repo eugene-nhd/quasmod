@@ -111,6 +111,6 @@ def test_md_midnote_table():
 
 def test_header_tables(stock):
     h = SL.c_header(stock)
-    for name in ("sl_perc_bits[34]", "sl_perc_slot[8]", "sl_perc_fx[4]", "sl_samp[7][4]"):
+    for name in ("sl_perc_bits[34]", "sl_perc_slot[8]", "sl_perc_fx[4]", "sl_samp[8][4]"):
         assert name in h, name
     assert "SL_ID_REC" not in h and "SL_RAM_REC" not in h          # v0.635: FLEX's REC trig lock gone

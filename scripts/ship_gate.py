@@ -192,6 +192,7 @@ TESTS = ["test/test_safety.py", "test/test_mods_list.py", "test/test_mods_platfo
          # ep/stretch: SMEAR (De-Pattern's RIFT machine) and its model
          "test/test_smear_ddr.py", "test/test_smear_fft.py", "test/test_smear_grn.py", "test/test_smear_live.py",
          "test/test_smear_program.py", "test/test_smear_voice.py", "test/test_smear_stage.py",
+         "test/test_tstretch.py",                           # ep/stretch: TSTRETCH (heavylight's keyframe stretch)
          "test/test_sources.py", "test/test_md_ui.py", "test/test_patcher.py",
          "test/test_sampler_relatch.py", "test/test_pools.py",
          "test/test_gate_cache_foreign.py",                 # v0.48: the cache's cross-worktree guard and its control
@@ -402,6 +403,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("slicekeys", "SLICE and GRID keyboard at SLCE NOTE: the first key plays slice 1 (ColdFire)"),   # 0.648-t17
        ("samplist", "sample list, browser, playhead (ColdFire)"),
        ("smear", "SMEAR: MACHINE SEL, its start, its two pages, LFO names (ColdFire)"),   # ep/stretch
+       ("tstretch", "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)"),   # ep/stretch
        ("grid-gestures", "PAGE looping and trig parameter locks through the panel (ColdFire)"),
        ("grid-dsp", "GRID slice selection, playback boundaries and sample output (SHARC)"),
        ("slice-length-dsp", "SLICE length and note wrapping through rendered sample output (SHARC)"),
@@ -2088,6 +2090,65 @@ def main() -> int:
                               "named and offered to the LFOs" if good else why)
             later("smear", "SMEAR: MACHINE SEL, its start, its two pages, LFO names (ColdFire)",
                   "SMEAR: MACHINE SEL, its start, its two pages, LFO names (ColdFire)", [sm_cmd, sorted(EMU_ENV.items())], sm_body)
+            # ep/stretch: TSTRETCH (type 15), as SMEAR's step: MACHINE SEL, SIZE/HITS at their start, both pages
+            kit = 0x4210C08C
+            snd0 = kit + 52
+            ty_ = snd0 + 0xDE
+            recs = 0x401F7F94
+            cm = lay["smp_machine_commit"]
+            smr = SMs.TYPE_OF["TSTRETCH"]
+            rows = [ln for ln in PGs.tst_defaults_header().splitlines() if "tst_" in ln]
+            rids = [int(x) for x in rows[0].split("{")[1].split("}")[0].split(",")]
+            dws = [int(x) for x in rows[1].split("{")[1].split("}")[0].split(",")]
+            ss = [f"wait:3,poke:{ty_:#x}:08", f"poke:{snd0 + 20 + 2 * 43:#x}:0500", "wait:4", "tap:2", "wait:6",
+                  "func-src", "wait:20", "down", "wait:4", "yes", "wait:20",
+                  f"call:{cm:#x}:arg1@{cm:#x}:0:{smr}:arg4@{cm:#x}:arg5@{cm:#x}", "wait:10", "types"]
+            ss += [f"mem:{snd0 + 20 + 2 * SMs.RECORDS[r][0]:#x}:2" for r in rids]
+            ss += ["no", "wait:10", "png:p0", "tap:2", "wait:10", "png:p1"]
+            named = [r for r, _s, _l in SMs.PAGES["TSTRETCH"] + SMs.PAGES2["TSTRETCH"] if r]
+            ss += [f"mem:{recs + 60 * r + 0x30:#x}:4" for r in named]
+            ss += [f"call:{lay['wr_lfo_mask']:#x}:{r}" for r in named]
+            tjs, tsf = work / "tstretch.json", work / "tstretch.steps"
+            tsf.write_text(",".join(ss))
+            ts_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
+                      "--snapshot", snap, "--args-at", hex(cm), "--steps", f"@{tsf}", "--png-dir", work / "tstretch",
+                      "--json", tjs]
+
+            def ts_body(tdir):
+                rc, out = run("tstretch", ts_cmd, logs, env=EMU_ENV, trace=tdir)
+                why, good = out[-800:], False
+                if rc == 0 and tjs.exists():
+                    r = json.loads(tjs.read_text())
+                    m = r["memory"]
+                    keys = [k for k in m if not k.startswith("types")]
+                    words = [int(m[k], 16) for k in keys[:len(rids)]]
+                    ptrs = [int(m[k], 16) for k in keys[len(rids):]]
+                    blobs = list(platform.runtime(sec3))
+
+                    def cstr(ptr):
+                        for va, blob in blobs:
+                            if va <= ptr < va + len(blob):
+                                end = blob.index(b"\0", ptr - va)
+                                return blob[ptr - va:end].decode("ascii", "replace")
+                        return f"<{ptr:#x}>"
+                    shorts = [cstr(x) for x in ptrs]
+                    want_s = [sh for r_, sh, _l in SMs.PAGES["TSTRETCH"] + SMs.PAGES2["TSTRETCH"] if r_]
+                    masks = [c["d0"] for c in r["direct_calls"] if int(str(c["fn"]), 0) == lay["wr_lfo_mask"]]
+                    shots = {k: pathlib.Path(v).read_bytes() for k, v in r["screens"].items()}
+                    types = m.get("types@0") or [None]
+                    facts = {f"MACHINE SEL's commit: track 1 is TSTRETCH (type {smr})": types[0] == smr,
+                             "SIZE and HITS at TSTRETCH's own start (tst_default)": words == dws,
+                             "page 1 and page 2 drawn, each its own": shots.get("p0") != shots.get("p1"),
+                             "its records named for TSTRETCH": shorts == want_s,
+                             "every one an LFO destination": len(masks) == len(named) and all(x != 0 for x in masks),
+                             "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees")}
+                    good = all(facts.values())
+                    why = (json.dumps({k: v for k, v in facts.items() if not v}) + f" words={[hex(w) for w in words]} "
+                           f"want={[hex(w) for w in dws]} shorts={shorts} masks={masks} types={types[:2]}")[:1500]
+                return good, ("TSTRETCH: MACHINE SEL gives it its own start; its two pages drawn; its records "
+                              "named and offered to the LFOs" if good else why)
+            later("tstretch", "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)",
+                  "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)", [ts_cmd, sorted(EMU_ENV.items())], ts_body)
 
             # 6i1b. v0.637 (the owner's v0.636 ask: holding a trig in the DIGIPRO menu and assigning a
             # sample to it, "my rotating encoder D is supposed to show a submenu similar to the sample

@@ -491,6 +491,10 @@ def smp_c_header() -> str:
             f"static const unsigned short smp_smr2_ids[8] = {{{', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['SMEAR'])}}};\n"
             + "".join(f"#define SMR_{n}_ID {r}\n" for n, r in _smp.SMEAR_RECORDS.items())
             + f"#define SMP_SIZE_ID {_smp.SMEAR_RECORDS['SIZE']}\n#define SMR_FRZ_ON {_smp.FRZ_ON_RAW}\n"
+            # ep/stretch: TSTRETCH (heavylight's keyframe stretch): its kind, its page 2's records, SIZE and HITS
+            f"#define SMP_TSTRETCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('TSTRETCH')}\n"
+            f"static const unsigned short smp_tst2_ids[8] = {{{', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['TSTRETCH'])}}};\n"
+            f"#define TST_SIZE_ID {_smp.TST_SIZE_REC}\n#define TST_HITS_ID {_smp.TST_HITS_REC}\n"
             f"#define SMP_BARS_ID {_smp.BARS_REC}\n#define SMP_SEG_ID {_smp.SEG_REC}\n"
             f"#define SMP_MODE_ID {_smp.MODE_REC}\n"
             f"static const unsigned short smp_rec_ids[8] = {{{', '.join(str(r) for r in SMP_REC_IDS)}}};\n"
@@ -508,7 +512,7 @@ def smp_c_header() -> str:
             f"static const unsigned char smp_seg_steps[7] = {{{', '.join(map(str, _smp.SEG_STEPS))}}};\n"
             f"static const char smp_play[4][5] = {{{', '.join(q + m + q for m in _smp.PLAY_MODES)}}};\n"
             f"static const unsigned char smp_grids[{len(_smp.GRIDS)}] = {{{', '.join(map(str, _smp.GRIDS))}}};\n"
-            + smp_widgets_header() + smp_quant_header() + smr_defaults_header() +
+            + smp_widgets_header() + smp_quant_header() + smr_defaults_header() + tst_defaults_header() +
             f"#define SMP_SOUNDS {len(smp_live.TEST_NAMES)}\n"
             f"static const char smp_sound[SMP_SOUNDS][6] = {{{snd}}};\n")
 
@@ -531,6 +535,16 @@ def smr_defaults_header() -> str:
     return (f"#define SMR_N {len(rows)}\n"
             f"static const unsigned short smr_rid[SMR_N] = {{{', '.join(str(r) for r, _w in rows)}}};\n"
             f"static const unsigned short smr_default[SMR_N] = {{{', '.join(str(w) for _r, w in rows)}}};\n")
+
+
+def tst_defaults_header() -> str:
+    """ep/stretch: TSTRETCH's start on its own records, which rec.c writes when a track becomes TSTRETCH: SIZE
+    (TST_SIZE_DEFAULT: K 128) and HITS OFF (the records' own defaults are WaveTone's)"""
+    rows = [(_smp.TST_SIZE_REC, _knob_word(_smp.TST_SIZE_DEFAULT, *_smp.RECORDS[_smp.TST_SIZE_REC][2:0:-1])),
+            (_smp.TST_HITS_REC, _knob_word(0, *_smp.RECORDS[_smp.TST_HITS_REC][2:0:-1]))]
+    return (f"#define TST_N {len(rows)}\n"
+            f"static const unsigned short tst_rid[TST_N] = {{{', '.join(str(r) for r, _w in rows)}}};\n"
+            f"static const unsigned short tst_default[TST_N] = {{{', '.join(str(w) for _r, w in rows)}}};\n")
 
 
 def _knob_word(x, top, lo):
@@ -676,6 +690,9 @@ def source(page_draw: int) -> str:
     _smr = _smp.NAMES.index("SMEAR")             # ep/stretch: SMEAR's page 2, its grains' controls (RIFT v0.16)
     smp_page_data += (f"\nsmp_smr2_descriptor:\n    .long smp_title_{_smr}, smp_subtitle_{_smr}\n"
                       f"    .long {', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['SMEAR'])}\n    .long {TAG}")
+    _tst = _smp.NAMES.index("TSTRETCH")          # ep/stretch: TSTRETCH's page 2 (page 1 with HITS for TUNE)
+    smp_page_data += (f"\nsmp_tst2_descriptor:\n    .long smp_title_{_tst}, smp_subtitle_{_tst}\n"
+                      f"    .long {', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['TSTRETCH'])}\n    .long {TAG}")
     return f"""
 | -- the active track's machine, as ours: d0 = its type - 4 for types 5..{TYPES_LAST}: 1 PERC,
 | 4..9 the sample machines (8..13), 2, 3 and 10.. the Monomachine's (6, 7, 14..), else 0;
@@ -786,6 +803,15 @@ wr_page:
     subq.l  #1,%d1
     bne.s   8f
     move.l  #smp_smr2_descriptor,%d0
+    bra.w   2f
+| ep/stretch: TSTRETCH's page 1 (the DT2's page 2) is its own: HITS on A
+8:  moveq   #{_smp.NAMES.index("TSTRETCH") + 1},%d1
+    cmp.l   %d1,%d0
+    bne.s   8f
+    move.l  %sp@(16),%d1
+    subq.l  #1,%d1
+    bne.s   8f
+    move.l  #smp_tst2_descriptor,%d0
     bra.w   2f
 8:  move.l  %sp@(16),%d1
     subq.l  #2,%d1

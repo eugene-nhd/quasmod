@@ -1087,7 +1087,7 @@ int smp_src_travel(int track, int kind, int code, int delta, int pushed)
         src_gesture = -1;
         int id = smp_ids[SMP_IDX(kind)][code - 1];
         if (id == SMP_PLAY_ID || ((kind == SMP_KIND0 || kind == SMP_STRETCH_KIND ||
-             kind == SMP_REPITCH_KIND) &&
+             kind == SMP_REPITCH_KIND || kind == SMP_TSTRETCH_KIND) &&
             (id == SMP_STRT_ID || id == SMP_LEN_ID || id == SMP_LOOP_ID)))
             return delta;
         if (delta >= -2 && delta <= 2)
@@ -1513,7 +1513,7 @@ int smp_fb_unused_scan(u32 used[4])
         for (u32 t = 0; t < 16; t++) {
             const u8 *snd = k + 52u + 1163u * t;
             u8 ty = snd[0xDE];
-            if (ty < 8 || ty > 14)              /* ep/stretch: 14 SMEAR */
+            if (ty < 8 || ty > 15)              /* ep/stretch: 14 SMEAR, 15 TSTRETCH */
                 continue;
             u32 s = snd[20 + 2 * SAMP_FSLOT];   /* 0 OFF, k: slot k - 1 */
             if (s >= 1 && s <= 128)
@@ -2598,6 +2598,9 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         sample_list(view, slot, kind);
         return;
     }
+    if (wave && kind == SMP_TSTRETCH_KIND)      /* ep/stretch: TSTRETCH's page 2 is the DT2's with HITS on A */
+        for (int i = 0; i < 8; i++)
+            ids[i] = smp_tst2_ids[i];
     if (!wave) {                                /* page 1: the widgets and their labels */
         for (int i = 0; i < 8; i++) {
             cell_i = i;

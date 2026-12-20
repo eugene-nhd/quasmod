@@ -51,6 +51,8 @@ def ranges() -> list[tuple[int, int, str]]:
         out.append((dsp.MFX2E_SW, dsp.MFX2E_SW + len(obj["mfx2e"]) // 2, "mfx2e.asm"))
     if "smear" in obj:                   # ep/stretch: SMEAR's stage
         out.append((dsp.SMEAR_SW, dsp.SMEAR_SW + len(obj["smear"]) // 2, "smear.asm"))
+    # ep/stretch: TSTRETCH's object (heavylight's engine compiled by selcc, its hand-written loops, the bridge)
+    out.append((dsp.TST_SW, dsp.TST_SW + len(dsp.tst_object()["code"]) // 2, "tstretch (csrc/tstretch)"))
     if "lp0" in obj:                     # the fast link's receiver
         out.append((dsp.LP0_SW, dsp.LP0_SW + len(obj["lp0"]) // 2, "lp0.asm"))
     for name, sw in (("the entry JUMP", dsp.ENTRY_SW), ("the machine lookup's base", dsp.LOOKUP_SITE_SW),

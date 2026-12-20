@@ -327,6 +327,9 @@ def voice_body(p: Prog, L: Layout) -> None:
             p.iconst(12, SM.TYPE_OF["REPITCH"])
             p.if_(0, "LE", 12, lambda: tempo(p, L), kind="i")
         p.if_(0, "GE", 12, maybe_timed, kind="i")
+        v(p, 0, "mach")                          # ep/stretch: TSTRETCH takes the tempo too (STRETCH's BARS)
+        p.iconst(12, SM.TYPE_OF["TSTRETCH"])
+        p.if_(0, "EQ", 12, lambda: tempo(p, L), kind="i")
         v(p, 0, "mach")
         p.iconst(12, SM.TYPE_OF["REPITCH"])
         # REPITCH: the region in BARS, no TUNE, no note (as the DT2's)
@@ -335,10 +338,16 @@ def voice_body(p: Prog, L: Layout) -> None:
         p.iconst(12, SM.TYPE_OF["WERP"])
         p.e("COMP(R0, R12);")
 
+        def not_stretch():                   # ep/stretch: TSTRETCH (type 15), heavylight's engine
+            v(p, 0, "mach")
+            p.iconst(12, SM.TYPE_OF["TSTRETCH"])
+            p.e("COMP(R0, R12);")
+            p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_tstretch(p, L), lambda: render(p, L))
+
         def not_werp():
             p.iconst(12, SM.TYPE_OF["STRETCH"])
             p.e("COMP(R0, R12);")
-            p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), lambda: render(p, L))
+            p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), not_stretch)
         p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render(p, L), not_werp)
     p.loop(C["lp"], 2, a_pass)
 
@@ -1962,6 +1971,160 @@ def render_stretch(p: Prog, L: Layout) -> None:
     p.loop_r(14, 32, sample)                 # v0.649: the count in R14 (no part of the sample uses it), not an L2 word
     v(p, 0, "fade")
     p.ifz(0, "NE", lambda: (p.iconst(0, 0), vs(p, "on", 0)))
+
+
+# ep/stretch: TSTRETCH (type 15; notes/STRETCH.md). heavylight's keyframe engine (csrc/tstretch, AGPL-3.0), one a
+# track, called through its mailbox (csrc/tstretch/tst.h tst_mbox: these word offsets); its object's addresses from
+# csrc/tstretch/tst.json (dnfw.waverider.dsp.tst_object)
+TST_MB = dict(op=0, t=1, pcm=2, n=3, s=4, e=5, pos=6, mode=7, stretch=8, pitch=9, size=10, slot=11, blk=12,
+              out=13, ended=14, head=15)
+TST_TRIG, TST_REUSE, TST_KILL = 1, 2, 4
+TST_ONCE, TST_HITS = 1, 2
+BLOCKS_DM = 0x2DE118                      # block_count.asm's count of blocks (the detector runs once a block)
+
+
+def _tst_syms() -> dict[str, int]:
+    from ..waverider import dsp as _dsp
+    return _dsp.tst_object()["symbols"]
+
+
+def render_tstretch(p: Prog, L: Layout) -> None:
+    """ep/stretch, TSTRETCH: heavylight's keyframe stretch (Capicola's). The glue (tst.c, through bridge.s) renders
+    the block's 32 samples, both channels, at the reference's rate T (STRETCH's: the region lasts BARS, C['sr'],
+    clamped as STRETCH's) and the note's pitch (C['rate']), signed by PLAY's direction; SIZE (the leash) and HITS (the
+    sample's transients as borders) its own. The pass reads its channel as fetch() does a stereo frame (the weights
+    STW_L, STW_R: the mix, L or R; a stereo voice's R run reuses the L run's block, op TST_REUSE), then LEV, the
+    block's fade and out(). A play-once note ends as the DT2's: the block it ends in fades, then the voice is off.
+    The engine's play head is V['pos'] (the screen's playhead). A float32 sample plays nothing."""
+    C = L.C
+    syms = _tst_syms()
+    MB = syms["tst_mb"]
+
+    def mb(k):
+        return MB + 4 * TST_MB[k]
+    buffer(p, L)
+    v(p, 1, "fmt")
+    p.ifz(1, "EQ", lambda: (p.iconst(0, 0), vs(p, "on", 0)))   # (FMT_F32)
+    v(p, 0, "on")
+
+    def call():
+        # the controls first (ctl clobbers R0, R1, R12, I1): SIZE, HITS
+        p.ld(9, C["t"])
+        PP.t146(p, 10, 9)
+        ctl(p, 4, SM.TST_SIZE_REC, 10)
+        p.lsh(4, 4, 8)
+        p.st(mb("size"), 4)                   # 0..127 x 256: heavylight's SIZE h (K = 2^(h / 2560))
+        p.ld(9, C["t"])
+        PP.t146(p, 10, 9)
+        ctl(p, 4, SM.TST_HITS_REC, 10)
+        p.iconst(5, 0)
+        p.iconst(12, SM.FRZ_ON_RAW)
+        p.if_(4, "GE", 12, lambda: p.iconst(5, TST_HITS), kind="i")
+        v(p, 0, "mode")                       # PLAY 0 and 3 (REV, FWD) play once: (mode + 1) & 2 == 0
+        p.iconst(12, 1)
+        p.iop(0, 12, "+", 0)
+        p.iconst(12, 2)
+        p.iop(0, 0, "AND", 12)
+        p.ifz(0, "EQ", lambda: (p.iconst(12, TST_ONCE), p.iop(5, 5, "OR", 12)))
+        p.st(mb("mode"), 5)
+        # the pass: the old note's (a retrigger's first), a note's, or the block on
+        p.iconst(0, 0)
+        p.ld(1, C["trig"])
+        p.ifz(1, "NE", lambda: p.iconst(0, TST_TRIG))
+        p.ld(1, C["kill"])
+        p.ifz(1, "NE", lambda: p.iconst(0, TST_KILL))
+        if SM.STEREO:                         # a stereo voice's R run (weights -1, 1): the L run's block
+            p.ld(12, ST.STW_L)
+            p.ifz(12, "LT", lambda: (p.iconst(12, TST_REUSE), p.iop(0, 0, "OR", 12)), kind="f")
+        p.st(mb("op"), 0)
+        p.ld(0, C["t"])
+        p.st(mb("t"), 0)
+        v(p, 0, "base")
+        v(p, 1, "fmt")
+        p.iconst(12, SM.FMT_I16S)
+        p.if_(1, "EQ", 12, lambda: (p.iconst(12, 1), p.iop(0, 0, "OR", 12)), kind="i")
+        p.st(mb("pcm"), 0)                    # bit 0: stereo frames
+        for k, w in (("n", "frames"), ("s", "lo"), ("e", "hi"), ("pos", "pos")):
+            v(p, 0, w)
+            p.st(mb(k), 0)
+        p.ld(0, C["samp"])
+        p.st(mb("slot"), 0)                   # (the glue reads it at a note only: start()'s)
+        p.ld(0, BLOCKS_DM)
+        p.st(mb("blk"), 0)
+        # the rates: T (clamped as STRETCH's) and the pitch, both signed by PLAY's direction
+        p.ld(0, C["sr"])
+        p.fconst(12, T_MIN)
+        p.fop(0, 0, "MAX", 12)
+        p.fconst(12, T_MAX)
+        p.fop(0, 0, "MIN", 12)
+        p.ld(1, C["rate"])
+        p.ld(9, C["dir"])
+
+        def backwards():
+            p.fconst(12, 0.0)
+            p.fop(0, 12, "-", 0)
+            p.fconst(12, 0.0)
+            p.fop(1, 12, "-", 1)
+        p.ifz(9, "LT", backwards)
+        p.st(mb("stretch"), 0)
+        p.st(mb("pitch"), 1)
+        # the glue (bridge.s: every register back as it was)
+        if p.run:
+            from ..tstretch import host as TH
+            TH.block(p.mem, MB, syms)
+        else:
+            ret = p.label("tret")
+            p.known.clear()
+            p.lines.append("      R12 = 0x0;".ljust(40) + f"// return address - 1: {ret}. - 1")
+            p.e("I12 = R12;")
+            p.jump_abs("", _dsp_tst_sw(), "tst_entry: TSTRETCH's glue (csrc/tstretch/bridge.s)")
+            p.place(ret)
+        p.ld(0, mb("head"))
+        vs(p, "pos", 0)
+        # the block's fade: the note ends (the glue's look-ahead), or a retrigger's old note
+        p.ld(0, mb("ended"))
+        p.ld(1, C["kill"])
+        p.iop(0, 0, "OR", 1)
+        vs(p, "fade", 0)
+        p.fconst(0, 1.0)
+        vs(p, "fg", 0)
+        p.ld(0, mb("out"))
+        p.seti(1, 0, "the pass's block: L, then R 32 words on")
+
+        def sample():
+            p.ldi(7, 32, 1)                   # R
+            p.ldpost(3, 1)                    # L
+            p.fop(4, 3, "+", 7)
+            p.fconst(12, 0.5)
+            p.fop(4, 4, "*", 12)              # (L + R) / 2
+            if SM.STEREO:                     # + (WL L + WR R) / 2: the mix, L or R (fetch's weights)
+                p.ld(12, ST.STW_L)
+                p.fop(8, 3, "*", 12)
+                p.ld(12, ST.STW_R)
+                p.fop(9, 7, "*", 12)
+                p.fop(8, 8, "+", 9)
+                p.fconst(12, 0.5)
+                p.fop(8, 8, "*", 12)
+                p.fop(4, 4, "+", 8)
+            p.ld(3, C["lev"])
+            p.fop(4, 4, "*", 3)
+            faded(p, L, 4)
+            out(p, L, 4)
+        p.loop_r(14, 32, sample)
+
+    def rest():
+        def zero():
+            p.iconst(6, 0)
+            out(p, L, 6)
+        p.loop_r(14, 32, zero)
+    p.ifz(0, "NE", call, rest)
+    v(p, 0, "fade")
+    p.ifz(0, "NE", lambda: (p.iconst(0, 0), vs(p, "on", 0)))
+
+
+def _dsp_tst_sw() -> int:
+    from ..waverider import dsp as _dsp
+    return _dsp.TST_SW
 
 
 def werp_clock(p: Prog, L: Layout) -> None:

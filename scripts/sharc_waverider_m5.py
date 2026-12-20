@@ -226,7 +226,7 @@ def load_frames(a) -> list[bytes] | None:
 SKIP_MIX = False
 MIX_FROM, MIX_TO = 0x1C3054, 0x1C3105
 FAST_STEPS = {"voice", "chords", "garbage", "wipe", "slicestatic", "smp", "stock", "mfx", "shft", "gran",
-              "mnm", "frame", "smear", "mstress"}
+              "mnm", "frame", "smear", "mstress", "tstretch"}
 
 
 def _fast(step: str) -> None:
@@ -242,6 +242,13 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
     them at PERC's entry, PERC's output and state against the model's (dnfw.perc.program
     run on the DSP's memory at that entry); loop entries."""
     state = init
+    # ep/stretch, TSTRETCH: the model's engine (dnfw.tstretch.host, heavylight's C built for the host) starts again
+    # whenever the DSP's has played nothing yet (tst.c's tst_ready all 0: a power-on's), so the two run in step
+    _tready = dsp.tst_object()["symbols"]["tst_ready"]
+    _st0 = getattr(init, "state", init)
+    if not any(m2.word(_st0, _tready + 4 * t) for t in range(16)):
+        from dnfw.tstretch import host as _TH
+        _TH.reset()
     out = {"machine": [], "amp_in": [], "amp_out": [], "buffers": [], "buffer_bits": [], "t5_inputs": [],
            "perc": [], "smp": [], "smr": [], "loop_entries": 0, "smp_entries": 0, "setup": []}
     instr = wall = 0
@@ -646,7 +653,7 @@ def main(argv=None):
     p.add_argument("--frame-be", help="a frame as the ColdFire holds it at 0x80005e60 (16-bit BE)")
     p.add_argument("--frames", help="a glob of per-block frames (DSP order), sorted")
     p.add_argument("--no-selmap", action="store_true", help="skip selmap (no WSL)")
-    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,stereo,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mfx2,mnm,frame,smear,mstress")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
+    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,stereo,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mfx2,mnm,frame,smear,mstress,tstretch")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
     p.add_argument("--tag", default="", help="names this run's frame WAVs and report: m5_frame_TAG_*.wav, m5_report_TAG.json")
     a = p.parse_args(argv)
     if a.seconds < 2:
@@ -800,6 +807,12 @@ def main(argv=None):
             print("\nstep 3s: SMEAR (ep/stretch; De-Pattern's RIFT machine)")
             results["3s_smear"] = step_smear(warm(), sound, machines)
             show(results["3s_smear"])
+            gc.collect()
+        if "tstretch" in steps:
+            _fast("tstretch")
+            print("\nstep 3u: TSTRETCH (ep/stretch; heavylight's keyframe stretch)")
+            results["3u_tstretch"] = step_tstretch(warm(), sound, machines)
+            show(results["3u_tstretch"])
             gc.collect()
         if "mstress" in steps:
             _fast("mstress")
@@ -2238,6 +2251,81 @@ def step_mstress(init, sound, machines) -> dict:
     checks = {"every block returns": bool(rr["ok"]), "every buffer finite": bool(fin),
               "the stage bit-exact to its program": c["out_mismatches"] == 0 and c["words_ok"] and c["state_mismatches"] == 0}
     return {"ok": all(checks.values()), "checks": checks, "numbers": out}
+
+
+# -- ep/stretch: TSTRETCH (type 15, heavylight's keyframe stretch: csrc/tstretch, notes/STRETCH.md) -------------------
+def tst_frame(sound, machines, tracks: dict, trig=(), tempo=140) -> bytes:
+    """TRACKS = {t: {record: coarse}}: TSTRETCH on each; TRIG the tracks triggered (as smr_frame)"""
+    TST = SM.TYPE_OF["TSTRETCH"]
+    f = base_frame(sound, machines, t0=TST if 0 in tracks else 0,
+                   overrides=smp_words(tracks[0]) if 0 in tracks else None, trigger=False)
+    for t, words in tracks.items():
+        if t:
+            f.header(FR.MACHINE, t, TST)
+        f.header(FR.NOTE, t, 0x3C00)
+        for slot, w in smp_words(words).items():
+            f.param(t, slot, w)
+    for t in trig:
+        f.trigger(t, masks=(34,))
+    f.put(SP.TEMPO_OFFSET, tempo * 120)
+    return f.to_bytes()
+
+
+def step_tstretch(init, sound, machines) -> dict:
+    """ep/stretch: TSTRETCH's voices (smp.asm's render_tstretch and the engine's object, csrc/tstretch) against
+    dnfw.sampler.program run on the DSP's memory at its entry, with the engine's C built for the host
+    (dnfw.tstretch.host): every voice's buffer and state, every block, bit for bit. BEAT looping over a bar at 140 BPM
+    (SIZE 70, K 128), with HITS (the transient detector runs beside it), KICK reversed and played once, KICK as a
+    stereo sample (the R run reuses the L run's block), a retrigger, three tracks at once, an empty slot"""
+    from dnfw.sampler import live as _SL           # noqa: PLC0415
+    beat = {SM.SAMP_REC: 4, SM.BARS_REC: 13, SM.PLAY_REC: 80, SM.TST_SIZE_REC: 70}
+    kick = {SM.SAMP_REC: 1, SM.BARS_REC: 0, SM.TST_SIZE_REC: 80}
+    kpcm = [max(-32767, min(32767, round(x * 32767))) for x in _SL.test_samples()[0]]
+    st_at = dsp.SMP_POOL_DDR + 0x100000
+    st_words = [(l_ & 0xFFFF) | ((-(l_ // 2)) & 0xFFFF) << 16 for l_ in kpcm]
+    rate_w = struct.unpack("<I", struct.pack("<f", _SL.test_rates()[0]))[0]
+
+    def stereo_slot1(r, done=[]):                  # KICK's slot (SAMP 1, entry 0) as a stereo sample, R = -L/2
+        _route_identity(r)
+        if not done:
+            for k, w in enumerate(st_words):
+                m2.poke(r.state, st_at + 4 * k, w)
+            done.append(1)
+        for k, w in enumerate((st_at, len(kpcm), rate_w, SM.FMT_I16S)):
+            m2.poke(r.state, dsp.SMP_POOL_DDR + 8 + 4 * k, w)
+    n = 48
+    cases = {
+        "BEAT, a forward loop over a bar at 140 BPM": ({0: beat}, {0: (1,)}, _route_identity, True),
+        "the same with HITS on": ({0: beat | {SM.TST_HITS_REC: 100}}, {0: (1,)}, _route_identity, True),
+        "KICK reversed, played once": ({0: kick | {SM.PLAY_REC: 0, SM.TST_SIZE_REC: 60}}, {0: (1,)},
+                                       _route_identity, True),
+        "KICK as a stereo sample": ({0: kick}, {0: (1,)}, stereo_slot1, True),
+        "a retrigger": ({0: beat}, {0: (1, 20)}, _route_identity, True),
+        "three tracks": ({0: beat, 1: kick | {SM.TUNE_REC: 67}, 2: beat | {SM.TST_HITS_REC: 100, SM.TST_SIZE_REC: 90}},
+                         {0: (1,), 1: (3,), 2: (5,)}, _route_identity, True),
+        "an empty slot": ({0: beat | {SM.SAMP_REC: 0}}, {0: (1,)}, _route_identity, False),
+    }
+    res, checks = {}, {}
+    for name, (tracks, trigs, hook, need) in cases.items():
+        rr = run_blocks(init, lambda b, tracks=tracks, trigs=trigs: tst_frame(
+            sound, machines, tracks, trig=tuple(t for t, bs in trigs.items() if b in bs)), n,
+            extra_hooks={m3.DISPATCH: hook})
+        nv, om, sm_ = smp_exact(rr) if rr["ok"] else (0, -1, -1)
+        peak = max((V.peak(smp_series(rr, t)) for t in tracks), default=0.0) if rr["ok"] else 0.0
+        rpeak = V.peak(smp_rseries(rr, 0)) if rr["ok"] else 0.0
+        fin = rr["ok"] and all(math.isfinite(x) and abs(x) <= 4.0 for blk in rr["smp"] for v in blk.values()
+                               for x in v["out"])
+        c = {"ok": rr["ok"], "voice_blocks": nv, "out_mismatches": om, "state_mismatches": sm_, "peak": peak,
+             "r_peak": rpeak, "finite": fin, "halt": rr.get("halt"),
+             "instructions_per_block": rr.get("instructions", 0) // n}
+        ok = bool(rr["ok"] and nv >= n - 2 and om == 0 and sm_ == 0 and fin and ((peak > 0.01) == need))
+        if name == "KICK as a stereo sample":
+            ok = ok and rpeak > 0.01 and smp_rseries(rr, 0) != smp_series(rr, 0)
+        res[name] = c
+        print(f"    tstretch {name}: {c}", flush=True)
+        checks[f"{name}: bit-exact (buffers, states), finite, {'sounding' if need else 'silent'}"
+               + (" (R its own)" if name == "KICK as a stereo sample" else "")] = ok
+    return {"ok": all(checks.values()), "checks": checks, "numbers": res}
 
 
 def smp_series(run, t) -> list[float]:

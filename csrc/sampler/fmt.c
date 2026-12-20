@@ -531,6 +531,16 @@ static void f_frz(int v, char *buf)
     put(buf, ((v >> 8) & 0xFF) >= SMR_FRZ_ON ? "ON" : "OFF", 4);
 }
 
+/* ep/stretch, TSTRETCH's SIZE: the leash K the engine plays (dnfw.sampler.program render_tstretch, tst.c
+ * tst_size_k: 2^(SIZE / 10) samples, at most TST_RING - 512 = 1536): 60 64, 70 128, 80 256 */
+static void f_tsize(int v, char *buf)
+{
+    static const u16 frac[10] = {1000, 1072, 1149, 1231, 1320, 1414, 1516, 1625, 1741, 1866};
+    int k = coarse(v, TST_SIZE_ID);
+    int x = (int)(((u32)frac[k % 10] << (k / 10)) + 500u) / 1000;
+    put_num(buf, x > 1536 || k / 10 > 11 ? 1536 : x < 1 ? 1 : x);
+}
+
 /* v0.47: the Monomachine's TUNE as a signed knob, -64..+63 (0 in tune, 32 a semitone),
  * not stock's percentage of the record it sits on */
 static void f_mtune(int v, char *buf)
@@ -552,8 +562,8 @@ static void (*const fmt_fns[])(int, char *) = {f_play, f_mode, f_bars, f_seg, f_
 #define NFMT (int)(sizeof fmt_ids / sizeof fmt_ids[0])
 static void *stock_fmt[NFMT] __attribute__((section(".data")));
 /* ep/stretch: SMEAR's WIN and FRZ records' stock formatters (WaveTone's own), put back off SMEAR */
-static const u16 smr_fmt_ids[2] = {SMR_WIN_ID, SMR_FRZ_ID};
-static void *smr_stock_fmt[2] __attribute__((section(".data")));
+static const u16 smr_fmt_ids[3] = {SMR_WIN_ID, SMR_FRZ_ID, TST_SIZE_ID};   /* (and TSTRETCH's SIZE, ep/stretch) */
+static void *smr_stock_fmt[3] __attribute__((section(".data")));
 static int fmt_saved __attribute__((section(".data"))) = 0;
 
 void smp_fine(int kind);
@@ -565,7 +575,7 @@ void smp_formats(int kind)
     if (!fmt_saved) {
         for (int k = 0; k < NFMT; k++)
             stock_fmt[k] = RECORD_FMT(fmt_ids[k]);
-        for (int k = 0; k < 2; k++)
+        for (int k = 0; k < 3; k++)
             smr_stock_fmt[k] = RECORD_FMT(smr_fmt_ids[k]);
         fmt_saved = 1;
     }
@@ -586,13 +596,17 @@ void smp_formats(int kind)
             f = (void *)fmt_fns[k];
         RECORD_FMT(fmt_ids[k]) = f;
     }
-    for (int k = 0; k < 2; k++)
+    for (int k = 0; k < 3; k++)
         RECORD_FMT(smr_fmt_ids[k]) = smr_stock_fmt[k];
     smp_fine(kind);
     if (kind == SMP_SMEAR_KIND) {               /* ep/stretch (RIFT v0.16, v0.22): SMEAR's SPD, WIN, FRZ */
         RECORD_FMT(SMR_SPD_ID) = (void *)f_spd;
         RECORD_FMT(SMR_WIN_ID) = (void *)f_win;
         RECORD_FMT(SMR_FRZ_ID) = (void *)f_frz;
+    }
+    if (kind == SMP_TSTRETCH_KIND) {            /* ep/stretch: TSTRETCH's SIZE (its K) and HITS (OFF / ON, as FRZ) */
+        RECORD_FMT(TST_SIZE_ID) = (void *)f_tsize;
+        RECORD_FMT(TST_HITS_ID) = (void *)f_frz;
     }
 }
 
@@ -621,7 +635,7 @@ int smp_fine_mask(int kind)
 {
     if (kind == SMP_KIND0)
         return 7;                               /* ONESHOT: STRT, LEN, LOOP */
-    if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND)
+    if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND || kind == SMP_TSTRETCH_KIND)   /* (ep/stretch: TSTRETCH) */
         return 3;                               /* STRT, LEN */
     if (kind == SMP_SMEAR_KIND)                 /* ep/stretch (RIFT v0.29): SMEAR's STRT and SIZE, read against 120 */
         return 3;

@@ -38,6 +38,7 @@ GROUPS = (("wipe",), ("stock",), ("mfx",),                 # v0.632: the Monomac
           ("mfx2",),                                       # v0.637: CHORUS .. REVERB ported, post-sum, with their deadline
           ("garbage",), ("stress",), ("chords",), ("smp",), ("stereo",),
           ("smear", "mstress"),                            # ep/stretch: SMEAR (De-Pattern's RIFT machine)
+          ("tstretch",),                                   # ep/stretch: TSTRETCH (heavylight's keyframe stretch)
           ("mnm", "frame"), ("decode", "map", "voice", "guard"), ("link", "rec", "mainrec", "pvmix", "tdm"),
           ("recwhole",))          # v0.39: whole takes with the link at work (about 70 min)
 

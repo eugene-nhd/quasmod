@@ -121,7 +121,7 @@ def test_no_wave_display_chunk_since_perc():
 
 def test_each_sample_machine_has_its_descriptor_and_names():
     from dnfw.sampler import machines as SM
-    assert len(pages.SMP_PAGES) == len(SM.NAMES) == 7               # v0.19: SLICE (v0.44..v0.634: and FLEX); ep/stretch: SMEAR
+    assert len(pages.SMP_PAGES) == len(SM.NAMES) == 8               # v0.19: SLICE (v0.44..v0.634: and FLEX); ep/stretch: SMEAR, TSTRETCH
     for k, ids in enumerate(pages.SMP_PAGES):
         at = CHUNK.find(struct.pack(">8I", *ids))
         assert at >= 8, SM.NAMES[k]
@@ -164,4 +164,4 @@ def test_every_new_type_has_our_pages():
     assert CF.ROW_OF[17] == 8 and all(CF.ROW_OF[t] == t for t in CF.MACHINE_NAMES)
     assert "FLEX" not in SM.NAMES and "FLEX" not in SM.PAGES and 244 not in SM.RECORDS
     h = P.c_header()
-    assert "#define SMP_N 7" in h and "SMP_N0" not in h   # ep/stretch: SMEAR the seventh and "BOUNCE" not in h and "FX_MUTE" not in h
+    assert "#define SMP_N 8" in h and "SMP_N0" not in h   # ep/stretch: SMEAR the seventh, TSTRETCH the eighth and "BOUNCE" not in h and "FX_MUTE" not in h

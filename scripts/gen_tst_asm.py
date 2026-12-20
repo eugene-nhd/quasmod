@@ -1,0 +1,485 @@
+"""gen_tst_asm.py: TSTRETCH's hand-written engine parts for the SHARC+ (ep/stretch), after heavylight's kf/kf.c
+(AGPL-3.0) as tst_kf.c changes it (mkpatch.py): kf_run.s (the samples between events) and kf_grow_hi.s (the
+analyzer, right side), each in two copies, mono and stereo (bit 0 of the voice's pcm: frames of one word, L the
+low half, R the high; every decision on the mid (L + R) >> 1). Both channels out: L to out[i], R to out[i + 32]
+(a mono sample's R is its L). Bit for bit tst_kf.c's C (the host's build, gcc -ffp-contract=off).
+
+The helpers (step, seek, bounds, half, the mono read) are scripts/tst_asm_lib.py's; see its header for the registers.
+Writes csrc/tstretch/kf_run.s and kf_grow_hi.s:
+
+    python scripts/gen_tst_asm.py"""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import tst_asm_lib as G  # noqa: E402
+
+from tst_asm_lib import (BASE, COUNT, E, EB, FORCE, GAIN, HI, K, KC2, LO, MASK, N, PCM, PLAY, RD, REF,  # noqa: E402
+                       RING, S, SB, SIG, SIG_F, SIG_I, SPARSE_MIN, SPLICING, T, TAU_F, TAU_I, TEMP, ZE, ZS, INC,
+                       L_R2, L_R8, L_I0, L_I1, L_TOP, L_END, L_OUT0, L_DT, B_PLAY, B_REF, B_TEMP,
+                       V_HI, HI_R, LO_STALE, HI_STALE, N_KEYS)
+
+OUT = pathlib.Path(__file__).resolve().parent.parent / "csrc" / "tstretch"
+e, lab, new = G.e, G.lab, G.new
+# more locals (after gen_kfrun's, which end at B_TEMP + 1 = 23)
+L_PCMB, L_AL, L_AR, L_BL, L_BR, L_PM = 24, 25, 26, 27, 28, 29
+FRAME = 29
+F_2M24 = "0x33800000"                              # 2^-24
+
+
+def read_st(ri, fq, sinks):
+    """KREAD2 for a stereo frame: both channels at one head, the same fraction. fq a register or ('mem', k).
+    sinks: (R's, L's) stores, each a format string for F0, written R then L. R0, R1, R2, R3, R7"""
+    e(f"R0=DM (-{L_PCMB},I6)")
+    e(f"R1 = LSHIFT {ri} BY 2")
+    e("R1 = R1 + R0")
+    e("I4=R1")
+    e("R2=DM (I4,M5)")                             # frame ri
+    e(f"R1 = {ri} + 1")
+    e(f"R0=DM ({N},I0)")
+    e("COMP (R1,R0)")
+    e("IF GE R1 = R1 - R0")
+    e("R1 = LSHIFT R1 BY 2")
+    e(f"R0=DM (-{L_PCMB},I6)")
+    e("R1 = R1 + R0")
+    e("I4=R1")
+    e("R3=DM (I4,M5)")                             # frame ri + 1
+    if isinstance(fq, tuple):
+        e(f"R0=DM ({fq[1]},I0)")
+        e("R0 = LSHIFT R0 BY -8")
+    else:
+        e(f"R0 = LSHIFT {fq} BY -8")
+    e("F0 = FLOAT R0")
+    e(f"R1 = {F_2M24}")
+    e("F7 = F0 * F1")                              # the fraction
+    # R: the high halves
+    e("R0 = ASHIFT R2 BY -16")
+    e("F0 = FLOAT R0")
+    e("R1 = ASHIFT R3 BY -16")
+    e("F1 = FLOAT R1")
+    e("F1 = F1 - F0")
+    e("F1 = F7 * F1")
+    e("F0 = F0 + F1")
+    e(f"F1=DM ({GAIN},I0)")
+    e("F0 = F0 * F1")
+    e(sinks[0].format("F0"))
+    # L: the low halves
+    e("R0 = LSHIFT R2 BY 16")
+    e("R0 = ASHIFT R0 BY -16")
+    e("F0 = FLOAT R0")
+    e("R1 = LSHIFT R3 BY 16")
+    e("R1 = ASHIFT R1 BY -16")
+    e("F1 = FLOAT R1")
+    e("F1 = F1 - F0")
+    e("F1 = F7 * F1")
+    e("F0 = F0 + F1")
+    e(f"F1=DM ({GAIN},I0)")
+    e("F0 = F0 * F1")
+    e(sinks[1].format("F0"))
+
+
+def read_any(st, ri, fq, sinks):
+    """the head's channels to sinks (R's, L's): stereo, or mono (one read, both)"""
+    if st:
+        read_st(ri, fq, sinks)
+    else:
+        G.read("R3", "R7", ri, fq)
+        e(sinks[0].format("F3"))
+        e(sinks[1].format("F3"))
+
+
+def loop(st):
+    """the steady and splicing loops for one format; fixed labels by its tag"""
+    tg = "s" if st else "m"
+    steady_in, steady, body = f".L_kr_{tg}_steady_in", f".L_kr_{tg}_steady", f".L_kr_{tg}_body"
+    held, leash, zeno, splice = f".L_kr_{tg}_held", f".L_kr_{tg}_leash", f".L_kr_{tg}_ze_no", f".L_kr_{tg}_splice"
+    lab(f".L_kr_{tg}_entry")
+    e(f"DM (-{L_PM},I6)=R11")                     # (the play head's m, kept while R11 is the temp head's ri)
+    e(f"R0=DM ({SPLICING},I0)")
+    e("R0 = PASS R0")
+    e(f"IF NE JUMP {splice}")
+    # ---- not splicing: the run's first sample, or the first after a splice (check: the play head in the window)
+    lab(steady_in)
+    e("R0=I1")
+    e(f"R1=DM (-{L_END},I6)")
+    e("COMP (R0,R1)")
+    e("IF GE JUMP .L_kr_out0")
+    e(f"R0=DM ({FORCE},I0)")
+    e("R0 = PASS R0")
+    e("IF NE JUMP .L_kr_out0")
+    e(f"R0=DM ({LO},I0)")
+    e("COMP (R8,R0)")
+    e("IF LT JUMP .L_kr_out0")
+    e(f"R0=DM ({HI},I0)")
+    e("COMP (R8,R0)")
+    e("IF GT JUMP .L_kr_out0")
+    e(f"JUMP {body}")
+    lab(steady)
+    e("R0=I1")
+    e(f"R1=DM (-{L_END},I6)")
+    e("COMP (R0,R1)")
+    e("IF GE JUMP .L_kr_out0")
+    lab(body)
+    e(f"R0=DM ({ZE},I0)")
+    e("COMP (R12,R0)")
+    e(f"IF LT JUMP {zeno}")
+    e("COMP (R8,R12)")
+    e(f"IF LT JUMP {held}")
+    lab(zeno)
+    e(f"R0=DM ({ZS},I0)")
+    e("COMP (R12,R0)")
+    e(f"IF GT JUMP {leash}")
+    e("COMP (R8,R12)")
+    e(f"IF GT JUMP {held}")
+    lab(leash)
+    e("R3 = R11 - R15")
+    e("R3 = ABS R3")                               # d
+    e(f"R1=DM ({K},I0)")
+    e("COMP (R3,R1)")
+    e("IF GT JUMP .L_kr_out0")
+    e("R2 = R8 - R12")
+    e("R2 = ABS R2")                               # ds
+    e(f"R1=DM ({RD},I0)")
+    e("R1 = PASS R1")
+    e(f"IF LE JUMP {held}")
+    e(f"R1 = {SPARSE_MIN:#x}")
+    e("COMP (R2,R1)")
+    e(f"IF LE JUMP {held}")
+    e("F2 = FLOAT R2")
+    e("F2 = F2 * F2")
+    e("R1 = 0x1")
+    e("R3 = MAX (R3,R1)")
+    e("F3 = FLOAT R3")
+    e(f"F1=DM ({KC2},I0)")
+    e("F1 = F1 * F3")
+    e("COMP (F2,F1)")
+    e("IF GT JUMP .L_kr_out0")
+    lab(held)
+    e(f"R0=DM ({EB},I0)")
+    e("COMP (R8,R0)")
+    e("IF GE JUMP .L_kr_out0")
+    e(f"R0=DM ({SB},I0)")
+    e("COMP (R8,R0)")
+    e("IF LE JUMP .L_kr_out0")
+    G.step("R12", "R13", "R14", TAU_I, TAU_F, dst=("R4", "R5", "R6"))
+    e(f"R0=DM ({E},I0)")
+    e("COMP (R4,R0)")
+    e("IF GE JUMP .L_kr_out0")
+    e(f"R0=DM ({S},I0)")
+    e("COMP (R4,R0)")
+    e("IF LT JUMP .L_kr_out0")
+    read_any(st, "R10", "R9", ("DM (32,I1)={}", "DM (I1,M6)={}"))
+    G.step("R8", "R9", "R10", SIG_I, SIG_F)
+    G.seek("R11", "R8", B_PLAY)
+    e("R12 = PASS R4")
+    e("R13 = PASS R5")
+    e("R14 = PASS R6")
+    G.seek("R15", "R12", B_REF)
+    e(f"JUMP {steady}")
+    # ---- splicing: the crossfade from the play head to the temp head
+    lab(splice)
+    e("R0=I1")
+    e(f"R1=DM (-{L_END},I6)")
+    e("COMP (R0,R1)")
+    e("IF GE JUMP .L_kr_out1")
+    G.step("R12", "R13", "R14", TAU_I, TAU_F, dst=("R4", "R5", "R6"))
+    e(f"R0=DM ({E},I0)")
+    e("COMP (R4,R0)")
+    e("IF GE JUMP .L_kr_out1")
+    e(f"R0=DM ({S},I0)")
+    e("COMP (R4,R0)")
+    e("IF LT JUMP .L_kr_out1")
+    e(f"R11=DM ({TEMP + 2},I0)")
+    read_any(st, "R11", ("mem", TEMP + 1), (f"DM (-{L_AR},I6)={{}}", f"DM (-{L_AL},I6)={{}}"))   # a: the temp head
+    read_any(st, "R10", "R9", (f"DM (-{L_BR},I6)={{}}", f"DM (-{L_BL},I6)={{}}"))                # b: the play head
+    for a_, b_, sink in ((L_AR, L_BR, "DM (32,I1)=F3"), (L_AL, L_BL, "DM (I1,M6)=F3")):
+        e(f"F7=DM (-{a_},I6)")
+        e(f"F3=DM (-{b_},I6)")
+        e("F0 = F7 - F3")                          # a - b
+        e(f"F1=DM ({T},I0)")
+        e("F0 = F1 * F0")
+        e("F3 = F3 + F0")                          # b + t (a - b)
+        e(sink)
+    G.step("R8", "R9", "R10", SIG_I, SIG_F)
+    e(f"R3=DM ({TEMP},I0)")
+    e(f"R7=DM ({TEMP + 1},I0)")
+    e(f"R11=DM ({TEMP + 2},I0)")
+    G.step("R3", "R7", "R11", SIG_I, SIG_F)
+    e(f"DM ({TEMP},I0)=R3")
+    e(f"DM ({TEMP + 1},I0)=R7")
+    e(f"DM ({TEMP + 2},I0)=R11")
+    e(f"R7=DM ({TEMP + 3},I0)")
+    G.seek("R7", "R3", B_TEMP)
+    e(f"DM ({TEMP + 3},I0)=R7")
+    e(f"F0=DM ({T},I0)")
+    e(f"F1=DM (-{L_DT},I6)")
+    e("F0 = F0 + F1")
+    e(f"DM ({T},I0)=F0")
+    e("R12 = PASS R4")
+    e("R13 = PASS R5")
+    e("R14 = PASS R6")
+    G.seek("R15", "R12", B_REF)
+    e(f"F0=DM ({T},I0)")
+    e("R1 = 0x3F800000")
+    e("COMP (F0,F1)")
+    e(f"IF LT JUMP {splice}")
+    for k in range(4):                             # play = temp; splicing ends
+        e(f"R{8 + k}=DM ({TEMP + k},I0)")
+    for k in range(2):
+        e(f"R0=DM (-{B_TEMP + k},I6)")
+        e(f"DM (-{B_PLAY + k},I6)=R0")
+    e(f"JUMP {steady_in}")
+
+
+def emit_run():
+    G.out = []
+    out = G.out
+    out.append("// kf_run.s -- GENERATED by scripts/gen_tst_asm.py (ep/stretch, TSTRETCH): heavylight's kf_run (kf/kf.c, AGPL-3.0) by hand, mono and stereo")
+    out.append(".SECTION/SW seg_l1_block0_swco;")
+    out.append(".GLOBAL kf_run.;")
+    lab("kf_run.")
+    e(f"I7=MODIFY (I7,-{FRAME})(NW)")
+    e(f"DM (-{L_R2},I6)=R2")
+    for k in range(8):
+        e(f"DM (-{L_R8 + k},I6)=R{8 + k}")
+    e("R0=I0")                                     # (through R0: no DAG register stored through its own DAG,
+    e(f"DM (-{L_I0},I6)=R0")                       # hwrules DAG-SAME)
+    e("R0=I1")
+    e(f"DM (-{L_I1},I6)=R0")
+    e("I0=R4")
+    e("I1=R8")
+    e(f"DM (-{L_OUT0},I6)=R8")
+    e("R0 = LSHIFT R12 BY 2")
+    e("R0 = R0 + R8")
+    e(f"DM (-{L_END},I6)=R0")
+    e(f"R0=DM ({BASE},I0)")
+    e(f"R1=DM ({COUNT},I0)")
+    e("R0 = R0 + R1")
+    e("R0 = R0 - 1")
+    e(f"DM (-{L_TOP},I6)=R0")
+    e(f"F0=DM ({SIG},I0)")
+    e("F0 = ABS F0")
+    e(f"F1=DM ({INC},I0)")
+    e("F0 = F1 * F0")
+    e(f"DM (-{L_DT},I6)=F0")
+    for k in range(4):
+        e(f"R{8 + k}=DM ({PLAY + k},I0)")
+        e(f"R{12 + k}=DM ({REF + k},I0)")
+    G.bounds("R11", B_PLAY)
+    G.bounds("R15", B_REF)
+    e(f"R3=DM ({TEMP + 3},I0)")
+    G.bounds("R3", B_TEMP)
+    e(f"R0=DM ({PCM},I0)")
+    e("R1 = -0x2")
+    e("R1 = R0 AND R1")
+    e(f"DM (-{L_PCMB},I6)=R1")                    # the frames' address
+    e("R1 = 0x1")
+    e("R0 = R0 AND R1")
+    e("IF NE JUMP .L_kr_s_entry")
+    loop(False)
+    loop(True)
+    for tag, sp in (("0", 0), ("1", 1)):
+        lab(f".L_kr_out{tag}")
+        if sp:
+            e(f"R11=DM (-{L_PM},I6)")             # a splice under way: the play head's m as it was
+        e(f"R0 = {sp:#x}")
+        e(f"DM ({SPLICING},I0)=R0")
+        e("JUMP .L_kr_out")
+    lab(".L_kr_out")
+    for k in range(4):
+        e(f"DM ({PLAY + k},I0)=R{8 + k}")
+        e(f"DM ({REF + k},I0)=R{12 + k}")
+    e("R0=I1")
+    e(f"R1=DM (-{L_OUT0},I6)")
+    e("R0 = R0 - R1")
+    e("R0 = LSHIFT R0 BY -2")
+    e(f"R2=DM (-{L_R2},I6)")
+    for k in range(8):
+        e(f"R{8 + k}=DM (-{L_R8 + k},I6)")
+    e(f"I0=DM (-{L_I0},I6)")
+    e(f"I1=DM (-{L_I1},I6)")
+    e("I12=DM (M7,I6)")
+    e("JUMP (M14,I12) (DB)")
+    e("RFRAME")
+    e("NOP")
+    lab(".kf_run.end")
+    (OUT / "kf_run.s").write_text("\n".join(out) + "\n")
+
+
+def x_at(st, r, dst, t):
+    """dst = x(r): sample r's value as the analyzer reads it (stereo: the frame's mid). R0, t"""
+    if not st:
+        G.x_at(r, dst, t)
+        return
+    e(f"R0=DM ({PCM},I0)")
+    e(f"{t} = -0x2")
+    e(f"R0 = R0 AND {t}")
+    e(f"{t} = LSHIFT {r} BY 2")
+    e(f"{t} = {t} + R0")
+    e(f"I4={t}")
+    e(f"{dst}=DM (I4,M5)")
+    e(f"R0 = LSHIFT {dst} BY 16")
+    e("R0 = ASHIFT R0 BY -16")                    # L
+    e(f"{dst} = ASHIFT {dst} BY -16")             # R
+    e(f"{dst} = {dst} + R0")
+    e(f"{dst} = ASHIFT {dst} BY -1")              # (L + R) >> 1
+
+
+def grow(st):
+    """kf_grow_hi's body for one format (gen_kfrun.emit_grow's, x_at by format)"""
+    tg = "s" if st else "m"
+    lp, nx, dn, neg, turn = (f".L_kg_{tg}_{x}" for x in ("loop", "next", "done", "neg", "turn"))
+    lab(f".L_kg_{tg}_entry")
+    e(f"R0=DM ({HI_STALE},I0)")
+    e("R0 = PASS R0")
+    sk = new("gst")
+    e(f"IF EQ JUMP {sk}")
+    e(f"R10=DM ({HI},I0)")
+    a, b, c = new("gw1"), new("gw2"), new("gw3")
+    lab(a)
+    e("COMP (R10,R5)")
+    e(f"IF LT JUMP {b}")
+    e("R10 = R10 - R5")
+    e(f"JUMP {a}")
+    lab(b)
+    e("R10 = PASS R10")
+    e(f"IF GE JUMP {c}")
+    e("R10 = R10 + R5")
+    e(f"JUMP {b}")
+    lab(c)
+    e(f"DM ({HI_R},I0)=R10")
+    x_at(st, "R10", "R7", "R1")
+    e(f"DM ({V_HI},I0)=R7")
+    e("R0 = 0x0")
+    e(f"DM ({HI_STALE},I0)=R0")
+    lab(sk)
+    e(f"R7=DM ({V_HI},I0)")
+    e(f"R9=DM ({HI},I0)")
+    e("R9 = R9 + 1")
+    e(f"R10=DM ({HI_R},I0)")
+    e("R10 = R10 + 1")
+    e("COMP (R10,R5)")
+    e("IF GE R10 = R10 - R5")
+    e("R4 = R10 - 1")
+    e("R4 = R4 - 1")
+    e("R4 = PASS R4")
+    e("IF LT R4 = R4 + R5")
+    x_at(st, "R4", "R11", "R1")
+    e("R4 = R10 - 1")
+    e("R4 = PASS R4")
+    e("IF LT R4 = R4 + R5")
+    x_at(st, "R4", "R13", "R1")
+    x_at(st, "R10", "R14", "R1")
+    e("R3 = R10 + 1")
+    e("COMP (R3,R5)")
+    e("IF GE R3 = R3 - R5")
+    x_at(st, "R3", "R15", "R1")
+    lab(lp)
+    e("R1 = R14 - R11")
+    e(f"IF EQ JUMP {nx}")
+    e("R2 = R15 - R13")
+    e("R1 = PASS R1")
+    e(f"IF LT JUMP {neg}")
+    e("R2 = PASS R2")
+    e(f"IF GT JUMP {nx}")
+    e(f"JUMP {turn}")
+    lab(neg)
+    e("R2 = PASS R2")
+    e(f"IF LT JUMP {nx}")
+    lab(turn)
+    e("R1 = R14 - R7")
+    e("R1 = ABS R1")
+    e("COMP (R1,R12)")
+    e(f"IF LE JUMP {nx}")
+    e(f"R1=DM ({COUNT},I0)")
+    e(f"R2=DM ({MASK},I0)")
+    e("R4 = R2 - 1")
+    e("COMP (R1,R4)")
+    notfull = new("gnf")
+    e(f"IF LT JUMP {notfull}")
+    e(f"R4=DM ({BASE},I0)")
+    e("R4 = R4 + 1")
+    e(f"DM ({BASE},I0)=R4")
+    e("R1 = R1 - 1")
+    e(f"DM ({COUNT},I0)=R1")
+    e("R4 = R4 AND R2")
+    e("R4 = LSHIFT R4 BY 2")
+    e(f"R6=DM ({RING},I0)")
+    e("R4 = R4 + R6")
+    e("I4=R4")
+    e("R4=DM (I4,M5)")
+    e(f"DM ({LO},I0)=R4")
+    e("R4 = 0x1")
+    e(f"DM ({LO_STALE},I0)=R4")
+    lab(notfull)
+    e(f"R4=DM ({BASE},I0)")
+    e("R4 = R4 + R1")
+    e("R4 = R4 AND R2")
+    e("R4 = LSHIFT R4 BY 2")
+    e(f"R6=DM ({RING},I0)")
+    e("R4 = R4 + R6")
+    e("I4=R4")
+    e("DM (I4,M5)=R9")
+    e("R1 = R1 + 1")
+    e(f"DM ({COUNT},I0)=R1")
+    e(f"R1=DM ({N_KEYS},I0)")
+    e("R1 = R1 + 1")
+    e(f"DM ({N_KEYS},I0)=R1")
+    e("R7 = PASS R14")
+    lab(nx)
+    e("COMP (R9,R8)")
+    e(f"IF GE JUMP {dn}")
+    e("R9 = R9 + 1")
+    e("R11 = PASS R13")
+    e("R13 = PASS R14")
+    e("R14 = PASS R15")
+    e("R10 = PASS R3")
+    e("R3 = R10 + 1")
+    e("COMP (R3,R5)")
+    e("IF GE R3 = R3 - R5")
+    x_at(st, "R3", "R15", "R1")
+    e(f"JUMP {lp}")
+    lab(dn)
+    e("JUMP .L_kg_done")
+
+
+def emit_grow():
+    G.out = []
+    out = G.out
+    out.append("// kf_grow_hi.s -- GENERATED by scripts/gen_tst_asm.py (ep/stretch, TSTRETCH): heavylight's kf_grow_hi (kf/kf.c, AGPL-3.0) by hand, mono and stereo")
+    out.append(".SECTION/SW seg_l1_block0_swco;")
+    out.append(".GLOBAL kf_grow_hi.;")
+    lab("kf_grow_hi.")
+    e("I7=MODIFY (I7,-12)(NW)")
+    e("DM (-2,I6)=R2")
+    for k in range(8):
+        e(f"DM (-{3 + k},I6)=R{8 + k}")
+    e("R0=I0")                                     # (DAG-SAME, as kf_run's)
+    e("DM (-11,I6)=R0")
+    e("I0=R4")
+    e(f"R5=DM ({N},I0)")
+    e(f"R0=DM ({PCM},I0)")
+    e("R1 = 0x1")
+    e("R0 = R0 AND R1")
+    e("IF NE JUMP .L_kg_s_entry")
+    grow(False)
+    grow(True)
+    lab(".L_kg_done")
+    e(f"DM ({HI},I0)=R9")
+    e(f"DM ({HI_R},I0)=R10")
+    e(f"DM ({V_HI},I0)=R7")
+    e("R2=DM (-2,I6)")
+    for k in range(8):
+        e(f"R{8 + k}=DM (-{3 + k},I6)")
+    e("I0=DM (-11,I6)")
+    e("I12=DM (M7,I6)")
+    e("JUMP (M14,I12) (DB)")
+    e("RFRAME")
+    e("NOP")
+    lab(".kf_grow_hi.end")
+    (OUT / "kf_grow_hi.s").write_text("\n".join(out) + "\n")
+
+
+if __name__ == "__main__":
+    emit_run()
+    emit_grow()
