@@ -1,6 +1,6 @@
 /*
  * tkeo.c -- transient detection for slicing (tkeo.h). GNU AGPL-3.0-or-later.
- * ep/stretch (TSTRETCH): heavylight's kf/tkeo.c with scripts/tst_mkpatch.py's one change (TK_A16).
+ * ep/stretch (TSTRETCH): heavylight's kf/tkeo.c with scripts/tst_mkpatch.py's two changes (TK_A16; tk_init's clear by tk_zero, tk_peak's onset walks by tk_onset, both under KF_ASM).
  *
  * No hardware loops (tools/build_dsp.sh: the firmware's loop stack is not ours): every loop is a
  * while with a test of its own, never a constant-count for.
@@ -93,6 +93,17 @@ static int32_t tk_zc(const tk_state *s, int32_t t)
     return t;
 }
 
+#ifdef KF_ASM
+typedef struct {   /* ep/stretch: tk_onset's (tk_fast.s, scripts/gen_tk_asm.py: its word offsets) */
+    const float *env;
+    int32_t ew, mask, k, kmax, li1;
+    float   lim, lo, val, valley, frac;
+} tk_onio;
+void tk_onset(tk_onio *o);
+#endif
+#ifdef KF_ASM
+void tk_zero(float *p, int32_t n);   /* ep/stretch: tk_fast.s's, n words to 0 */
+#endif
 void tk_init(tk_state *s, uintptr_t pcm_l, uintptr_t pcm_r, int32_t n, tk_event *ev)
 {
     int32_t k = 0;
@@ -112,7 +123,12 @@ void tk_init(tk_state *s, uintptr_t pcm_l, uintptr_t pcm_r, int32_t n, tk_event 
     s->count = 0;
     s->ev = ev;
     s->lo = 0.0f;
+#ifdef KF_ASM   /* ep/stretch: the C took ~180 instructions a word here, 377,000 in one block (tk_fast.s) */
+    (void)k;
+    tk_zero(s->env, TK_ENV_N);
+#else
     while (k < TK_ENV_N && k >= 0) { s->env[k] = 0.0f; k++; }   /* (two tests: no constant-count loop) */
+#endif
 }
 
 /* one input sample, x the mono sum (full scale 1) of frame s->i; 1 if it ended a peak, its envelope
@@ -153,6 +169,23 @@ static int32_t tk_peak(tk_state *s, tk_hit *h)
     if (TK_ONSET_PEAK) k = (int32_t)(lg + 0.5f); else   /* (the bench's A/B: the peak itself) */
 #endif
     {
+#ifdef KF_ASM   /* ep/stretch: both walks by tk_onset (tk_fast.s), the same operations: ~18 instructions a step -> ~13 */
+        tk_onio o;
+        o.env = s->env;
+        o.ew = s->env_w;
+        o.mask = TK_MASK;
+        o.k = k;
+        o.kmax = kmax;
+        o.li1 = li + 1;
+        o.lim = val * TK_ON_FRAC;
+        o.lo = val;
+        o.val = val;
+        o.valley = TK_VALLEY;
+        o.frac = TK_ON_FRAC;
+        tk_onset(&o);
+        k = o.k;
+        s->lo = o.lo;
+#else
         const float lim = val * TK_ON_FRAC;
         float lo = val;
         int32_t klo = k;
@@ -170,6 +203,7 @@ static int32_t tk_peak(tk_state *s, tk_hit *h)
             while (k > li + 1 && tk_env(s, k - 1) <= rise) k--;
         }
         s->lo = lo;
+#endif
     }
     h->value = val;
     h->lag = lg;

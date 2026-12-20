@@ -884,13 +884,23 @@ static int32_t kf_run(kf_voice *v, float *out, int32_t count)
 
 /* ---- the interface ------------------------------------------------------ */
 
+#ifdef KF_ASM
+void tk_zero(float *p, int32_t n);   /* ep/stretch: tk_fast.s's, n words to 0 */
+typedef char kf_voice_words[(sizeof(kf_voice) % 4u) == 0u ? 1 : -1];
+#endif
 void kf_init(kf_voice *v, int32_t *ring, int32_t ring_size)
 {
     uint8_t *b = (uint8_t *)v;
     uint32_t i;
     volatile uint32_t size = (uint32_t)sizeof *v;   /* (not a constant: no hardware loop, as krecip) */
     const uint32_t nb = size;
+#ifdef KF_ASM   /* ep/stretch: by words (tk_fast.s's tk_zero), not bytes: 16,000 instructions -> ~1,300 */
+    (void)i;
+    (void)b;
+    tk_zero((float *)v, (int32_t)(nb >> 2));
+#else
     for (i = 0; i < nb; i++) b[i] = 0;
+#endif
     v->ring = ring;
     v->mask = ring_size - 1;
     v->hc_tag = (int32_t)0x80000000u;

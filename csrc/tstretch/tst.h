@@ -8,7 +8,9 @@
 #define TST_RING   2048                 /* a track's keyframe ring (words): the renders' (kflink's); smaller changes the sound */
 #define TST_SLOTS  128                  /* the pool's slots (dnfw.sampler.machines.POOL_SLOTS) */
 #ifndef TST_HITS_FRAMES
-#define TST_HITS_FRAMES 64              /* the detector's frames a block (about 400 instructions each) */
+#define TST_HITS_FRAMES 256             /* the detector's frames a block: ~82 instructions each by tk_fast.s (the C's: ~400,
+                                           64 a block until 2026-12-20), so a sample's hits are ready 4x sooner (a 2 s
+                                           sample at 48 kHz: ~0.25 s) for about the C's old cost a block */
 #endif
 
 /* op */
