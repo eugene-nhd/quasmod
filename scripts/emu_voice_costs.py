@@ -56,6 +56,10 @@ def group_tracks(group: str) -> dict:
                 5: ("stock", 0)}                                            # holds one), an FM Tone
     if group == "mix3p":                                                    # the same with the heavier VA panel
         return {1: ("va", "vap"), 2: ("va", "vap"), 3: ("va", "vap"), 4: ("smp", "ONESHOT"), 5: ("stock", 0)}
+    if group in ("big", "bigx", "big0"):                                    # ep/va, Eugene 2026-12-19 (va-batch5: a
+        va = {} if group == "big0" else {t: ("va", "vax" if group == "bigx" else "vap") for t in range(1, 5)}  # runaway at 13)
+        return {**va, 5: ("smp", "ONESHOT"), 6: ("smp", "ONESHOT"), **{t: ("stock", 0) for t in range(7, 11)},
+                11: ("stock", 3), 12: ("stock", 3), 13: ("stock", 2)}  # 4 VAs, 3 ONESHOTs, 4 FM Tone, 2 SWARMER, FM DRUM
     if group.startswith("va"):                                              # ep/va: N VA voices of a panel of VA_PANELS
         return {t: ("va", group.rstrip("0123456789")) for t in range(1, 1 + int(group.lstrip("vapxi")))}
     if group == "smpA":
