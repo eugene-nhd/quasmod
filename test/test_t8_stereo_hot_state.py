@@ -29,12 +29,14 @@ def test_hot_state_is_zero_loaded_and_disjoint_from_active_effects():
 
 
 def test_slot_lists_are_zero_loaded_sized_by_slots_and_untouched_by_other_code():
-    """stereo lane (2026-12-19): VOICE, DUP, MONO, LADDR, TAIL, DMEM in the L1 the effects left (quasmod 4a), one list
+    """stereo lane (2026-12-19): VOICE, DUP, MONO, LADDR, TAIL, DMEM (1.0-t965: and LANE_SAVE) in the L1 the effects left (quasmod 4a), one list
     each of SLOTS entries; boot-zeroed (ping.asm's span), clear of the hot words, RING MOD's old scratch and state, and
     no address of it in the shared tail's code (ping.asm restores registers and rejoins the chain, nothing else)"""
     lo, hi = S.SLOT_L1, S.SLOT_L1 + S.SLOT_BYTES
     assert (S.VOICE, S.DUP, S.MONO, S.LADDR) == (lo, lo + 4*S.SLOTS, lo + 8*S.SLOTS, lo + 12*S.SLOTS)
-    assert S.TAIL == S.LADDR + 4*S.SLOTS*len(S.TABLES) and S.DMEM == S.TAIL + 4*S.SLOTS and hi == S.DMEM + 64*S.SLOTS
+    assert S.TAIL == S.LADDR + 4*S.SLOTS*len(S.TABLES) and S.DMEM == S.TAIL + 4*S.SLOTS
+    # 1.0-t965: the lane hooks' register save after DMEM (SAVED, the status frame, I12 M4 S2)
+    assert S.LANE_SAVE == S.DMEM + 64*S.SLOTS and hi == S.LANE_X + 16
     assert S.HOT_L1 + S.HOT_BYTES <= dsp.MFX_SCRATCH_DM + 0x100 <= lo and hi <= dsp.MFX_STATE_DM
     chunks = [(a-dsp.LOAD_ALIAS, data) for _,a,data in dsp.spans()]
     containing = [(a,data) for a,data in chunks if a <= lo and hi <= a+len(data)]

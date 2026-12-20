@@ -2342,6 +2342,10 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                 for k, w in enumerate(words):
                     m2.poke(r.state, at + 4 * k, w)
                 done.append(1)
+                # stereo lane, 1.0-t965: a fresh runner starts inside t961's cut window (CUT_AGE < CUT_QUIET: the guard
+                # "cut voices lately"), where every stereo note plays mono (REFWHY's WHY_CUTTING); this step's stereo
+                # runs need the window closed, as on a unit that hasn't cut a voice lately
+                m2.poke(r.state, ST.CUT_AGE, ST.CUT_QUIET)
             for k, w in enumerate((at, nfr, rate_w, fmt)):
                 m2.poke(r.state, dsp.SMP_POOL_DDR + 8 + 4 * k, w)
             if busy and os.environ.get("ST_TRACK"):

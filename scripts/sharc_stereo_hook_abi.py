@@ -136,6 +136,13 @@ def run_checks(digikit, stock: bytes, candidate: bytes) -> dict:
             compare(f"stage{stage}@{site:x}/{name}", site, target, {"R4": state, "R12": buffer},
                     words, nested_call=name == "matched-left")
 
+    # 1.0-t965: the lane hooks at the ends of the stage loops (no slot in use: every register as stock's)
+    for lname, lsite, *_r in st.LANE_HOOKS:
+        for active in (0, 1):
+            words = {st.ANY: active}
+            words.update({st.laddr(i, st.TABLE_OF[0]): 0 for i in range(st.SLOTS)})
+            compare(f"{lname}/active-{active}", lsite, lsite + 3, {"MODE1": 0x01011800}, words)
+
     for name, site in (("middle", st.MID_SITE), ("pan", st.PAN_SITE),
                        ("pre", st.SUM_PRE_SITE), ("post", st.SUM_POST_SITE)):
         for active in (0, 1):
