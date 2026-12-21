@@ -329,7 +329,7 @@ def test_filter2_types_respond_as_the_a4_manual_says():
     lo, hi = fc / 16, min(fc * 16, 20000)
 
     def c(t, r):
-        return PV.f2_coeffs(t, 64, r, 0, 0, 48, 0)
+        return PV.f2_coeffs(t, 64, r, 0, 0, 48, 0)[:6]   # (t44: then g, k)
     lp2, lp1, bp, hp1, hp2, bs, pk = (c(t, 0) for t in range(7))
     assert _resp(lp2, lo) == pytest.approx(1, abs=0.01) and _resp(lp2, hi) < 0.01            # 12 dB/oct
     assert _resp(lp1, lo) == pytest.approx(1, abs=0.01) and 0.04 < _resp(lp1, hi) < 0.1     # 6 dB/oct (1-pole)

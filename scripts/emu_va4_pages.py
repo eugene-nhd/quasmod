@@ -390,6 +390,7 @@ def main() -> int:
         got = [rd(OUT, v, s) for s in range(101)]
         skip = set(L.BORROWED) | {VM.SLOTS[c][1] for c in L.CARRIERS}     # (the frame hook's own writes; and AMP's,
         skip |= set(L.AMP_OPEN) | set(L.AMP_FIXED) if ty == VM.TYPE else set()   # emu_va4_panel checks them)
+        skip |= {s for s, _ in L.FORK_BYTES} if ty == VM.TYPE else set()       # (t44: the fork's bytes, the same)
         diff = [(s, hex(got[s]), hex(want[s])) for s in range(101) if s not in skip and got[s] != want[s]]
         name = {0: "VA4: LFO1 B -> FRQ +full, LFO2 B -> PAN at DEP B 0 (-64)", 1: "FM Tone voice: untouched",
                 2: "VA4: LFO1 B -> LFO1 SPD (no slot), LFO2 B NONE: nothing", 3: "VA4: clamped at 0 and 0x7f00",

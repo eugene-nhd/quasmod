@@ -102,6 +102,9 @@ def main() -> int:
     check("track 0 is VA4", struct.unpack(">b", bytes(m.read(snd + 0xDE, 1)))[0], VM.TYPE)
     check("MACHINE SEL: the VA's FRQ at its default", word(VM.SLOTS["FRQ"][1]), VM.default_words()["FRQ"])
     for slot, rid in sorted(L.RECORD.items()):              # MACHINE SEL wrote VA4's starting values
+        if slot == L.FORK_SLOT:                             # (t44: LFO1's MULT: the VA's own; FORK, its low byte, off)
+            check("MACHINE SEL: FORK off", word(slot) & 0xFF, 0)
+            continue
         check(f"MACHINE SEL: slot {slot} (record {rid}) VA4's default", word(slot), L.default_words()[rid])
     D = L.DEST_LIST
     # ENVF DEP A (slot 70, record 44) + ENVF SHP (its low byte)

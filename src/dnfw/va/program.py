@@ -3159,6 +3159,8 @@ def _play(p: Prog, L: Layout) -> None:
         oscillator(p)
         fork_osc(p, L, True)
     p.loop(L.scratch + 4 * W["cnt"], 2, one)
+    lane_at(p, 12, L.pairs)                      # (t44: noise after the oscillators: I2 back on the lane's words)
+    p.seti(2, 12)
     noise(p, L)
     for n in (1, 2):
         ld(p, 0, f"ndt{n}")
