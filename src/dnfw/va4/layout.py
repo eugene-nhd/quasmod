@@ -83,3 +83,47 @@ def c_header() -> str:
         f"static const unsigned char va4_carrier[VA4_CARRIED] = {{{rows(VM.SLOTS[CARRIER_OF[x.name]][1] for x in side)}}};",
         f"static const unsigned char va4_borrowed[VA4_BORROWED] = {{{rows(BORROWED)}}};",
         f"static const unsigned short va4_neutral[VA4_BORROWED] = {{{rows(NEUTRAL[s] for s in BORROWED)}}};", ""])
+
+
+# ---- the panel (csrc/va4/ui.c): which stock record shows each borrowed slot, and VA4's names for it ----------------
+# slot -> its record on a VA4 sound (the FLTR page's Multimode, AMP, FX, LFO3; dump_param_sets, 1.11)
+RECORD = {66: 38, 70: 44, 76: 52, 77: 53, 80: 61, 82: 63, 95: 301, 96: 302, 98: 304, 17: 95, 19: 97, 22: 101, 24: 103}
+KINDS = ("none", "knob", "bip", "shape", "dest", "f2type")
+# record -> (short label, long name) on a VA4 track: the knob's value + FUNC + turn's hidden one (long: 18 at most)
+NAMES = {38: ("F2TYP", "Filter2 Type"),
+         44: ("DEP.A", "EnvF Depth A+Shape"), 52: ("DEP.B", "EnvF Depth B+Len"),
+         53: ("E2SUS", "Env2 Sus+EnvF DstA"), 61: ("E2REL", "Env2 Rel+EnvF DstB"),
+         63: ("E2DPB", "Env2 DepB+Shape"), 301: ("V.SPD", "Vib Speed+Env2 Len"),
+         302: ("V.DEP", "Vib Depth+Env2DstB"), 304: ("V.FAD", "Vib Fade+Amp Shape"),
+         95: ("1DP.B", "LFO1 Depth B"), 97: ("1DS.B", "LFO1 Dest B"), 101: ("2DS.B", "LFO2 Dest B"),
+         103: ("2DP.B", "LFO2 Depth B")}
+
+
+def ui_rows() -> list[tuple[int, int, str, str]]:
+    """(record, slot, the knob byte's kind, the hidden byte's kind) for each record VA4 shows its own way"""
+    by_slot = {}
+    for x in EXTRAS:
+        by_slot.setdefault(x.slot, {})[x.half] = x.kind
+    rows = [(RECORD[66], 66, "f2type", "none")]
+    rows += [(RECORD[s], s, k.get("hi", "none"), k.get("lo", "none")) for s, k in sorted(by_slot.items())]
+    return rows
+
+
+def ui_c_header() -> str:
+    q = chr(34)
+    rows = ui_rows()
+    dn = ["NONE" if d == NONE else DEST[d] for d in DEST_LIST]
+    assert all(len(n) <= 5 for n in dn + list(SHAPES) + list(F2_TYPES))
+    return "\n".join([
+        "/* VA4's panel (dnfw.va4.layout ui_rows) */",
+        f"#define VA4_UI_N {len(rows)}",
+        "enum { VA4_K_NONE, VA4_K_KNOB, VA4_K_BIP, VA4_K_SHAPE, VA4_K_DEST, VA4_K_F2TYPE };",
+        f"static const unsigned short va4_ui_rid[VA4_UI_N] = {{{', '.join(str(r[0]) for r in rows)}}};",
+        f"static const unsigned char va4_ui_slot[VA4_UI_N] = {{{', '.join(str(r[1]) for r in rows)}}};",
+        f"static const unsigned char va4_ui_hi[VA4_UI_N] = {{{', '.join(str(KINDS.index(r[2])) for r in rows)}}};",
+        f"static const unsigned char va4_ui_lo[VA4_UI_N] = {{{', '.join(str(KINDS.index(r[3])) for r in rows)}}};",
+        f"#define VA4_NDEST {len(DEST_LIST)}",
+        f"static const unsigned char va4_dest[VA4_NDEST] = {{{', '.join(str(d) for d in DEST_LIST)}}};",
+        f"static const char va4_dest_name[VA4_NDEST][6] = {{{', '.join(q + n + q for n in dn)}}};",
+        f"static const char va4_shape_name[{len(SHAPES)}][6] = {{{', '.join(q + n + q for n in SHAPES)}}};",
+        f"static const char va4_f2_name[{len(F2_TYPES)}][6] = {{{', '.join(q + n + q for n in F2_TYPES)}}};", ""])

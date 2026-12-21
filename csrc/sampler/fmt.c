@@ -398,8 +398,14 @@ static int func_kind(u8 *s, int slot, u32 id)
  * value about to be written (coarse << 8 | fine), ID its record -> the value to write */
 int smp_quant(u8 *s, int slot, int value, u32 id)
 {
-    int fk = func_kind(s, slot, id);
     int old0 = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
+    if ((signed char)s[SOUND_TYPE] == VA4_TYPE && !fsc_q_off) {     /* VA4 (csrc/va4/ui.c): its borrowed records */
+        extern int va4_quant(u8 *, int, int, int);
+        int w = va4_quant(s, slot, old0, value);
+        if (w >= 0)
+            return w;
+    }
+    int fk = func_kind(s, slot, id);
     if (fk == F_NONE)
         return travel(s, old0, id, smp_knob_d);
     if (fk == F_OCT) {                          /* RIFT v0.3: a tune by octaves, kept in the machine's range */
@@ -699,6 +705,8 @@ void smp_formats(int kind)
         RECORD_FMT(fmt_ids[k]) = f;
     }
     smp_fine(kind);
+    extern void va4_formats(int on);
+    va4_formats(kind == VA_KIND);               /* VA4 (csrc/va4/ui.c): its borrowed records' names */
     if (kind == VA_KIND)                       /* v0.45: the VA's, last */
         for (int j = 0; j < VA_N; j++)
             RECORD_FMT(va_rid[j]) = (void *)va_fns[j];

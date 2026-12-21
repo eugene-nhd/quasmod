@@ -373,6 +373,8 @@ def va_named() -> dict[int, tuple[str, str]]:
     that wr_lfo_mask leaves it out (none is)"""
     out = {_va.SLOTS[c][0]: (_va.LONG_NAMES[c], _va.label(c)) for c in _va.CONTROLS}
     out.update({r: (UNUSED_LONG, UNUSED_SHORT) for r in _va.UNUSED_RECORDS})
+    from ..va4 import layout as _va4            # VA4 (this firmware's VA): the stock records it borrows
+    out.update({r: (lo, sh) for r, (sh, lo) in _va4.NAMES.items()})
     return out
 
 

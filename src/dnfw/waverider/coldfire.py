@@ -620,7 +620,7 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     from .. import modversion                   # v0.39: the mod's version (VERSION), shown at the browser's top
     from . import tunings as TU                 # v0.61: the factory tunings
     from ..va4 import layout as VA4L          # VA4: the frame hook's table
-    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header() + VA4L.c_header()
+    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header() + VA4L.c_header() + VA4L.ui_c_header()
                                     + modversion.c_define(),
                                      base=pages.C_LOAD)
     if cbss:
