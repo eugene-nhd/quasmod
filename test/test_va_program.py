@@ -79,7 +79,8 @@ def test_each_factory_sound_is_the_prototypes(k):
 
 
 def test_velocity_sets_each_notes_level_at_its_trig():
-    """2026-12-15: a note's level is its trig's velocity / 127, held for the note; none sent (0) is full level"""
+    """2026-12-15: a note's level is its trig's velocity / 127, held for the note; none sent (0) is full level. (2026-12-21:
+    from the second block: AMP, open, rises over the first, velocity x its ramp)"""
     v = panel(FRQ=80, RES=40)
     notes = {0: 48, 20: 55}
     full, _ = B.play(lambda b: v, notes, 40)
@@ -89,7 +90,8 @@ def test_velocity_sets_each_notes_level_at_its_trig():
     got, _ = B.play(lambda b: v, notes, 40, vel=vel)
     k = P.f32(1.0 / 127.0)
     for i, (g, f) in enumerate(zip(got, full)):
-        assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
+        if i >= P.BLOCK:
+            assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
 
 
 # ---- VA4 (2026-12-20): our own ENVF and ENV2 (the A4's law and shapes), their routes, vibrato, filter 2 ----------------
@@ -193,6 +195,100 @@ def test_va4s_envelopes_routes_and_vibrato_sound_as_the_prototype(name):
     a, steps = B.play(lambda b: v, notes, 260, off={150}, fl=fl, x=x)
     r = B.prototype(lambda b: v, notes, 260, exact=False, off={150}, fl=fl, x=x)
     assert apart(a, r) < -45 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
+
+
+# ---- 2026-12-21: VA4's AMP envelope (ours, the A4's: proto.env.A4Env with AMP_FLOOR; stock's amp left open) -----------
+def _amp_run(amp, shp, blocks, trigs=(0,), offs=()):
+    """the DSP's AMP level block by block, the model's for the same events, and each block's samples"""
+    d, m = B.Dsp(), PE.A4Env(X4.AMP_FLOOR)
+    a = {**B.PV.AMP0, **amp}
+    w = B.words()
+    got, want, outs = [], [], []
+    for b in range(blocks):
+        outs.append(d.block(0, w, 48.0, b in trigs, b in offs, x={"AMP SHP": shp}, amp=amp))
+        got.append(d.state(0, "av"))
+        if b in trigs:
+            m.trig(shp)
+        elif b in offs:
+            m.release()
+        want.append(m.advance(a["ATK"], a["DEC"], a["SUS"] / 127, a["REL"], shp, 0.0))
+    return np.array(got), np.array(want), outs
+
+
+@pytest.mark.parametrize("shp", range(12), ids=lambda s: X4.SHAPES[s])
+def test_amp_is_the_a4s_envelope_in_each_shape(shp):
+    """attack, decay to SUS, release at the note's end, as the model block for block, in all 12 shapes; the release ends
+    in exact silence (a falling level under AMP_FLOOR is 0)"""
+    got, want, outs = _amp_run(dict(ATK=14, DEC=16, SUS=64, REL=16), shp, 430, offs={170})
+    assert np.abs(got - want).max() < 2e-3, np.abs(got - want).max()
+    assert abs(want[169] - 64 / 127) < 0.02 and want[429] == 0.0 and got[429] == 0.0     # (exponential: 2.3 T to -96 dB)
+    assert max(abs(x) for x in outs[-1]) == 0.0
+
+
+def test_amp_restarts_from_0_on_an_odd_shape_only():
+    for shp, first in ((2, 1.0), (3, 0.0)):
+        got, want, _ = _amp_run(dict(ATK=14, DEC=127, SUS=127, REL=16), shp, 120, trigs=(0, 100))
+        assert np.abs(got - want).max() < 2e-3
+        assert got[99] == 1.0 and (got[100] < 0.05 if first == 0.0 else got[100] == 1.0)
+
+
+def test_amp_rel_127_holds_and_a_note_off_starts_the_release_from_where_it_is():
+    got, _w, _ = _amp_run(dict(ATK=0, DEC=127, SUS=127, REL=127), 0, 60, offs={30})
+    assert (got == 1.0).all()
+    got, want, _ = _amp_run(dict(ATK=40, DEC=127, SUS=127, REL=10), 0, 120, offs={20})     # let go mid-attack
+    assert np.abs(got - want).max() < 2e-3 and 0.0 < got[19] < 0.5 and got[21] < got[19] and got[119] == 0.0
+
+
+def test_amp_shapes_the_track_ramped_across_each_block():
+    """the samples on their way to the track: velocity x AMP, from the last block's level to this one's in BLOCK steps"""
+    amp = dict(ATK=20, DEC=30, SUS=40, REL=20)
+    d = B.Dsp()
+    w = B.words()
+    opened = B.Dsp()
+    prev = 0.0
+    for b in range(60):
+        got = d.block(0, w, 48.0, b == 0, b == 40, vel=100 if b == 0 else 0, x={"AMP SHP": 2}, amp=amp)
+        ref = opened.block(0, w, 48.0, b == 0, b == 40, vel=100 if b == 0 else 0, x={"AMP SHP": 2})
+        now = d.state(0, "av")
+        if b > 2:                                # (the open reference's own ramp over its first block)
+            g = [100 / 127 * (prev + (now - prev) * (i + 1) / P.BLOCK) for i in range(P.BLOCK)]
+            assert np.allclose(got, [r / (100 / 127) * x for r, x in zip(ref, g)], rtol=1e-4, atol=1e-7)
+        prev = now
+
+
+AMP_CASES = {
+    "lin": (dict(ATK=20, DEC=30, SUS=50, REL=25), 0), "exp attack, exp fall": (dict(ATK=25, DEC=35, SUS=40, REL=30), 7),
+    "full, restart": (dict(ATK=15, DEC=30, SUS=70, REL=20), 11), "pluck": (dict(ATK=0, DEC=28, SUS=0, REL=10), 3),
+}
+
+
+@pytest.mark.parametrize("name", AMP_CASES)
+def test_amp_sounds_as_the_prototype(name):
+    amp, shp = AMP_CASES[name]
+    v = panel(FRQ=90, RES=30)
+    notes = {0: 48, 200: 43}
+    x = {"AMP SHP": shp}
+    a, steps = B.play(lambda b: v, notes, 300, off={150}, x=x, amp=amp)
+    r = B.prototype(lambda b: v, notes, 300, exact=False, off={150}, x=x, amp=amp)
+    assert apart(a, r) < -45 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
+
+
+def test_a_voice_does_not_rest_while_amp_rises_and_rests_once_it_has_closed():
+    """an exponential attack starts under -96 dB (PERC's quiet count would rest it): it keeps playing while AMP rises; let
+    go, AMP closes to exact silence and the voice rests"""
+    from dnfw.perc import program as PPm
+    rests = PPm.MNM_SCRATCH + PPm.RESTS_OFF
+    amp = dict(ATK=110, DEC=127, SUS=127, REL=8)
+
+    def blk(dd, b, off):                         # (the count put back each block, as PERC's entry counts on)
+        dd.mem.put(rests, PPm.MNM_QUIET_BLOCKS)
+        return max(abs(x) for x in dd.block(0, B.words(), 48.0, b == 0, off, x={"AMP SHP": 4}, amp=amp))
+    d = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
+    out = [blk(d, b, False) for b in range(300)]
+    assert max(out[280:]) > 0.0 and d.state(0, "ast", raw=True) == 1
+    d2 = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
+    seen = [blk(d2, b, b == 200) for b in range(300)]
+    assert max(seen[190:200]) > 0.0 and max(seen[260:]) == 0.0
 
 
 F2_CASES = [(t, fr, rs) for t in range(7) for fr, rs in ((40, 20), (85, 100))]

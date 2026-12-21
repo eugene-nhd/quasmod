@@ -9,6 +9,8 @@ ladder coefficient, levels) are ramped across the block, as a DSP port would.
 
 Signal path: OSC1 + OSC2 (+ subs) -> AM -> + NOISE -> LADDER (drive inside / after) -> DC block
 -> AmpEnv (stand-in for the DN2's AMP page). The DN2's own FLTR page is not modelled.
+(VA4, 2026-12-21: -> filter 2 -> the A4's AMP envelope (env.A4Env, its law and 12 shapes) x the note's velocity, at 48 kHz,
+ramped across each block from the last block's level, as the DSP program's finish does.)
 
 Drift (DRFT, ours): per oscillator a slow wander (seconds) and a faster flutter, plus a small
 random offset each note; the ladder's cutoff wanders a little too (temperature). DRFT 0 is exact.
@@ -23,7 +25,7 @@ from scipy.signal import resample_poly
 
 from . import BLOCK, RATE
 from . import dsp
-from .env import A4Env, AmpEnv, a4_step
+from .env import A4Env, a4_step
 from .ladder import OPEN_K, Ladder, ZdfLadder, ZdfLadderPort, coeffs, zdf_coeffs
 from .osc import FDB, Osc
 from .params import BY_NAME, DST2
@@ -84,6 +86,10 @@ X0 = {"ENVF DEP A": 64, "ENVF SHP": 2, "ENVF DEP B": 64, "ENVF LEN": 0, "ENV2 SU
       "ENV2 REL": 8, "ENVF DST B": 0x60, "ENV2 DEP B": 64, "ENV2 SHP": 2, "VIB SPD": 32, "ENV2 LEN": 0, "VIB DEP": 0,
       "ENV2 DST B": 0x60, "VIB FAD": 64, "AMP SHP": 2}
 F20 = {"TYPE": 6, "FREQ": 127, "RESO": 0, "DEP": 64, "TRK": 0}       # PK at RES 0: filter 2 passes all, unchanged
+# 2026-12-21: the AMP page's ATK DEC SUS REL, the A4's values (0..127, its time law): open by default (instant, held, never
+# falling), as the bench's tests had it
+AMP0 = {"ATK": 0, "DEC": 127, "SUS": 127, "REL": 127}
+AMP_FLOOR = 2.0 ** -16                           # (dnfw.va4.layout.AMP_FLOOR)
 F2_KMIN = 0.05                                   # filter 2's 1/Q at RES 127 (2 at RES 0, exponential between) [Guessing]
 F2_TOP = 0.45 * RATE
 
@@ -138,14 +144,15 @@ def sin2pi(ph: float) -> float:
 FDB_HP = True                                    # 2026-12-17: FDB from the highpassed ladder (False: as before)
 
 def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
-           ramps: dict | None = None, amp=(0.003, 0.4, 0.8, 0.25), port: bool = False,
+           ramps: dict | None = None, amp: dict | None = None, port: bool = False,
            filt: str = "huov", lsub: int = 1, iters: int = 0, fltr: dict | None = None, x: dict | None = None,
            f2: dict | None = None) -> np.ndarray:
     """-> mono float64 at 48 kHz. ramps: {param: [(t, value), ...]} overriding p over time.
     port: use the DSP port's primitives (dsp.py: Pade tanh, LCG noise, halfband decimator).
     filt: "huov" the ladder as shipped (half-sample feedback), "zdf" the solved one (ZdfLadder; LSUB 2 runs it at 4x,
     ITERS its refinements). FLTR (2026-12-15): the DN2 FLTR page's envelope {ATK, DEC, SUS, REL} (0..127) drives the
-    ladder (DEP its amount) in place of the machine's own AD envelope (ATK DEC SHP then unused)."""
+    ladder (DEP its amount) in place of the machine's own AD envelope (ATK DEC SHP then unused). AMP (VA4, 2026-12-21): the
+    AMP page's {ATK, DEC, SUS, REL} (0..127, the A4's), shaped by X's AMP SHP."""
     p = dict(p or make_patch())
     ramps = ramps or {}
     rng = np.random.default_rng(seed)
@@ -163,7 +170,9 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
     f2c = []
     vph = 0.0
     lcg = dsp.Lcg(seed) if port else None
-    aenv = AmpEnv(*amp)
+    A = {**AMP0, **(amp or {})}
+    aenv = A4Env(AMP_FLOOR)
+    gains = []                                 # each block's (velocity, AMP's last level, its level now)
     d1s, d1f, d2s, d2f, dfc = OU(rng, 3.0), OU(rng, 0.08), OU(rng, 3.0), OU(rng, 0.08), OU(rng, 5.0)
     nblocks = int(math.ceil(seconds * FS / NB))
     out = np.zeros(nblocks * NB)
@@ -232,11 +241,11 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
             envf.trig(X["ENVF SHP"])          # VA4: every trig starts both (an odd shape from 0)
             env2.trig(X["ENV2 SHP"])
             vph = 0.0                          # the vibrato's phase starts again
-            aenv.gate(True)
+            aenv.trig(X["AMP SHP"])           # VA4: AMP the A4's (an odd shape from 0)
             nfade_t = 0.0
             gate_off_at = n.start + n.dur
-        if aenv.stage in (1, 2) and t >= gate_off_at:
-            aenv.gate(False)
+        if t >= gate_off_at:
+            aenv.release()
         if t >= gate_off_at:                   # the note's end lets go of an envelope whose LEN is 0
             if not X["ENVF LEN"]:
                 envf.release()
@@ -346,9 +355,8 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
         dbias = 0.2 * drv / 63.0
         dnorm = 1.0 / (1.0 + 0.15 * (da - 1.0)) if drv > 0 else 1.0
         tb = math.tanh(dbias)
-        a_now = aenv.advance(BDT)
-        da_amp = (a_now - a_prev) / NB
-        amp_v = a_prev
+        a_now = aenv.advance(A["ATK"], A["DEC"], A["SUS"] / 127.0, A["REL"], X["AMP SHP"], 0.0)
+        gains.append((vg, a_prev, a_now))
         thn = dsp.tanh if port else math.tanh
         gi = g_prev
         base = b * NB
@@ -357,7 +365,6 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
             dt1 += ddt1
             dt2 += ddt2
             gi += dg
-            amp_v += da_amp
             w1 = o1.wrap_x(dt1)
             w2 = o2.wrap_x(dt2)
             s1 = o1.step(dt1, sub1, w2 if smd in (2, 3) else None, win)
@@ -397,12 +404,14 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
                 y = (thn(da * y + dbias) - tb) * dnorm
             dcy = y - dcx + dc_r * dcy
             dcx = y
-            out[base + i] = dcy * amp_v * vg
+            out[base + i] = dcy
         dt1, dt2 = ndt1, ndt2
         g_prev, a_prev = g, a_now
 
     y = dsp.decimate2(out) if port else resample_poly(out, 1, OS)
     y = filter2(y, f2c)
+    for b, (g, a0, a1) in enumerate(gains):    # VA4: AMP and the velocity, after filter 2 (the A4's VCA is last)
+        y[BLOCK * b:BLOCK * (b + 1)] *= g * (a0 + (a1 - a0) / BLOCK * np.arange(1, BLOCK + 1))
     return y[: int(seconds * RATE)]
 
 

@@ -249,10 +249,12 @@ def a4_time(v: float) -> float:
 
 
 class A4Env:
-    """the A4's envelope, advanced once a block: stage 0 idle, 1 attack, 2 decay / sustain, 3 release"""
+    """the A4's envelope, advanced once a block: stage 0 idle, 1 attack, 2 decay / sustain, 3 release. FLOOR (2026-12-21,
+    VA4's AMP: layout.AMP_FLOOR): a falling level under it is 0"""
 
-    def __init__(self):
+    def __init__(self, floor: float = 0.0):
         self.v, self.stage, self.a, self.lt = 0.0, 0, 0.0, 0.0
+        self.floor = floor
 
     def trig(self, shp: int) -> None:
         if min(int(shp), 11) & 1:
@@ -291,4 +293,6 @@ class A4Env:
         elif self.stage == 3:
             r = 0.0 if rel >= 127.0 else a4_step(rel)
             self.v = self.v * p2(-LOG2_100 * r) if fexp else max(0.0, self.v - r)
+        if self.stage in (2, 3) and self.v < self.floor:
+            self.v = 0.0
         return self.v

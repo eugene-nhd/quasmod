@@ -8,7 +8,8 @@ quantiser hook smp_quant -> va4_quant) writes each case's value with FUNC held o
   - filter 2's TYPE and an LFO B destination step one a click and land on the nearest on a jump;
   - a stock machine's track: the write as stock's (the low byte not kept).
 Then the frame hook (va4_frame_stub) on voice 0 playing VA4: the carriers' low bytes get the 16 values, the 8 borrowed
-words their neutral values; a voice of another type is untouched.
+words their neutral values, stock's AMP open with the AMP page's values in its words' low bytes (2026-12-21); a voice of
+another type is untouched.
 
 Usage: emu_va4_panel.py --build BUILD.syx [--snapshot SNAP] [--json OUT]. PASS/FAIL on the last line."""
 
@@ -140,7 +141,12 @@ def main() -> int:
         check(f"frame: {x.name} in {L.CARRIER_OF[x.name]}'s low byte", rd(OUT, 0, c), ((0x10 + c) << 8) | want_lo)
     for s in L.BORROWED:
         check(f"frame: slot {s} neutral", rd(OUT, 0, s), L.NEUTRAL[s])
+    for s, hi in L.AMP_OPEN.items():             # 2026-12-21: stock's amp open, the AMP page's value in the low byte
+        check(f"frame: AMP slot {s} open, its value below", rd(OUT, 0, s), (hi << 8) | min(0x10 + s, 127))
+    for s, w in L.AMP_FIXED.items():
+        check(f"frame: AMP slot {s} fixed", rd(OUT, 0, s), w)
     check("frame: another type's voice untouched", rd(OUT, 1, 70), ((0x10 + 70) << 8) | 0xEE)
+    check("frame: another type's AMP untouched", rd(OUT, 1, 84), ((0x10 + 84) << 8) | 0xEE)
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps(results, indent=1))
     print("PASS" if ok else "FAIL")

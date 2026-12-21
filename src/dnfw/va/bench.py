@@ -7,7 +7,8 @@ from the program's state: what is left between the two is arithmetic.
 
 VA4's frame: its 16 values in the low bytes of their carriers (X: dnfw.va4.layout names, as stored), filter 2's records
 (F2: TYPE FREQ RESO DEP TRK), the FLTR page's ATK DEC SUS REL (ENVF), and the 8 borrowed words as the ColdFire leaves
-them (NEUTRAL; BORROWED to put others there)."""
+them (NEUTRAL; BORROWED to put others there). 2026-12-21: the AMP page's ATK DEC SUS REL (AMP: the A4's values) as the
+hook leaves them, in the low bytes of stock's AMP words under an open stock amp (layout.AMP_CARRY, AMP_OPEN, AMP_FIXED)."""
 from __future__ import annotations
 
 import math
@@ -51,7 +52,7 @@ class Dsp:
 
     def block(self, t: int, words: dict[str, int], note: float, trig: bool, off: bool = False,
               vel: int = 0, fl: dict[str, int] | None = None, x: dict[str, int] | None = None,
-              f2: dict[str, int] | None = None) -> list[float]:
+              f2: dict[str, int] | None = None, amp: dict[str, int] | None = None) -> list[float]:
         xs = {**PV.X0, **(x or {})}
         low = {X4.CARRIER_OF[n]: v & 0xFF for n, v in xs.items()}
         for c, w in words.items():
@@ -63,6 +64,11 @@ class Dsp:
         for c, v in {**PV.F20, **(f2 or {})}.items():
             self.half(168 + 2 * X4.F2_SLOTS[c] + 146 * t, v << 8)
         for s, w in self.borrowed.items():
+            self.half(168 + 2 * s + 146 * t, w)
+        for c, v in {**PV.AMP0, **(amp or {})}.items():
+            s = X4.AMP_CARRY[c]
+            self.half(168 + 2 * s + 146 * t, X4.AMP_OPEN[s] << 8 | v)
+        for s, w in X4.AMP_FIXED.items():
             self.half(168 + 2 * s + 146 * t, w)
         self.half(148 + 2 * t, VM.TYPE)
         self.half(P.NOTE_OFFSET + 2 * t, int(round(note * 256)))
@@ -108,10 +114,12 @@ def tolerances(t: int = 0) -> dict[str, float]:
 
 
 def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bool = True, off: dict[int, bool] | None = None,
-              fl: dict[str, int] | None = None, x: dict[str, int] | None = None, f2: dict[str, int] | None = None):
+              fl: dict[str, int] | None = None, x: dict[str, int] | None = None, f2: dict[str, int] | None = None,
+              amp: dict[str, int] | None = None):
     """vasynth.voice.render itself, the DSP port's way. PANEL: block -> {control: prototype value}; NOTES: block -> note;
     OFF: the blocks with a note off (none: a note is held until the next one ends it). EXACT: the prototype's own saw
-    curve (the exponential) instead of the program's q + b q (1 - q). Its AMP is left out, and drift's numbers are 0"""
+    curve (the exponential) instead of the program's q + b q (1 - q). Drift's numbers are 0. AMP (2026-12-21): the A4's
+envelope on the AMP page's values (open by default: PV.AMP0)"""
     from ..va4.proto import dsp as VD, osc as VO, voice as VV
     import numpy as np
     tol = tolerances(t)
@@ -128,13 +136,6 @@ def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bo
 
         def standard_normal(self, n=None):
             return 0.0 if n is None else np.zeros(n)
-
-    class Open:
-        stage = 0
-
-        def __init__(self, *_a): pass
-        def gate(self, _on): pass
-        def advance(self, _dt): return 1.0
 
     class Lcg(VD.Lcg):
         def __init__(self, _seed):
@@ -155,25 +156,26 @@ def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bo
         pts = [(b * bdt, panel(b)[c]) for b in range(blocks)]
         if any(v != pts[0][1] for _x, v in pts):
             ramps[c] = pts
-    keep = (VV.np.random.default_rng, VV.AmpEnv, VD.Lcg, VD.decimate2, VO.Osc._csaw)
+    keep = (VV.np.random.default_rng, VD.Lcg, VD.decimate2, VO.Osc._csaw)
     try:
-        VV.np.random.default_rng, VV.AmpEnv, VD.Lcg = Rng, Open, Lcg
+        VV.np.random.default_rng, VD.Lcg = Rng, Lcg
         VD.decimate2 = lambda x: np.convolve(x, VD.HB_TAPS)[:len(x)][::2]
         if not exact:
             VO.Osc._csaw = lambda o, q: 2.0 * (q + 0.5 * o.c * q * (1.0 - q)) - 1.0
         return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True, filt="zdf",   # Eugene, 2026-12-14: B
-                         fltr={**FL0, **(fl or {})}, x=x, f2=f2)
+                         fltr={**FL0, **(fl or {})}, x=x, f2=f2, amp=amp)
     finally:
-        VV.np.random.default_rng, VV.AmpEnv, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
+        VV.np.random.default_rng, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
 
 
 def play(panel, notes: dict[int, float], blocks: int, t: int = 0, off=(), vel: dict[int, int] | None = None,
-         fl: dict[str, int] | None = None, x: dict[str, int] | None = None, f2: dict[str, int] | None = None):
+         fl: dict[str, int] | None = None, x: dict[str, int] | None = None, f2: dict[str, int] | None = None,
+         amp: dict[str, int] | None = None):
     """-> (the program's samples, the most steps a block took)"""
     d, out, most = Dsp(), [], 0
     note = 48.0
     for b in range(blocks):
         note = notes.get(b, note)
-        out += d.block(t, words(**panel(b)), note, b in notes, b in off, (vel or {}).get(b, 0), fl, x, f2)
+        out += d.block(t, words(**panel(b)), note, b in notes, b in off, (vel or {}).get(b, 0), fl, x, f2, amp)
         most = max(most, d.steps)
     return out, most

@@ -124,9 +124,11 @@ OSET = ("p", "last", "dt", "sp", "sl", "st", "lfo", "cv", "do")
 OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "need", "out")
 MISC = ("g", "ev", "stage", "ea", "elt", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
         "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st",   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
-        "e2a", "e2lt", "vph", "q1", "q2", "q3")
+        "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd")
 # VA4: ENVF is ev (its level), stage (0 idle, 1 attack, 2 decay / sustain, 3 release), ea (a full attack's progress), elt
-# (LEN's progress); ENV2 e2v e2st e2a e2lt the same; vph the vibrato's phase; q1..q3 filter 2's a1..a3 at the block's end
+# (LEN's progress); ENV2 e2v e2st e2a e2lt the same; vph the vibrato's phase; q1..q3 filter 2's a1..a3 at the block's end;
+# 2026-12-21: the AMP envelope av ast aa (no LEN), and the block's gain on the way to the track: ag at its start (velocity
+# x the last block's AMP), agd its step a sample (finish)
 OWN = ("magic",) + MISC + tuple(n + "1" for n in OSET) + tuple(n + "2" for n in OSET)      # prep's
 KL = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3", "hs")  # the ladder loop's (fb: its last
 # v3; hs: the feedback highpass's state)
@@ -141,7 +143,8 @@ assert 4 * (NS + HIST) <= STRIDE
 TEMPS = ("t", "k146", "sbase", "trig", "goff", "n", "flags", "lane0", "lane1", "cnt",
          "d", "a0", "a1", "a2", "b0", "b1", "b2", "j0", "j1", "g0", "g1", "v0", "m", "dm", "idm", "win",
          "drft", "lfc", "f", "res", "shp", "din", "dout", "sf", "nl", "nA", "nB", "ncf", "hold",
-         "vib", "es", "ef", "ex", "ey", "ft")      # VA4: the vibrato (semitones), the envelopes' and filter 2's
+         "vib", "es", "ef", "ex", "ey", "ft",      # VA4: the vibrato (semitones), the envelopes' and filter 2's
+         "apv")                                   # 2026-12-21: AMP's level at the block's start
 WORDS = (TEMPS[:26] + ("magic",) + MISC + TEMPS[26:] + tuple(n + "1" for n in OSET + OTMP) + tuple(n + "2" for n in OSET + OTMP))
 W = {n: k for k, n in enumerate(WORDS)}
 OS_ = {n: k for k, n in enumerate(OSET + OTMP)}  # in a set
@@ -466,6 +469,7 @@ def note_on(p: Prog) -> None:
     st(p, "vph", 0)                              # VA4: the vibrato's phase starts again
     env_trig(p, ENVF)                            # VA4: every trig starts both envelopes (an odd shape from 0)
     env_trig(p, ENV2)
+    env_trig(p, AMP)                             # 2026-12-21: and AMP (the A4's: an odd shape from 0)
     knob(p, 4, "BND")
     kmul(p, 4, 24.0 / 64.0)
     st(p, "bend", 4)
@@ -1112,6 +1116,11 @@ def fltr(p: Prog, d: int, slot: int) -> None:
 # Every trig starts both envelopes (legato too). The exponential attack's curve and the 1% are [Guessing].
 ENVF = dict(v="ev", st="stage", a="ea", lt="elt", shp="ENVF SHP", len="ENVF LEN")
 ENV2 = dict(v="e2v", st="e2st", a="e2a", lt="e2lt", shp="ENV2 SHP", len="ENV2 LEN")
+# 2026-12-21: the A4's AMP envelope, ours (proto env.A4Env with AMP_FLOOR): the same law and 12 shapes, no LEN (the A4's AMP
+# has none), ATK DEC SUS REL from the low bytes of stock's AMP frame words (layout.AMP_CARRY: the ColdFire hook leaves
+# stock's own amp open there). Falling under AMP_FLOOR (-96 dB) it is 0: the voice's output is then exactly silent, and
+# PERC's quiet count rests it 43 ms later
+AMP = dict(v="av", st="ast", a="aa", lt=None, shp="AMP SHP", len=None, floor=X4.AMP_FLOOR)
 
 
 def env_trig(p: Prog, E: dict) -> None:
@@ -1126,7 +1135,8 @@ def env_trig(p: Prog, E: dict) -> None:
     st(p, E["st"], 0)
     p.fconst(0, 0.0)
     st(p, E["a"], 0)
-    st(p, E["lt"], 0)
+    if E["lt"]:
+        st(p, E["lt"], 0)
 
 
 def env_off(p: Prog, E: dict) -> None:
@@ -1135,6 +1145,9 @@ def env_off(p: Prog, E: dict) -> None:
         ld(p, 9, E["st"])
         p.iconst(12, 3)
         p.if_(9, "LT", 12, lambda: p.ifz(9, "NE", lambda: (p.iconst(0, 3), st(p, E["st"], 0))), kind="i")
+    if not E["len"]:
+        release()
+        return
     extra(p, 8, E["len"])
     p.ifz(8, "EQ", release)
 
@@ -1213,6 +1226,11 @@ def env_advance(p: Prog, E: dict, atk, dec, sus, rel) -> None:
         ld(p, 8, "ef")
         p.ifz(8, "NE", exp_, lin_)
 
+    def floor():                                 # (AMP's) a falling level under the floor is 0
+        if E.get("floor"):
+            p.fconst(12, E["floor"])
+            p.if_(5, "LT", 12, lambda: p.fconst(5, 0.0))
+
     def decay():
         step_or_still(dec)
         sus()
@@ -1227,6 +1245,7 @@ def env_advance(p: Prog, E: dict, atk, dec, sus, rel) -> None:
             p.fop(5, 5, "-", 4)
             p.fop(5, 5, "*", 0)
             p.fop(5, 5, "+", 4)
+            floor()
             st(p, E["v"], 5)
 
         def lin_():
@@ -1235,6 +1254,7 @@ def env_advance(p: Prog, E: dict, atk, dec, sus, rel) -> None:
             ld(p, 5, E["v"])
             p.fop(5, 5, "-", 0)
             p.fop(5, 5, "MAX", 4)
+            floor()
             st(p, E["v"], 5)
         falls(exp_, lin_)
 
@@ -1246,6 +1266,7 @@ def env_advance(p: Prog, E: dict, atk, dec, sus, rel) -> None:
             exp2(p)
             ld(p, 5, E["v"])
             p.fop(5, 5, "*", 0)
+            floor()
             st(p, E["v"], 5)
 
         def lin_():
@@ -1253,6 +1274,7 @@ def env_advance(p: Prog, E: dict, atk, dec, sus, rel) -> None:
             p.fop(5, 5, "-", 0)
             p.fconst(4, 0.0)
             p.fop(5, 5, "MAX", 4)
+            floor()
             st(p, E["v"], 5)
         falls(exp_, lin_)
 
@@ -1265,9 +1287,10 @@ def env_advance(p: Prog, E: dict, atk, dec, sus, rel) -> None:
         p.iconst(12, 1)
         p.iop(9, 9, "AND", 12)
         st(p, "ef", 9)
-        xf(p, 4, E["len"])
-        p.fconst(12, 0.0)
-        p.if_(4, "GT", 12, timed)
+        if E["len"]:
+            xf(p, 4, E["len"])
+            p.fconst(12, 0.0)
+            p.if_(4, "GT", 12, timed)
         stage(1)
         p.if_(9, "EQ", 12, attack, lambda: (p.iconst(12, 2), p.if_(9, "EQ", 12, decay, release, kind="i")), kind="i")
     ld(p, 9, E["st"])
@@ -1280,6 +1303,34 @@ def envelopes(p: Prog) -> None:
                 lambda: (xf(p, 4, "ENV2 SUS"), kmul(p, 4, 1.0 / 127.0)), lambda: xf(p, 4, "ENV2 REL"))
     env_advance(p, ENVF, lambda: fltr(p, 4, FL_ATK), lambda: fltr(p, 4, FL_DEC),
                 lambda: (fltr(p, 4, FL_SUS), kmul(p, 4, 1.0 / 127.0)), lambda: fltr(p, 4, FL_REL))
+    env_advance(p, AMP, lambda: amp_knob(p, 4, "ATK"), lambda: amp_knob(p, 4, "DEC"),
+                lambda: (amp_knob(p, 4, "SUS"), kmul(p, 4, 1.0 / 127.0)), lambda: amp_knob(p, 4, "REL"))
+
+
+def amp_knob(p: Prog, d: int, name: str) -> None:
+    """Fd = the AMP page's NAME (ATK DEC SUS REL), 0..127: the low byte of its stock frame word (layout.AMP_CARRY). Clobbers
+    R0, R1, R10, R12, I1"""
+    ld(p, 10, "k146")
+    PP.half(p, d, 168 + 2 * X4.AMP_CARRY[name], 10)
+    p.iconst(12, 0xFF)
+    p.iop(d, d, "AND", 12)
+    p.iconst(12, 0)
+    p.float_(d, d, 12)
+    clamp(p, d, 0.0, 127.0)
+
+
+def amp_gain(p: Prog) -> None:
+    """this block's gain on the way to the track (finish): from velocity x AMP's last level, a step a sample to velocity x
+    its level now. Clobbers R4..R6"""
+    ld(p, 4, "vel")
+    ld(p, 5, "apv")
+    p.fop(5, 5, "*", 4)
+    st(p, "ag", 5)
+    ld(p, 6, "av")
+    p.fop(6, 6, "*", 4)
+    p.fop(6, 6, "-", 5)
+    kmul(p, 6, 1.0 / BLOCK)
+    st(p, "agd", 6)
 
 
 def a4dest(p: Prog) -> None:
@@ -2274,6 +2325,8 @@ def prep(p: Prog, L: Layout) -> None:
     p.ldi(4, SW["stage"], 1)
     p.iconst(12, 1)
     p.if_(4, "EQ", 12, lambda: p.iconst(2, 0), kind="i")
+    p.ldi(4, SW["ast"], 1)                       # 2026-12-21: nor while AMP rises (a slow exponential attack starts under -96 dB)
+    p.if_(4, "EQ", 12, lambda: p.iconst(2, 0), kind="i")
 
     def rest():
         ld(p, 0, "sbase")                        # (a sound that has died is not one to slide from)
@@ -2354,6 +2407,8 @@ def _play(p: Prog, L: Layout) -> None:
     knob(p, 4, "DRFT")
     kmul(p, 4, 1.0 / 127.0)
     st(p, "drft", 4)
+    ld(p, 0, "av")                               # 2026-12-21: AMP's level as the last block left it
+    st(p, "apv", 0)
     ld(p, 0, "trig")
     ld(p, 2, "goff")
 
@@ -2362,8 +2417,10 @@ def _play(p: Prog, L: Layout) -> None:
         st(p, "gate", 0)
         env_off(p, ENVF)                         # VA4: both envelopes let go (unless their LEN is set)
         env_off(p, ENV2)
+        env_off(p, AMP)                          # 2026-12-21: and AMP (no LEN)
     p.ifz(0, "NE", lambda: note_on(p), lambda: p.ifz(2, "NE", let_go))
     envelopes(p)
+    amp_gain(p)
     routes(p, L)
     knob(p, 4, "DRFT")                           # (ENV2 may move it)
     kmul(p, 4, 1.0 / 127.0)
@@ -2453,11 +2510,14 @@ def finish(p: Prog, L: Layout, lane: int) -> None:
     p.iconst(0, L.buf + 4 * lane)
     p.seti(4, 0)
     track_buffer(p, 2)
-    slot_state(p, 12, L, SW["vel"])              # 2026-12-15: the note's velocity, on the way to the track
-    p.seti(1, 12)
+    assert SW["agd"] == SW["ag"] + 1
+    slot_state(p, 12, L, SW["ag"])               # 2026-12-15: the note's velocity, on the way to the track; 2026-12-21:
+    p.seti(1, 12)                                # x AMP (ours), ramped across the block from the last one's
     p.ldi(3, 0, 1)
+    p.ldi(5, 1, 1)
     for _ in range(BLOCK):
-        ldpair(p, 0, 4)
+        p.fop(3, 3, "+", 5)                      # (before the load: the product reads no result of the line before
+        ldpair(p, 0, 4)                          # it but the load's, as before)
         p.fop(0, 0, "*", 3)
         p.stpost(2, 0)
 

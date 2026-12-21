@@ -45,6 +45,15 @@ BORROWED = (70, 76, 77, 80, 82, 95, 96, 98)      # frame-side hosts, in the fram
 LFO3 = tuple(range(17, 25))                      # LFO3's records on a VA4 sound: 17 19 22 24 hold VA4's, DEST (20) stays 0
 # what stock's DSP must see in each borrowed frame word on a VA4 voice (the feature off)
 NEUTRAL = {70: 0, 76: 0, 77: 0x7F00, 80: 0, 82: 0, 95: 0, 96: 0, 98: 0}
+# 2026-12-21: VA4's AMP envelope is ours (the DSP program, the A4's law and shapes). On a VA4 voice the hook leaves stock's
+# amp open (digikit-next findings/115: an index is trunc(127 x word / 32512), SUS min(word / 32512, 1); index 127 never
+# falls; mode 0x0100 ADSR; reset 0 keeps the gain at a retrigger): ATK's high byte 0, DEC SUS REL's 0x7F, and the real
+# value (OUT's high byte: p-locks and LFOs in it) in that word's LOW byte, where stock's index rule can't see it
+# (0x00FF -> 0, 0x7FFF -> 127, SUS held to 1). The DSP reads AMP_CARRY[name]'s low byte. MODE and RSET: AMP_FIXED
+AMP_CARRY = {"ATK": 81, "DEC": 83, "SUS": 84, "REL": 85}
+AMP_OPEN = {81: 0x00, 83: 0x7F, 84: 0x7F, 85: 0x7F}            # the high byte stock sees
+AMP_FIXED = {91: 0x0100, 92: 0}                                 # MODE ADSR, RSET off
+AMP_FLOOR = 2.0 ** -16                                          # our AMP falling under it is 0 (-96 dB: PERC's quiet level)
 # the VA controls whose frame word's LOW byte carries a VA4 value (the DSP masks it off the control): the 10 lists, then
 # six whose fraction does not matter (tunes are whole semitones; rates). Order: DSP_SIDE's.
 CARRIERS = ("WAV1", "WAV2", "SUB1", "SUB2", "SMD", "KTRK", "DST2", "AM1", "AM2", "TRG",
@@ -82,7 +91,13 @@ def c_header() -> str:
         f"static const unsigned char va4_hi[VA4_CARRIED] = {{{rows(int(x.half == 'hi') for x in side)}}};",
         f"static const unsigned char va4_carrier[VA4_CARRIED] = {{{rows(VM.SLOTS[CARRIER_OF[x.name]][1] for x in side)}}};",
         f"static const unsigned char va4_borrowed[VA4_BORROWED] = {{{rows(BORROWED)}}};",
-        f"static const unsigned short va4_neutral[VA4_BORROWED] = {{{rows(NEUTRAL[s] for s in BORROWED)}}};", ""])
+        f"static const unsigned short va4_neutral[VA4_BORROWED] = {{{rows(NEUTRAL[s] for s in BORROWED)}}};",
+        f"#define VA4_AMP_N {len(AMP_OPEN)}",
+        f"static const unsigned char va4_amp_slot[VA4_AMP_N] = {{{rows(AMP_OPEN)}}};",
+        f"static const unsigned char va4_amp_open[VA4_AMP_N] = {{{rows(AMP_OPEN.values())}}};",
+        f"#define VA4_FIXED_N {len(AMP_FIXED)}",
+        f"static const unsigned char va4_fixed_slot[VA4_FIXED_N] = {{{rows(AMP_FIXED)}}};",
+        f"static const unsigned short va4_fixed_word[VA4_FIXED_N] = {{{rows(AMP_FIXED.values())}}};", ""])
 
 
 # ---- the panel (csrc/va4/ui.c): which stock record shows each borrowed slot, and VA4's names for it ----------------
