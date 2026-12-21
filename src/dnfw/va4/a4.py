@@ -332,7 +332,8 @@ def va4_port(raw: bytes) -> dict:
     # filter 2's keytrack: the A4's -64..+63 (32 a semitone a note); ours is unipolar (0 none, 32 a semitone a note).
     # 2026-12-21: it was written raw (64, the A4's "none", read as 2 semitones a note: Eugene's faint sounds)
     trk = s.s7(139)
-    r["f2"] = dict(TYPE=min(b(136), 6), FREQ=b(132) & 0x7F, RESO=b(134) & 0x7F, ENV=s.s7(141), KEYT=max(0, trk))
+    r["f2"] = dict(TYPE=min(b(136), 6), FREQ=b(132) & 0x7F, RESO=b(134) & 0x7F, ENV=s.s7(141), KEYT=max(0, trk),
+                   FRAC=b(133))          # FREQ's fraction /256 (the A4's 2-byte FRQ; the word's fine byte)
     # ENV2 A: its own first route, to a VA destination (DST2's list); else nothing on the VA's ENV2 controls
     for k in ("DST2", "DEP2", "ATK2", "DEC2"):
         r["panel"].pop(k, None)

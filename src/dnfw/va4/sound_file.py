@@ -50,7 +50,7 @@ def sound(msg: bytes, template: bytes, name: str | None = None) -> tuple[bytes, 
     f2 = r["f2"]
     for k, v in (("FREQ", f2["FREQ"]), ("RESO", f2["RESO"]), ("TYPE", f2["TYPE"]), ("ENV", f2["ENV"] + 64),
                  ("KEYT", f2["KEYT"])):
-        _put(raw, SF.SLOT_OF_RECORD[P.F2_RECORDS[k]], v)
+        _put(raw, SF.SLOT_OF_RECORD[P.F2_RECORDS[k]], v, f2.get("FRAC", 0) if k == "FREQ" else 0)
     for k, rec in P.SEND_RECORDS.items():
         _put(raw, SF.SLOT_OF_RECORD[rec], r["sends"][k])
     # LFO1 and LFO2: the A4's own LFO1 and LFO2 (their A routes); their B routes go to VA4's settings below
