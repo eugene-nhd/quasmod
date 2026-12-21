@@ -116,19 +116,27 @@ _QSITES = {0x1C9151: ("I15", 0x254B14), 0x1C9268: ("I15", 0x254B18), 0x1C929B: (
            0x1C92B0: ("I15", 0x254B18), 0x1C98AF: ("I2", 0x254AD8),
            **{s_: ("I15", 0x254B18) for s_ in (0x1C9716, 0x1C9733, 0x1C9747, 0x1C975E, 0x1C976F, 0x1C97B7, 0x1C97CD,
                                                0x1C9831, 0x1C9842, 0x1C988B, 0x1C989F)},
-           **{s_: ("I2", 0x254AD8) for s_ in (0x1C9BB6, 0x1C9BD1, 0x1C9BE9, 0x1C9C4F, 0x1C9C08)}}
+           **{s_: ("I2", 0x254AD8) for s_ in (0x1C9BB6, 0x1C9BD1, 0x1C9BE9, 0x1C9C4F, 0x1C9C08)},
+     # 1.0-t965: the note-start stages (p4/vreg2.py: 1 on voices 0, 4, 9; 10..17 on voices 0, 4, the parameter half's
+     # pointer as at 18..28, traced on all 16)
+     0x1C91BB: ("I15", 0x254B14),
+     **{s_: ("I15", 0x254B18) for s_ in (0x1C964B, 0x1C9673, 0x1C9684, 0x1C9692, 0x1C96AA, 0x1C96B3, 0x1C96BE, 0x1C96CB)}}
 QUICK = {k: _QSITES[site] for k, (site, *_r) in enumerate(STAGES) if site in _QSITES}
-assert len(QUICK) == len(_QSITES) == 21 and not set(QUICK) & LANE_STAGES
+assert len(QUICK) == len(_QSITES) == 30 and not set(QUICK) & LANE_STAGES
 VW_D = 7                          # sw from wr_st_qb<k> to wr_st_qs<k> (checked against the assembly: tests, hook ABI)
 # 1.0-t965 phase 2: parameter stages whose R call is L's call over again (no audio in, the same words out): R's words
 # are L's, copied, and R's call not made. The words each writes (byte offsets in its table's column), traced on every
 # call of 6 filter types with the parameters moving (p4/wset.py) and complete: every instruction of the routine ran
 # (p4/cover.py), each store always lands on the same word, and the code not run (a shared maths helper of 21's) has no
-# store. R's words were L's on every block (p4/phase2.py, R = -L/2). 19 (36 words, in a loop) and 23/25/27 (code with
-# stores not run) keep R's call.
+# store. R's words were L's on every block (p4/phase2.py, R = -L/2). 25 keeps R's call: a PM store (0xb81794) never
+# ran.
 COPY_R = {3: (0x0, 0x4, 0x8, 0xC, 0x10, 0x14),                   # table 9
           4: (0x0, 0x4, 0x8, 0xC, 0x10, 0x14, 0x18),             # table 12
-          21: (0x0, 0x4, 0x8, 0xC, 0x10, 0x38, 0x3C, 0x40)}      # table 8
+          21: (0x0, 0x4, 0x8, 0xC, 0x10, 0x38, 0x3C, 0x40),      # table 8
+          # table 7: its own code all run, its loop a fixed LCNTR = 4 (0xb81c4d), its helpers' code not run no store
+          19: tuple(range(0x4, 0x28, 4)) + tuple(x + d for x in range(0x30, 0x11C, 0x1C) for d in (0, 4, 8)),
+          # table 10 (one routine, 0xb80607): the code not run has no store (a stack load in a helper)
+          23: (0x8, 0x28, 0x2C, 0x3C), 27: (0x8, 0x28, 0x2C, 0x3C)}
 COPY_FLAG = 4                     # CURFL's bit: L's call, then COPY_R's words; CURTR holds the copy's address - 1
 
 
