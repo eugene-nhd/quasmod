@@ -11,7 +11,7 @@ The panel (pages, names, ranges, defaults) is the prototype's, `synth-model/src/
 held equal by test/test_va_coldfire.py where that folder is present. Where each control went:
 
 - 13 controls take the 13 records whose range is short: the two tunes on WaveTone's TUN1 / TUN2
-  (4..124, held to -24..+24 here), the lists and switches on the others, and (2026-12-18) ENV2's
+  (4..124: -60..+60, as WaveTone's; 2026-12-20, was held to -24..+24), the lists and switches on the others, and (2026-12-18) ENV2's
   ATK on a 0..100 one (read x 1.27);
 - 27 need 128 steps and take the 27 records that have them (word >> 8 is the knob);
 - ten of those 27 have a stock MIDI CC on this track: the levels, FRQ, RES, OVR, DEP, ENV2's DEC, PW, PW;
@@ -69,7 +69,7 @@ DEFAULTS = {
 # control -> (record id, frame slot, low, top): value = clamp((word >> 8) - low, 0, top). Each is its
 # record's own range (0x401f7f94 + 60 id: +4 slot, +8 min, +12 max) but the tunes' (the record: 4..124)
 SLOTS = {
-    "TUN1": (238, 25, 40, 48), "TUN2": (242, 31, 40, 48),                          # TUN1 TUN2, CC 40 44
+    "TUN1": (238, 25, 4, 120), "TUN2": (242, 31, 4, 120),                          # TUN1 TUN2, CC 40 44
     "WAV1": (239, 26, 0, 120), "WAV2": (243, 32, 0, 120),                          # WAV1 WAV2, CC 41 45
     "SUB1": (240, 29, 0, 100), "SUB2": (244, 35, 0, 100),                          # PD1 PD2, CC 42 46
     # 2026-12-18 (KTRK, ENV2): TRG and AM1 to the 0..1 records TRK1 TRK2 had, KTRK on AM1's 0..2, ENV2's DST on TRG's
