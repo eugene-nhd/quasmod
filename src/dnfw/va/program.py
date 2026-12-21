@@ -71,19 +71,26 @@ VEL_OFFSET = 52                                  # header word 52 + 2t: the trig
 # 0 (no velocity sent) plays at full level.
 MAGIC = 0x5641_0007                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLUSH = 30_000                                   # a pair's ladder, halfband, filter 2 and finish, whichever voice waits:
+FLUSH = 33_000                                   # t44 (Eugene 2026-12-21: raise the VA's reserve for the fork): 30,000 ->
+                                                 # 33,000: the fork's pair pass +1,362 instructions a lane (out/va4/fork_cost.py,
+                                                 # 18,533 -> 19,895), +~1,100 stalls (kernels.json: ladder_dr_fm +4, filter2_fm
+                                                 # +18 a sample), both lanes forked ~32,300 with stalls [model estimate]
+                                                 # (before:) a pair's ladder, halfband, filter 2 and finish, whichever voice waits:
                                                  # VA4 2026-12-20: filter 2 adds 32 x 23 = 736 instructions (+160 stalls,
                                                  # kernels.json); a worst flush 18,492 by instructions in the model
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
                                                  # 16,928 at worst (mix_am, ladder_dr, drive, halfband) by instructions,
                                                  # 28,288 with the chip's stalls (B's: 15,072 / 25,152)
-FLOOR = 49_000                                   # a voice's own part (9,100 measured with everything on) and the flush
+FLOOR = 56_700                                   # a voice's own part (9,100 measured with everything on) and the flush
                                                  # it may bring, a quarter over: the tests' bound on a voice's steps
+                                                 # (t44: (12,291 + 33,000) x 1.25; was 49,000)
 # 2026-12-19 (vap8: the eighth heavy voice left out): the guard expected max(1.5 x its last block, FLOOR) of a voice, 49,000
 # though a voice costs ~6,000 and the pair pass (FLUSH, after it, outside its measured cost) at most 30,000. Now
 # max(1.5 x last, OWN) + FLUSH: the same pass is still always covered (FLUSH is the worst pass with the chip's stalls),
 # the voice's own part a quarter over its worst (9,100) at least
-OWN_FLOOR = 11_400
+# t44: the fork's own part, worst 12,291 (heavy voice, FRQ + F2FRQ routes, METAL; out/va4/fork_cost.py) -> 1.25 x, to
+# 100s: 15,400 (was 11,400 on 8,933). No fork: 8,993.
+OWN_FLOOR = 15_400
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
