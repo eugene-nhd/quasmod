@@ -258,7 +258,9 @@ def port(raw: bytes) -> dict:
 LAYOUT = {70: ("ENVF DEP A", "ENVF SHP"), 76: ("ENVF DEP B", "ENVF LEN"), 77: ("ENV2 SUS", "ENVF DST A"),
           80: ("ENV2 REL", "ENVF DST B"), 82: ("ENV2 DEP B", "ENV2 SHP"), 95: ("VIB SPD", "ENV2 LEN"),
           96: ("VIB DEP", "ENV2 DST B"), 98: ("VIB FAD", "AMP SHP"),
-          17: ("LFO1 DEP B", None), 24: ("LFO2 DEP B", None), 20: ("LFO1 DST B", None), 22: ("LFO2 DST B", None)}
+          17: ("LFO1 DEP B", None), 24: ("LFO2 DEP B", None), 19: ("LFO1 DST B", None), 22: ("LFO2 DST B", None)}
+# (2026-12-20: LFO1 DST B on LFO3's FADE (19), not its DEST (20): stock translates a DEST's value on save and load, so
+# an A4 routing number there would be lost; LFO3's DEST stays 0, none, so stock's LFO3 moves nothing)
 
 
 def _bip(v: float) -> int:
@@ -287,3 +289,57 @@ def words(raw: bytes) -> dict:
     """record id -> the 16-bit word VA4 stores there (top byte << 8 | bottom byte; bottom 0 where unused)"""
     v = values(raw)
     return {rid: v[hi] << 8 | (v[lo] if lo else 0) for rid, (hi, lo) in LAYOUT.items()}
+
+
+# ---- VA4's port: the VA's port() with the parts VA4 does the A4's way --------------------------------------------
+# Filter 2 is the A4's own (TYP 0..6, FRQ, RES, DEP, TRK as stored bytes, VA4's DSP filter reads them); the ladder's DEP is
+# the A4's F1 DEP (ENVF's routes are VA4's own settings, not folded into it); ENV2's A route is its first route (B is
+# VA4's); LFO1 and LFO2 carry the A4's LFO1 and LFO2 A routes on the DN2's LFOs, their B routes VA4's settings.
+CARRIED = ("filter 2 type", "ENVF A", "ENVF B", "ENV2 B", "ENV2 sustain", "vibrato", "LFO1 B", "LFO2 B",
+           "no fourth LFO", "no earlier LFO")
+
+
+def carried(lost: str) -> bool:
+    """a port() 'lost' entry that VA4 keeps"""
+    return any(lost.startswith(c) or c in lost for c in CARRIED)
+
+
+def lfo_routes(raw: bytes) -> list[dict]:
+    """the A4's LFO1 and LFO2 A routes as DN2 LFOs (port()'s units; DEST a name), each with _n 'LFOj A'; a route the DN2's
+    LFO cannot reach, or a pitch-locked LFO, is left out (va4_port names it)"""
+    s = Sound(raw)
+    b, out = s.byte, []
+    for k, (shp, mode, sph, fad, spd, mul, (dst, dep)) in enumerate((
+            (239, 235, 230, 225, 216, 221, (244, 253)), (241, 237, 232, 228, 219, 223, (248, 257)))):
+        d, v = b(dst), s.depth(dep)
+        if d == NONE or abs(v) < 1 or b(mul) >= 24 or LFO_DST.get(d) is None or LFO_DST[d].startswith("L1"):
+            continue
+        out.append(dict(SPD=b(spd) & 0x7F, MULT=b(mul), FADE=s.s7(fad), WAVE=min(b(shp), 6), SPH=b(sph) & 0x7F,
+                        MODE=min(b(mode), 4), DEST=LFO_DST[d], DEP=_c(v / 2, -64, 63), _n=f"LFO{k + 1} A"))
+    return out
+
+
+def va4_port(raw: bytes) -> dict:
+    r = port(raw)
+    s = Sound(raw)
+    b = s.byte
+    r["panel"]["DEP"] = s.s7(129)
+    r["f2"] = dict(TYPE=min(b(136), 6), FREQ=b(132) & 0x7F, RESO=b(134) & 0x7F, ENV=s.s7(141), KEYT=b(139) & 0x7F)
+    # ENV2 A: its own first route, to a VA destination (DST2's list); else nothing on the VA's ENV2 controls
+    for k in ("DST2", "DEP2", "ATK2", "DEC2"):
+        r["panel"].pop(k, None)
+    d, v = b(203), s.depth(212)
+    r["panel"].update(ATK2=b(161) & 0x7F, DEC2=b(168) & 0x7F)
+    lost = [x for x in r["lost"] if not carried(x) and not x.startswith("ENV2 ->") and not x.startswith("LFO")]
+    if d != NONE and abs(v) >= 1:
+        if d in A4_DST:
+            r["panel"].update(DST2=A4_DST[d], DEP2=_c(v / 2, -64, 63))
+        else:
+            lost.append(f"ENV2 A -> {A4_NAMES.get(d, hex(d))}")
+    routes = {l["_n"] for l in lfo_routes(raw)}
+    for k, (mul, dst, dep) in enumerate(((221, 244, 253), (223, 248, 257))):
+        if b(dst) != NONE and abs(s.depth(dep)) >= 1 and f"LFO{k + 1} A" not in routes:
+            why = "pitch-locked" if b(mul) >= 24 else A4_NAMES.get(b(dst), hex(b(dst)))
+            lost.append(f"LFO{k + 1} A -> {why}")
+    r["lost"] = lost
+    return r
