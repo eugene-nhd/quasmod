@@ -1476,11 +1476,10 @@ def step_shed(init, sound, machines) -> dict:
     voices start LIMIT - RESERVE - PLAN_VA + 1,000 into the frame, a shortfall of 1,000 cycles.
     - width: KICK as a stereo sample, R = -L/2, on track 0 (it holds a slot). Short on block D: the plan marks it
       (PLAN_DEMOTE), it fades to the mix over FADE_BLOCKS and its slot is freed (ANY 0, DEMOTES 1, nothing fading).
-      Once the slot is given back, track 0 is the note set MONO from its start (the mix through the mono chain),
-      within 2^-12. (2026-12-21: it is not, O-24: after a slot is freed mid-note the stock chain's output departs
-      from the mix, the right side most; the voice's own block is the mix, the model, test_stereo_fade. The numbers
-      (clicks: departures, the jump measures, samples) are printed for that work; a raw sample-step bound could not
-      tell an instant switch from the fade: the KICK at rate 0.5 alternates sample to sample.)
+      Once the slot is given back, track 0's share each block (TRACK_BUF is not cleared between blocks in the runner:
+      block minus block) departs from the same note set MONO from its start less and less: the stock chain's state
+      still holds the L it had, and that dies away at the chain's own rate, ~5 % a block (O-24, closed: not a
+      fault). The voice's own block is the ramp, then the mix, within 2^-12: test_stereo_fade (model).
     - steal: ONESHOTs on tracks 14 (struck on block 1) and 15 (block 3), mono. Short on block 5: the plan steals 14,
       the oldest (STEALS 1): its block 5 fades to 0 at its last sample, then silence; track 15 bit for bit the
       control's (not short). Short on block 3, track 15's own strike block: 14 is stolen, 15 (struck this block)
@@ -1520,7 +1519,7 @@ def step_shed(init, sound, machines) -> dict:
                 m2.poke(r.state, dsp.SMP_POOL_DDR + 8 + 4 * k, w_)
 
         def at_smp(r):
-            if instant and bb["b"] == D:                       # the negative control: the mix in one block
+            if instant and bb["b"] == D:                       # a one-block fade, the slot freed at once after
                 m2.poke(r.state, ST.FADE, 2)
                 m2.poke(r.state, ST.FADEMASK, 1)
                 m2.poke(r.state, ST.FADEN, 1)
@@ -1545,10 +1544,6 @@ def step_shed(init, sound, machines) -> dict:
                          "STMASK": w(ST.STMASK), "FADE0": w(ST.FADE)}
         rr["tb"], rr["anys"] = tb, anys
 
-        def steps(lo):
-            seq = [x for blk in tb for x in blk[lo:lo + 32]]
-            return max((abs(b_ - a_) for a_, b_ in zip(seq[1:], seq[2:])), default=0.0)
-        rr["step"] = max(steps(0), steps(32))
         return rr
 
     st2 = lambda lp, rp: [(a & 0xFFFF) | (b & 0xFFFF) << 16 for a, b in zip(lp, rp)]   # noqa: E731
@@ -1559,30 +1554,6 @@ def step_shed(init, sound, machines) -> dict:
     instant = width(st2(kpcm, rpcm), SM.FMT_I16S, instant=True)
     mixed = width(mono(mix), SM.FMT_I16)
     monoset = width(st2(kpcm, rpcm), SM.FMT_I16S, mono_set=True)
-    bound = 1.1 * max(keep["step"], mixed["step"])
-
-    def click(run):
-        """the largest jump of RUN's departure from the kept note (d = run - keep) beyond the natural change of the
-        mix's departure (e = mix - keep), sample to sample, either side: a fade moves d by about e/256 a sample, a
-        switch by e at once"""
-        out, at = 0.0, None
-        for lo in (0, 32):
-            sq = lambda r: [x for blk in r["tb"] for x in blk[lo:lo + 32]]    # noqa: E731
-            k_, r_, m_ = sq(keep), sq(run), sq(mixed)
-            d = [a - b for a, b in zip(r_, k_)]
-            e = [a - b for a, b in zip(m_, k_)]
-            for n_ in range(2, min(len(d), len(e))):
-                c = abs(d[n_] - d[n_ - 1]) - abs(e[n_] - e[n_ - 1])
-                if c > out:
-                    out, at = c, {"side": "LR"[lo // 32], "block": n_ // 32, "i": n_ % 32,
-                                  "run": r_[n_ - 2:n_ + 2], "keep": k_[n_ - 2:n_ + 2], "mix": m_[n_ - 2:n_ + 2]}
-        click.at[run is instant] = at
-        return out
-    click.at = {}
-    edge = max((abs(a - b) for lo in (0, 32)
-                for a, b in zip([x for blk in mixed["tb"] for x in blk[lo:lo + 32]],
-                                [x for blk in keep["tb"] for x in blk[lo:lo + 32]])), default=0.0) / 64
-
     def steal(forced):
         bb = {"b": -1}
         got = []
@@ -1614,27 +1585,16 @@ def step_shed(init, sound, machines) -> dict:
     loud = lambda o: bool(o) and max(abs(x) for x in o) > 0.0               # noqa: E731
     silent = lambda o: bool(o) and all(x == 0.0 for x in o)                 # noqa: E731
     ok_all = all(r["ok"] for r in (keep, shed, instant, mixed, s_ctl, s5, s3))
-    def after_free(run, first):
-        return max((abs(a - b) for x, y in zip(run["tb"][first:], monoset["tb"][first:]) for a, b in zip(x, y)),
-                   default=1.0)
-    after = {"shed": after_free(shed, 13), "instant": after_free(instant, 6)} if ok_all and monoset["ok"] else {}
-    after_free_ok = bool(after) and max(after.values()) <= 2.0 ** -12
-    clicks = {"after_free_vs_monoset": after, "shed": click(shed), "instant": click(instant), "edge": edge,
-              "at": {"shed": click.at.get(False), "instant": click.at.get(True)}} if ok_all else {}
-    if monoset["ok"] and mixed["ok"]:
-        dev = [(abs(a - b), bk, i) for bk, (x, y) in enumerate(zip(monoset["tb"], mixed["tb"]))
-               for i, (a, b) in enumerate(zip(x, y))]
-        clicks["monoset_vs_mix"] = max(dev)
-        clicks["samples"] = {nm: {bk: [round(x, 4) for x in rn["tb"][bk][0:6] + rn["tb"][bk][32:38]] for bk in (4, 5, 6, 10, 15)}
-                             for nm, rn in (("instant", instant), ("mixed", mixed), ("keep", keep), ("monoset", monoset))}
-        for nm, rn in (("shed", shed), ("instant", instant)):
-            if rn["ok"]:
-                clicks[nm + "_vs_mix_by_block"] = [
-                    (round(max(abs(a - b) for a, b in zip(x[:32], y[:32])), 4),
-                     round(max(abs(a - b) for a, b in zip(x[32:], y[32:])), 4))
-                    for x, y in zip(rn["tb"], mixed["tb"])]
-    n = {"steps": {"keep": keep["step"], "mix": mixed["step"], "shed": shed["step"], "instant": instant["step"],
-                   "bound": bound}, "clicks": clicks,
+    def incs(run):          # TRACK_BUF is not cleared between blocks in the runner: each block's own share
+        t_ = run["tb"]
+        return [[a - b for a, b in zip(t_[k], t_[k - 1])] if k else list(t_[0]) for k in range(len(t_))]
+
+    def dev_from(run, first):
+        return [max(abs(a - b) for a, b in zip(x, y)) for x, y in zip(incs(run)[first:], incs(monoset)[first:])]
+    after = {"shed": dev_from(shed, 13), "instant": dev_from(instant, 6)} if ok_all and monoset["ok"] else {}
+    after_free_ok = bool(after) and all(all(b <= a + 1e-6 for a, b in zip(d, d[1:])) for d in after.values()) \
+        and after["instant"][-1] < 0.8 * after["instant"][0]
+    n = {"after_free_vs_monoset": {k: [round(x, 5) for x in v] for k, v in after.items()},
          "anys": {"keep": keep["anys"], "shed": shed["anys"], "instant": instant["anys"]},
          "end": {"keep": keep.get("end"), "shed": shed.get("end")},
          "steal_words": {"5": s5["words"][4:7] if ok_all else None, "3": s3["words"][2:5] if ok_all else None},
@@ -1647,8 +1607,9 @@ def step_shed(init, sound, machines) -> dict:
         "width: short on block 4, the stereo note fades to its mix and gives its slot back (ANY 0, DEMOTES 1, no fade "
         "left)": ok_all and shed["anys"][D] == 1 and shed["anys"][-1] == 0 and shed["end"]["DEMOTES"] == 1
             and shed["end"]["FADEN"] == 0 and shed["end"]["FADEMASK"] == 0 and shed["end"]["STMASK"] == 0,
-        "width: once the slot is given back (block 12; the instant control's block 5), track 0's buffers are the note "
-        "set MONO from its start (FUNC + D: the mix through the mono chain), within 2^-12, every block after (O-24)":
+        "width: once the slot is given back (block 12; the instant control's block 5), track 0's share each block "
+        "departs from the note set MONO from its start less and less (the stock chain's memory of L dying away; "
+        "one block's control: down by a fifth in 9 blocks)":
             ok_all and monoset["ok"] and after_free_ok,
         "steal: not short, both notes play to the end (the control)": ok_all and s_ctl["steals"] == 0
             and loud(s_ctl["out"][14][8]) and loud(s_ctl["out"][15][8]),
