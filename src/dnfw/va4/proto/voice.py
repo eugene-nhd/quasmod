@@ -361,7 +361,9 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
         o1.set_shape(wav1, pw1, f1)
         o2.set_shape(wav2 if wav2 < 4 else 5, pw2, f2)
         sub1, sub2 = int(v("SUB1")), int(v("SUB2"))
-        win = v("SNC") / 127.0
+        # t45 (Eugene: SNC above ~20..60 changed nothing): the window is SNC's square (out/va4/sncfit.py: spectral change
+        # from SNC 0, mean over 8 intervals, was 0.8..0.97 of hard sync's by SNC 64; squared it spreads over the range)
+        win = (v("SNC") / 127.0) ** 2
         am1, am2 = v("AM1"), v("AM2")
         l1, l2 = v("LEV1") / 100.0 * 0.5, v("LEV2") / 100.0 * 0.5
         if lam1 is not one:                    # t44: the fork's LEV route: the level a sample (lam), the mix's at 127

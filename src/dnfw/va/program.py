@@ -763,7 +763,9 @@ def controls(p: Prog) -> None:
             p.if_(8, "LT", 12, can, kind="i")
     p.ifz(11, "NE", syncs)
     knob(p, 4, "SNC")
-    kmul(p, 4, -1.0 / 127.0)
+    kmul(p, 4, 1.0 / 127.0)
+    p.fop(4, 4, "*", 4)                         # t45: the window is SNC's square (proto voice: (SNC/127)^2)
+    kmul(p, 4, -1.0)
     kadd(p, 4, 1.0)
     st(p, "win", 4)
     # the drive: below 0 into the ladder, above 0 after it
@@ -1424,6 +1426,71 @@ FK_NAMES = {"M": "m", "J": "j", "WAV": "wav", "SPD": "spd", "SPH": "sph", "FAD":
             "MODE": "mode", "IB": "ib"}
 
 
+# t45: the fork's diagnostic (Eugene's unit: FORK on, nothing heard; the model plays it). While a voice's fork is on, the
+# program leaves what it decoded and did where the unit's SCAN command (tools/dn2diag.py scan; scripts/va4_forkdiag.py)
+# can see it: each field a run of DG_N words in L2, all 0 but one NaN at 1 + the value (0..126), so a scan of the run
+# answers "1 non-finite word, the first at index 1 + value" (0 found: never written). Costs only while a fork is on.
+DG_FIELDS = ("m", "j", "ia", "ib", "da", "db", "spd", "wav", "mode", "fad", "pre", "ma", "mb", "frq", "f2q", "c1",
+             "gen", "flags", "y", "inc")
+DG_N = 128
+DG_AT = 0x2480                                   # L2, from the VA's state (after FK_END)
+DG_OLD = DG_AT + 4 * DG_N * len(DG_FIELDS)       # each field's last index
+DG_END = DG_OLD + 4 * len(DG_FIELDS)
+DG_NAN = 0x7FC00000
+
+
+def dga(field: str) -> int:
+    from ..waverider import dsp
+    return dsp.VA_STATE_L2 + DG_AT + 4 * DG_N * DG_FIELDS.index(field)
+
+
+def dg_put(p: Prog, field: str, v: int) -> None:
+    """t45: the diagnostic FIELD = Rv (an integer, held to 0..126). Clobbers R0, R9, R12, I1"""
+    from ..waverider import dsp
+    old = dsp.VA_STATE_L2 + DG_OLD + 4 * DG_FIELDS.index(field)
+    p.iconst(12, 0)
+    p.iop(9, v, "MAX", 12)
+    p.iconst(12, DG_N - 2)
+    p.iop(9, 9, "MIN", 12)
+    p.iconst(12, 1)
+    p.iop(9, 9, "+", 12)                         # the word's index: 1 + the value
+    p.ld(0, old)
+
+    def change():
+        p.lsh(0, 0, 2)
+        p.iconst(12, dga(field))
+        p.iop(0, 12, "+", 0)
+        p.seti(1, 0)
+        p.iconst(12, 0)
+        p.sti(0, 1, 12)
+        p.lsh(0, 9, 2)
+        p.iconst(12, dga(field))
+        p.iop(0, 12, "+", 0)
+        p.seti(1, 0)
+        p.iconst(12, DG_NAN)
+        p.sti(0, 1, 12)
+        p.st(old, 9)
+    p.if_(9, "NE", 0, change, kind="i")
+
+
+def dg_float(p: Prog, field: str, f: int, scale: float, offset: float) -> None:
+    """t45: FIELD = trunc(Ff x SCALE + OFFSET). Clobbers R0, R8, R9, R12, I1, Ff"""
+    kmul(p, f, scale)
+    kadd(p, f, offset)
+    p.trunc(8, f)
+    dg_put(p, field, 8)
+
+
+def dg_count(p: Prog, field: str) -> None:
+    """t45: FIELD's counter on by one (mod 127). Clobbers R0, R8, R9, R12, I1"""
+    from ..waverider import dsp
+    old = dsp.VA_STATE_L2 + DG_OLD + 4 * DG_FIELDS.index(field)
+    p.ld(8, old)                                 # its index, 1 + the value shown (0: never): the next value
+    p.iconst(12, DG_N - 2)
+    p.if_(8, "GT", 12, lambda: p.iconst(8, 0), kind="i")
+    dg_put(p, field, 8)
+
+
 def fka(name: str) -> int:
     from ..waverider import dsp
     return dsp.VA_STATE_L2 + FK_T_AT + 4 * FKT.index(name)
@@ -1608,6 +1675,14 @@ def _fork_on(p: Prog, L: Layout) -> None:
             p.sti(0, 1, 5)
         p.iconst(12, len(MODS))
         p.if_(8, "LT", 12, lambda: p.ifz(8, "GE", block), kind="i")
+    # t45: the diagnostic (DG_FIELDS): what was decoded, depths and audio-rate sums (x 32, 64 the middle)
+    for f in ("m", "j", "ia", "ib", "da", "db", "spd", "wav", "mode", "fad"):
+        fkld(p, 8, f)
+        dg_put(p, f, 8)
+    dg_count(p, "pre")
+    for f in ("ma", "mb", "frq", "f2q", "c1"):
+        fkld(p, 4, f)
+        dg_float(p, f, 4, 32.0, 64.0)
 
 
 def fk_draw(p: Prog) -> None:
@@ -1837,6 +1912,14 @@ def _fork_gen(p: Prog, L: Layout) -> None:
         p.ldi(0, FK_SW[s], 1)
         fkst(p, n, 0)
     fk_run(p, L)
+    # t45: the diagnostic: the generator ran; its first value (x 32, 64 the middle); its increment (x 4096)
+    dg_count(p, "gen")
+    lane_at(p, 12, L.nz)
+    p.seti(1, 12)
+    p.ldi(4, 0, 1)
+    dg_float(p, "y", 4, 32.0, 64.0)
+    fkld(p, 4, "inc")
+    dg_float(p, "inc", 4, 4096.0, 0.0)
 
     def lane_bit(flag):                          # flags |= FLAG << the lane
         ld(p, 8, "n")
@@ -1901,6 +1984,9 @@ def _fork_gen(p: Prog, L: Layout) -> None:
         fkld(p, 4, "c1")
         p.if_(4, "NE", 12, osc1)
     p.ifz(8, "EQ", pitch1)
+    ld(p, 8, "flags")                            # t45: the diagnostic: the pair pass's fork bits (flags >> 2)
+    p.lsh(8, 8, -2)
+    dg_put(p, "flags", 8)
 
 
 def fork_osc(p: Prog, L: Layout, after: bool) -> None:
@@ -3252,7 +3338,7 @@ def layout() -> Layout:
     """where the build puts it (dnfw.waverider.dsp)"""
     from ..waverider import dsp
     end = dsp.VA_STATE_L2 + 16 * STRIDE
-    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
+    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= DG_AT and DG_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
     return Layout(state=dsp.VA_STATE_L2, scratch=dsp.VA_SCRATCH_DM, cost=end, order_i=end + 0x40)
 
 
