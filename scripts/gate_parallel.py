@@ -6,7 +6,7 @@ import os
 # Start the longer tests early, filling holes around multi-process jobs.
 ORDER = (
     "machines", "live-record", "plock-detents", "stroute", "boot", "slicekeys",
-    "t8-fx-stress", "gnd-overload", "swave-overload", "fxload-xreverb", "fxload-chain",
+    "t8-fx-stress", "fxload-xreverb", "fxload-chain",
     "fxload-sampler", "fxload-route", "fxload-xmix", "fxload-mdly", "fxload-dynamix",
     "fxload-longchain", "fxload-xmdly", "fxload-xdynamix", "slicemode", "samplerdisplay",
     "drive", "sample-picker", "fuzz", "fineknob", "trigsamp", "slides", "seqload",
