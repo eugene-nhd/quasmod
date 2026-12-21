@@ -3299,7 +3299,10 @@ def main() -> int:
             gs += ["tap:2:0.3", "wait:10", "png:r0"]
             # 2026-12-20 (Eugene: "the knobs do not show values when i move the encoder"): knob A turned, its value in
             # its label's place for a second (smp_page.c shows(), as the sample pages), then its label again
-            gs += ["spin:0:2", "wait:4", "png:k0", "wait:60", "png:k1"]
+            # (this run's UI clock, 0x4058E8D4, 1,500 a second, does not move by itself: the check moves it, as
+            # emu_route_screen and emu_sampler_display do -- set before the turn, then 2,000 on)
+            gs += ["poke:0x4058e8d4:00100000", "spin:0:2", "wait:4", "png:k0",
+                   "poke:0x4058e8d4:001007d0", "wait:10", "png:k1"]
             # (as stock p-locks: RECORD on (grid recording), a trig placed on step 1, the locks
             # written into the playing pattern's table, then [TRIG 1] held; emu_slides' way)
             gs += ["tap:19", "wait:10", "tap:25", "wait:10", "mem:0x42c5a9a0:4",
