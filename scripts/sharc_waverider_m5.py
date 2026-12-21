@@ -1483,7 +1483,11 @@ def step_shed(init, sound, machines) -> dict:
     - steal: ONESHOTs on tracks 14 (struck on block 1) and 15 (block 3), mono. Short on block 5: the plan steals 14,
       the oldest (STEALS 1): its block 5 fades to 0 at its last sample, then silence; track 15 bit for bit the
       control's (not short). Short on block 3, track 15's own strike block: 14 is stolen, 15 (struck this block)
-      plays, bit for bit."""
+      plays, bit for bit. (The runner's trigger raises the note-off with the note-on, so both notes count as
+      released there.)
+    - released first (Eugene, 2026-12-21): 14 struck on block 1 and held (note-on only), 15 struck on block 3 and let
+      go on block 4 (its note-off, frame +36). Short on block 5: 15, the newer but released, is stolen (RELEASED
+      bit 15, not 14); 14, the oldest, held, plays bit for bit the control's."""
     from dnfw.perc import guard as G
     ONE = SM.TYPE_OF["ONESHOT"]
     plan_at = [a for a, nxt in _emuclk_sites("perc") if nxt == f"R9 = DM({G.MARK0:#x});"]
@@ -1554,7 +1558,7 @@ def step_shed(init, sound, machines) -> dict:
     instant = width(st2(kpcm, rpcm), SM.FMT_I16S, instant=True)
     mixed = width(mono(mix), SM.FMT_I16)
     monoset = width(st2(kpcm, rpcm), SM.FMT_I16S, mono_set=True)
-    def steal(forced):
+    def steal(forced, held=False):
         bb = {"b": -1}
         got = []
 
@@ -1562,17 +1566,21 @@ def step_shed(init, sound, machines) -> dict:
             bb["b"] += 1
 
         def at_smp(r):
-            got.append({k: m2.word(r.state, getattr(G, k)) or 0 for k in ("PLAN_OVER", "PLAN_STEAL", "PLAN_DEMOTE")})
+            got.append({k: m2.word(r.state, getattr(G, k)) or 0
+                        for k in ("PLAN_OVER", "PLAN_STEAL", "PLAN_DEMOTE", "RELEASED")})
 
         def fb(b):
             f = base_frame(sound, machines, t0=0, trigger=False, others={14: ONE, 15: ONE})
             for t_ in (14, 15):
                 for slot, w_ in smp_words({SM.SAMP_REC: 4}).items():
                     f.param(t_, slot, w_)
+            on_only, off_only = (FR.TRIG_MASKS[0], FR.TRIG_MASKS[2]), (FR.TRIG_MASKS[1], FR.TRIG_MASKS[3])
             if b == 1:
-                f.trigger(14)
+                f.trigger(14, masks=on_only) if held else f.trigger(14)
             if b == 3:
-                f.trigger(15)
+                f.trigger(15, masks=on_only) if held else f.trigger(15)
+            if b == 4 and held:
+                f.trigger(15, masks=off_only)
             return f.to_bytes()
         rr = run_blocks(init, fb, 9, extra_hooks={dsp.PERC_SW: entry, dsp.SMP_SW: at_smp,
                                                   plan_at[0]: short_hook(bb, set(forced))})
@@ -1582,9 +1590,10 @@ def step_shed(init, sound, machines) -> dict:
         rr["out"] = {t_: [blk.get(t_, {}).get("out", []) for blk in rr["smp"]] for t_ in (14, 15)} if rr["ok"] else {}
         return rr
     s_ctl, s5, s3 = steal(()), steal({5}), steal({3})
+    h_ctl, h5 = steal((), held=True), steal({5}, held=True)
     loud = lambda o: bool(o) and max(abs(x) for x in o) > 0.0               # noqa: E731
     silent = lambda o: bool(o) and all(x == 0.0 for x in o)                 # noqa: E731
-    ok_all = all(r["ok"] for r in (keep, shed, instant, mixed, s_ctl, s5, s3))
+    ok_all = all(r["ok"] for r in (keep, shed, instant, mixed, s_ctl, s5, s3, h_ctl, h5))
     def incs(run):          # TRACK_BUF is not cleared between blocks in the runner: each block's own share
         t_ = run["tb"]
         return [[a - b for a, b in zip(t_[k], t_[k - 1])] if k else list(t_[0]) for k in range(len(t_))]
@@ -1598,7 +1607,9 @@ def step_shed(init, sound, machines) -> dict:
          "anys": {"keep": keep["anys"], "shed": shed["anys"], "instant": instant["anys"]},
          "end": {"keep": keep.get("end"), "shed": shed.get("end")},
          "steal_words": {"5": s5["words"][4:7] if ok_all else None, "3": s3["words"][2:5] if ok_all else None},
-         "steals": {"ctl": s_ctl["steals"], "5": s5["steals"], "3": s3["steals"]}}
+         "steals": {"ctl": s_ctl["steals"], "5": s5["steals"], "3": s3["steals"], "held_ctl": h_ctl["steals"],
+                    "held5": h5["steals"]},
+         "released_words": h5["words"][3:7] if ok_all else None}
     o14, o15 = (s5["out"].get(14, []), s5["out"].get(15, [])) if ok_all else ([], [])
     checks = {
         "shed (guard for quasmod): every run completes": ok_all,
@@ -1620,6 +1631,12 @@ def step_shed(init, sound, machines) -> dict:
         "steal: short on block 3, track 15's strike block: 14 is stolen and 15 (struck this block) plays, bit for bit":
             ok_all and s3["steals"] == 1 and s3["words"][3]["PLAN_STEAL"] == 1 << 14
             and s3["out"][15] == s_ctl["out"][15] and all(silent(o) for o in s3["out"][14][4:]),
+        "released first: 14 held since block 1, 15 let go on block 4; short on block 5, 15 (released) is stolen, not "
+        "14 (the oldest, held), which plays bit for bit the control's":
+            ok_all and h_ctl["steals"] == 0 and h5["steals"] == 1 and h5["words"][5]["PLAN_STEAL"] == 1 << 15
+            and h5["words"][5]["RELEASED"] & (1 << 15) and not h5["words"][5]["RELEASED"] & (1 << 14)
+            and loud(h5["out"][15][5]) and h5["out"][15][5][-1] == 0.0 and all(silent(o) for o in h5["out"][15][6:])
+            and h5["out"][14] == h_ctl["out"][14] and loud(h_ctl["out"][15][5]),
     }
     return {"ok": all(checks.values()), "checks": checks, "numbers": n}
 

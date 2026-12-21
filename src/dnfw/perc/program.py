@@ -884,7 +884,8 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     # not fit, stereo width shed first, then the oldest notes (notes/GUARD.md)
     G.plan(p, [SMx2.TYPE_OF[n] for n in SMx2.ENGINED], DSPx.SMP_STATE_DM, DSPx.SMP_STATE_STRIDE,
            SV["on"], G.TRIG_EFF, lambda p, d, k: half(p, d, 148, k), ORDER, VA_TYPE, VAP.layout().cost,
-           L.md.mnm.scratch + RESTS_OFF, MNM_QUIET_BLOCKS, va_steal=True)   # va's OK (2026-12-21): VA notes too
+           L.md.mnm.scratch + RESTS_OFF, MNM_QUIET_BLOCKS, va_steal=True,   # va's OK (2026-12-21): VA notes too
+           off_word=TRIG_WORD + 4)            # the frame's note-offs: released notes are cut first
     p.e(f"JUMP {rings_sw:#x};", "smp.asm's wr_smp, then PING (which restores)")
     p.emit_subs()
     CO.emit(p)                                 # 0.648-t17: the type checks above the FX machine's (perc/cold.py)

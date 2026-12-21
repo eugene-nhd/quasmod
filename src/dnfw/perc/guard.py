@@ -141,7 +141,10 @@ DEMOTES = OWED_L1 + 0x24         # stereo notes the plan faded to mono, cumulati
 STEALS = OWED_L1 + 0x28          # notes the plan stole, cumulative (readout)
 PLAN_LEFT = OWED_L1 + 0x2C       # the shortfall still to shed (_shed's working word)
 PLAN_VAM = OWED_L1 + 0x30        # bit t: voice t a VA voice (counted, quiet or not: the VA runs every VA slot)
-assert PLAN_VAM + 4 <= OWED_AGES
+# 2026-12-21 (Eugene: released notes cut first): bit t: slot t's note has had its note-off (the frame's +36, the AMP's
+# gate off: a trig's LEN run out, a key let go, Elektron's own steal; docs/mute-research.md), cleared by its next note
+RELEASED = OWED_L1 + 0x34
+assert RELEASED + 4 <= OWED_AGES
 
 
 class Kind:
@@ -467,7 +470,8 @@ def _order_t(p, order: int) -> None:
 
 
 def plan(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word: int, frame_type, order: int,
-         va_type: int, va_cost: int, rests: int, quiet_blocks: int, va_steal: bool = False) -> None:
+         va_type: int, va_cost: int, rests: int, quiet_blocks: int, va_steal: bool = False,
+         off_word: int | None = None) -> None:
     """stereo lane (2026-12-21, the guard for quasmod; v0.49's perc_limit before): once a frame, after entry().
     - Each voice's expected cost (the kinds table): a sample voice sounding (its state's ON_WORD) or struck this block
       (TRIG_WORD, the owed notes in it): RESERVE, its bit in ACTIVE and PLAN_SMP; every VA slot (VA_TYPE): PLAN_VA
@@ -477,6 +481,8 @@ def plan(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word:
       ends one in around(), its STEAL_STOP).
     - PLAN_OVER: how far into the frame we are + RESERVE + PLAN_VA - LIMIT, less ST_EXTRA for each stereo slot already
       fading (its R work ends within FADE_BLOCKS). Above 0, _shed.
+    - OFF_WORD (the frame's note-off word, bits 0-15): RELEASED loses this block's new notes, then gains its note-offs
+      (a note's own off may come the block it is struck: it stays released). Without it, RELEASED stays 0.
     FRAME_TYPE(p, d, k2): Rd = slot t's machine type, Rk2 = 2 t. ORDER: the slots newest note first (mnm_ages).
     Clobbers R0-R14, I1, I4."""
     from ..sampler import stereo as ST
@@ -488,6 +494,15 @@ def plan(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word:
     p.iop(9, 8, "AND", 3)
     p.iop(8, 8, "-", 9)
     p.st(STRUCK, 8)
+    if off_word is not None:
+        p.ld(8, RELEASED)                      # a new note: held
+        p.iop(9, 8, "AND", 3)
+        p.iop(8, 8, "-", 9)
+        p.ld(9, off_word)
+        p.iconst(12, 0xFFFF)
+        p.iop(9, 9, "AND", 12)                 # its note-offs
+        p.iop(8, 8, "OR", 9)
+        p.st(RELEASED, 8)
     p.iconst(0, 0)
     for w in (RESERVE, ACTIVE, PLAN_SMP, PLAN_VAM, PLAN_VA, PLAN_NVA, PLAN_DEMOTE, PLAN_STEAL):
         p.st(w, 0)
@@ -576,10 +591,11 @@ def plan(p, smp_types, smp_state: int, smp_stride: int, on_word: int, trig_word:
 
 def _shed(p, order: int, K: dict, va_cost: int | None = None) -> None:
     """PLAN_LEFT (the shortfall) above 0: a. width: the newest stereo notes first (ORDER from its start), a slot held
-    and not fading: its bit in PLAN_DEMOTE, ST_EXTRA off the shortfall; b. then, still short, the oldest notes (ORDER
-    from its end): a sample voice sounding, not struck this block (TRIG_EFF) and holding no stereo slot (a held slot
-    first fades): its bit in PLAN_STEAL, its expected cost off; with VA_COST, a VA voice (PLAN_VAM) not struck this
-    block too (the VA ends it in around(), in place of its render: va's review). Clobbers R0, R4-R9, R11-R13, I4."""
+    and not fading: its bit in PLAN_DEMOTE, ST_EXTRA off the shortfall; b. then, still short, the oldest released notes
+    (RELEASED; ORDER from its end), c. then the oldest notes, held or not: a sample voice sounding, not struck this
+    block (TRIG_EFF), holding no stereo slot (a held slot first fades) and not taken already: its bit in PLAN_STEAL,
+    its expected cost off; with VA_COST, a VA voice (PLAN_VAM) the same way (the VA ends it in around(), in place of
+    its render: va's review). Clobbers R0, R4-R9, R11-R13, I4."""
     from ..sampler import stereo as ST
 
     def take(word, less):
@@ -607,7 +623,7 @@ def _shed(p, order: int, K: dict, va_cost: int | None = None) -> None:
     p.ld(8, ST.STMASK)
     p.ifz(8, "NE", lambda: p.loop(PLAN_I, 16, demote_body))
 
-    def steal_body():
+    def steal_body(released_only):
         def go():
             p.ld(9, PLAN_I)
             p.iconst(12, 1)
@@ -618,7 +634,14 @@ def _shed(p, order: int, K: dict, va_cost: int | None = None) -> None:
             p.lsh(5, 5, -16)
             p.ld(4, ST.STMASK)
             p.iop(5, 5, "OR", 4)
-            p.iop(5, 5, "AND", 6)              # struck this block, or holding a stereo slot: kept
+            p.ld(4, PLAN_STEAL)
+            p.iop(5, 5, "OR", 4)
+            if released_only:
+                p.ld(4, RELEASED)
+                p.iop(4, 4, "AND", 6)
+                p.iop(4, 6, "-", 4)            # its bit if still held
+                p.iop(5, 5, "OR", 4)
+            p.iop(5, 5, "AND", 6)              # struck this block, holding a stereo slot, taken already (b: held): kept
             p.ld(7, PLAN_SMP)
             p.iop(7, 7, "AND", 6)
             p.ifz(7, "NE", lambda: p.ifz(5, "EQ", lambda: take(PLAN_STEAL,
@@ -633,8 +656,9 @@ def _shed(p, order: int, K: dict, va_cost: int | None = None) -> None:
                 p.ifz(7, "NE", lambda: p.ifz(5, "EQ", lambda: take(PLAN_STEAL, va_less)))
         p.ld(8, PLAN_LEFT)
         p.ifz(8, "GT", go)
-    p.ld(8, PLAN_LEFT)
-    p.ifz(8, "GT", lambda: p.loop(PLAN_I, 16, steal_body))
+    for released_only in (True, False):        # b. the released notes, c. any
+        p.ld(8, PLAN_LEFT)
+        p.ifz(8, "GT", lambda r=released_only: p.loop(PLAN_I, 16, lambda: steal_body(r)))
 
 
 def _owe(p, t_word: int, trig: int, owed_key) -> None:
