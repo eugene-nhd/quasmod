@@ -762,6 +762,22 @@ def main(argv=None):
             del sss
             gc.collect()
 
+        if "owed" in steps or "shed" in steps:   # shed alone: the guard's shedding steps only (stereo lane)
+            print("\nstep 3sh (stereo lane, the guard for quasmod): stereo width shed first, then the oldest notes")
+            ssh = step_shed(warm(), sound, machines)
+            results["3sh_shed"] = ssh
+            show(ssh)
+            print("     ", ssh["numbers"])
+            del ssh
+            gc.collect()
+            print("\nstep 3vs (stereo lane, the guard for quasmod; va's review): the plan steals VA notes")
+            svs = step_va_steal(warm(), sound, machines)
+            results["3vs_va_steal"] = svs
+            show(svs)
+            print("     ", svs["numbers"])
+            del svs
+            gc.collect()
+
         if "owed" in steps:
             print("\nstep 3ow (stereo lane, De-Pattern's v1.02..v1.11): owed notes; a late frame keeps LIMIT (F30)")
             sow = step_owed(warm(), sound, machines)
@@ -1239,174 +1255,116 @@ def _emuclk_sites(name: str) -> list[tuple[int, str]]:
 
 
 def step_guard(init, sound, machines, blocks) -> dict:
-    """Two PERC tracks (0: TRX-SD, 1: EFM-SD), both struck on block 1. The runner's EMUCLK does
-    not move, so the guard plays every voice (control run: every block bit-exact, no skip). Then
-    the clock is fed as if the frame were spent before track 1's voice from block FORCE on: its
-    buffer is all zeros there, its voice state is what it was at PERC's entry (kept, not run),
-    the skip counter counts those blocks while the voice is in its note (v0.646: two strikes, then
-    it is stolen and, resting, left out quietly), and track 0 is bit-exact throughout. v0.646: and a
-    sample voice is held to FLOOR_SMP, not FLOOR (an ONESHOT, the clock fed before it)."""
+    """The frame-time guard on quasmod's voices (stereo lane, 2026-12-21, the guard for quasmod: the Machinedrum's PERC
+    voices this step drove went with quasmod 1.0; the same facts on sample voices). ONESHOTs (SAMP 4) on tracks 14 and
+    15, both struck on block 1. The runner's EMUCLK does not move, so the guard plays every voice (control run: no
+    skip). Then the clock is fed as if the frame were spent before track 15's voice from block FORCE on: its buffer is
+    all zeros there, the skip counter counts two strikes in its note (v0.49: left out a second time, it stops until
+    its next note), and track 14 is the control's bit for bit. v0.646: a sample voice is held to its kind's floor
+    (guard.kinds()["SMP"]), v0.29: the newest note plays first, v0.32: the limit from the stock's measured tail."""
     from dnfw.perc import guard as G
     FORCE = 3
-    sd, efm = PM.NAMES.index("TRX-SD"), PM.NAMES.index("EFM-SD")
-    at = _after_emuclk("perc")
-
-    def fb(b):
-        f = base_frame(sound, machines, overrides=perc_words(sd), trigger=b == 1, others={1: 5},
-                       trigger_others=True)
-        for slot, w in perc_words(efm).items():
-            f.param(1, slot, w)
-        return f.to_bytes()
-
-    seen = {"entry": [], "exit": [], "block": [0]}
-
-    def runs(force):
-        seen["entry"].clear()
-        seen["exit"].clear()
-        blk = {"b": -1}
-
-        def at_perc(r):
-            blk["b"] += 1
-            seen["entry"].append([m2.word(r.state, PERC_L.state + 128 + 4 * k) or 0 for k in range(PM.STATE_WORDS)])
-
-        def at_smp(r):
-            if len(seen["exit"]) < len(seen["entry"]):
-                seen["exit"].append([m2.word(r.state, PERC_L.state + 128 + 4 * k) or 0 for k in range(PM.STATE_WORDS)])
-
-        def feed(r):
-            t = m2.word(r.state, PERC_L.C["t"]) or 0
-            if force and t == 1 and blk["b"] >= FORCE:
-                mark0 = m2.word(r.state, G.MARK0) or 0
-                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((mark0 + 0x10000000) & 0xFFFFFFFF)
-        return run_blocks(init, fb, blocks, extra_hooks={dsp.PERC_SW: at_perc, dsp.SMP_SW: at_smp, at[0]: feed})
-
-    ctl = runs(False)
-    ctl_skips = m2.word(ctl["state"].state, G.SKIPS) if ctl["ok"] else None
-    ctl_exact = perc_exact(ctl) if ctl["ok"] else None
-    fr = runs(True)
-    skips = m2.word(fr["state"].state, G.SKIPS) if fr["ok"] else None
-    t1 = [blk.get(1, {}).get("out", []) for blk in fr["perc"]] if fr["ok"] else []
-    t0_bad = sum(blk[0]["out_mismatches"] + blk[0]["state_mismatches"] for blk in fr["perc"] if 0 in blk) if fr["ok"] else -1
-    t1_early_bad = sum(blk[1]["out_mismatches"] + blk[1]["state_mismatches"]
-                       for b, blk in enumerate(fr["perc"]) if b < FORCE and 1 in blk) if fr["ok"] else -1
-    kept = fr["ok"] and all(seen["entry"][b] == seen["exit"][b] for b in range(FORCE, len(seen["exit"])))
-    n = {"emuclk_reads": [hex(x) for x in at], "control_skips": ctl_skips, "control_exact": ctl_exact,
-         "forced_skips": skips, "track1_peaks": [V.peak(o) if o else None for o in t1]}
-    checks = {
-        "the guard reads the clock twice a voice (before, after)": len(at) == 2,
-        "control: with the clock still, no voice is skipped and every voice is bit-exact":
-            ctl["ok"] and ctl_skips == 0 and ctl_exact[0] > 0 and ctl_exact[1:] == (0, 0),
-        "fed past the limit: track 1 is silent from that block (its buffer all zeros)":
-            fr["ok"] and len(t1) == blocks and all(all(x == 0.0 for x in t1[b]) for b in range(FORCE, blocks))
-            and max(V.peak(t1[b]) for b in range(FORCE)) > 0.0,   # (it sounded before)
-        "... its voice state kept as it was (not run)": kept,
-        # v0.646: counted while the voice is in its note: STEAL_STRIKES blocks, and then it is stolen
-        # (it rests until its next note) and, resting, left out quietly. v0.27..v0.645 counted it every
-        # block, playing or not: the owner's DSP OVERLOAD that stayed up
-        "... the skips counted while it is in its note (two strikes, then stolen), not while it rests":
-            skips == min(blocks - FORCE, PP.STEAL_STRIKES),
-        "... and track 0, and track 1 before it, bit-exact to the model": t0_bad == 0 and t1_early_bad == 0,
-    }
-    # v0.646 (the owner, 2026-11-28: "Voices tend to drop out quite often"): a sample voice is held to
-    # FLOOR_SMP (30,000 cycles: what it costs, about 20,000, x 1.5), not FLOOR. An ONESHOT (SAMP 4) on
-    # track 15, struck on block 1; from block 2 the clock is fed as if LEFT cycles of the frame were left
-    # before its voice (its measured cost is 0 here: the clock is fed again after it). LEFT 45,000, between
-    # FLOOR_SMP and FLOOR: it plays on, block for block as with the clock still (v0.49..v0.645: left out in
-    # block 2, stopped in block 3). LEFT 20,000, under FLOOR_SMP: left out in block 2, stopped in block 3
-    # (left out a second time in its note), two skips counted, and then, stopped, left out quietly
     one = SM.TYPE_OF["ONESHOT"]
+    floor = G.kinds()["SMP"].floor
     sites = _emuclk_sites("smp")
     s_before = [a for a, nxt in sites if nxt == f"DM({G.START:#x}) = R8;"]
     s_after = [a for a, nxt in sites if nxt == f"R9 = DM({G.START:#x});"]
 
-    def sb(b):
-        f = base_frame(sound, machines, t0=0, trigger=False, others={15: one})
-        for slot, w in smp_words({SM.SAMP_REC: 4}).items():
-            f.param(15, slot, w)
-        if b == 1:
-            f.trigger(15)
-        return f.to_bytes()
+    def frames(strikes):
+        def fb(b):
+            f = base_frame(sound, machines, t0=0, trigger=False, others={t: one for t in strikes})
+            for t, at_b in strikes.items():
+                for slot, w in smp_words({SM.SAMP_REC: 4}).items():
+                    f.param(t, slot, w)
+                if b == at_b:
+                    f.trigger(t)
+            return f.to_bytes()
+        return fb
 
-    def fed_smp(left):
-        bb = {"b": -1, "lim": []}
+    def fed(fb, n_blocks, when, left_of):
+        """the clock fed before a sample voice WHEN(block, track, voices so far this block) says, as if LEFT_OF(LIMIT)
+        cycles of the frame were left; after it, as if it cost nothing"""
+        bb = {"b": -1, "n": 0, "lim": [], "fed": False}
 
         def s_entry(r):
             bb["b"] += 1
+            bb["n"] = 0
 
         def s_before_h(r):
-            if (m2.word(r.state, SMP_L.C["t"]) or 0) == 15 and bb["b"] >= 2:
+            t = m2.word(r.state, SMP_L.C["t"]) or 0
+            bb["fed"] = when(bb["b"], t, bb["n"])
+            bb["n"] += 1
+            if bb["fed"]:
                 mark0 = m2.word(r.state, G.MARK0) or 0
                 lim = m2.word(r.state, G.LIMIT) or 0
                 bb["lim"].append(lim)
-                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((mark0 + lim - left) & 0xFFFFFFFF)
+                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((mark0 + lim - left_of(lim)) & 0xFFFFFFFF)
 
         def s_after_h(r):
-            if (m2.word(r.state, SMP_L.C["t"]) or 0) == 15 and bb["b"] >= 2:
+            if bb["fed"]:
                 r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const(m2.word(r.state, G.START) or 0)
-        rr = run_blocks(init, sb, 6, extra_hooks={dsp.PERC_SW: s_entry, s_before[0]: s_before_h,
-                                                  s_after[0]: s_after_h})
+        rr = run_blocks(init, fb, n_blocks, extra_hooks={dsp.PERC_SW: s_entry, s_before[0]: s_before_h,
+                                                         s_after[0]: s_after_h})
         rr["skips"] = m2.word(rr["state"].state, G.SKIPS) if rr["ok"] else None
         rr["lim"] = bb["lim"]
         rr.pop("state", None)
         return rr
-    s_still = run_blocks(init, sb, 6)
-    s_still.pop("state", None)
-    s_mid, s_low = fed_smp(45_000), fed_smp(20_000)
-    assert G.FLOOR_SMP < 45_000 < G.FLOOR and 20_000 < G.FLOOR_SMP
 
-    def s_out(rr):
-        return [blk.get(15, {}).get("out", []) for blk in rr["smp"]] if rr["ok"] else []
-    o_still, o_mid, o_low = s_out(s_still), s_out(s_mid), s_out(s_low)
+    def outs(rr, t):
+        return [blk.get(t, {}).get("out", []) for blk in rr["smp"]] if rr["ok"] else []
+    silent = lambda o: bool(o) and all(x == 0.0 for x in o)                 # noqa: E731
+    two = frames({14: 1, 15: 1})
+    ctl = fed(two, blocks, lambda b, t, k: False, lambda lim: 0)
+    fr = fed(two, blocks, lambda b, t, k: t == 15 and b >= FORCE, lambda lim: -0x1000000)
+    c14, c15, f14, f15 = outs(ctl, 14), outs(ctl, 15), outs(fr, 14), outs(fr, 15)
+    n = {"guard_reads": [hex(a) for a in s_before + s_after], "control_skips": ctl["skips"], "forced_skips": fr["skips"],
+         "track15_peaks": [round(V.peak(o), 4) if o else None for o in f15]}
+    checks = {
+        "the sample voice's guard reads the clock before and after it (one site each)":
+            len(s_before) == 1 and len(s_after) == 1,
+        "control: with the clock still, no voice is skipped, both sound": ctl["ok"] and ctl["skips"] == 0
+            and len(c15) == blocks and V.peak(c14[-1]) > 0.0 and V.peak(c15[-1]) > 0.0,
+        "fed past the limit: track 15 silent from that block, sounding before": fr["ok"] and len(f15) == blocks
+            and all(silent(f15[b]) for b in range(FORCE, blocks)) and f15[:FORCE] == c15[:FORCE]
+            and max(V.peak(o) for o in f15[:FORCE]) > 0.0,
+        "... two skips counted (left out twice in its note, it stops), and track 14 the control's bit for bit":
+            fr["skips"] == 2 and f14 == c14,
+    }
+    # v0.646 (the owner, 2026-11-28: "Voices tend to drop out quite often"): a sample voice is held to its kind's floor
+    # (30,000 cycles: what it costs, about 20,000, x 1.5). An ONESHOT on track 15, struck on block 1; from block 2 the
+    # clock fed as if LEFT cycles were left before its voice. LEFT 45,000, over the floor: it plays on, block for block
+    # as with the clock still. LEFT 20,000, under it: left out in block 2, stopped in block 3, two skips, silent after
+    solo = frames({15: 1})
+    s_still = fed(solo, 6, lambda b, t, k: False, lambda lim: 0)
+    s_mid = fed(solo, 6, lambda b, t, k: t == 15 and b >= 2, lambda lim: 45_000)
+    s_low = fed(solo, 6, lambda b, t, k: t == 15 and b >= 2, lambda lim: 20_000)
+    assert 20_000 < floor < 45_000
+    o_still, o_mid, o_low = outs(s_still, 15), outs(s_mid, 15), outs(s_low, 15)
     pk = [V.peak(o) if o else 0.0 for o in o_still]
-    n["smp_floor"] = {"guard_reads": [hex(a) for a in s_before + s_after], "limit": sorted(set(s_mid["lim"])),
-                      "skips_45k": s_mid["skips"], "skips_20k": s_low["skips"], "peaks_still": [round(x, 4) for x in pk],
-                      "peaks_20k": [round(V.peak(o), 4) if o else 0.0 for o in o_low]}
-    checks["v0.646: the sample voice's guard reads the clock before and after it (one site each)"] = (
-        len(s_before) == 1 and len(s_after) == 1)
-    checks["v0.646: an ONESHOT with 45,000 cycles left (under FLOOR, over FLOOR_SMP) plays on, block for "
-           "block as with the clock still, none left out"] = (
+    n["smp_floor"] = {"floor": floor, "limit": sorted(set(s_mid["lim"])), "skips_45k": s_mid["skips"],
+                      "skips_20k": s_low["skips"], "peaks_still": [round(x, 4) for x in pk]}
+    checks[f"v0.646: an ONESHOT with 45,000 cycles left (over its floor {floor}) plays on, block for block as with the "
+           "clock still, none left out"] = (
         s_still["ok"] and s_mid["ok"] and len(o_still) == 6 and o_mid == o_still and max(pk[2:]) > 1e-5
         and s_mid["skips"] == 0 and bool(s_mid["lim"]) and min(s_mid["lim"]) > 45_000)
-    checks["v0.646: ... with 20,000 left (under FLOOR_SMP): left out, stopped at its second, two skips "
-           "counted, silent after"] = (
+    checks["v0.646: ... with 20,000 left (under its floor): left out, stopped at its second, two skips counted, silent "
+           "after"] = (
         s_low["ok"] and len(o_low) == 6 and o_low[:2] == o_still[:2]
-        and all(all(x == 0.0 for x in o) for o in o_low[2:]) and s_low["skips"] == 2)
-    # v0.29: the voices newest first. TRX-SD on slots 0, 1, 2, each struck in turn (blocks 1,
-    # 3, 5: dynamic allocation), the clock fed so that only the first voice a block fits:
-    # that one is always the newest note, the older ones skipped (before, slot 0 kept it)
-    def ob(b):
-        f = base_frame(sound, machines, overrides=perc_words(sd), trigger=b == 1, others={1: 5, 2: 5})
-        for t in (1, 2):
-            for slot, w in perc_words(sd).items():
-                f.param(t, slot, w)
-            if b == 1 + 2 * t:
-                f.trigger(t)
-        return f.to_bytes()
-    ran = {"n": 0}
-
-    def o_entry(r):
-        ran["n"] = 0
-
-    def o_feed(r):
-        if ran["n"] >= 1:
-            mark0 = m2.word(r.state, G.MARK0) or 0
-            r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const((mark0 + 0x10000000) & 0xFFFFFFFF)
-        ran["n"] += 1
-    orr = run_blocks(init, ob, 7, extra_hooks={dsp.PERC_SW: o_entry, at[0]: o_feed})
+        and all(silent(o) for o in o_low[2:]) and s_low["skips"] == 2)
+    # v0.29: the voices newest first. ONESHOTs on tracks 13, 14, 15 struck in turn (blocks 1, 3, 5), the clock fed so
+    # that only the first sample voice of a block fits: that one is always the newest note, the older ones left out
+    order = fed(frames({13: 1, 14: 3, 15: 5}), 7, lambda b, t, k: k >= 1, lambda lim: -0x1000000)
 
     def opk(b, t):
-        return V.peak(orr["perc"][b][t]["out"]) if orr["ok"] and t in orr["perc"][b] else 0.0
-    n["order_peaks"] = [[round(opk(b, t), 3) for t in range(3)] for b in range(7)]
-    checks["v0.29: newest first: with time for one voice a block, the newest note plays and the older are skipped"] = (
-        orr["ok"] and opk(2, 0) > 0.005 and opk(4, 1) > 0.005 and opk(4, 0) == 0.0   # (a hit is heard
-        and opk(6, 2) > 0.005 and opk(6, 0) == 0.0 and opk(6, 1) == 0.0)            # from the next block)
-    orr.pop("state", None)
-    for r in (ctl, fr):
-        r.pop("state", None)
-    # v0.32: the limit from the stock's measured tail (guard.tail_limit). Each block, before
-    # PERC's entry, the clock's words are set as a 666,667-cycle frame would leave them (the
-    # last MARK0 a frame back) and idle_load's AFTER moved on by our time (100,000) plus a
-    # tail TAIL; LIMIT is read at the sample machines' entry, after PERC's
+        o = outs(order, t)
+        return V.peak(o[b]) if order["ok"] and o and o[b] else 0.0
+    n["order_peaks"] = [[round(opk(b, t), 3) for t in (13, 14, 15)] for b in range(7)]
+    checks["v0.29: newest first: with time for one voice a block, the newest note plays and the older are left out"] = (
+        order["ok"] and opk(2, 13) > 0.005 and opk(4, 14) > 0.005 and opk(4, 13) == 0.0
+        and opk(6, 15) > 0.005 and opk(6, 13) == 0.0 and opk(6, 14) == 0.0)
+    # v0.32: the limit from the stock's measured tail (guard.tail_limit). Each block, before the front door, the
+    # clock's words are set as a 666,667-cycle frame would leave them (the last MARK0 a frame back) and idle_load's
+    # AFTER moved on by our time (100,000) plus a tail TAIL; LIMIT is read at the sample machines' entry
     P = 666_667
 
     def limit_of(tail_d, ours=100_000):
@@ -1419,8 +1377,8 @@ def step_guard(init, sound, machines, blocks) -> dict:
                 pa = m2.word(r.state, G.PREV_AFTER) or 0
                 m2.poke(r.state, G.AFTER, (pa + ours + tail_d) & 0xFFFFFFFF)
         got = []
-        rr = run_blocks(init, fb, 3, extra_hooks={dsp.PERC_SW: at_perc,
-                                                  dsp.SMP_SW: lambda r: got.append(m2.word(r.state, G.LIMIT) or 0)})
+        rr = run_blocks(init, solo, 3, extra_hooks={dsp.PERC_SW: at_perc,
+                                                    dsp.SMP_SW: lambda r: got.append(m2.word(r.state, G.LIMIT) or 0)})
         rr.pop("state", None)
         return got
 
@@ -1507,6 +1465,200 @@ def step_guardq(init, sound, machines) -> dict:
         "guard: the 4 slots released at block 3: the limit 4 ST_EXTRA higher that block (not held for seconds)":
             g_rel == model(rel) and g_rel[3] - g_rel[2] >= 4 * X - 1000,
         "guard: no slot (the control): the tail alone, as before": g_ctl == model(ctl),
+    }
+    return {"ok": all(checks.values()), "checks": checks, "numbers": n}
+
+
+def step_shed(init, sound, machines) -> dict:
+    """stereo lane (2026-12-21, the guard for quasmod, notes/GUARD.md steps 2b and 3; Eugene: "when time runs short,
+    stereo width first; then drop the oldest notes, the newest always plays"). The runner's clock stands still, so the
+    plan's reading of the clock (perc.asm's `R8 = EMUCLK` before `R9 = DM(MARK0)`) is fed on the FORCED blocks: the
+    voices start LIMIT - RESERVE - PLAN_VA + 1,000 into the frame, a shortfall of 1,000 cycles.
+    - width: KICK as a stereo sample, R = -L/2, on track 0 (it holds a slot). Short on block D: the plan marks it
+      (PLAN_DEMOTE), it fades to the mix over FADE_BLOCKS and its slot is freed (ANY 0, DEMOTES 1, nothing fading).
+      Once the slot is given back, track 0 is the note set MONO from its start (the mix through the mono chain),
+      within 2^-12. (2026-12-21: it is not, O-24: after a slot is freed mid-note the stock chain's output departs
+      from the mix, the right side most; the voice's own block is the mix, the model, test_stereo_fade. The numbers
+      (clicks: departures, the jump measures, samples) are printed for that work; a raw sample-step bound could not
+      tell an instant switch from the fade: the KICK at rate 0.5 alternates sample to sample.)
+    - steal: ONESHOTs on tracks 14 (struck on block 1) and 15 (block 3), mono. Short on block 5: the plan steals 14,
+      the oldest (STEALS 1): its block 5 fades to 0 at its last sample, then silence; track 15 bit for bit the
+      control's (not short). Short on block 3, track 15's own strike block: 14 is stolen, 15 (struck this block)
+      plays, bit for bit."""
+    from dnfw.perc import guard as G
+    ONE = SM.TYPE_OF["ONESHOT"]
+    plan_at = [a for a, nxt in _emuclk_sites("perc") if nxt == f"R9 = DM({G.MARK0:#x});"]
+    assert len(plan_at) == 1, plan_at
+    kpcm = [max(-32767, min(32767, round(x * 32767))) for x in SL.test_samples()[0]]
+    rpcm = [-(x // 2) for x in kpcm]
+    rate_w = struct.unpack("<I", struct.pack("<f", SL.test_rates()[0]))[0]
+    at = dsp.SMP_POOL_DDR + 0x100000
+    D, NB = 4, 16
+
+    def fl(w):
+        return struct.unpack("<f", struct.pack("<I", w & 0xFFFFFFFF))[0]
+
+    def short_hook(bb, forced):
+        def h(r):
+            if bb["b"] in forced:
+                w = lambda a: m2.word(r.state, a) or 0                       # noqa: E731
+                now = w(G.MARK0) + w(G.LIMIT) - w(G.RESERVE) - w(G.PLAN_VA) + 1000
+                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const(now & 0xFFFFFFFF)
+        return h
+
+    def width(words, fmt, forced=(), instant=False, mono_set=False):
+        bb = {"b": -1}
+        tb, anys = [], []
+
+        def entry(r):
+            bb["b"] += 1
+            if bb["b"] == 0:
+                for k, w_ in enumerate(words):
+                    m2.poke(r.state, at + 4 * k, w_)
+                m2.poke(r.state, ST.CUT_AGE, ST.CUT_QUIET)       # as step_stereo: no voice cut lately
+            for k, w_ in enumerate((at, len(kpcm), rate_w, fmt)):
+                m2.poke(r.state, dsp.SMP_POOL_DDR + 8 + 4 * k, w_)
+
+        def at_smp(r):
+            if instant and bb["b"] == D:                       # the negative control: the mix in one block
+                m2.poke(r.state, ST.FADE, 2)
+                m2.poke(r.state, ST.FADEMASK, 1)
+                m2.poke(r.state, ST.FADEN, 1)
+
+        def after_sum(r):
+            anys.append(m2.word(r.state, ST.ANY) or 0)
+            tb.append([fl(m2.word(r.state, ST.TRACK_BUF + 4 * i) or 0) for i in range(64)])
+
+        def fb(b):
+            ov = smp_words()
+            if mono_set:                                                   # FUNC + D's MONO: no slot, the mix
+                ov[SM.ST_SLOT] = SM.ST_MONO_VALUE
+            f = base_frame(sound, machines, t0=ONE, overrides=ov, trigger=b == 1)   # as step_stereo: SAMP 1, LEV
+            f.header(FR.FILTER, 0, FR.FILTER_TO_DSP[0])
+            return f.to_bytes()
+        rr = run_blocks(init, fb, NB, extra_hooks={dsp.PERC_SW: entry, dsp.SMP_SW: at_smp, ST.SUM_POST_SITE + 3: after_sum,
+                                                   plan_at[0]: short_hook(bb, forced)})
+        st_ = rr.pop("state", None)
+        if st_ is not None:
+            w = lambda a: m2.word(st_.state, a) or 0                       # noqa: E731
+            rr["end"] = {"DEMOTES": w(G.DEMOTES), "FADEN": w(ST.FADEN), "FADEMASK": w(ST.FADEMASK),
+                         "STMASK": w(ST.STMASK), "FADE0": w(ST.FADE)}
+        rr["tb"], rr["anys"] = tb, anys
+
+        def steps(lo):
+            seq = [x for blk in tb for x in blk[lo:lo + 32]]
+            return max((abs(b_ - a_) for a_, b_ in zip(seq[1:], seq[2:])), default=0.0)
+        rr["step"] = max(steps(0), steps(32))
+        return rr
+
+    st2 = lambda lp, rp: [(a & 0xFFFF) | (b & 0xFFFF) << 16 for a, b in zip(lp, rp)]   # noqa: E731
+    mix = [(a + b) // 2 for a, b in zip(kpcm, rpcm)]
+    mono = lambda pcm: [(pcm[k] & 0xFFFF) | (pcm[k + 1] & 0xFFFF) << 16 for k in range(0, len(pcm) - 1, 2)]   # noqa: E731
+    keep = width(st2(kpcm, rpcm), SM.FMT_I16S)
+    shed = width(st2(kpcm, rpcm), SM.FMT_I16S, forced={D})
+    instant = width(st2(kpcm, rpcm), SM.FMT_I16S, instant=True)
+    mixed = width(mono(mix), SM.FMT_I16)
+    monoset = width(st2(kpcm, rpcm), SM.FMT_I16S, mono_set=True)
+    bound = 1.1 * max(keep["step"], mixed["step"])
+
+    def click(run):
+        """the largest jump of RUN's departure from the kept note (d = run - keep) beyond the natural change of the
+        mix's departure (e = mix - keep), sample to sample, either side: a fade moves d by about e/256 a sample, a
+        switch by e at once"""
+        out, at = 0.0, None
+        for lo in (0, 32):
+            sq = lambda r: [x for blk in r["tb"] for x in blk[lo:lo + 32]]    # noqa: E731
+            k_, r_, m_ = sq(keep), sq(run), sq(mixed)
+            d = [a - b for a, b in zip(r_, k_)]
+            e = [a - b for a, b in zip(m_, k_)]
+            for n_ in range(2, min(len(d), len(e))):
+                c = abs(d[n_] - d[n_ - 1]) - abs(e[n_] - e[n_ - 1])
+                if c > out:
+                    out, at = c, {"side": "LR"[lo // 32], "block": n_ // 32, "i": n_ % 32,
+                                  "run": r_[n_ - 2:n_ + 2], "keep": k_[n_ - 2:n_ + 2], "mix": m_[n_ - 2:n_ + 2]}
+        click.at[run is instant] = at
+        return out
+    click.at = {}
+    edge = max((abs(a - b) for lo in (0, 32)
+                for a, b in zip([x for blk in mixed["tb"] for x in blk[lo:lo + 32]],
+                                [x for blk in keep["tb"] for x in blk[lo:lo + 32]])), default=0.0) / 64
+
+    def steal(forced):
+        bb = {"b": -1}
+        got = []
+
+        def entry(r):
+            bb["b"] += 1
+
+        def at_smp(r):
+            got.append({k: m2.word(r.state, getattr(G, k)) or 0 for k in ("PLAN_OVER", "PLAN_STEAL", "PLAN_DEMOTE")})
+
+        def fb(b):
+            f = base_frame(sound, machines, t0=0, trigger=False, others={14: ONE, 15: ONE})
+            for t_ in (14, 15):
+                for slot, w_ in smp_words({SM.SAMP_REC: 4}).items():
+                    f.param(t_, slot, w_)
+            if b == 1:
+                f.trigger(14)
+            if b == 3:
+                f.trigger(15)
+            return f.to_bytes()
+        rr = run_blocks(init, fb, 9, extra_hooks={dsp.PERC_SW: entry, dsp.SMP_SW: at_smp,
+                                                  plan_at[0]: short_hook(bb, set(forced))})
+        st_ = rr.pop("state", None)
+        rr["steals"] = (m2.word(st_.state, G.STEALS) or 0) if st_ is not None else None
+        rr["words"] = got
+        rr["out"] = {t_: [blk.get(t_, {}).get("out", []) for blk in rr["smp"]] for t_ in (14, 15)} if rr["ok"] else {}
+        return rr
+    s_ctl, s5, s3 = steal(()), steal({5}), steal({3})
+    loud = lambda o: bool(o) and max(abs(x) for x in o) > 0.0               # noqa: E731
+    silent = lambda o: bool(o) and all(x == 0.0 for x in o)                 # noqa: E731
+    ok_all = all(r["ok"] for r in (keep, shed, instant, mixed, s_ctl, s5, s3))
+    def after_free(run, first):
+        return max((abs(a - b) for x, y in zip(run["tb"][first:], monoset["tb"][first:]) for a, b in zip(x, y)),
+                   default=1.0)
+    after = {"shed": after_free(shed, 13), "instant": after_free(instant, 6)} if ok_all and monoset["ok"] else {}
+    after_free_ok = bool(after) and max(after.values()) <= 2.0 ** -12
+    clicks = {"after_free_vs_monoset": after, "shed": click(shed), "instant": click(instant), "edge": edge,
+              "at": {"shed": click.at.get(False), "instant": click.at.get(True)}} if ok_all else {}
+    if monoset["ok"] and mixed["ok"]:
+        dev = [(abs(a - b), bk, i) for bk, (x, y) in enumerate(zip(monoset["tb"], mixed["tb"]))
+               for i, (a, b) in enumerate(zip(x, y))]
+        clicks["monoset_vs_mix"] = max(dev)
+        clicks["samples"] = {nm: {bk: [round(x, 4) for x in rn["tb"][bk][0:6] + rn["tb"][bk][32:38]] for bk in (4, 5, 6, 10, 15)}
+                             for nm, rn in (("instant", instant), ("mixed", mixed), ("keep", keep), ("monoset", monoset))}
+        for nm, rn in (("shed", shed), ("instant", instant)):
+            if rn["ok"]:
+                clicks[nm + "_vs_mix_by_block"] = [
+                    (round(max(abs(a - b) for a, b in zip(x[:32], y[:32])), 4),
+                     round(max(abs(a - b) for a, b in zip(x[32:], y[32:])), 4))
+                    for x, y in zip(rn["tb"], mixed["tb"])]
+    n = {"steps": {"keep": keep["step"], "mix": mixed["step"], "shed": shed["step"], "instant": instant["step"],
+                   "bound": bound}, "clicks": clicks,
+         "anys": {"keep": keep["anys"], "shed": shed["anys"], "instant": instant["anys"]},
+         "end": {"keep": keep.get("end"), "shed": shed.get("end")},
+         "steal_words": {"5": s5["words"][4:7] if ok_all else None, "3": s3["words"][2:5] if ok_all else None},
+         "steals": {"ctl": s_ctl["steals"], "5": s5["steals"], "3": s3["steals"]}}
+    o14, o15 = (s5["out"].get(14, []), s5["out"].get(15, [])) if ok_all else ([], [])
+    checks = {
+        "shed (guard for quasmod): every run completes": ok_all,
+        "width: not short, the stereo note keeps its slot to the end (the control)":
+            ok_all and keep["anys"][-1] == 1 and keep["end"]["DEMOTES"] == 0,
+        "width: short on block 4, the stereo note fades to its mix and gives its slot back (ANY 0, DEMOTES 1, no fade "
+        "left)": ok_all and shed["anys"][D] == 1 and shed["anys"][-1] == 0 and shed["end"]["DEMOTES"] == 1
+            and shed["end"]["FADEN"] == 0 and shed["end"]["FADEMASK"] == 0 and shed["end"]["STMASK"] == 0,
+        "width: once the slot is given back (block 12; the instant control's block 5), track 0's buffers are the note "
+        "set MONO from its start (FUNC + D: the mix through the mono chain), within 2^-12, every block after (O-24)":
+            ok_all and monoset["ok"] and after_free_ok,
+        "steal: not short, both notes play to the end (the control)": ok_all and s_ctl["steals"] == 0
+            and loud(s_ctl["out"][14][8]) and loud(s_ctl["out"][15][8]),
+        "steal: short on block 5, the oldest note (track 14) is stolen: its block fades to 0, then silence; track 15 "
+        "bit for bit the control's": ok_all and s5["steals"] == 1 and s5["words"][5]["PLAN_STEAL"] == 1 << 14
+            and loud(o14[5]) and o14[5][-1] == 0.0 and all(silent(o) for o in o14[6:])
+            and o15 == s_ctl["out"][15],
+        "steal: short on block 3, track 15's strike block: 14 is stolen and 15 (struck this block) plays, bit for bit":
+            ok_all and s3["steals"] == 1 and s3["words"][3]["PLAN_STEAL"] == 1 << 14
+            and s3["out"][15] == s_ctl["out"][15] and all(silent(o) for o in s3["out"][14][4:]),
     }
     return {"ok": all(checks.values()), "checks": checks, "numbers": n}
 
@@ -1618,6 +1770,92 @@ def step_owed(init, sound, machines, blocks: int = 13) -> dict:
             and (w[4]["SPARE"] ^ 0x80000000) - 0x80000000 < 0,
         "F30 control: a frame of 700,000 (inside 0.9..1.1) sets PERIOD and moves LIMIT":
             ok and len(w) > 7 and w[7]["PERIOD"] == 700_000 and w[7]["LIMIT"] != w[6]["LIMIT"],
+    }
+    return {"ok": all(checks.values()), "checks": checks, "numbers": n}
+
+
+def step_va_steal(init, sound, machines, blocks: int = 8) -> dict:
+    """stereo lane (2026-12-21, the guard for quasmod, step 3, va's review): the plan steals VA notes inside around(), in
+    place of the voice's prep: off() ends it, its buffer zeroed, no note owed. VA voices (DEP 0) on tracks 1, 2, 3.
+    - pair: all three struck on block 1; PLAN_STEAL's bit 2 set on block S (as the plan would, after it ran): track 2
+      ends (its block S zeroed; off() clears its MAGIC, so its slot starts clean, gate 0, from S + 1; STEALS 1, nothing
+      owed) and tracks 1 and 3, which now pair with each other, are the
+      control's bit for bit every block (va: "A pairs with C and A's sound is unchanged").
+    - plan: struck on blocks 1, 2, 3 in turn; the plan's clock fed short by 1,000 cycles on block 5: the oldest, track
+      1, is stolen (PLAN_STEAL bit 1 alone), tracks 2 and 3 the control's bit for bit."""
+    from dnfw.perc import guard as G
+    from dnfw.va import bench as VAB, machines as FSx           # noqa: PLC0415
+    S, TR = 3, (1, 2, 3)
+    ws = VAB.words(DEP=0)
+    plan_at = [a for a, nxt in _emuclk_sites("perc") if nxt == f"R9 = DM({G.MARK0:#x});"]
+    assert len(plan_at) == 1, plan_at
+    gate_at = {t: VA_L.slot(t) + 4 * VAP.SW["gate"] for t in TR}
+
+    def frames(strike):
+        def fb(b):
+            f = base_frame(sound, machines, t0=0, trigger=False, others={t: FSx.TYPE for t in TR})
+            on = 0
+            for t in TR:
+                f.header(FR.NOTE, t, (48 + 4 * t) << 8)
+                for c, v in ws.items():
+                    f.param(t, FSx.SLOTS[c][1], v)
+                if strike[t] == b:
+                    on |= 1 << t
+            if on:
+                f.put(34, on)
+            return f.to_bytes()
+        return fb
+
+    def run(strike, poke_at=None, short_at=None):
+        bb = {"b": -1, "words": []}
+
+        def entry(r):
+            bb["b"] += 1
+
+        def at_smp(r):
+            if poke_at is not None and bb["b"] == poke_at:
+                m2.poke(r.state, G.PLAN_STEAL, 1 << 2)
+
+        def short(r):
+            if bb["b"] == short_at:
+                w = lambda a: m2.word(r.state, a) or 0                       # noqa: E731
+                now = w(G.MARK0) + w(G.LIMIT) - w(G.RESERVE) - w(G.PLAN_VA) + 1000
+                r.state.uregs[fx.UREG_CODES["R8"]] = fx.Const(now & 0xFFFFFFFF)
+
+        def after(r):
+            bb["words"].append({"gate": {t: m2.word(r.state, a) or 0 for t, a in gate_at.items()},
+                                "steal": m2.word(r.state, G.PLAN_STEAL) or 0, "owed": m2.word(r.state, G.OWED) or 0})
+        rr = run_blocks(init, frames(strike), blocks, extra_hooks={dsp.PERC_SW: entry, dsp.SMP_SW: at_smp,
+                                                                   dsp.PING_SW: after, plan_at[0]: short})
+        st_ = rr.pop("state", None)
+        rr["steals"] = (m2.word(st_.state, G.STEALS) or 0) if st_ is not None else None
+        rr["words"] = bb["words"]
+        rr["out"] = {t: [blk.get(t, {}).get("out", []) for blk in rr.get("va", [])] for t in TR} if rr["ok"] else {}
+        return rr
+    together = {1: 1, 2: 1, 3: 1}
+    ctl, pair = run(together), run(together, poke_at=S)
+    turns = {1: 1, 2: 2, 3: 3}
+    ctl2, planned = run(turns), run(turns, short_at=5)
+    ok = all(r["ok"] for r in (ctl, pair, ctl2, planned))
+    g = lambda r, t: [w["gate"][t] for w in r["words"]]                     # noqa: E731
+    n = {"steals": {"ctl": ctl["steals"], "pair": pair["steals"], "ctl2": ctl2["steals"], "planned": planned["steals"]},
+         "gate2": {"ctl": g(ctl, 2) if ok else None, "pair": g(pair, 2) if ok else None},
+         "gate1_planned": g(planned, 1) if ok else None,
+         "plan_steal": [w["steal"] for w in planned["words"]] if ok else None}
+    checks = {
+        "va steal: every run completes": ok,
+        "va steal: the controls steal nothing, every voice's gate up to the end":
+            ok and ctl["steals"] == 0 and ctl2["steals"] == 0 and all(g(ctl, t)[-1] for t in TR),
+        "va steal: track 2 stolen on block 3: its block zeroed, its gate 0 from the next (off(): MAGIC cleared, the slot "
+        "starts clean), STEALS 1, nothing owed":
+            ok and pair["steals"] == 1 and g(pair, 2)[:S + 1] == g(ctl, 2)[:S + 1] and not any(g(pair, 2)[S + 1:])
+            and not any(pair["out"][2][S]) and all(w["owed"] == 0 for w in pair["words"]),
+        "va steal: ... tracks 1 and 3 (paired with each other now) the control's bit for bit every block":
+            ok and pair["out"][1] == ctl["out"][1] and pair["out"][3] == ctl["out"][3],
+        "va steal (the plan): short on block 5, the oldest VA note (track 1) is stolen alone; 2 and 3 the control's":
+            ok and planned["steals"] == 1 and planned["words"][5]["steal"] == 1 << 1 and not any(g(planned, 1)[6:])
+            and not any(planned["out"][1][5])
+            and planned["out"][2] == ctl2["out"][2] and planned["out"][3] == ctl2["out"][3],
     }
     return {"ok": all(checks.values()), "checks": checks, "numbers": n}
 

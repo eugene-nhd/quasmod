@@ -426,7 +426,7 @@ def run(init, sound, machines, name, blocks, timed, counts):
                                                            ("limit", G.LIMIT), ("tail", G.TAIL),
                                                            ("mfx_entry", G.MFX_ENTRY), ("mfx_rel", G.MFX_REL),
                                                            ("skipmask", G.SKIPMASK), ("struck", G.STRUCK),
-                                                           ("reserve", G.RESERVE), ("limit_perc", G.LIMIT_PERC),
+                                                           ("reserve", G.RESERVE), ("plan_over", G.PLAN_OVER),
                                                            ("cost_smp0", G.COST_SMP))}
             mark = (w["mark"] - base()) & 0xFFFFFFFF if timed else 0
             if timed:
@@ -437,7 +437,7 @@ def run(init, sound, machines, name, blocks, timed, counts):
                          # v0.645 (the owner's persistent DSP OVERLOAD): the guard's bookkeeping, as the
                          # unit's idle packet would carry SKIPMASK (cumulative here: no packet clears it)
                          "skipmask": w["skipmask"], "struck": w["struck"], "reserve": w["reserve"],
-                         "limit_perc": w["limit_perc"], "cost_smp0": w["cost_smp0"],
+                         "plan_over": w["plan_over"], "cost_smp0": w["cost_smp0"],
                          "ours_end": ((w["ours_end"] - base()) & 0xFFFFFFFF) if timed else None,
                          "effects": ((w["mfx_rel"]) & 0xFFFFFFFF) if timed else None,
                          "marks": dict(marks)})

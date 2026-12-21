@@ -257,7 +257,16 @@ SBLK = HOT_L1 + 0x3A4           # 1.0-t965: [slot] its voice's block (VOICE_BLOC
 VW = HOT_L1 + 0x100
 QSAVE = VW + 4 * 16
                                 # and at each block's start (program.stereo_rblk_clear), for the wrappers and the hooks
-assert SBLK + 4 * SLOTS <= HOT_L1 + 0x480     # SUM_STATUS
+# stereo lane (2026-12-21, the guard for quasmod, step 2b: Eugene, "when time runs short: stereo width first"): the
+# guard's plan (perc.guard.plan) marks a stereo note to give its width up (PLAN_DEMOTE); at its voice's turn its slot
+# fades: L and R each move to the mix by 1/FADE_BLOCKS of their difference a block (program._fade), then the slot is
+# freed and the note plays its mix to its end, as past the cap. No step: each block moves L and R by 1/8 of L - R.
+FADE_BLOCKS = 8                  # 8 blocks, 5.3 ms
+FADEMASK = SBLK + 4 * SLOTS     # bit t: voice t's slot fading (with STMASK's bit; both cleared as the slot is freed)
+FADEN = FADEMASK + 4            # slots fading (the plan counts their R work as ending)
+FADE = FADEN + 4                # [slot]: 0, not fading; FADE_BLOCKS + 1 .. 2, fading (the weight k - 1 / FADE_BLOCKS
+                                # after this block's step); 1: the mix played, the slot freed at the voice's next turn
+assert FADE + 4 * SLOTS <= HOT_L1 + 0x480     # SUM_STATUS
 PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
 RBLK = DATA_L2 + _O_RBLK         # [slot]: R's block, 32 float32
 LAMP = DATA_L2 + _O_LAMP         # [slot]: L's block as the amp left it (the post-amp ramps, below)

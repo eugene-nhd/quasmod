@@ -3688,6 +3688,7 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
              struck=G.STRUCK, stop=stop, floor=G.FLOOR_SMP,                 # v0.646: a sample voice's own floor
              settle=settle, margin_shift=G.SMP_MARGIN_SHIFT,                # x 1.5 (C2 not taken)
              trig=G.TRIG_EFF, owed=True, owed_key=lambda: PP.owed_key(p))   # stereo lane: De-Pattern's owed notes
+    steal_tail(p, L, lambda: (stop(), vs(p, "walive", 0)))   # the guard for quasmod (step 3): the plan's oldest notes end, faded
     p.jump("", nxt)
     p.place(other)                           # not a sample machine: its voice off
     stereo_free_t(p, L)
@@ -4168,7 +4169,7 @@ def _assign(p: Prog, L: Layout) -> None:
         p.iconst(1, 0)
         p.loop(ST.STCTR, 16, lambda: p.stpost(2, 1))
         p.iconst(0, 0)
-        for base,stride in ((ST.RING_STATE+8,16),(ST.TAIL,4),(ST.DUP,4),(ST.MONO,4)):
+        for base,stride in ((ST.RING_STATE+8,16),(ST.TAIL,4),(ST.DUP,4),(ST.MONO,4),(ST.FADE,4)):
             _slot_pointer(p, base, stride, 2)
             p.sti(0, 2, 0)
         _slot_pointer(p, ST.RDEC, DEC_STRIDE, 2)
@@ -4189,6 +4190,10 @@ def _free(p: Prog) -> None:
     p.iop(0, 0, "OR", 12)
     p.iop(0, 0, "-", 12)
     p.st(ST.STMASK, 0)
+    p.ld(0, ST.FADEMASK)                           # the guard for quasmod (step 2b): no longer fading
+    p.iop(0, 0, "OR", 12)
+    p.iop(0, 0, "-", 12)
+    p.st(ST.FADEMASK, 0)
     _vw_put(p, 11, False)                          # R11: the voice
     _slot_pointer(p, ST.LADDR, 4 * len(ST.TABLES), 2)
     p.iconst(1, 0)
@@ -4197,6 +4202,17 @@ def _free(p: Prog) -> None:
     p.iconst(12, 1)
     p.iop(0, 0, "-", 12)
     p.st(ST.ANY, 0)
+    _slot_pointer(p, ST.FADE, 4, 2)
+
+    def was_fading():
+        p.iconst(0, 0)
+        p.sti(0, 2, 0)
+        p.ld(0, ST.FADEN)
+        p.iconst(12, 1)
+        p.iop(0, 0, "-", 12)
+        p.st(ST.FADEN, 0)
+    p.ldi(0, 0, 2)
+    p.ifz(0, "NE", was_fading)
 
 
 def stereo_rblk_clear(p: Prog) -> None:
@@ -4433,9 +4449,13 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
             p.ld(0, ST.BUDGET)
             p.iconst(12, ST.CLAIM_NEED)
             p.if_(0, "GE", 12, room, lambda: refuse(ST.WHY_BUDGET), kind="i")
+
+        def shedding():                            # the guard for quasmod: no new width while the plan sheds it
+            p.ld(0, G.PLAN_OVER)
+            p.ifz(0, "GT", lambda: refuse(ST.WHY_ROOM), spare)
         p.ld(0, ST.CUT_AGE)                        # t961: no stereo while the guard is cutting voices
         p.iconst(12, ST.CUT_QUIET)
-        p.if_(0, "GE", 12, spare, lambda: refuse(ST.WHY_CUTTING), kind="i")
+        p.if_(0, "GE", 12, shedding, lambda: refuse(ST.WHY_CUTTING), kind="i")
     def asked():                                   # stereo lane: its sound not set MONO (FUNC + D)
         p.ld(0, ST.STOFF)
         p.iop(0, 0, "AND", 1)
@@ -4447,6 +4467,124 @@ def _claim_at_start(p: Prog, L: Layout) -> None:
     PP._shift_by(p, 1, 9)
     p.iop(0, 0, "AND", 1)
     p.ifz(0, "NE", asked)
+
+
+def _fade_turn(p: Prog, L: Layout) -> None:
+    """stereo lane (2026-12-21, the guard for quasmod, step 2b), at voice t's turn with STSL its slot: FADE 1 (its
+    last block played the mix on both sides): the slot freed, the note plays its mix from this block. Not fading
+    and the guard's plan marked it (PLAN_DEMOTE's bit t): the fade begins (FADE_BLOCKS + 1; _fade steps it).
+    Clobbers R0, R1, R9, R11, R12, I2."""
+    from ..perc import guard as G
+
+    def held():
+        _slot_pointer(p, ST.FADE, 4, 2)
+        p.ldi(0, 0, 2)
+
+        def last():
+            _free(p)
+            p.iconst(0, -1)
+            p.st(ST.STSL, 0)
+
+        def maybe():
+            p.ld(0, G.PLAN_DEMOTE)
+            p.ld(9, L.C["t"])
+            p.iconst(1, 1)
+            PP._shift_by(p, 1, 9)
+            p.iop(0, 0, "AND", 1)
+
+            def begin():
+                _slot_pointer(p, ST.FADE, 4, 2)
+                p.iconst(0, ST.FADE_BLOCKS + 1)
+                p.sti(0, 2, 0)
+                _st_mark(p, L, ST.FADEMASK, True)
+                _st_count(p, ST.FADEN)
+                _st_count(p, G.DEMOTES)
+            p.ifz(0, "NE", begin)
+        p.iconst(12, 1)
+        p.if_(0, "EQ", 12, last, lambda: p.ifz(0, "EQ", maybe), kind="i")
+    p.ld(0, ST.STSL)
+    p.ifz(0, "GE", held)
+
+
+def _fade(p: Prog) -> None:
+    """step 2b: after the voice's passes, a fading slot (FADE 2 and up) steps once: FADE - 1 = k, then L (the voice's
+    block, SBLK[slot]) and R (RBLK[slot]) each set to m + r (x - m), m = (L + R) / 2, r moving down a sample at a time
+    from k / FADE_BLOCKS to (k - 1) / FADE_BLOCKS: one straight ramp over the FADE_BLOCKS blocks, from the full width
+    to the mix on both sides at the last block's last sample (the reader's weights are linear, so each sample is the
+    weighted read's, short of its 16-bit floor). Clobbers R0-R7, R11, R12, I1, I2."""
+    shift = ST.FADE_BLOCKS.bit_length() - 1
+    assert 1 << shift == ST.FADE_BLOCKS
+
+    def held():
+        _slot_pointer(p, ST.FADE, 4, 2)
+        p.ldi(0, 0, 2)
+
+        def step():
+            p.iconst(12, 1)
+            p.iop(0, 0, "-", 12)
+            p.sti(0, 2, 0)                         # k
+            p.iconst(12, -shift)
+            p.float_(3, 0, 12)                     # r from k / FADE_BLOCKS,
+            p.fconst(2, 1.0 / (ST.FADE_BLOCKS * ST.BLOCK))   # down this much a sample
+            p.fconst(7, 0.5)
+            _slot_pointer(p, ST.SBLK, 4, 1)
+            p.ldi(0, 0, 1)
+            p.seti(1, 0, "L: the voice's block")
+            _slot_pointer(p, ST.RBLK, 4 * ST.BLOCK, 2)
+
+            def one():
+                p.fop(3, 3, "-", 2)
+                p.ldi(4, 0, 1)
+                p.ldi(5, 0, 2)
+                p.fop(6, 4, "+", 5)
+                p.fop(6, 6, "*", 7)                # m
+                p.fop(4, 4, "-", 6)
+                p.fop(4, 4, "*", 3)
+                p.fop(4, 4, "+", 6)
+                p.fop(5, 5, "-", 6)
+                p.fop(5, 5, "*", 3)
+                p.fop(5, 5, "+", 6)
+                p.stpost(1, 4)
+                p.stpost(2, 5)
+            p.loop(ST.STCTR, ST.BLOCK, one)
+        p.iconst(12, 2)
+        p.if_(0, "GE", 12, step, kind="i")
+    p.ld(0, ST.STSL)
+    p.ifz(0, "GE", held)
+
+
+def steal_tail(p: Prog, L: Layout, stop) -> None:
+    """stereo lane (2026-12-21, the guard for quasmod, step 3: Eugene, "drop the oldest notes, the newest always
+    plays"), after guard.around at voice t's turn: the plan stole it (PLAN_STEAL's bit t): its block faded out across
+    its 32 samples (no click), then STOP() ends it until its next note; STEALS counted. Clobbers R0-R5, R9, R11, R12,
+    I1."""
+    from ..perc import guard as G
+
+    def stolen():
+        p.ld(9, L.C["t"])
+        p.lsh(12, 9, 2)
+        p.iconst(11, PP.BUFFERS)
+        p.iop(12, 11, "+", 12)
+        p.seti(1, 12)
+        p.ldi(0, 0, 1)
+        p.seti(1, 0, "the track's buffer")
+        p.fconst(3, 1.0 - 1.0 / ST.BLOCK)
+        p.fconst(5, 1.0 / ST.BLOCK)
+
+        def one():
+            p.ldi(4, 0, 1)
+            p.fop(4, 4, "*", 3)
+            p.stpost(1, 4)
+            p.fop(3, 3, "-", 5)
+        p.loop(ST.STCTR, ST.BLOCK, one)
+        stop()
+        _st_count(p, G.STEALS)
+    p.ld(0, G.PLAN_STEAL)
+    p.ld(9, L.C["t"])
+    p.iconst(1, 1)
+    PP._shift_by(p, 1, 9)
+    p.iop(0, 0, "AND", 1)
+    p.ifz(0, "NE", stolen)
 
 
 def stereo_free_t(p: Prog, L: Layout) -> None:
@@ -4501,6 +4639,7 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         p.ifz(0, "GE", release_quiet)
     p.ifz(8, "EQ", inactive)
     p.st(ST.ACTIVE, 8)
+    _fade_turn(p, L)                              # the guard for quasmod (step 2b): a fade begins, or ends here
     p.ld(0, G.TRIG_EFF)   # (an owed note starts on the block it plays)
     p.lsh(0, 0, -16)
     p.iconst(1, 1)
@@ -4674,6 +4813,8 @@ def stereo_voice(p: Prog, L: Layout) -> None:
         p.e("COMP(R0, R12);")
         p.jump("NE", top)
     _weights(p, 0.0, 0.0)
+    _fade(p)                                      # the guard for quasmod (step 2b): a fading slot's step
+    state_i2()
     quiet_gate(p, L)                              # v0.649: this block's own level, for the quiet count
     # FR-02: keep the slot through this block's chain/pan pass, including a
     # note's final partial block. The next entry releases it before rendering.
