@@ -19,7 +19,16 @@
 #define TST_KILL   4                    /* the old note's pass of a note's first block */
 /* mode */
 #define TST_ONCE   1                    /* PLAY: once (forward or reverse), the note ends at the region's edge */
-#define TST_HITS   2                    /* HITS on: the sample's transients as borders */
+/* xmode: page 2's MODE (2026-12-20, Eugene: BEAT, TONE, TEXT, MLDY) */
+#define TST_BEAT   0                    /* the keyframe engine, cut at the hits or a grid (CUT), each cut's decay (DCAY) */
+#define TST_TONE   1                    /* the keyframe engine alone (SIZE: its grain) */
+#define TST_TEXT   2                    /* the keyframe engine, each grain's start and length at random (SPRD, FLUX) */
+#define TST_MLDY   3                    /* WSOLA (wsol.c): windows joined where they agree best (SRCH: how far it looks) */
+/* cut */
+#define TST_CUT_OFF  0
+#define TST_CUT_HITS 1                  /* the sample's transients (the detector), those SENS lets through */
+#define TST_CUT_16   2                  /* a grid of 1/16 over the region's BARS; 3 1/8, 4 1/4 */
+#define TST_DCAY_OFF 127                /* DCAY at its top: no decay */
 
 /* the mailbox: word offsets are dnfw.sampler.program's (TST_MB); keep them in step */
 typedef struct {
@@ -29,7 +38,7 @@ typedef struct {
     int32_t   n;        /* 3 its frames */
     int32_t   s, e;     /* 4, 5 the region, frames */
     int32_t   pos;      /* 6 the note's start (a note's pass) */
-    int32_t   mode;     /* 7 TST_ONCE, TST_HITS */
+    int32_t   mode;     /* 7 TST_ONCE */
     float     stretch;  /* 8 the reference's rate, frames an output sample (signed: the direction) */
     float     pitch;    /* 9 the play head's (signed) */
     uint32_t  size_h;   /* 10 SIZE, 0..0x7800 */
@@ -38,7 +47,15 @@ typedef struct {
     float    *out;      /* 13 -> the pass's 64 samples (L then R) */
     int32_t   ended;    /* 14 <- 1: the note ends: fade this block, then the voice ends */
     int32_t   head;     /* 15 <- the play head after the block, frames in the sample (the screen's playhead) */
-    int32_t   spare[16];
+    int32_t   xmode;    /* 16 TST_BEAT .. TST_MLDY */
+    int32_t   cut;      /* 17 TST_CUT_OFF .. 4 */
+    int32_t   dcay;     /* 18 0..127 */
+    int32_t   sens;     /* 19 0..127 (127: every hit) */
+    int32_t   flux;     /* 20 0..127 */
+    int32_t   sprd;     /* 21 0..127 */
+    int32_t   srch;     /* 22 0..2 */
+    int32_t   bars;     /* 23 BARS: 1 << bars bars */
+    int32_t   spare[8];
 } tst_mbox;
 
 /* a slot's cuts (DDR) */
@@ -49,6 +66,24 @@ typedef struct {
     int32_t   nc;
     int32_t   cuts[64];                 /* TK_SLICES */
 } tst_cuts;
+
+/* a slot's hits' heights (DDR, TST_CVAL_DDR), beside its cuts: the envelope's peak at each, vmax their highest (cut 0,
+   the sample's start, none: vmax) */
+typedef struct {
+    float     vmax;
+    float     val[64];
+    int32_t   pad[3];
+} tst_cval;
+
+/* a track's cuts in use (DDR, TST_TCUT_DDR): the hits SENS lets through or a grid, made again when what they are made
+   from changes (key) */
+#define TST_TCUT_MAX 128
+typedef struct {
+    int32_t   key[8];
+    int32_t   n;
+    int32_t   c[TST_TCUT_MAX];
+    int32_t   pad[119];
+} tst_tcut;
 
 extern tst_mbox tst_mb;
 void tst_block(void);

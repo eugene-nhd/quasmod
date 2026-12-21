@@ -53,8 +53,11 @@ RECORDS = {238: (25, 4, 120), 254: (41, 0, 127), 256: (43, 0, 255), 239: (26, 0,
            # WAV2, SRC on DRIF, R.LEN on ATK, CHAN on TYPE (0..2), R.STRT on TBL2 -- all default 0
            247: (27, 0, 1), 248: (37, 0, 3), 243: (32, 0, 120), 252: (38, 0, 127), 253: (40, 0, 127),
            259: (46, 0, 2), 251: (33, 0, 1),
-           # ep/stretch: TSTRETCH's HITS on OFS2 (0..100), not OFS1 (246: the stereo lane's STEREO/MONO)
-           250: (34, 0, 100)}
+           # ep/stretch: TSTRETCH's page 2 (MODE, 2026-12-20): MODE on OFS2, CUT on PD2 (0..100), DCAY on LEV2, SENS
+           # on MAST, FLUX on FINE (0..127), SRCH on RSET (0..2); SPRD on LOOP's 257. Never OFS1 (246: the stereo
+           # lane's STEREO/MONO)
+           250: (34, 0, 100), 244: (35, 0, 100), 245: (36, 0, 127), 261: (48, 0, 127), 262: (49, 0, 127),
+           249: (39, 0, 2)}
 
 # the eight controls each machine shows, in page order A..H: (record, short, long)
 PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty), D SAMP on top
@@ -83,22 +86,33 @@ PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty),
                  (240, "BARS", "Bars"), (241, "LEV", "Sample Level")),
 }
 # a sample machine with a page 2 of its own (else page 2 is page 1 again, over the waveform)
-PAGES2 = {# ep/stretch: TSTRETCH's page 2 is page 1 with HITS on A for TUNE (the sample's transients as the engine's
-          # borders: each hit plays once)
-          "TSTRETCH": ((250, "HITS", "Hit Borders"), (254, "PLAY", "Play Mode"), (260, "SIZE", "Grain Size"),
-                       (256, "SAMP", "Sample Slot"), (239, "STRT", "Start"), (258, "LEN", "Length"),
-                       (240, "BARS", "Bars"), (241, "LEV", "Sample Level"))}
-# ep/stretch, TSTRETCH's records: SIZE on CFAD's (no other control of TSTRETCH's), HITS on OFS2 (250; OFF, ON). On 246
-# until 2026-12-20 it was the stereo lane's STEREO/MONO (ST_REC), so HITS ON set the track MONO (Eugene's unit: HITS
-# on, a burst, then silence)
-TST_SIZE_REC, TST_HITS_REC = 260, 250
+PAGES2 = {# ep/stretch: TSTRETCH's page 2 is MODE's (2026-12-20, Eugene): the mode, then each mode's controls
+          # (BEAT: CUT DCAY SENS; TEXT: FLUX SPRD; MLDY: SRCH; TONE: SIZE alone, page 1's)
+          "TSTRETCH": ((250, "MODE", "Stretch Mode"), (244, "CUT", "Beat Cuts"), (245, "DCAY", "Beat Decay"),
+                       (261, "SENS", "Hit Sensitivity"), (262, "FLUX", "Grain Flux"), (257, "SPRD", "Grain Spread"),
+                       (249, "SRCH", "Melody Search"), (0, "-", "Unused"))}
+# ep/stretch, TSTRETCH's records: SIZE on CFAD's (no other control of TSTRETCH's); page 2's on records no other
+# TSTRETCH control has and the DSP reads for no other machine on a TSTRETCH track (LOOP's 257: ONESHOT's loop point,
+# which TSTRETCH's engine never takes). HITS (2026-12-20, ts1..ts4) was on 250 alone, MODE's now; on 246 until
+# 2026-12-20 it was the stereo lane's STEREO/MONO (ST_REC), so HITS ON set the track MONO
+TST_SIZE_REC = 260
+TST_MODE_REC, TST_CUT_REC, TST_DCAY_REC, TST_SENS_REC = 250, 244, 245, 261
+TST_FLUX_REC, TST_SPRD_REC, TST_SRCH_REC = 262, 257, 249
 TST_SIZE_DEFAULT = 70                      # K 128 (60: 64, 80: 256)
-# HITS's two choices on its record's 0..100: OFF below HITS_ON_RAW, ON from it
-HITS_ON_RAW = 51
+TST_MODES = ("BEAT", "TONE", "TEXT", "MLDY")
+TST_CUTS = ("OFF", "HITS", "1/16", "1/8", "1/4")
+TST_SRCHS = ("NARR", "MID", "WIDE")
+# the choices on their records' 0..100: (zone starts, each choice's value)
+TST_MODE_Q = ((25, 50, 75), (0, 33, 67, 100))
+TST_CUT_Q = ((20, 40, 60, 80), (0, 25, 50, 75, 100))
+# a new TSTRETCH track's page 2 (raw values): BEAT, cut at the hits, every hit (SENS 127), no decay (DCAY 127), the
+# widest search
+TST_DEFAULTS = {TST_MODE_REC: 0, TST_CUT_REC: 25, TST_DCAY_REC: 127, TST_SENS_REC: 127, TST_FLUX_REC: 0,
+                TST_SPRD_REC: 0, TST_SRCH_REC: 2}
 # how page.c draws each control (v0.15, after the DT2's widgets)
 WIDGETS = {238: "bipolar", 254: "play", 260: "knob", 256: "samp", 239: "knob", 258: "knob",
            257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars",
-           250: "knob"}   # ep/stretch: TSTRETCH's HITS
+           250: "knob", 244: "knob", 245: "knob", 261: "knob", 262: "knob", 249: "knob"}   # ep/stretch: TSTRETCH's page 2
 # what each control's value means here
 TUNE_REC, PLAY_REC, SAMP_REC, LEV_REC = 238, 254, 256, 241
 STRT_REC, LEN_REC, LOOP_REC = 239, 258, 257
@@ -280,7 +294,8 @@ QUANT = (
     (("WERP", "STRETCH", "REPITCH", "TSTRETCH"), BARS_REC, BARS_STEPS[:3], (0, 25, 50, 75)),
     (("WERP",), SEG_REC, tuple(4 + x for x in SEG_STEPS[:2]), (24, 64, 104)),
     (("GRID",), GRID_REC, (24, 48, 72, 96), (0, 24, 48, 72, 96)),
-    (("TSTRETCH",), TST_HITS_REC, (HITS_ON_RAW,), (0, 100)),      # ep/stretch: TSTRETCH's HITS, OFF / ON
+    (("TSTRETCH",), TST_MODE_REC, *TST_MODE_Q),                  # ep/stretch: TSTRETCH's MODE and CUT
+    (("TSTRETCH",), TST_CUT_REC, *TST_CUT_Q),
     # (v0.15..v0.21 had the recorder's SRC here: v0.22's recorder is a screen of its own)
 )
 QUANT_STEP = (                                  # (machines, record, raw coarse a choice)

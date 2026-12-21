@@ -21,13 +21,17 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SRC = ROOT / "csrc" / "tstretch"
-FILES = ("tst.c", "kf.c", "tkeo.c")          # (kf.c without KF_ASM: its own kf_grow_hi/lo, kf_run in C)
+FILES = ("tst.c", "kf.c", "tkeo.c", "wsol.c")   # (kf.c without KF_ASM: its own kf_grow_hi/lo, kf_run in C)
+# kf.c's splice hook, as scripts/build_tstretch.py builds it for the DSP (TEXT: tst.c tst_splice)
+HOOK = "-DKF_HOOK_SPLICE(v_)=do { extern void tst_splice(kf_voice *); tst_splice(v_); } while (0)"
 
 # the mailbox (tst.h): word offsets on the DSP
 MB_OP, MB_T, MB_PCM, MB_N, MB_S, MB_E, MB_POS, MB_MODE = 0, 1, 2, 3, 4, 5, 6, 7
 MB_STRETCH, MB_PITCH, MB_SIZE, MB_SLOT, MB_BLK, MB_OUT, MB_ENDED, MB_HEAD = 8, 9, 10, 11, 12, 13, 14, 15
+MB_XMODE, MB_CUT, MB_DCAY, MB_SENS, MB_FLUX, MB_SPRD, MB_SRCH, MB_BARS = 16, 17, 18, 19, 20, 21, 22, 23
 OP_TRIG, OP_REUSE, OP_KILL = 1, 2, 4
-MODE_ONCE, MODE_HITS = 1, 2
+MODE_ONCE = 1
+BEAT, TONE, TEXT, MLDY = 0, 1, 2, 3
 FMT_F32, FMT_I16, FMT_I16S = 0, 1, 2
 
 
@@ -36,7 +40,10 @@ class _Mbox(ctypes.Structure):                 # tst.h's tst_mbox, host layout
                 ("s", ctypes.c_int32), ("e", ctypes.c_int32), ("pos", ctypes.c_int32), ("mode", ctypes.c_int32),
                 ("stretch", ctypes.c_float), ("pitch", ctypes.c_float), ("size_h", ctypes.c_uint32),
                 ("slot", ctypes.c_int32), ("blk", ctypes.c_int32), ("out", ctypes.c_void_p),
-                ("ended", ctypes.c_int32), ("head", ctypes.c_int32), ("spare", ctypes.c_int32 * 16)]
+                ("ended", ctypes.c_int32), ("head", ctypes.c_int32),
+                ("xmode", ctypes.c_int32), ("cut", ctypes.c_int32), ("dcay", ctypes.c_int32), ("sens", ctypes.c_int32),
+                ("flux", ctypes.c_int32), ("sprd", ctypes.c_int32), ("srch", ctypes.c_int32), ("bars", ctypes.c_int32),
+                ("spare", ctypes.c_int32 * 8)]
 
 
 _lib = None
@@ -45,11 +52,12 @@ _frames: dict = {}                             # (base, words) -> the host copy 
 
 def _build() -> ctypes.CDLL:
     srcs = [SRC / f for f in FILES]
-    key = hashlib.sha256(b"".join(p.read_bytes() for p in srcs + [SRC / "kf.h", SRC / "tkeo.h", SRC / "tst.h"]))
+    key = hashlib.sha256(b"".join(p.read_bytes() for p in srcs + [SRC / "kf.h", SRC / "tkeo.h", SRC / "tst.h",
+                                                                  SRC / "wsol.h"]) + HOOK.encode())
     cache = pathlib.Path(os.environ.get("TST_HOST_CACHE", tempfile.gettempdir())) / f"libtst_{key.hexdigest()[:16]}.so"
     if not cache.exists():
         tmp = cache.with_suffix(f".{os.getpid()}.tmp")
-        subprocess.run(["cc", "-O2", "-ffp-contract=off", "-fPIC", "-shared", "-DTST_HOST", f"-I{SRC}", "-o", str(tmp),
+        subprocess.run(["cc", "-O2", "-ffp-contract=off", "-fPIC", "-shared", "-DTST_HOST", HOOK, f"-I{SRC}", "-o", str(tmp),
                         *map(str, srcs), "-lm"], check=True)
         tmp.replace(cache)
     return ctypes.CDLL(str(cache))
@@ -91,6 +99,8 @@ def block(mem, mb: int, syms: dict[str, int]) -> None:
     m.pos, m.mode, m.size_h = s32(w(MB_POS)), s32(w(MB_MODE)), w(MB_SIZE)
     m.stretch, m.pitch = f(MB_STRETCH), f(MB_PITCH)
     m.slot, m.blk = s32(w(MB_SLOT)), s32(w(MB_BLK))
+    m.xmode, m.cut, m.dcay, m.sens = s32(w(MB_XMODE)), s32(w(MB_CUT)), s32(w(MB_DCAY)), s32(w(MB_SENS))
+    m.flux, m.sprd, m.srch, m.bars = s32(w(MB_FLUX)), s32(w(MB_SPRD)), s32(w(MB_SRCH)), s32(w(MB_BARS))
     pcm = w(MB_PCM)
     if m.op & OP_TRIG and not m.op & (OP_REUSE | OP_KILL) and m.n >= 4:
         fmt = FMT_I16S if pcm & 1 else FMT_I16

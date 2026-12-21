@@ -766,7 +766,7 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
                 SET_VALUE(ps, mnm_rid[j], (u32)mnm_default[mi][j], track, 0, 0, 1);
         }
     }
-    /* ep/stretch: TSTRETCH starts at its own SIZE (70: K 128) and HITS OFF (pages.tst_defaults_header) */
+    /* ep/stretch: TSTRETCH starts at its own SIZE (70: K 128) and page 2 (BEAT, cut at the hits: pages.tst_defaults_header) */
     if (track < 16 && KIT && (int)type == SMP_TSTRETCH_KIND + 4 && SOUND_TYPE(track) == (int)type && was != (int)type) {
         u32 owner = UI_OWNER();
         for (int j = 0; owner && j < TST_N; j++) {

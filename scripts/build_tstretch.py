@@ -34,7 +34,7 @@ from dnfw.waverider import dsp  # noqa: E402
 SRC = ROOT / "csrc" / "tstretch"
 OUT = SRC / "tst.json"
 BIN = pathlib.Path(os.environ.get("SELACHE_BIN", "/work/builds/wip/stretch-run/rust/target/release"))
-C_FILES = ("tst.c", "kf.c", "tkeo.c")          # (kf_grow_lo.c: the host bench's; the DSP's is kf_grow_lo.s, 2026-12-20)
+C_FILES = ("tst.c", "kf.c", "tkeo.c", "wsol.c")   # (wsol.c: MLDY, 2026-12-20)          # (kf_grow_lo.c: the host bench's; the DSP's is kf_grow_lo.s, 2026-12-20)
 S_FILES = ("bridge.s", "kf_run.s", "kf_grow_hi.s", "kf_grow_lo.s", "kf_seek.s", "tk_fast.s")
 # the stock's encodings (section 7 of DN2 1.11 holds 248 of the first form and 99 of the second)
 SHIFT_PROBE = ("R0 = LSHIFT R1 BY -16;", "023e7800f001"), ("R0 = ASHIFT R1 BY -16;", "023e7801f001")
@@ -43,7 +43,12 @@ SHIFT_PROBE = ("R0 = LSHIFT R1 BY -16;", "023e7800f001"), ("R0 = ASHIFT R1 BY -1
 def defines() -> list[str]:
     return [f"-D{k}={v:#x}" for k, v in (("TST_RINGS_DDR", dsp.TST_RINGS_DDR), ("TST_CUTS_DDR", dsp.TST_CUTS_DDR),
                                           ("TST_DET_DDR", dsp.TST_DET_DDR), ("TST_DETEV_DDR", dsp.TST_DETEV_DDR),
-                                          ("TST_DETSCR_DDR", dsp.TST_DETSCR_DDR))]
+                                          ("TST_DETSCR_DDR", dsp.TST_DETSCR_DDR), ("TST_CVAL_DDR", dsp.TST_CVAL_DDR),
+                                          ("TST_TCUT_DDR", dsp.TST_TCUT_DDR), ("TST_WS_DDR", dsp.TST_WS_DDR))]
+
+
+# kf.c's splice hook: TEXT's grains (tst.c tst_splice; MODE, 2026-12-20). kf.c itself is heavylight's, unchanged here
+HOOK = "-DKF_HOOK_SPLICE(v_)=do { extern void tst_splice(kf_voice *); tst_splice(v_); } while (0)"
 
 
 def ldf() -> str:
@@ -112,13 +117,17 @@ def build() -> dict:
         for c in C_FILES:
             s = work / (pathlib.Path(c).stem + ".s")
             extra = ["-DKF_ASM"] if c in ("kf.c", "tkeo.c") else []   # (tkeo.c: tk_fast.s, ep/stretch 2026-12-20)
+            if c == "kf.c":
+                extra.append(HOOK)
             run([BIN / "selcc", "-proc", "ADSP-21569", "-char-size-8", *extra, *defines(), f"-I{SRC}", "-S", "-o", s,
                  SRC / c], work)
-            if c == "tkeo.c":   # (2026-12-20, quasmod 1.0-t7's L2: the detector's code in a room of its own, dsp.TST_DETC_L2)
-                t = s.read_text()
+            if c in ("tkeo.c", "wsol.c"):   # (2026-12-20, quasmod 1.0-t7's L2: the detector's code in a room of its own,
+                t = s.read_text()             #  dsp.TST_DETC_L2; MLDY's beside it: the main room is full)
                 if ".SECTION/SW seg_l1_block0_swco;" not in t:
-                    raise SystemExit("tkeo.s: no code section to move")
+                    raise SystemExit(f"{s.name}: no code section to move")
                 s.write_text(t.replace(".SECTION/SW seg_l1_block0_swco;", ".SECTION/SW seg_tstdet;"))
+            if "LCNTR" in s.read_text():   # (2026-12-20) the engine runs no hardware loop (kf.h: the loop stack is
+                raise SystemExit(f"{s.name}: a hardware loop (LCNTR)")   #  the firmware's, six deep)
             objs.append(s)
         for f in S_FILES:
             objs.append(SRC / f)

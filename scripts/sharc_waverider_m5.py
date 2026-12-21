@@ -2422,11 +2422,16 @@ def step_tstretch(init, sound, machines) -> dict:
     """ep/stretch: TSTRETCH's voices (smp.asm's render_tstretch and the engine's object, csrc/tstretch) against
     dnfw.sampler.program run on the DSP's memory at its entry, with the engine's C built for the host
     (dnfw.tstretch.host): every voice's buffer and state, every block, bit for bit. BEAT looping over a bar at 140 BPM
-    (SIZE 70, K 128), with HITS (the transient detector runs beside it), KICK reversed and played once, KICK as a
-    stereo sample (the R run reuses the L run's block), a retrigger, three tracks at once, an empty slot"""
+    (SIZE 70, K 128) in each MODE (2026-12-20): TONE; BEAT cut at its hits (the transient detector runs beside it), on
+    a 1/16 grid with DCAY; TEXT with SPRD and FLUX; MLDY (WSOLA, wsol.c) and MLDY reversed once. KICK reversed and
+    played once, KICK as a stereo sample (the R run reuses the L run's block), a retrigger, three tracks at once in
+    three modes, an empty slot. Page 2 at a new track's start (rec.c's: machines.TST_DEFAULTS) but where a case sets
+    it"""
     from dnfw.sampler import live as _SL           # noqa: PLC0415
-    beat = {SM.SAMP_REC: 4, SM.BARS_REC: 13, SM.PLAY_REC: 80, SM.TST_SIZE_REC: 70}
-    kick = {SM.SAMP_REC: 1, SM.BARS_REC: 0, SM.TST_SIZE_REC: 80}
+    td = dict(SM.TST_DEFAULTS)
+    mode = lambda k: {SM.TST_MODE_REC: SM.TST_MODE_Q[1][k]}                 # noqa: E731
+    beat = td | {SM.SAMP_REC: 4, SM.BARS_REC: 13, SM.PLAY_REC: 80, SM.TST_SIZE_REC: 70}
+    kick = td | {SM.SAMP_REC: 1, SM.BARS_REC: 0, SM.TST_SIZE_REC: 80}
     kpcm = [max(-32767, min(32767, round(x * 32767))) for x in _SL.test_samples()[0]]
     st_at = dsp.SMP_POOL_DDR + 0x100000
     st_words = [(l_ & 0xFFFF) | ((-(l_ // 2)) & 0xFFFF) << 16 for l_ in kpcm]
@@ -2442,13 +2447,22 @@ def step_tstretch(init, sound, machines) -> dict:
             m2.poke(r.state, dsp.SMP_POOL_DDR + 8 + 4 * k, w)
     n = 48
     cases = {
-        "BEAT, a forward loop over a bar at 140 BPM": ({0: beat}, {0: (1,)}, _route_identity, True),
-        "the same with HITS on": ({0: beat | {SM.TST_HITS_REC: 100}}, {0: (1,)}, _route_identity, True),
+        "TONE, a forward loop over a bar at 140 BPM": ({0: beat | mode(1)}, {0: (1,)}, _route_identity, True),
+        "BEAT, cut at its hits": ({0: beat}, {0: (1,)}, _route_identity, True),
+        "BEAT, a 1/16 grid, DCAY 40": ({0: beat | {SM.TST_CUT_REC: SM.TST_CUT_Q[1][2], SM.TST_DCAY_REC: 40}},
+                                       {0: (1,)}, _route_identity, True),
+        "TEXT, SPRD 127, FLUX 100, SIZE 60": ({0: beat | mode(2) | {SM.TST_SPRD_REC: 127, SM.TST_FLUX_REC: 100,
+                                                                     SM.TST_SIZE_REC: 60}}, {0: (1,)},
+                                              _route_identity, True),
+        "MLDY": ({0: beat | mode(3)}, {0: (1,)}, _route_identity, True),
+        "MLDY, KICK reversed, played once, SRCH 0": ({0: kick | mode(3) | {SM.PLAY_REC: 0, SM.TST_SRCH_REC: 0}},
+                                                     {0: (1,)}, _route_identity, True),
         "KICK reversed, played once": ({0: kick | {SM.PLAY_REC: 0, SM.TST_SIZE_REC: 60}}, {0: (1,)},
                                        _route_identity, True),
         "KICK as a stereo sample": ({0: kick}, {0: (1,)}, stereo_slot1, True),
         "a retrigger": ({0: beat}, {0: (1, 20)}, _route_identity, True),
-        "three tracks": ({0: beat, 1: kick | {SM.TUNE_REC: 67}, 2: beat | {SM.TST_HITS_REC: 100, SM.TST_SIZE_REC: 90}},
+        "three tracks": ({0: beat, 1: kick | mode(3) | {SM.TUNE_REC: 67}, 2: beat | mode(2) | {SM.TST_SIZE_REC: 90,
+                                                                                         SM.TST_SPRD_REC: 64}},
                          {0: (1,), 1: (3,), 2: (5,)}, _route_identity, True),
         "an empty slot": ({0: beat | {SM.SAMP_REC: 0}}, {0: (1,)}, _route_identity, False),
     }

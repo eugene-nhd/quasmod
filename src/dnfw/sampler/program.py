@@ -2231,9 +2231,9 @@ def render_stretch(p: Prog, L: Layout) -> None:
 # track, called through its mailbox (csrc/tstretch/tst.h tst_mbox: these word offsets); its object's addresses from
 # csrc/tstretch/tst.json (dnfw.waverider.dsp.tst_object)
 TST_MB = dict(op=0, t=1, pcm=2, n=3, s=4, e=5, pos=6, mode=7, stretch=8, pitch=9, size=10, slot=11, blk=12,
-              out=13, ended=14, head=15)
+              out=13, ended=14, head=15, xmode=16, cut=17, dcay=18, sens=19, flux=20, sprd=21, srch=22, bars=23)
 TST_TRIG, TST_REUSE, TST_KILL = 1, 2, 4
-TST_ONCE, TST_HITS = 1, 2
+TST_ONCE = 1
 BLOCKS_DM = 0x2DE118                      # block_count.asm's count of blocks (the detector runs once a block)
 
 
@@ -2261,19 +2261,36 @@ def render_tstretch(p: Prog, L: Layout) -> None:
     p.ifz(1, "EQ", lambda: (p.iconst(0, 0), vs(p, "on", 0)))   # (FMT_F32)
     v(p, 0, "on")
 
-    def call():
-        # the controls first (ctl clobbers R0, R1, R12, I1): SIZE, HITS
+    def control(rec):                         # R4 = the record's raw value (ctl clobbers R0, R1, R12, I1)
         p.ld(9, C["t"])
         PP.t146(p, 10, 9)
-        ctl(p, 4, SM.TST_SIZE_REC, 10)
+        ctl(p, 4, rec, 10)
+
+    def zone(th):                             # R5 = how many of TH lie at or below R4 (a choice's index)
+        p.iconst(5, 0)
+        for x in th:
+            p.iconst(12, x)
+            p.if_(4, "GE", 12, lambda: (p.iconst(12, 1), p.iop(5, 12, "+", 5)), kind="i")
+
+    def call():
+        # the controls first: SIZE, then page 2's (MODE, 2026-12-20: the mode, CUT's choice, the knobs, BARS's index)
+        control(SM.TST_SIZE_REC)
         p.lsh(4, 4, 8)
         p.st(mb("size"), 4)                   # 0..127 x 256: heavylight's SIZE h (K = 2^(h / 2560))
-        p.ld(9, C["t"])
-        PP.t146(p, 10, 9)
-        ctl(p, 4, SM.TST_HITS_REC, 10)
+        control(SM.TST_MODE_REC)
+        zone(SM.TST_MODE_Q[0])
+        p.st(mb("xmode"), 5)
+        control(SM.TST_CUT_REC)
+        zone(SM.TST_CUT_Q[0])
+        p.st(mb("cut"), 5)
+        for k, rec in (("dcay", SM.TST_DCAY_REC), ("sens", SM.TST_SENS_REC), ("flux", SM.TST_FLUX_REC),
+                       ("sprd", SM.TST_SPRD_REC), ("srch", SM.TST_SRCH_REC)):
+            control(rec)
+            p.st(mb(k), 4)
+        control(SM.BARS_REC)
+        zone(SM.BARS_STEPS[:3])
+        p.st(mb("bars"), 5)                   # 1 << bars bars (1, 2, 4, 8: tempo()'s)
         p.iconst(5, 0)
-        p.iconst(12, SM.HITS_ON_RAW)
-        p.if_(4, "GE", 12, lambda: p.iconst(5, TST_HITS), kind="i")
         v(p, 0, "mode")                       # PLAY 0 and 3 (REV, FWD) play once: (mode + 1) & 2 == 0
         p.iconst(12, 1)
         p.iop(0, 12, "+", 0)
