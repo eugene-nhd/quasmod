@@ -50,9 +50,15 @@ class Dsp:
         cur = self.frame.get(a & ~3, 0)
         self.frame[a & ~3] = (cur & 0xFFFF) | (v & 0xFFFF) << 16 if a & 2 else (cur & 0xFFFF0000) | v & 0xFFFF
 
+    def get_half(self, off: int) -> int:
+        a = FRAME + off
+        w = self.frame.get(a & ~3, 0)
+        return (w >> 16 if a & 2 else w) & 0xFFFF
+
     def block(self, t: int, words: dict[str, int], note: float, trig: bool, off: bool = False,
               vel: int = 0, fl: dict[str, int] | None = None, x: dict[str, int] | None = None,
-              f2: dict[str, int] | None = None, amp: dict[str, int] | None = None) -> list[float]:
+              f2: dict[str, int] | None = None, amp: dict[str, int] | None = None,
+              fork: dict | None = None) -> list[float]:
         xs = {**PV.X0, **(x or {})}
         low = {X4.CARRIER_OF[n]: v & 0xFF for n, v in xs.items()}
         for c, w in words.items():
@@ -70,6 +76,10 @@ class Dsp:
             self.half(168 + 2 * s + 146 * t, X4.AMP_OPEN[s] << 8 | min(int(round(2 * v)), 254))   # half steps
         for s, w in X4.AMP_FIXED.items():
             self.half(168 + 2 * s + 146 * t, w)
+        bs = X4.fork_pack(fork_fields(fork)) if fork and fork.get("M") else (0,) * 7   # t44: as frame.c packs them
+        for (s, sh), v in zip(X4.FORK_BYTES, bs):
+            o = 168 + 2 * s + 146 * t
+            self.half(o, (self.get_half(o) & ~(0xFF << sh)) | v << sh)
         self.half(148 + 2 * t, VM.TYPE)
         self.half(P.NOTE_OFFSET + 2 * t, int(round(note * 256)))
         self.half(P.VEL_OFFSET + 2 * t, vel << 8)    # 0: none sent (full level)
@@ -101,6 +111,19 @@ def words(**kw) -> dict[str, int]:
     return out
 
 
+FORK0 = {"M": 0, "J": 0, "WAV": 1, "SPD": 96, "SPH": 0, "FAD": 64, "MODE": 0, "DA": 64, "DB": 64, "A": None, "B": None}
+
+
+def fork_fields(f: dict) -> dict[str, int]:
+    """t44: a fork as the prototype takes it (proto.fork: FORK_FIELDS' names, A / B its destinations' names) -> the
+    frame's fields (IA / IB the routes table's indices)"""
+    f = {**FORK0, **f}
+    out = {k: v for k, v in f.items() if k in X4.FORK_FIELDS}
+    out["IA"] = P.MOD_OF[f["A"]] if f["A"] else X4.FORK_NONE
+    out["IB"] = P.MOD_OF[f["B"]] if f["B"] else X4.FORK_NONE
+    return out
+
+
 def tolerances(t: int = 0) -> dict[str, float]:
     """slot T's own tolerances and start phases, as the program's init draws them"""
     d = Dsp()
@@ -115,7 +138,7 @@ def tolerances(t: int = 0) -> dict[str, float]:
 
 def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bool = True, off: dict[int, bool] | None = None,
               fl: dict[str, int] | None = None, x: dict[str, int] | None = None, f2: dict[str, int] | None = None,
-              amp: dict[str, int] | None = None):
+              amp: dict[str, int] | None = None, fork: dict | None = None):
     """vasynth.voice.render itself, the DSP port's way. PANEL: block -> {control: prototype value}; NOTES: block -> note;
     OFF: the blocks with a note off (none: a note is held until the next one ends it). EXACT: the prototype's own saw
     curve (the exponential) instead of the program's q + b q (1 - q). Drift's numbers are 0. AMP (2026-12-21): the A4's
@@ -163,19 +186,20 @@ envelope on the AMP page's values (open by default: PV.AMP0)"""
         if not exact:
             VO.Osc._csaw = lambda o, q: 2.0 * (q + 0.5 * o.c * q * (1.0 - q)) - 1.0
         return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True, filt="zdf",   # Eugene, 2026-12-14: B
-                         fltr={**FL0, **(fl or {})}, x=x, f2=f2, amp=amp)
+                         fltr={**FL0, **(fl or {})}, x=x, f2=f2, amp=amp,
+                         fork={**FORK0, **fork} if fork else None)
     finally:
         VV.np.random.default_rng, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
 
 
 def play(panel, notes: dict[int, float], blocks: int, t: int = 0, off=(), vel: dict[int, int] | None = None,
          fl: dict[str, int] | None = None, x: dict[str, int] | None = None, f2: dict[str, int] | None = None,
-         amp: dict[str, int] | None = None):
+         amp: dict[str, int] | None = None, fork: dict | None = None):
     """-> (the program's samples, the most steps a block took)"""
     d, out, most = Dsp(), [], 0
     note = 48.0
     for b in range(blocks):
         note = notes.get(b, note)
-        out += d.block(t, words(**panel(b)), note, b in notes, b in off, (vel or {}).get(b, 0), fl, x, f2, amp)
+        out += d.block(t, words(**panel(b)), note, b in notes, b in off, (vel or {}).get(b, 0), fl, x, f2, amp, fork)
         most = max(most, d.steps)
     return out, most

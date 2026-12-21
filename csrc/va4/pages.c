@@ -202,14 +202,15 @@ static void page_draw(void *view, void *c, int id)
         int w = GET_VALUE(view, rid, &flag);
         if (va4_pg_lo[x]) {                     /* a hidden byte: VA4's names */
             v = w & 0xFF;
-            va4_show(kind, v, vb);              /* (VA4_C_* 1..5 are ui.c's VA4_K_*) */
+            va4_show(kind, v, vb);              /* (VA4_C_* 1..6 are ui.c's VA4_K_*) */
             if (kind == VA4_C_SHAPE) { top = 11; v = v > 11 ? 11 : v; }
+            if (kind == VA4_C_FORK) { top = 24; v = v > 24 ? 0 : v; }
         } else {
             v = smp_va4_value(view, rid, &top);
             ((void (*)(int, char *))RECORD_FMT(rid))(w, vb);
         }
         vb[6] = 0;
-        if (kind == VA4_C_SHAPE || kind == VA4_C_DEST || kind == VA4_C_F2TYPE)
+        if (kind == VA4_C_SHAPE || kind == VA4_C_DEST || kind == VA4_C_F2TYPE || kind == VA4_C_FORK)
             text = vb;                          /* a list: its name in a box */
         smp_va4_cell(c, i, v, top, text, va4_pg_label[x], vb, flag != 0);
     }

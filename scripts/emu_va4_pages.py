@@ -258,7 +258,11 @@ def main() -> int:
     knob("AMP", pg["ENV2 ROUTE"], 2, 96, 0x0000 | L.NONE, 0x0000 | D[1], "ENV2 DST B (hidden)", L.DEST[D[1]])
     knob("AMP", pg["AMP"], 4, 98, 0x4002, 0x4003, "AMP SHP (hidden, VIB FAD's word)", L.SHAPES[3])
     knob("FLTR", pg["ENVF ROUTE"], 0, 77, 0x7F00 | L.NONE, 0x7F00 | D[1], "ENVF DST A under SUS 127 (the record's top)")
-    check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 9, lng(sym["va4_pg_turns"]) - t0)
+    # t44: FORK (LFO1's MULT's low byte): OFF, LFO1 x1..x2k, LFO2 x1..x2k, one a click; LFO1's MULT kept
+    knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0300, 0x0301, "FORK (hidden, LFO1 MULT's word): OFF -> 1x1",
+         L.FORK_NAMES[1])
+    knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0318, 0x0318, "FORK at 2x2K: stays")
+    check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 10, lng(sym["va4_pg_turns"]) - t0)
     # high bytes and whole records: stock's knob. In this emulator a turn does not reach stock's value step (its
     # encoder path stops short on every page, the SYN pages' too), so as emu_va4_panel: (1) each view's column method
     # (class method 47, the knob -> record map stock's turn uses) gives each page of ours its descriptor's records,

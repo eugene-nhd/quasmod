@@ -14,6 +14,18 @@ va4_frame_stub:
         lea     0x80005e60, %a3
         rts
 
+| t44: the tuning fork. The site (coldfire.VA4_LFO_SITE, 0x400272d4) was stock's `jsr 0x40137726` (the LFO routine, its
+| seven arguments on the stack): it is now `jsr va4_lfo_stub`, which calls va4_lfo_pre (lfob.c: a fork LFO's A route
+| off) and goes on to the routine with the stack as the call left it (it returns to the call's next instruction).
+        .globl  va4_lfo_stub
+va4_lfo_stub:
+        lea     -16(%sp), %sp
+        movem.l %d0-%d1/%a0-%a1, (%sp)
+        jsr     va4_lfo_pre
+        movem.l (%sp), %d0-%d1/%a0-%a1
+        lea     16(%sp), %sp
+        jmp     0x40137726
+
 | VA4's pages (csrc/va4/pages.c). 0x400c2474, the page id -> descriptor accessor (stock: ids 0..36, else the empty
 | page), began `moveq #36,%d1 ; move.l 4(%sp),%d0`: it is now `jmp va4_desc_stub`. An id of ours: its descriptor;
 | any other: stock's, from its third instruction.

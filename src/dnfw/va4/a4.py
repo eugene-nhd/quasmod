@@ -309,18 +309,40 @@ def carried(lost: str) -> bool:
     return any(lost.startswith(c) or c in lost for c in CARRIED)
 
 
+def fork_of(raw: bytes) -> tuple[int, int]:
+    """t44: the tuning-fork LFO VA4 plays (one a voice: LFO1's if it is one, else LFO2's): (its LFO 0 / 1, its MUL 1..12
+    for x1..x2k), or (-1, 0)"""
+    b = Sound(raw).byte
+    for k, mul in enumerate((221, 223)):
+        if 24 <= b(mul) <= 35:
+            return k, b(mul) - 23
+    return -1, 0
+
+
+def fork_reaches(name: str | None) -> bool:
+    """t44: an A route to the DN2 control NAME (LFO_DST's) is one the DSP's fork can move (layout.fork_tables)"""
+    from ..va import presets as P
+    from . import layout as X4
+    return name is not None and not name.startswith("L1") and X4.fork_tables()[0][P._dest(name)] != X4.FORK_NONE
+
+
 def lfo_routes(raw: bytes) -> list[dict]:
     """the A4's LFO1 and LFO2 A routes as DN2 LFOs (port()'s units; DEST a name), each with _n 'LFOj A'; a route the DN2's
-    LFO cannot reach, or a pitch-locked LFO, is left out (va4_port names it)"""
+    LFO cannot reach, or a pitch-locked LFO, is left out (va4_port names it). t44: the tuning fork (fork_of) is in, with
+    _fork its MUL (1..12), if its fork can reach its destination"""
     s = Sound(raw)
     b, out = s.byte, []
+    fj, fm = fork_of(raw)
     for k, (shp, mode, sph, fad, spd, mul, (dst, dep)) in enumerate((
             (239, 235, 230, 225, 216, 221, (244, 253)), (241, 237, 232, 228, 219, 223, (248, 257)))):
         d, v = b(dst), s.depth(dep)
-        if d == NONE or abs(v) < 1 or b(mul) >= 24 or LFO_DST.get(d) is None or LFO_DST[d].startswith("L1"):
+        if d == NONE or abs(v) < 1 or LFO_DST.get(d) is None or LFO_DST[d].startswith("L1"):
             continue
-        out.append(dict(SPD=b(spd) & 0x7F, MULT=b(mul), FADE=s.s7(fad), WAVE=min(b(shp), 6), SPH=b(sph) & 0x7F,
-                        MODE=min(b(mode), 4), DEST=LFO_DST[d], DEP=_c(v / 2, -64, 63), _n=f"LFO{k + 1} A"))
+        if b(mul) >= 24 and (k != fj or not fork_reaches(LFO_DST[d])):
+            continue
+        out.append(dict(SPD=b(spd) & 0x7F, MULT=b(mul) if b(mul) < 24 else 0, FADE=s.s7(fad), WAVE=min(b(shp), 6),
+                        SPH=b(sph) & 0x7F, MODE=min(b(mode), 4), DEST=LFO_DST[d], DEP=_c(v / 2, -64, 63),
+                        _n=f"LFO{k + 1} A", **({"_fork": fm} if k == fj else {})))
     return out
 
 
@@ -346,10 +368,19 @@ def va4_port(raw: bytes) -> dict:
         else:
             lost.append(f"ENV2 A -> {A4_NAMES.get(d, hex(d))}")
     routes = {l["_n"] for l in lfo_routes(raw)}
-    for k, (mul, dst, dep) in enumerate(((221, 244, 253), (223, 248, 257))):
+    fj, _fm = fork_of(raw)
+    from . import layout as X4
+    for k, (mul, dst, dep, dstb, depb) in enumerate(((221, 244, 253, 246, 255), (223, 248, 257, 251, 260))):
+        fork = b(mul) >= 24
         if b(dst) != NONE and abs(s.depth(dep)) >= 1 and f"LFO{k + 1} A" not in routes:
-            why = "pitch-locked" if b(mul) >= 24 else A4_NAMES.get(b(dst), hex(b(dst)))
+            name = A4_NAMES.get(b(dst), hex(b(dst)))
+            why = (f"{name} (a second tuning fork: one a voice)" if fork and k != fj else
+                   f"{name} (the tuning fork can't move it)" if fork else name)
             lost.append(f"LFO{k + 1} A -> {why}")
+        if fork and b(dstb) != NONE and abs(s.depth(depb)) >= 1 and (k != fj or X4.fork_tables()[1][b(dstb)] == X4.FORK_NONE):
+            name = A4_NAMES.get(b(dstb), hex(b(dstb)))
+            lost.append(f"LFO{k + 1} B -> {name} (" + ("a second tuning fork: one a voice)" if k != fj else
+                                                       "the tuning fork can't move it)"))
     if trk < 0:
         lost.append(f"filter 2 keytrack {trk} (ours: 0 or more; 0)")
     r["lost"] = lost

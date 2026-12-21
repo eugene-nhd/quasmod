@@ -13,7 +13,10 @@
  *
  * LFO3 never modulates on a VA4 voice: its records hold the B settings and its DEST stays 0 (none). Should a VA4
  * voice's LFO3 DEST be anything else (a p-lock, MIDI), SRC's is put back to 0 here: the next block's LFO3 moves nothing.
- * No DSP time: ColdFire only. */
+ * No DSP time: ColdFire only.
+ *
+ * t44: a tuning-fork LFO (its MULT's low byte 1..12) is the DSP program's, both routes: va4_lfo_pre keeps stock's from
+ * its A route, and its B route is skipped here. */
 #include "wr_gen.h"
 
 typedef unsigned int u32;
@@ -31,6 +34,37 @@ typedef short s16;
 #define LFO3_DEST 20
 
 u32 va4_lfob_moves __attribute__((section(".data"))) = 0;   /* B moves made (the emulator checks) */
+u32 va4_fork_neuts __attribute__((section(".data"))) = 0;   /* t44: A routes kept from stock's LFO (the emulator checks) */
+
+/* t44: LFO J of voice V is the tuning fork: FORK, LFO1's MULT's low byte (SRC: exact; dnfw.va4.layout FORK_*), 1..12
+ * LFO1 (x1..x2k), 13..24 LFO2 */
+int va4_fork_on(int v, int j)
+{
+    u32 m = SRC[IDX(v, VA4_FORK_SLOT)] & 0xFFu;
+    return j ? m >= 13u && m <= 24u : m >= 1u && m <= 12u;
+}
+
+/* t44: from hooks.S va4_lfo_stub, just before stock's LFO routine (0x40137726, called at 0x400272d4) each block. A
+ * VA4 voice's fork LFO is the DSP program's (pitch-locked; the frame hook packs it): stock's must not also move its A
+ * route, so its DEST word in OUT (the mirror the routine reads: mvsb %a4@(74), the high byte) gets 0xFF there, a
+ * destination over 100, which the routine skips (cmpl / bcss at 0x40137a96). Its phase and output run on as ever.
+ * Off again: OUT's DEST back from SRC. */
+void va4_lfo_pre(void)
+{
+    for (int v = 0; v < NV; v++) {
+        if (VTYPE(v) != VA4_TYPE)
+            continue;
+        for (int j = 0; j < 2; j++) {
+            u32 h = IDX(v, 8u * (u32)j + 4u);
+            if (va4_fork_on(v, j)) {
+                OUT[h] = (u16)(0xFF00u | (OUT[h] & 0xFFu));
+                va4_fork_neuts++;
+            } else if ((OUT[h] & 0xFF00u) == 0xFF00u) {
+                OUT[h] = SRC[h];
+            }
+        }
+    }
+}
 
 /* (A x B) >> 31, A within +-0x8000: the EMAC's fractional mac.l + movclr.l as stock's DEP uses it (within one LSB) */
 static int frac(int a, int b)
@@ -47,6 +81,8 @@ void va4_lfob(void)
         if (SRC[IDX(v, LFO3_DEST)] & 0xFF00u)
             SRC[IDX(v, LFO3_DEST)] = (u16)(SRC[IDX(v, LFO3_DEST)] & 0xFFu);
         for (int j = 0; j < 2; j++) {
+            if (va4_fork_on(v, j))              /* t44: a tuning-fork LFO's routes are the DSP's */
+                continue;
             u32 s = va4_lfob_slot[(SRC[IDX(v, va4_lfob_dst[j])] >> 8) & 0x7Fu];
             if (!s)
                 continue;

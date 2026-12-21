@@ -472,3 +472,59 @@ def test_fdbk_kick_sounds_on_every_trig():
         peak = max(max(abs(x) for x in d.block(0, w, 36.0, b == 0, b == 40, fl=fl)) for b in range(450))
         assert peak > 0.1, (note, peak)
     assert all(abs(d.state(0, s)) < 1.0 for s in ("s0", "s1", "s2", "s3")), "the ladder left at a DC level"
+
+
+# ---- t44: the A4's tuning-fork LFO (one a voice, run per sample by the DSP: proto.fork; layout.FORK_*) -----------------
+FORK_CASES = {
+    "pitch, triangle": ({}, {"M": 10, "SPD": 96, "DA": 80, "A": "PIT"}),
+    "cutoff and filter 2": ({}, {"M": 11, "SPD": 96, "DA": 100, "A": "FRQ", "DB": 90, "B": "F2FRQ"}),
+    "random on level 1, B on pitch 2, trig": ({}, {"M": 5, "SPD": 70, "WAV": 6, "DA": 100, "A": "LEV1", "DB": 20,
+                                                   "B": "PIT2", "MODE": 1}),
+    "LFO2's on OSC2, level 2 and pitch 2": ({}, {"M": 9, "SPD": 40, "WAV": 0, "DA": 30, "A": "LEV2", "DB": 70, "B": "PIT2",
+                                                 "J": 1}),
+    "a block-rate route, hold": ({}, {"M": 3, "SPD": 80, "WAV": 2, "DA": 100, "A": "PW1", "MODE": 2}),
+    "one shot, fading in": ({}, {"M": 12, "SPD": 60, "WAV": 3, "DA": 110, "A": "PIT1", "MODE": 3, "FAD": 40}),
+    "half, ramp, slow down": ({}, {"M": 1, "SPD": 20, "WAV": 5, "DA": 127, "A": "FRQ", "MODE": 4, "SPH": 32}),
+    "exp, phase, sync on": (dict(SMD="2>1", TUN2=7, LEV2=100), {"M": 8, "SPD": 90, "WAV": 4, "DA": 0, "A": "LEV1",
+                                                                "SPH": 64}),
+}
+FORK_KNOBS = dict(WAV2="SAW", LEV2=80, FRQ=90, RES=30, SUB1="1OCT")
+
+
+@pytest.mark.parametrize("name", FORK_CASES)
+def test_the_tuning_fork_sounds_as_the_prototype(name):
+    knobs, fk = FORK_CASES[name]
+    v = panel(**{**FORK_KNOBS, **knobs})
+    notes, f2 = {0: 48, 30: 55}, {"TYPE": 0, "FREQ": 80, "RESO": 40}
+    a, steps = B.play(lambda b: v, notes, 50, fork=fk, f2=f2)
+    r = B.prototype(lambda b: v, notes, 50, exact=False, fork=fk, f2=f2)
+    assert apart(a, r) < -35 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
+
+
+def test_no_fork_is_the_program_as_before_bit_for_bit():
+    """a fork off (M 0) writes nothing the DSP reads but zeros: the output is the same as with no fork at all"""
+    v = panel(**FORK_KNOBS)
+    a, _ = B.play(lambda b: v, FIRST, 12)
+    b, _ = B.play(lambda b: v, FIRST, 12, fork={"M": 0, "DA": 120, "A": "PIT"})
+    assert a == b
+
+
+def test_the_fork_follows_the_note():
+    """the fork's rate is the oscillator's frequency x |SPD - 64| x 2^(M-1) / 32768 (x1k at SPD 96: 1:1 with the note): a
+    square there flips twice an oscillator cycle, an octave up twice as often"""
+    from dnfw.va4.proto import fork as F
+    flips = []
+    for hz in (110.0, 220.0):
+        f = F.Fork({**B.FORK0, "M": 11, "SPD": 96, "WAV": 2, "DA": 127, "A": "LEV1"})
+        assert f.ratio() == 1.0
+        w = np.concatenate([f.run(hz / 96000.0, 0.0, 64) for _ in range(150)])
+        flips.append(int(np.sum(np.abs(np.diff(np.sign(w))) > 0)))
+    assert flips[0] == pytest.approx(2 * 110 * 9600 / 96000, abs=2) and flips[1] == pytest.approx(2 * flips[0], abs=2)
+
+
+def test_fork_packing_is_its_own_inverse_and_fills_seven_bytes():
+    r = random.Random(3)
+    for _ in range(200):
+        f = {n: r.randrange(1 << sum(w for _, _, w in parts)) for n, parts in X4.FORK_FIELDS.items()}
+        bs = X4.fork_pack(f)
+        assert len(bs) == 7 and all(0 <= b < 256 for b in bs) and X4.fork_unpack(bs) == f

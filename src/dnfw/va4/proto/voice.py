@@ -92,6 +92,9 @@ AMP0 = {"ATK": 0, "DEC": 127, "SUS": 127, "REL": 127}
 AMP_FLOOR = 2.0 ** -16                           # (dnfw.va4.layout.AMP_FLOOR)
 F2_KMIN = 0.05                                   # filter 2's 1/Q at RES 127 (2 at RES 0, exponential between) [Guessing]
 F2_TOP = 0.45 * RATE
+FK_DT_TOP = 0.45                                 # (program.FK_DT_TOP)
+F2_G_TOP = 6.5                                   # t44: the fork's F2FRQ holds filter 2's g under it (tan(0.45 pi) 6.31)
+G_FM_TOP = 6.5                                   # and its FRQ the ladder's (g tan(pi f / FS), f to 0.45 FS: 6.31)
 
 
 def f2_coeffs(typ: int, freq: float, reso: float, dep: float, trk: float, note: float, e: float):
@@ -109,28 +112,40 @@ def f2_coeffs(typ: int, freq: float, reso: float, dep: float, trk: float, note: 
         k *= 0.5
     a1 = 1.0 / (1.0 + g * (g + k))
     m = [(0, 0, 1), (0, 1, 1), (0, 1, 0), (1, 1 - k, -1), (1, -k, -1), (1, -k, 0), (1, 1 - k, 0)][typ]
-    return (a1, g * a1, g * g * a1) + tuple(float(x) for x in m)
+    return (a1, g * a1, g * g * a1) + tuple(float(x) for x in m) + (g, k)     # (t44: g and k for the fork's F2FRQ)
 
 
-def filter2(y: np.ndarray, coefs: list) -> np.ndarray:
-    """filter 2 on the 48 kHz output: block b's coefficients ramped from block b - 1's across its BLOCK samples"""
+def filter2(y: np.ndarray, coefs: list, fork: list | None = None) -> np.ndarray:
+    """filter 2 on the 48 kHz output: block b's coefficients ramped from block b - 1's across its BLOCK samples. FORK
+    (t44): a block's factors on g a sample (the fork's F2FRQ), or None: then a1..a3 a sample from g (ramped from the last
+    block's) x the factor (held under F2_G_TOP) and the block's k"""
     out = np.array(y, dtype=float)
     s1 = s2 = 0.0
     prev = None
+    gp = None
     for b, c in enumerate(coefs):
         a = c[:3]
         prev = a if prev is None else prev
+        gp = c[6] if gp is None else gp
         d = [(a[j] - prev[j]) / BLOCK for j in range(3)]
         cur = list(prev)
+        ff = fork[b] if fork else None
         for i in range(BLOCK * b, min(len(y), BLOCK * (b + 1))):
             cur = [cur[j] + d[j] for j in range(3)]
+            use = cur
+            if ff is not None:
+                q = i - BLOCK * b + 1
+                g = min((gp + (c[6] - gp) * q / BLOCK) * ff[q - 1], F2_G_TOP)
+                a1 = 1.0 / (1.0 + g * (g + c[7]))
+                use = (a1, g * a1, g * g * a1)
             x = y[i]
             v3 = x - s2
-            v1 = cur[0] * s1 + cur[1] * v3
-            v2 = s2 + cur[1] * s1 + cur[2] * v3
+            v1 = use[0] * s1 + use[1] * v3
+            v2 = s2 + use[1] * s1 + use[2] * v3
             s1, s2 = 2.0 * v1 - s1, 2.0 * v2 - s2
             out[i] = c[3] * x + c[4] * v1 + c[5] * v2
         prev = a
+        gp = c[6]
     return out
 
 
@@ -146,13 +161,14 @@ FDB_HP = True                                    # 2026-12-17: FDB from the high
 def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
            ramps: dict | None = None, amp: dict | None = None, port: bool = False,
            filt: str = "huov", lsub: int = 1, iters: int = 0, fltr: dict | None = None, x: dict | None = None,
-           f2: dict | None = None) -> np.ndarray:
+           f2: dict | None = None, fork: dict | None = None) -> np.ndarray:
     """-> mono float64 at 48 kHz. ramps: {param: [(t, value), ...]} overriding p over time.
     port: use the DSP port's primitives (dsp.py: Pade tanh, LCG noise, halfband decimator).
     filt: "huov" the ladder as shipped (half-sample feedback), "zdf" the solved one (ZdfLadder; LSUB 2 runs it at 4x,
     ITERS its refinements). FLTR (2026-12-15): the DN2 FLTR page's envelope {ATK, DEC, SUS, REL} (0..127) drives the
     ladder (DEP its amount) in place of the machine's own AD envelope (ATK DEC SHP then unused). AMP (VA4, 2026-12-21): the
-    AMP page's {ATK, DEC, SUS, REL} (0..127, the A4's), shaped by X's AMP SHP."""
+    AMP page's {ATK, DEC, SUS, REL} (0..127, the A4's), shaped by X's AMP SHP. FORK (t44): the tuning-fork LFO (proto.fork:
+    layout.FORK_FIELDS' names as stored, A and B its destinations' names in MODS, None none)"""
     p = dict(p or make_patch())
     ramps = ramps or {}
     rng = np.random.default_rng(seed)
@@ -168,6 +184,9 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
     F2 = {**F20, **(f2 or {})}
     envf, env2 = A4Env(), A4Env()
     f2c = []
+    f2f = []                                   # t44: filter 2's fork factors a 48 kHz sample (None: none that block)
+    from .fork import AUDIO, FRQ_OCT, Fork, fade
+    fk = Fork(fork) if fork and fork.get("M") else None
     vph = 0.0
     lcg = dsp.Lcg(seed) if port else None
     A = {**AMP0, **(amp or {})}
@@ -242,6 +261,8 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
             env2.trig(X["ENV2 SHP"])
             vph = 0.0                          # the vibrato's phase starts again
             aenv.trig(X["AMP SHP"])           # VA4: AMP the A4's (an odd shape from 0)
+            if fk:
+                fk.trig()
             nfade_t = 0.0
             gate_off_at = n.start + n.dur
         if t >= gate_off_at:
@@ -263,6 +284,20 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
                                (e2, DEST.get(X["ENV2 DST B"]), X["ENV2 DEP B"] - 64)):
             if name:
                 mods[name] = mods.get(name, 0.0) + env * dep / 64.0
+        # t44: the tuning fork's routes, DEP / 64 of their span (x its fade); a destination it can't move at audio rate
+        # takes its value at the block's start
+        fm = {}
+        if fk:
+            fg = fade(fk.f["FAD"], nfade_t, a4_step)
+            w0 = fk.now()
+            for name, dep in ((fk.f.get("A"), fk.f["DA"] - 64), (fk.f.get("B"), fk.f["DB"] - 64)):
+                if not name:
+                    continue
+                m_ = dep / 64.0 * fg
+                if name in AUDIO:
+                    fm[name] = fm.get(name, 0.0) + m_
+                else:
+                    mods[name] = mods.get(name, 0.0) + m_ * w0
         e2_pit1 = 48.0 * (mods.get("PIT", 0.0) + mods.get("PIT1", 0.0))
         e2_pit2 = 48.0 * (mods.get("PIT", 0.0) + mods.get("PIT2", 0.0))
         # vibrato (VA4): a block-rate sine into both oscillators, DEP / 127 x 2 semitones [Guessing]; FAD (bip) the A4
@@ -298,6 +333,23 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
         if b == 0:
             dt1, dt2 = ndt1, ndt2
         ddt1, ddt2 = (ndt1 - dt1) / NB, (ndt2 - dt2) / NB
+        one = np.ones(NB)
+        fk1 = fk2 = lam1 = lam2 = lfm = one
+        fw = None
+        if fk:                                 # its NB values on its oscillator's increment (LFO1 OSC1, LFO2 OSC2)
+            fw = fk.run(*((dt1, ddt1) if not fk.f["J"] else (dt2, ddt2)), NB)
+            if v("SMD") == 0:                 # (sync on: no pitch FM, a gap)
+                p1 = 48.0 * (fm.get("PIT", 0.0) + fm.get("PIT1", 0.0))
+                p2 = 48.0 * (fm.get("PIT", 0.0) + fm.get("PIT2", 0.0))
+                fk1 = 2.0 ** (p1 / 12.0 * fw) if p1 else one
+                fk2 = 2.0 ** (p2 / 12.0 * fw) if p2 else one
+            if "LEV1" in fm:
+                lam1 = np.clip(v("LEV1") + 127.0 * fm["LEV1"] * fw, 0.0, 127.0) / 127.0
+            if "LEV2" in fm:
+                lam2 = np.clip(v("LEV2") + 127.0 * fm["LEV2"] * fw, 0.0, 127.0) / 127.0
+            if "FRQ" in fm:
+                lfm = 2.0 ** (FRQ_OCT * fm["FRQ"] * fw)
+        f2f.append(2.0 ** (FRQ_OCT * fm["F2FRQ"] * fw[1::2]) if fk and "F2FRQ" in fm else None)
 
         # PWM LFOs (triangle) and shapes
         lfo1 = (lfo1 + ktime(v("SPD1"), 0.05, 25.0) * BDT) % 1.0
@@ -312,6 +364,10 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
         win = v("SNC") / 127.0
         am1, am2 = v("AM1"), v("AM2")
         l1, l2 = v("LEV1") / 100.0 * 0.5, v("LEV2") / 100.0 * 0.5
+        if lam1 is not one:                    # t44: the fork's LEV route: the level a sample (lam), the mix's at 127
+            l1 = 127.0 / 100.0 * 0.5
+        if lam2 is not one:
+            l2 = 127.0 / 100.0 * 0.5
         fdb = wav1 == FDB
 
         # noise
@@ -365,10 +421,15 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
             dt1 += ddt1
             dt2 += ddt2
             gi += dg
-            w1 = o1.wrap_x(dt1)
-            w2 = o2.wrap_x(dt2)
-            s1 = o1.step(dt1, sub1, w2 if smd in (2, 3) else None, win)
-            s2 = o2.step(dt2, sub2, w1 if smd in (1, 3) else None, win)
+            e1, e2 = dt1 * fk1[i], dt2 * fk2[i]
+            if fk1 is not one:                   # (the DSP holds a forked increment under FK_DT_TOP)
+                e1 = min(e1, FK_DT_TOP)
+            if fk2 is not one:
+                e2 = min(e2, FK_DT_TOP)
+            w1 = o1.wrap_x(e1)
+            w2 = o2.wrap_x(e2)
+            s1 = o1.step(e1, sub1, w2 if smd in (2, 3) else None, win) * lam1[i]
+            s2 = o2.step(e2, sub2, w1 if smd in (1, 3) else None, win) * lam2[i]
             hp1y = s1 - hp1x + hp_r * hp1y
             hp1x = s1
             hp2y = s2 - hp2x + hp_r * hp2y
@@ -394,7 +455,7 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
             else:
                 nz = nhold
             x = (a1 * l1 + a2 * l2 + nz * nl) * din
-            y = lad.step(x, gi, k, white[i] * 3e-4) * dout
+            y = lad.step(x, gi if lfm is one else min(gi * lfm[i], G_FM_TOP), k, white[i] * 3e-4) * dout
             # 2026-12-17: FDB takes the ladder's output after the feedback's highpass (v3 - hs), so no DC can build
             # in its loop (FDBK KICK latched at the clip once the filter closed, then sounded nothing)
             fb_last = ((lad.v3 - lad.hs) / lad.KIN * (1.0 + lad.COMP * k) * OPEN_K * dout
@@ -409,7 +470,7 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
         g_prev, a_prev = g, a_now
 
     y = dsp.decimate2(out) if port else resample_poly(out, 1, OS)
-    y = filter2(y, f2c)
+    y = filter2(y, f2c, f2f)
     for b, (g, a0, a1) in enumerate(gains):    # VA4: AMP and the velocity, after filter 2 (the A4's VCA is last)
         y[BLOCK * b:BLOCK * (b + 1)] *= g * (a0 + (a1 - a0) / BLOCK * np.arange(1, BLOCK + 1))
     return y[: int(seconds * RATE)]

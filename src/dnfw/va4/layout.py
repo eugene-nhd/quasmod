@@ -39,6 +39,7 @@ EXTRAS = (
     X("VIB FAD", 98, "hi", "bip", 64, "dsp"), X("AMP SHP", 98, "lo", "shape", 2, "dsp"),
     X("LFO1 DEP B", 17, "hi", "bip", 64, "cf"), X("LFO1 DST B", 19, "hi", "dest", NONE, "cf"),
     X("LFO2 DST B", 22, "hi", "dest", NONE, "cf"), X("LFO2 DEP B", 24, "hi", "bip", 64, "cf"),
+    X("FORK", 2, "lo", "fork", 0, "cf"),         # t44: the tuning fork (FORK_* below), under LFO1's MULT
 )
 BY_NAME = {x.name: x for x in EXTRAS}
 BORROWED = (70, 76, 77, 80, 82, 95, 96, 98)      # frame-side hosts, in the frame (stock reads them: NEUTRAL)
@@ -74,6 +75,93 @@ F2_TYPES = ("LP2", "LP1", "BP", "HP1", "HP2", "BS", "PK")
 F2_SLOTS = {"TYPE": 66, "FREQ": 67, "RESO": 68, "DEP": 69, "TRK": 79}
 
 
+# ---- the A4's tuning-fork LFO (t44, 2026-12-21; Eugene: "LFO speed tied to note pitch - build it now") ------------
+# The A4's LFO MUL has 36 places: x1..x2k (tempo), .1...2k (120 BPM), and the tuning fork x1..x2k, which "syncs the LFO
+# to OSC1" (LFO1) / OSC2 (LFO2) [manual App. A]. Its rate: the oscillator's frequency x SPD x MUL / 32768 (SPD 32 at
+# fork x1k is 1:1 with the note, x2k at SPD 32 an octave up) [community: elektronauts, consistent with the 1:1 point;
+# not on an A4 here]. One a voice (the DSP runs one): FORK, the LOW byte of LFO1's MULT word (stock reads MULT, DEST,
+# WAVE and MODE by their high byte only: 0x40137726, mvsb; its save, load and copies keep the low byte): 0 off, 1..12
+# LFO1 a fork x1..x2k (on OSC1), 13..24 LFO2 (on OSC2). That LFO's own MULT then does nothing; its SPD WAV SPH MODE FADE
+# DEST DEP and its B route are the fork's.
+FORK_NAMES = ("OFF",) + tuple(f"{j}x{m}" for j in (1, 2) for m in ("1", "2", "4", "8", "16", "32", "64", "128", "256",
+                                                                     "512", "1K", "2K"))
+FORK_SLOT = 2                                    # LFO1's MULT (record 76, dump_param_sets 1.11)
+assert len(FORK_NAMES) == 25 and all(len(n) <= 5 for n in FORK_NAMES)
+LFO_FIELD = {"SPD": 1, "MULT": 2, "FADE": 3, "DEST": 4, "WAVE": 5, "SPH": 6, "MODE": 7, "DEP": 8}   # slot 8 j + f
+# To the DSP each block (frame.c, a VA4 voice whose LFO1, else LFO2, is a fork; all 0 otherwise): 56 bits in seven
+# bytes of frame words stock does not use on a VA4 voice: AMP HOLD (82, whole: ADSR never reads HOLD, digikit findings/115;
+# the setter clamps its index), and the LOW bytes of FLTR's TYPE (66), DEL (70), RSET (75), KEY.T (79: our DSP masks it)
+# and AMP MODE (91: the unpack reads MODE by value >> 8, findings/115). 66, 70, 75, 79 are the stock filter's and its
+# envelope's, and that filter is off on a VA4 track (program.stock_filter_off); their high bytes are kept.
+FORK_BYTES = ((82, 8), (82, 0), (66, 0), (70, 0), (75, 0), (79, 0), (91, 0))     # (slot, shift of the byte in it)
+# field -> its parts (byte, bit, width), least significant part first. M: 0 off, 1..12 x1..x2k; J the LFO (0 LFO1 on
+# OSC1, 1 LFO2 on OSC2); SPD SPH FAD DA DB as stored (bip 64 = 0 where it is one); WAV 0..6; MODE 0..4; IA / IB the
+# DSP's routes table index (program.MODS) of DST A / DST B, FORK_NONE for none
+FORK_FIELDS = {"M": ((0, 4, 4),), "J": ((0, 3, 1),), "WAV": ((0, 0, 3),), "SPD": ((1, 0, 7),), "SPH": ((2, 0, 7),),
+               "FAD": ((3, 0, 7),), "DA": ((4, 0, 7),), "DB": ((5, 0, 7),), "IA": ((6, 0, 5),), "MODE": ((6, 5, 3),),
+               "IB": ((1, 7, 1), (2, 7, 1), (3, 7, 1), (4, 7, 1), (5, 7, 1))}
+FORK_NONE = 31
+assert sum(w for parts in FORK_FIELDS.values() for _b, _s, w in parts) == 56
+
+
+def fork_pack(f: dict[str, int]) -> tuple[int, ...]:
+    """the seven bytes for the fields F (FORK_FIELDS' names)"""
+    out = [0] * 7
+    for name, parts in FORK_FIELDS.items():
+        v, at = f.get(name, 0), 0
+        for b, s, w in parts:
+            out[b] |= ((v >> at) & ((1 << w) - 1)) << s
+            at += w
+    return tuple(out)
+
+
+def fork_unpack(bs) -> dict[str, int]:
+    out = {}
+    for name, parts in FORK_FIELDS.items():
+        v = at = 0
+        for b, s, w in parts:
+            v |= ((bs[b] >> s) & ((1 << w) - 1)) << at
+            at += w
+        out[name] = v
+    return out
+
+
+def fork_tables() -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """(stock DEST slot -> routes index, A4 routing number -> routes index), FORK_NONE where none. DST A is the LFO's own
+    DEST (a slot: OSC1's TUN / FIN reach PIT1, OSC2's PIT2); DST B an A4 number (DEST)"""
+    from ..va import machines as VM
+    from ..va import program as P
+    by_slot = {VM.SLOTS[c][1]: c for c in P.MODS if c in VM.SLOTS}
+    by_slot.update({VM.SLOTS["TUN1"][1]: "PIT1", VM.SLOTS["FIN1"][1]: "PIT1", VM.SLOTS["TUN2"][1]: "PIT2",
+                    VM.SLOTS["FIN2"][1]: "PIT2", F2_SLOTS["FREQ"]: "F2FRQ", F2_SLOTS["RESO"]: "F2RES",
+                    F2_SLOTS["DEP"]: "F2DEP"})
+    a = tuple(P.MOD_OF[by_slot[s]] if s in by_slot else FORK_NONE for s in range(128))
+    b = tuple(P.MOD_OF[DEST[n]] if n in DEST else FORK_NONE for n in range(128))
+    return a, b
+
+
+def fork_c_header() -> str:
+    a, b = fork_tables()
+    rows = lambda xs: ", ".join(str(x) for x in xs)   # noqa: E731
+    by = {k: v for k, v in FORK_FIELDS.items()}
+    lines = ["/* the tuning-fork LFO (dnfw.va4.layout FORK_*) */",
+             f"#define VA4_FORK_SLOT {FORK_SLOT}",
+             f"static const char va4_fork_name[{len(FORK_NAMES)}][6] = {{{', '.join(chr(34) + n + chr(34) for n in FORK_NAMES)}}};",
+             f"static const unsigned char va4_fork_ia[128] = {{{rows(a)}}};",
+             f"static const unsigned char va4_fork_ib[128] = {{{rows(b)}}};",
+             f"static const unsigned char va4_fork_wslot[7] = {{{rows(s for s, _ in FORK_BYTES)}}};",
+             f"static const unsigned char va4_fork_wshift[7] = {{{rows(sh for _, sh in FORK_BYTES)}}};",
+             f"#define VA4_FORK_NONE {FORK_NONE}"]
+    names = ("M", "J", "WAV", "SPD", "SPH", "FAD", "DA", "DB", "IA", "MODE", "IB")
+    assert set(names) == set(by)
+    lines.append("enum { " + ", ".join(f"VA4_FK_{n}" for n in names) + ", VA4_FK_N };")
+    flat = [(names.index(n), b_, s_, w_) for n in names for b_, s_, w_ in by[n]]
+    lines.append(f"#define VA4_FK_PARTS {len(flat)}")
+    lines.append("static const unsigned char va4_fk_part[VA4_FK_PARTS][4] = {" +
+                 ", ".join(f"{{{f}, {b_}, {s_}, {w_}}}" for f, b_, s_, w_ in flat) + "};")
+    return "\n".join(lines) + "\n"
+
+
 def carrier_word(words: dict[int, int], x: X) -> int:
     """the byte the hook carries for X, from the sound's (or SRC's) words by slot"""
     w = words[x.slot]
@@ -98,13 +186,15 @@ def c_header() -> str:
         f"static const unsigned char va4_amp_open[VA4_AMP_N] = {{{rows(AMP_OPEN.values())}}};",
         f"#define VA4_FIXED_N {len(AMP_FIXED)}",
         f"static const unsigned char va4_fixed_slot[VA4_FIXED_N] = {{{rows(AMP_FIXED)}}};",
-        f"static const unsigned short va4_fixed_word[VA4_FIXED_N] = {{{rows(AMP_FIXED.values())}}};", ""])
+        f"static const unsigned short va4_fixed_word[VA4_FIXED_N] = {{{rows(AMP_FIXED.values())}}};", ""]) \
+        + fork_c_header()
 
 
 # ---- the panel (csrc/va4/ui.c): which stock record shows each borrowed slot, and VA4's names for it ----------------
 # slot -> its record on a VA4 sound (the FLTR page's Multimode, AMP, FX, LFO3; dump_param_sets, 1.11)
-RECORD = {66: 38, 70: 44, 76: 52, 77: 53, 80: 61, 82: 63, 95: 301, 96: 302, 98: 304, 17: 95, 19: 97, 22: 101, 24: 103}
-KINDS = ("none", "knob", "bip", "shape", "dest", "f2type")
+RECORD = {66: 38, 70: 44, 76: 52, 77: 53, 80: 61, 82: 63, 95: 301, 96: 302, 98: 304, 17: 95, 19: 97, 22: 101, 24: 103,
+          2: 76}
+KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "fork", "stock")   # "stock": the knob keeps stock's own display
 # record -> (short label, long name) on a VA4 track: the knob's value (its word's high byte; the hidden low byte has
 # its own knob on VA4's pages, PAGES below). Long: 18 at most
 NAMES = {38: ("F2TYP", "Filter2 Type"),
@@ -113,7 +203,7 @@ NAMES = {38: ("F2TYP", "Filter2 Type"),
          63: ("E2DPB", "Env2 Depth B"), 301: ("V.SPD", "Vibrato Speed"),
          302: ("V.DEP", "Vibrato Depth"), 304: ("V.FAD", "Vibrato Fade"),
          95: ("1DP.B", "LFO1 Depth B"), 97: ("1DS.B", "LFO1 Dest B"), 101: ("2DS.B", "LFO2 Dest B"),
-         103: ("2DP.B", "LFO2 Depth B")}
+         103: ("2DP.B", "LFO2 Depth B")}     # (76, LFO1's MULT: stock's own name; its low byte is FORK)
 
 
 def ui_rows() -> list[tuple[int, int, str, str]]:
@@ -122,7 +212,8 @@ def ui_rows() -> list[tuple[int, int, str, str]]:
     for x in EXTRAS:
         by_slot.setdefault(x.slot, {})[x.half] = x.kind
     rows = [(RECORD[66], 66, "f2type", "none")]
-    rows += [(RECORD[s], s, k.get("hi", "none"), k.get("lo", "none")) for s, k in sorted(by_slot.items())]
+    rows += [(RECORD[s], s, k.get("hi", "stock" if s == FORK_SLOT else "none"), k.get("lo", "none"))
+             for s, k in sorted(by_slot.items())]
     return rows
 
 
@@ -134,7 +225,7 @@ def ui_c_header() -> str:
     return "\n".join([
         "/* VA4's panel (dnfw.va4.layout ui_rows) */",
         f"#define VA4_UI_N {len(rows)}",
-        "enum { VA4_K_NONE, VA4_K_KNOB, VA4_K_BIP, VA4_K_SHAPE, VA4_K_DEST, VA4_K_F2TYPE };",
+        "enum { VA4_K_NONE, VA4_K_KNOB, VA4_K_BIP, VA4_K_SHAPE, VA4_K_DEST, VA4_K_F2TYPE, VA4_K_FORK, VA4_K_STOCK };",
         f"static const unsigned short va4_ui_rid[VA4_UI_N] = {{{', '.join(str(r[0]) for r in rows)}}};",
         f"static const unsigned char va4_ui_slot[VA4_UI_N] = {{{', '.join(str(r[1]) for r in rows)}}};",
         f"static const unsigned char va4_ui_hi[VA4_UI_N] = {{{', '.join(str(KINDS.index(r[2])) for r in rows)}}};",
@@ -156,6 +247,8 @@ def default_words() -> dict[int, int]:
     """record -> its word on a fresh VA4 sound"""
     w: dict[int, int] = {}
     for x in EXTRAS:
+        if x.kind == "fork":                     # (LFO1's MULT: the VA's own default; its low byte 0 there)
+            continue
         r = RECORD[x.slot]
         w[r] = w.get(r, 0) | (x.default << 8 if x.half == "hi" else x.default)
     return {**F2_DEFAULT, **w, 98: 0}          # LFO3's DEST: none (its SPD and DEP hold VA4's LFO B settings)
@@ -202,7 +295,7 @@ PAGES = (
     (42, "LFO", "LFO ROUTE", "VA4 LFO Route", (
         ("1DSTB", ("x", "LFO1 DST B")), ("1DEPB", ("x", "LFO1 DEP B")), ("2DSTB", ("x", "LFO2 DST B")),
         ("2DEPB", ("x", "LFO2 DEP B")), ("V.SPD", ("x", "VIB SPD")), ("V.DEP", ("x", "VIB DEP")),
-        ("V.FAD", ("x", "VIB FAD")), None)),
+        ("V.FAD", ("x", "VIB FAD")), ("FORK", ("x", "FORK")))),
     # 2026-12-21 (owner-approved: every control named, no stock knob whose storage VA4 borrows): AMP's first page and
     # FX's page are VA4's own. AMP: the amp envelope (stock's ATK DEC SUS REL records) and its A4 shape, PAN, VOL;
     # stock's HOLD (ENV2 DEP B's host), MODE and RSET are gone. FX: the sends; BR SRR OVER (VIB SPD/DEP/FAD and
@@ -223,7 +316,7 @@ KEY_VIEWS = {"FLTR": (0x114, 0x401E20B4), "AMP": (0x11C, 0x401E1F10), "LFO": (0x
              "FX": (0x124, 0x401E1038)}
 KEY_STOCK = {"FLTR": (12, 13), "AMP": (14,), "LFO": (4, 5, 6), "FX": (16,)}
 HOSTS = tuple(sorted({x.slot for x in EXTRAS if any(y.slot == x.slot and y.half == "lo" for y in EXTRAS)}))
-CELL_KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "va")
+CELL_KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "fork", "va")   # (1..6 are ui.c's VA4_K_*)
 
 
 def cell_of(what) -> tuple[int, int, int, str, int]:
@@ -275,7 +368,7 @@ def pages_c_header() -> str:
     return "\n".join([
         "/* VA4's pages on FLTR, AMP and LFO (dnfw.va4.layout PAGES) */",
         f"#define VA4_SYN_PAGES {SYN_PAGES}", f"#define VA4_PG_FIRST {PAGE_FIRST}", f"#define VA4_PG_N {n}",
-        "enum { VA4_C_NONE, VA4_C_KNOB, VA4_C_BIP, VA4_C_SHAPE, VA4_C_DEST, VA4_C_F2TYPE, VA4_C_VA };",
+        "enum { VA4_C_NONE, VA4_C_KNOB, VA4_C_BIP, VA4_C_SHAPE, VA4_C_DEST, VA4_C_F2TYPE, VA4_C_FORK, VA4_C_VA };",
         "#ifdef VA4_PAGES_TABLES                 /* (csrc/va4/pages.c's only) */",
         f"static const unsigned short va4_pg_rid[VA4_PG_N * 8] = {{{rows(rid)}}};",
         f"static const unsigned char va4_pg_slot[VA4_PG_N * 8] = {{{rows(slot)}}};",

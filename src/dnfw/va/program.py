@@ -121,7 +121,8 @@ BELOW1 = 1.0 - 2.0 ** -24
 
 # the slot's words (L2), then the halfband's history. An oscillator's own, a set of each:
 OSET = ("p", "last", "dt", "sp", "sl", "st", "lfo", "cv", "do")
-OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "need", "out")
+OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "need", "out",
+        "fkp")                                   # t44: where the fork's increments for it are (0: none)
 MISC = ("g", "ev", "stage", "ea", "elt", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
         "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st",   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
         "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd")
@@ -138,7 +139,11 @@ STATE = OWN + KL + KM + F2K
 SW = {n: k for k, n in enumerate(STATE)}
 NS = len(STATE)
 STRIDE = 512
-assert 4 * (NS + HIST) <= STRIDE
+# t44: the tuning fork's state, after the halfband's history (prep and finish move the words before it in one run):
+# fa its progress, fr its random value, fs that's seed, fh its held value (HLD); qg filter 2's g at the block's end
+FKS = ("fa", "fr", "fs", "fh", "qg")
+FK_SW = {n: NS + HIST + k for k, n in enumerate(FKS)}
+assert 4 * (NS + HIST + len(FKS)) <= STRIDE
 # the block's words (L1), at DM(k, I3); an oscillator's set is at DM(k, I1) or DM(k, I2) while it is played
 TEMPS = ("t", "k146", "sbase", "trig", "goff", "n", "flags", "lane0", "lane1", "cnt",
          "d", "a0", "a1", "a2", "b0", "b1", "b2", "j0", "j1", "g0", "g1", "v0", "m", "dm", "idm", "win",
@@ -159,7 +164,8 @@ DRIVE_AT = len(LW) - 32
 LOFF_D = {n: 2 * (k - DRIVE_AT) - 32 for k, n in enumerate(LW) if k >= DRIVE_AT}
 MOFF = {n: 2 * k for k, n in enumerate(MW)}
 # VA4: filter 2's loop's words (z1 z2 its state; a1..a3 ramped by d1..d3 a sample; out = m0 x + m1 bp + m2 lp)
-F2W = F2K + ("fa1", "fa2", "fa3", "fd1", "fd2", "fd3", "fm0", "fm1", "fm2")
+F2W = F2K + ("fa1", "fa2", "fa3", "fd1", "fd2", "fd3", "fm0", "fm1", "fm2",
+             "fg", "fdg", "fk", "fsel")      # t44: g ramped, k, and 1 where the fork moves g a sample (filter2_fm)
 FOFF = {n: 2 * k for k, n in enumerate(F2W)}
 assert LW.index("n15") < 32 and LW.index("dx") >= DRIVE_AT and len(MW) <= 16
 PAIR_AT = (4 * len(WORDS) + 7) & ~7              # the scratch: the words above, the pairs, the buffers, the registers
@@ -189,6 +195,7 @@ class Layout:
         self.t = scratch + 4 * W["t"]
         self.pairs, self.buf = scratch + PAIR_AT, scratch + BUF_AT   # the buffer: HIST old samples, then NB, in pairs
         self.o2, self.nz = scratch + O2_AT, scratch + NZ_AT
+        self.fkb = state + FK_B_AT               # t44: the fork's ladder and filter 2 factors, a pair a sample (L2)
         self.n = scratch + 4 * W["n"]            # how many lanes wait
         assert scratch % 8 == 0
 
@@ -423,7 +430,7 @@ def init(p: Prog) -> None:
     numbers from the slot's seed): the saws' curves, the ladder's four stages, the pulses' duty, the free phases.
     R9 the slot"""
     p.iconst(0, 0)
-    for k in range(1, NS + HIST):
+    for k in range(1, NS + HIST + len(FKS)):
         p.sti(k, 1, 0)
     p.iconst(0, MAGIC)
     p.sti(SW["magic"], 1, 0)
@@ -820,6 +827,7 @@ def levels(p: Prog) -> None:
     """what each oscillator and the noise come in at, AM, and whether an oscillator is heard at all"""
     for n in (1, 2):
         knob(p, 4, f"LEV{n}")
+        fork_level(p, n)
         ld(p, 5, "din")
         p.fop(4, 4, "*", 5)
         kmul(p, 4, 0.005)                        # 2026-12-14: true units (the solved ladder's)
@@ -1099,10 +1107,14 @@ F2_KMIN = 0.05                                   # filter 2's 1/Q at RES 127 (2 
 F2_TOP = 0.45 * RATE
 
 
-def fltr(p: Prog, d: int, slot: int) -> None:
-    """Fd = the FLTR page's control in frame SLOT, 0..127 with its fraction. Clobbers R0, R1, R10, R12, I1"""
+def fltr(p: Prog, d: int, slot: int, whole: bool = False) -> None:
+    """Fd = the FLTR page's control in frame SLOT, 0..127 with its fraction (WHOLE: without it; t44, the low byte a fork
+    byte). Clobbers R0, R1, R10, R12, I1"""
     ld(p, 10, "k146")
     PP.half(p, d, 168 + 2 * slot, 10)
+    if whole:
+        p.iconst(12, 0xFF00)
+        p.iop(d, d, "AND", 12)
     p.iconst(12, -8)
     p.float_(d, d, 12)
     clamp(p, d, 0.0, 127.0)
@@ -1381,6 +1393,605 @@ def routes(p: Prog, L: Layout) -> None:
         add()
 
 
+# -- t44: the tuning-fork LFO (dnfw.va4.proto.fork, the model; notes/VA4.md t44) ------------------------------------------
+# The frame's seven bytes (layout.FORK_BYTES: the ColdFire hook packs them, all 0 unless LFO1's or LFO2's MULT low byte
+# picks the fork) unpacked each block; its routes: block-rate ones into the routes' table before the controls (fork_pre),
+# audio-rate ones (PIT PIT1 PIT2 LEV1 LEV2 FRQ F2FRQ) a sample after them (fork_gen): its NB values into this lane's noise
+# place (the noise is played after the oscillators), then each destination's numbers from them. A voice without the fork
+# reads one word and goes on (the cheap path).
+FK_T_AT, FK_B_AT, FK_END = 0x2080, 0x2180, 0x2480   # L2, from the VA's state: the block's fork words; the factors
+FKT = ("m", "j", "wav", "mode", "spd", "sph", "fad", "da", "db", "ia", "ib", "y0", "y1", "y2", "y3", "y4", "y5", "y6",
+       "ma", "mb", "c1", "c2", "l1", "l2", "lb1", "lb2", "frq", "f2q", "base", "sgn", "lim", "w0", "rat", "inc", "dinc",
+       "sa", "sr", "ss", "d", "a0", "a1", "a2", "b0", "b1", "b2", "gone")
+assert 4 * len(FKT) <= FK_B_AT - FK_T_AT and FK_B_AT + 8 * (NB + BLOCK) <= FK_END
+F_FKL, F_FKF = 4, 16                             # `flags`: lane k's fork moves its ladder (F_FKL << k), filter 2 (F_FKF << k)
+FK_EXP = (0.6932829261791618, 0.24221099407181057, 0.05500894873572111)   # 2^f - 1 = f (c1 + c2 f + c3 f^2), |f| <= 1/2:
+#                                                                          1.0e-4 relative at worst
+FK_DT_TOP = 0.45                                 # an oscillator's increment, the fork's pitch in it, at most (the edges'
+#                                                  rule: under half a cycle a sample)
+FK_G_TOP = 6.5                                   # the fork's FRQ / F2FRQ hold g under it (proto.voice G_FM_TOP, F2_G_TOP)
+FK_AUDIO = {"PIT": ("c1", "c2"), "PIT1": ("c1",), "PIT2": ("c2",), "LEV1": ("l1",), "LEV2": ("l2",), "FRQ": ("frq",),
+            "F2FRQ": ("f2q",)}
+FK_OCT = math.log2(1000.0)
+FK_NAMES = {"M": "m", "J": "j", "WAV": "wav", "SPD": "spd", "SPH": "sph", "FAD": "fad", "DA": "da", "DB": "db", "IA": "ia",
+            "MODE": "mode", "IB": "ib"}
+
+
+def fka(name: str) -> int:
+    from ..waverider import dsp
+    return dsp.VA_STATE_L2 + FK_T_AT + 4 * FKT.index(name)
+
+
+def fkld(p: Prog, d: int, name: str) -> None:
+    p.ld(d, fka(name))
+
+
+def fkst(p: Prog, name: str, s: int) -> None:
+    p.st(fka(name), s)
+
+
+def fs_at(p: Prog) -> None:
+    """I1 = the slot's state (the fork's words FK_SW). Clobbers R0"""
+    ld(p, 0, "sbase")
+    p.seti(1, 0)
+
+
+def fsel_ge(p: Prog, a: int, b: int, d: int, s: int) -> None:
+    """Fd = Fs if Fa >= Fb: a compare and a conditional pass, no jump"""
+    p.e(f"COMP(F{a}, F{b});")
+    p.e(f"IF GE F{d} = PASS F{s};")
+    if p.run and p.F(a) >= p.F(b):
+        p.setF(d, p.F(s))
+
+
+def ldm3(p: Prog, d: int, i: int) -> None:
+    """Rd = DM(Ii, M3): a load, then on two pairs (M3 is 4 words)"""
+    p.e(f"R{d} = DM(I{i}, M3);")
+    if p.run:
+        p.r[d] = p.mem.get(p.i[i])
+        p.i[i] += 4 * STEPS["M3"]
+
+
+def fork_level(p: Prog, n: int) -> None:
+    """in levels(): F4 the knob LEVn (its routes in it). The fork's LEVn route: that kept (lbn, of 127) and the mix's level
+    127, the fork's level a sample on the oscillator's own samples (fk_lev). Clobbers R0, R5, R12"""
+    def on():
+        fkld(p, 5, f"l{n}")
+        p.fconst(12, 0.0)
+
+        def lev():
+            kmul(p, 4, 1.0 / 127.0)
+            fkst(p, f"lb{n}", 4)
+            p.fconst(4, 127.0)
+        p.if_(5, "NE", 12, lev)
+    fkld(p, 0, "m")
+    p.ifz(0, "NE", on)
+
+
+def fork_pre(p: Prog, L: Layout) -> None:
+    """after the envelope routes: the fork's fields, its trig, its fade and depths, its value now, its block-rate routes
+    (the table) and its audio-rate ones (c1 c2 l1 l2 frq f2q: their depths summed)"""
+    ld(p, 10, "k146")
+    PP.half(p, 8, 168 + 2 * X4.FORK_BYTES[0][0], 10)
+    p.lsh(0, 8, -12)
+    fkst(p, "m", 0)
+    p.ifz(0, "NE", lambda: _fork_on(p, L))
+
+
+def _fork_on(p: Prog, L: Layout) -> None:
+    ld(p, 10, "k146")
+    for k, (slot, sh) in enumerate(X4.FORK_BYTES):
+        PP.half(p, 8, 168 + 2 * slot, 10)
+        if sh:
+            p.lsh(8, 8, -sh)
+        p.iconst(12, 0xFF)
+        p.iop(8, 8, "AND", 12)
+        fkst(p, f"y{k}", 8)
+    for f, parts in X4.FORK_FIELDS.items():
+        p.iconst(9, 0)
+        at = 0
+        for b, sh, w in parts:
+            fkld(p, 8, f"y{b}")
+            if sh:
+                p.lsh(8, 8, -sh)
+            p.iconst(12, (1 << w) - 1)
+            p.iop(8, 8, "AND", 12)
+            if at:
+                p.lsh(8, 8, at)
+            p.iop(9, 9, "OR", 8)
+            at += w
+        fkst(p, FK_NAMES[f], 9)
+    # the rate a sample, of the oscillator's increment: |SPD - 64| 2^(M - 1) / 32768; its direction
+    fkld(p, 8, "spd")
+    p.iconst(12, 64)
+    p.iop(8, 8, "-", 12)
+    p.fconst(5, 1.0)
+    p.ifz(8, "LT", lambda: (p.iconst(12, 0), p.iop(8, 12, "-", 8), p.fconst(5, -1.0)))
+    fkst(p, "sgn", 5)
+    fkld(p, 10, "m")
+    p.iconst(12, 16)
+    p.iop(10, 10, "-", 12)
+    p.float_(4, 8, 10)
+    fkst(p, "rat", 4)
+    # its wave's pieces and phase offset (proto.fork.WAVES; RND as x itself, its values are made in fk_run)
+    from ..va4.proto import fork as FKP
+    fkld(p, 8, "wav")
+    p.fconst(6, 0.0)
+    for k, (o, d, A, B) in enumerate(FKP.WAVES + ((0.0, 1.0, (0.0, 1.0, 0.0), (0.0, 1.0, 0.0)),)):
+        def put(o=o, d=d, A=A, B=B):
+            for n, v in zip(("d", "a0", "a1", "a2", "b0", "b1", "b2"), (d,) + A + B):
+                p.fconst(4, v)
+                fkst(p, n, 4)
+            p.fconst(6, o)
+        p.iconst(12, k)
+        p.if_(8, "EQ", 12, put, kind="i")
+    fkld(p, 8, "sph")
+    p.iconst(12, 0)
+    p.float_(4, 8, 12)
+    kmul(p, 4, 1.0 / 128.0)
+    p.fop(4, 4, "+", 6)
+    frac1(p, 4)
+    fkld(p, 5, "sgn")
+    p.fconst(12, 0.0)
+    p.if_(5, "LT", 12, lambda: kadd(p, 4, 1.0))
+    fkst(p, "base", 4)
+    fkld(p, 8, "mode")
+    p.fconst(4, FKP.LIM_FREE)
+    for mode, lim in FKP.LIM.items():
+        p.iconst(12, mode)
+        p.if_(8, "EQ", 12, lambda lim=lim: p.fconst(4, lim), kind="i")
+    fkst(p, "lim", 4)
+    ld(p, 0, "trig")
+    p.ifz(0, "NE", lambda: fork_trig(p))
+    # FAD: the routes' level (the vibrato's law, from the trig); DEP A and B x it
+    fkld(p, 8, "fad")
+    p.iconst(12, 64)
+    p.iop(8, 8, "-", 12)
+    p.fconst(5, 1.0)
+
+    def fade():
+        p.iconst(12, 0)
+        p.float_(4, 8, 12)
+        fkst(p, "ma", 4)
+        fabs(p, 4, 6)
+        a4_step(p)
+        ld(p, 5, "nft")
+        p.fop(5, 5, "*", 0)
+        kmul(p, 5, 1.0 / BDT)
+        clamp(p, 5, 0.0, 1.0)
+        fkld(p, 4, "ma")
+        p.fconst(12, 0.0)
+        p.if_(4, "GT", 12, lambda: (p.fconst(6, 1.0), p.fop(5, 6, "-", 5)))
+    p.ifz(8, "NE", fade)
+    for m, dep in (("ma", "da"), ("mb", "db")):
+        fkld(p, 8, dep)
+        p.iconst(12, 64)
+        p.iop(8, 8, "-", 12)
+        p.iconst(12, -6)
+        p.float_(4, 8, 12)                       # DEP / 64
+        p.fop(4, 4, "*", 5)
+        fkst(p, m, 4)
+    fk_now(p)
+    fkst(p, "w0", 0)
+    p.fconst(0, 0.0)
+    for n in ("c1", "c2", "l1", "l2", "frq", "f2q"):
+        fkst(p, n, 0)
+    for m, i in (("ma", "ia"), ("mb", "ib")):
+        fkld(p, 8, i)
+        fkld(p, 4, m)
+        for name, accs in FK_AUDIO.items():
+            def acc(accs=accs):
+                for a in accs:
+                    fkld(p, 5, a)
+                    p.fop(5, 5, "+", 4)
+                    fkst(p, a, 5)
+                p.iconst(8, -1)
+            p.iconst(12, MOD_OF[name])
+            p.if_(8, "EQ", 12, acc, kind="i")
+
+        def block():                             # table[R8] += m w0
+            fkld(p, 5, "w0")
+            p.fop(4, 4, "*", 5)
+            p.lsh(8, 8, 2)
+            p.iconst(12, L.scratch + 4 * W["mod0"])
+            p.iop(0, 12, "+", 8)
+            p.seti(1, 0)
+            p.ldi(5, 0, 1)
+            p.fop(5, 5, "+", 4)
+            p.sti(0, 1, 5)
+        p.iconst(12, len(MODS))
+        p.if_(8, "LT", 12, lambda: p.ifz(8, "GE", block), kind="i")
+
+
+def fk_draw(p: Prog) -> None:
+    """a new random value (fr) from its seed (fs). I1 the slot's state. Clobbers R12, R13"""
+    p.ldi(13, FK_SW["fs"], 1)
+    lcg(p)
+    p.sti(FK_SW["fs"], 1, 13)
+    p.iconst(12, -31)
+    p.float_(13, 13, 12)
+    p.sti(FK_SW["fr"], 1, 13)
+
+
+def fk_now(p: Prog, held: bool = True) -> None:
+    """F0 = the fork's value at its progress now (HELD: HLD's held value in HLD). Clobbers R0..R2, R8, R12..R14, I1"""
+    fs_at(p)
+    fkld(p, 8, "wav")
+    fkld(p, 2, "mode")
+
+    def wave():
+        p.ldi(0, FK_SW["fa"], 1)
+        fkld(p, 1, "sgn")
+        p.fop(0, 0, "*", 1)
+        fkld(p, 1, "base")
+        p.fop(0, 0, "+", 1)
+        frac1(p, 0)
+        fkld(p, 1, "d")
+
+        def piece(c):
+            fkld(p, 13, f"{c}2")
+            p.fop(13, 13, "*", 0)
+            fkld(p, 14, f"{c}1")
+            p.fop(13, 13, "+", 14)
+            p.fop(13, 13, "*", 0)
+            fkld(p, 14, f"{c}0")
+            p.fop(0, 13, "+", 14)
+        p.if_(0, "LT", 1, lambda: piece("a"), lambda: piece("b"))
+
+    def live():
+        p.iconst(12, 6)
+        p.if_(8, "EQ", 12, lambda: p.ldi(0, FK_SW["fr"], 1), wave, kind="i")
+    if held:
+        p.iconst(12, 2)
+        p.if_(2, "EQ", 12, lambda: p.ldi(0, FK_SW["fh"], 1), live, kind="i")
+    else:
+        live()
+
+
+def fork_trig(p: Prog) -> None:
+    """the note's trig: HLD holds the value now; TRG ONE HLF start again (RND a new value). Clobbers R0..R2, R8, R9,
+    R12..R14, I1"""
+    fkld(p, 8, "mode")
+    p.iconst(12, 2)
+    p.if_(8, "EQ", 12, lambda: (fk_now(p, held=False), p.sti(FK_SW["fh"], 1, 0)), kind="i")
+    fkld(p, 8, "mode")
+    p.iconst(9, 1)
+    p.ifz(8, "EQ", lambda: p.iconst(9, 0))
+    p.iconst(12, 2)
+    p.if_(8, "EQ", 12, lambda: p.iconst(9, 0), kind="i")
+
+    def again():
+        fs_at(p)
+        p.fconst(0, 0.0)
+        p.sti(FK_SW["fa"], 1, 0)
+        fkld(p, 8, "wav")
+        p.iconst(12, 6)
+        p.if_(8, "EQ", 12, lambda: fk_draw(p), kind="i")
+    p.ifz(9, "NE", again)
+
+
+def fk_run(p: Prog, L: Layout) -> None:
+    """the NB values into this lane's noise place, the progress (and RND's value, seed) on. inc, dinc, lim, base, sgn
+    the block's. HLD: its held value NB times"""
+    fs_at(p)
+    lane_at(p, 12, L.nz)
+    p.seti(4, 12)
+    p.ldi(0, FK_SW["fa"], 1)
+    fkld(p, 1, "inc")
+    fkld(p, 2, "dinc")
+    fkld(p, 3, "lim")
+    fkld(p, 4, "base")
+    fkld(p, 5, "sgn")
+    p.iconst(13, 0)
+
+    def step():
+        p.fop(1, 1, "+", 2)
+        p.fop(0, 0, "+", 1)
+        p.fop(0, 0, "MIN", 3)
+        p.trunc(12, 0)
+        p.float_(14, 12, 13)
+        p.fop(0, 0, "-", 14)
+
+    def phases():
+        def one():
+            step()
+            p.fop(14, 0, "*", 5)
+            p.fop(14, 14, "+", 4)
+            p.trunc(12, 14)
+            p.float_(11, 12, 13)
+            p.fop(14, 14, "-", 11)
+            stpair(p, 4, 14)
+        p.loop_r(15, NB, one)
+        p.sti(FK_SW["fa"], 1, 0)
+        # the wave, in place: c0 + c1 x + c2 x^2, piece B from d on
+        lane_at(p, 12, L.nz)
+        p.seti(4, 12)
+        p.seti(2, 12)
+        for r, n in ((6, "d"), (7, "a0"), (8, "a1"), (9, "a2"), (10, "b0"), (11, "b1"), (13, "b2")):
+            fkld(p, r, n)
+
+        def wv():
+            ldpair(p, 0, 4)
+            p.fop(1, 9, "*", 0)
+            p.fop(1, 1, "+", 8)
+            p.fop(1, 1, "*", 0)
+            p.fop(1, 1, "+", 7)
+            p.fop(2, 13, "*", 0)
+            p.fop(2, 2, "+", 11)
+            p.fop(2, 2, "*", 0)
+            p.fop(2, 2, "+", 10)
+            fsel_ge(p, 0, 6, 1, 2)
+            stpair(p, 2, 1)
+        p.loop_r(15, NB, wv)
+
+    def randoms():
+        p.ldi(6, FK_SW["fr"], 1)
+        p.ldi(7, FK_SW["fs"], 1)
+
+        def one():
+            step()
+
+            def draw():
+                lcg(p, 7)
+                p.iconst(12, -31)
+                p.float_(6, 7, 12)
+            p.ifz(12, "NE", draw)
+            stpair(p, 4, 6)
+        p.loop_r(15, NB, one)
+        p.sti(FK_SW["fa"], 1, 0)
+        p.sti(FK_SW["fr"], 1, 6)
+        p.sti(FK_SW["fs"], 1, 7)
+
+    def held():                                  # (the progress on all the same: its NB steps at once)
+        p.fpass(14, 1)
+        kmul(p, 14, float(NB))
+        p.fpass(11, 2)
+        kmul(p, 11, NB * (NB + 1) / 2.0)
+        p.fop(14, 14, "+", 11)
+        p.fop(0, 0, "+", 14)
+        p.trunc(12, 0)
+        p.float_(14, 12, 13)
+        p.fop(0, 0, "-", 14)
+        p.sti(FK_SW["fa"], 1, 0)
+        p.ldi(6, FK_SW["fh"], 1)
+        p.loop_r(15, NB, lambda: stpair(p, 4, 6))
+    fkld(p, 8, "mode")
+    fkld(p, 9, "wav")
+    p.iconst(12, 2)
+
+    def live():
+        p.iconst(12, 6)
+        p.if_(9, "EQ", 12, randoms, phases, kind="i")
+    p.if_(8, "EQ", 12, held, live, kind="i")
+
+
+def fk_exp(p: Prog, n: int, dt: tuple[str, str] | None = None, odd: bool = False) -> None:
+    """N numbers 2^(F7 w) from the values at I4 (pairs; ODD: every other one, from I4) to I1 (pairs): x the oscillator's
+    increment a sample (DT: its dt0 and ddt words), held under FK_DT_TOP. Clobbers R0, R2..R6, R8..R13, R15"""
+    p.iconst(2, 0)
+    p.iconst(3, 1)
+    p.fconst(4, FK_EXP[2])
+    p.fconst(5, FK_EXP[1])
+    p.fconst(6, FK_EXP[0])
+    if dt:
+        ld(p, 8, dt[0])
+        ld(p, 9, dt[1])
+        p.fconst(10, FK_DT_TOP)
+
+    def one():
+        if odd:
+            ldm3(p, 0, 4)
+        else:
+            ldpair(p, 0, 4)
+        p.fop(0, 0, "*", 7)
+        p.fix_by(11, 0, 2)
+        p.float_(12, 11, 2)
+        p.fop(0, 0, "-", 12)
+        p.float_(13, 3, 11)
+        p.fop(12, 4, "*", 0)
+        p.fop(12, 12, "+", 5)
+        p.fop(12, 12, "*", 0)
+        p.fop(12, 12, "+", 6)
+        p.fop(12, 12, "*", 0)
+        p.fop(12, 12, "*", 13)
+        p.fop(12, 12, "+", 13)
+        if dt:
+            p.fop(8, 8, "+", 9)
+            p.fop(12, 12, "*", 8)
+            p.fop(12, 12, "MIN", 10)
+        stpair(p, 1, 12)
+    p.loop_r(15, n, one)
+
+
+def fork_gen(p: Prog, L: Layout) -> None:
+    """after the controls (the increments known): the fork's values, then the ladder's and filter 2's factors (L2, for the
+    pair pass), and the first oscillator's increments (the second's in fork_osc). No fork: the oscillators' fkp 0"""
+    p.iconst(0, 0)
+    st(p, "fkp1", 0)
+    st(p, "fkp2", 0)
+    fkld(p, 0, "m")
+    p.ifz(0, "NE", lambda: _fork_gen(p, L))
+
+
+def _fork_gen(p: Prog, L: Layout) -> None:
+    fkld(p, 8, "j")
+    fkld(p, 4, "rat")
+    ld(p, 0, "dt01")
+    ld(p, 1, "ddt1")
+    p.ifz(8, "NE", lambda: (ld(p, 0, "dt02"), ld(p, 1, "ddt2")))
+    p.fop(0, 0, "*", 4)
+    p.fop(1, 1, "*", 4)
+    fkst(p, "inc", 0)
+    fkst(p, "dinc", 1)
+    fs_at(p)
+    p.iconst(0, 0)
+    fkst(p, "gone", 0)
+    for n, s in (("sa", "fa"), ("sr", "fr"), ("ss", "fs")):
+        p.ldi(0, FK_SW[s], 1)
+        fkst(p, n, 0)
+    fk_run(p, L)
+
+    def lane_bit(flag):                          # flags |= FLAG << the lane
+        ld(p, 8, "n")
+        p.iconst(9, flag)
+        p.ifz(8, "NE", lambda: p.iop(9, 9, "+", 9))
+        ld(p, 8, "flags")
+        p.iop(8, 8, "OR", 9)
+        st(p, "flags", 8)
+
+    def lane_l2(at):                             # I1 = this lane's word of the L2 pairs at AT
+        ld(p, 8, "n")
+        p.lsh(8, 8, 2)
+        p.iconst(12, at)
+        p.iop(12, 12, "+", 8)
+        p.seti(1, 12)
+
+    def from_w(odd=False):
+        lane_at(p, 12, L.nz)
+        if odd:
+            p.iconst(11, 8)
+            p.iop(12, 12, "+", 11)
+        p.seti(4, 12)
+
+    def ladder():
+        from_w()
+        lane_l2(L.fkb)
+        fkld(p, 7, "frq")
+        kmul(p, 7, FK_OCT)
+        fk_exp(p, NB)
+        lane_bit(F_FKL)
+
+    def f2():
+        from_w(True)
+        lane_l2(L.fkb + 8 * NB)
+        fkld(p, 7, "f2q")
+        kmul(p, 7, FK_OCT)
+        fk_exp(p, BLOCK, odd=True)
+        lane_bit(F_FKF)
+        lane_at(p, 12, L.pairs)
+        p.seti(2, 12)
+        p.fconst(0, 1.0)
+        stp(p, "fsel", 0)
+
+    def osc1():
+        from_w()
+        lane_at(p, 12, L.o2)
+        p.seti(1, 12)
+        st(p, "fkp1", 12)
+        fkld(p, 7, "c1")
+        kmul(p, 7, 4.0)                          # x 48 semitones, in octaves
+        fk_exp(p, NB, ("dt01", "ddt1"))
+    p.fconst(12, 0.0)
+    fkld(p, 4, "frq")
+    p.if_(4, "NE", 12, ladder)
+    p.fconst(12, 0.0)
+    fkld(p, 4, "f2q")
+    p.if_(4, "NE", 12, f2)
+    ld(p, 8, "hold")                             # (sync on: no pitch from the fork)
+
+    def pitch1():
+        p.fconst(12, 0.0)
+        fkld(p, 4, "c1")
+        p.if_(4, "NE", 12, osc1)
+    p.ifz(8, "EQ", pitch1)
+
+
+def fork_osc(p: Prog, L: Layout, after: bool) -> None:
+    """around each oscillator's pass (`cnt` 2 the first, 1 the second). Before the second: its increments, over the
+    fork's values (gone). After each: its LEV route (the second's, the values again if gone)"""
+    def second_before():
+        ld(p, 8, "hold")
+
+        def go():
+            fkld(p, 4, "c2")
+            p.fconst(12, 0.0)
+
+            def make():
+                lane_at(p, 12, L.nz)
+                p.seti(4, 12)
+                p.seti(1, 12)
+                st(p, "fkp2", 12)
+                fkld(p, 7, "c2")
+                kmul(p, 7, 4.0)
+                fk_exp(p, NB, ("dt02", "ddt2"))
+                p.iconst(0, 1)
+                fkst(p, "gone", 0)
+                for i, k in ((1, 2), (2, 1)):    # (the second oscillator's pass: I1 at its words, I2 the first's)
+                    p.iconst(0, L.scratch + 4 * W[f"p{k}"])
+                    p.seti(i, 0)
+            p.if_(4, "NE", 12, make)
+        p.ifz(8, "EQ", go)
+
+    def lev(n):
+        def go():
+            if n == 2:
+                def again():
+                    fs_at(p)
+                    for w, s in (("sa", "fa"), ("sr", "fr"), ("ss", "fs")):
+                        fkld(p, 0, w)
+                        p.sti(FK_SW[s], 1, 0)
+                    fk_run(p, L)
+                fkld(p, 0, "gone")
+                p.ifz(0, "NE", again)
+            lane_at(p, 12, L.nz)
+            p.seti(4, 12)
+            ld(p, 12, f"out{n}")
+            p.seti(1, 12)
+            p.seti(2, 12)
+            fkld(p, 5, f"lb{n}")
+            fkld(p, 6, f"l{n}")
+            p.fconst(7, 0.0)
+            p.fconst(8, 1.0)
+
+            def one():
+                ldpair(p, 0, 4)
+                p.fop(0, 0, "*", 6)
+                p.fop(0, 0, "+", 5)
+                p.fop(0, 0, "MAX", 7)
+                p.fop(0, 0, "MIN", 8)
+                ldpair(p, 1, 1)
+                p.fop(1, 1, "*", 0)
+                stpair(p, 2, 1)
+            p.loop_r(15, NB, one)
+        fkld(p, 4, f"l{n}")
+        p.fconst(12, 0.0)
+        p.if_(4, "NE", 12, go)
+
+    def on():
+        ld(p, 8, "cnt")
+        p.iconst(12, 2)
+        if after:
+            p.if_(8, "EQ", 12, lambda: lev(1), lambda: lev(2), kind="i")
+        else:
+            p.if_(8, "NE", 12, second_before, kind="i")
+    fkld(p, 0, "m")
+    p.ifz(0, "NE", on)
+
+
+def fk_pairs(p: Prog, L: Layout, flag: int, at: int, dst: int, n: int) -> None:
+    """the pair pass (scalar): each lane whose fork moves this loop (FLAG << lane) copies its N factors from the L2 pairs
+    at AT into the L1 pairs at DST, any other lane takes ones there. Clobbers R0, R8, R12, R15, I1, I2"""
+    for lane in (0, 1):
+        p.iconst(0, at + 4 * lane)
+        p.seti(1, 0)
+        p.iconst(0, dst + 4 * lane)
+        p.seti(2, 0)
+        p.ld(8, L.scratch + 4 * W["flags"])
+        p.iconst(12, flag << lane)
+        p.iop(8, 8, "AND", 12)
+
+        def copy():
+            def one():
+                ldpair(p, 0, 1)
+                stpair(p, 2, 0)
+            p.loop_r(15, n, one)
+
+        def ones():
+            p.fconst(0, 1.0)
+            p.loop_r(15, n, lambda: stpair(p, 2, 0))
+        p.ifz(8, "NE", copy, ones)
+
+
 def filter2_controls(p: Prog) -> None:
     """filter 2's block (proto.voice.f2_coeffs): a1..a3 ramped from the last block's, m0..m2 for its type, into the lane's
     words. The ENVF level (ev) and the note (cur) as the ladder has them"""
@@ -1403,7 +2014,7 @@ def filter2_controls(p: Prog) -> None:
     kmul(p, 4, math.log2(1000.0) / 127.0)
     kadd(p, 4, math.log2(20.0))
     st(p, "ex", 4)
-    fltr(p, 4, F2_TRK)
+    fltr(p, 4, F2_TRK, whole=True)
     kmul(p, 4, 1.0 / (32.0 * 12.0))
     ld(p, 5, "cur")
     kadd(p, 5, -48.0)
@@ -1431,6 +2042,22 @@ def filter2_controls(p: Prog) -> None:
     p.iconst(12, 6)
     p.if_(8, "EQ", 12, lambda: kmul(p, 0, 0.5), kind="i")   # PK: k halved (flat at RES 0)
     st(p, "ex", 0)
+    # t44: g ramped from the last block's (qg), k, and fsel 0 for filter2_fm (every voice: a lane's words stay finite)
+    stp(p, "fk", 0)
+    ld(p, 0, "sbase")
+    p.seti(1, 0)
+    ld(p, 2, "ey")
+    p.ldi(3, FK_SW["qg"], 1)
+    p.fconst(12, 0.0)
+    p.if_(3, "EQ", 12, lambda: p.fpass(3, 2))
+    p.sti(FK_SW["qg"], 1, 2)
+    stp(p, "fg", 3)
+    p.fop(2, 2, "-", 3)
+    kmul(p, 2, 1.0 / BLOCK)
+    stp(p, "fdg", 2)
+    p.fconst(0, 0.0)
+    stp(p, "fsel", 0)
+    ld(p, 0, "ex")                               # (k again, for a1..a3 below)
     ld(p, 2, "ey")
     p.fop(3, 2, "+", 0)
     p.fop(3, 3, "*", 2)
@@ -1704,9 +2331,12 @@ def wave(p: Prog) -> None:
     piece_at(p)
     lo(p, 12, "sync")
 
-    def free():
+    def free(fm=False):
         def one():
-            p.fop(2, 2, "+", 3)
+            if fm:                               # t44: the sample's own increment (the fork's pitch in it)
+                ldpair(p, 2, 2)
+            else:
+                p.fop(2, 2, "+", 3)
             p.fconst(10, 0.0)
             p.fop(0, 0, "+", 2)
             edges(p)
@@ -1717,6 +2347,10 @@ def wave(p: Prog) -> None:
             p.fop(11, 11, "*", 0)
             p.fop(4, 4, "+", 11)
         p.loop_r(15, NB, one)
+
+    def free_any():
+        lo(p, 12, "fkp")
+        p.ifz(12, "NE", lambda: (p.seti(2, 12), free(True)), free)
 
     def synced():
         lo(p, 11, "p0", 2)                       # the master, followed through its own resets
@@ -1737,7 +2371,7 @@ def wave(p: Prog) -> None:
             p.fop(12, 12, "*", 0)
             p.fop(4, 4, "+", 12)
         p.loop_r(15, NB, one)
-    p.ifz(12, "EQ", free, synced)
+    p.ifz(12, "EQ", free_any, synced)
     so(p, "p", 0)
     so(p, "last", 4)
 
@@ -1848,17 +2482,31 @@ def subosc(p: Prog) -> None:
     p.fconst(6, 1.0)
     piece_at(p)
 
-    def one():
-        p.fop(2, 2, "+", 3)
-        p.fconst(10, 0.0)
-        p.fop(0, 0, "+", 2)
-        edges(p)
-        p.ldi(11, 0, 4)
-        p.fop(12, 7, "+", 10)
-        p.fop(4, 4, "+", 11)
-        stpair(p, 4, 4)
-        p.fpass(4, 12)
-    p.loop_r(15, NB, one)
+    def sub(fm=False):
+        def one():
+            if fm:                               # t44: the oscillator's own increment a sample, x the sub's ratio
+                ldpair(p, 2, 2)
+                p.fop(2, 2, "*", 3)
+            else:
+                p.fop(2, 2, "+", 3)
+            p.fconst(10, 0.0)
+            p.fop(0, 0, "+", 2)
+            edges(p)
+            p.ldi(11, 0, 4)
+            p.fop(12, 7, "+", 10)
+            p.fop(4, 4, "+", 11)
+            stpair(p, 4, 4)
+            p.fpass(4, 12)
+        p.loop_r(15, NB, one)
+    lo(p, 12, "fkp")
+
+    def fm():                                    # F3 = the sub's ratio: F2 (dt0 x it) / dt0
+        p.seti(2, 12)
+        lo(p, 11, "dt0")
+        recip(p, 13, 11, 14)
+        p.fop(3, 2, "*", 13)
+        sub(True)
+    p.ifz(12, "NE", fm, sub)
     so(p, "sp", 0)
     so(p, "sl", 4)
 
@@ -1968,13 +2616,13 @@ def mix(am: bool = False) -> K.Body:
     return b
 
 
-def ladder(drive: bool = False) -> K.Body:
+def ladder(drive: bool = False, fm: bool = False) -> K.Body:
     """vasynth.ladder.ZdfLadderPort.step (2026-12-14, Eugene's B), FDB's way back, the drive after it and the DC block: a
     sample of the buffer in place. The loop solved inside the sample: R = 1 / (D + g N) a stage (N/D its tanh's gain,
     tanh's [5/4] Pade of the clipped state), the input's gain exact past the clamp, 6 reciprocals (RECIPS and a Newton step;
     two for the stages'). In true units (the mix's, 2026-12-14); fb holds the last v3. A lane without the drive has dry 1, wet 0 and the same
     bits as the plain loop gives"""
-    b = K.Body("ladder_dr" if drive else "ladder")
+    b = K.Body(("ladder_dr" if drive else "ladder") + ("_fm" if fm else ""))
 
     def w(n):
         return b.ld("w", n)
@@ -1996,6 +2644,8 @@ def ladder(drive: bool = False) -> K.Body:
         return n, d
     g = b.add(w("G"), w("dG"))
     b.st("w", "G", g)
+    if fm:                                       # t44: g x the fork's factor (held under gtop), in the factor's place
+        b.st("f", 0, b.clip(b.mul(g, b.ld("f", 0)), b.const("gtop")))
     sd = b.iadd(b.imul(w("seed"), w("lca")), w("lcc"))
     b.st("w", "seed", sd)
     v3o = w("fb")
@@ -2012,7 +2662,7 @@ def ladder(drive: bool = False) -> K.Body:
     kb = []
     for i in range(4):
         old = w(f"s{i}")
-        gi = b.mul(w("G"), w(f"m{i}"))
+        gi = b.mul(b.ld("f", ("post", "M4", STEPS["M4"]) if i == 3 else 0) if fm else w("G"), w(f"m{i}"))
         ni, di = nd(old)
         R = rcp(b.add(di, b.mul(gi, ni)), 2)
         ca = old if al is None else b.add(old, b.mul(gi, al))
@@ -2100,11 +2750,11 @@ def halfband() -> K.Body:
     return b
 
 
-def filter2() -> K.Body:
+def filter2(fm: bool = False) -> K.Body:
     """VA4: filter 2 (proto.voice.filter2), a TPT state-variable filter at 48 kHz on a sample of the buffer in place: a1..a3
     ramped a sample on, v3 = x - z2, bp = a1 z1 + a2 v3, lp = z2 + a2 z1 + a3 v3, out = m0 x + m1 bp + m2 lp. One body for
     all seven types (m0..m2 pick it), so a lane's type never changes the other's"""
-    b = K.Body("filter2")
+    b = K.Body("filter2_fm" if fm else "filter2")
 
     def w(n):
         return b.ld("w", n)
@@ -2113,6 +2763,18 @@ def filter2() -> K.Body:
         v = b.add(w(f"fa{j}"), w(f"fd{j}"))
         b.st("w", f"fa{j}", v)
         a.append(v)
+    if fm:                                       # t44 (FM): a1..a3 from g ramped x the fork's factor and k, where fsel 1
+        g = b.add(w("fg"), w("fdg"))
+        b.st("w", "fg", g)
+        gf = b.clip(b.mul(g, b.ld("f", ("post", "M4", STEPS["M4"]))), b.const("f2top"))
+        den = b.add(b.const("one"), b.mul(gf, b.add(gf, w("fk"))))
+        r = b.recips(den)
+        for _ in range(2):
+            r = b.mul(r, b.sub(b.const("two"), b.mul(den, r)))
+        af = [r, b.mul(gf, r)]
+        af.append(b.mul(gf, af[1]))
+        sel = w("fsel")
+        a = [b.add(a[j], b.mul(sel, b.sub(af[j], a[j]))) for j in range(3)]
     x = b.ld("x", 0)
     s1, s2 = w("z1"), w("z2")
     v3 = b.sub(x, s2)
@@ -2126,6 +2788,8 @@ def filter2() -> K.Body:
 
 
 BODIES = {"mix": mix, "mix_am": lambda: mix(True), "ladder": ladder, "ladder_dr": lambda: ladder(True), "drive": drive,
+          "ladder_fm": lambda: ladder(False, True), "ladder_dr_fm": lambda: ladder(True, True),
+          "filter2_fm": lambda: filter2(True),
           "halfband": halfband, "filter2": filter2}
 
 
@@ -2246,14 +2910,25 @@ def pair(p: Prog, L: Layout) -> None:
     p.iconst(0, L.buf + 8 * HIST)
     p.seti(4, 0)
     at = {"w": 3, "x": 4}
-    def driven():
-        packed_loop(p, "ladder_dr", NB, at, TANH, LOFF)
-        p.iconst(0, L.buf + 8 * HIST)
-        p.seti(4, 0)
-        p.iconst(0, L.pairs + 4 * 32 + 8 * DRIVE_AT)
-        p.seti(3, 0, "I3: the drive's window of the ladder's words")
-        packed_loop(p, "drive", NB, at, TANH, LOFF_D)
-    chosen(F_DRIVE, driven, lambda: packed_loop(p, "ladder", NB, at, TANH, LOFF))
+
+    def lad(fm):                                 # t44: FM, the fork's factor a sample on g (I1, in the noise's place)
+        sfx, a2, cs = ("_fm", {"w": 3, "x": 4, "f": 1}, {**TANH, "gtop": FK_G_TOP}) if fm else ("", at, TANH)
+
+        def driven():
+            packed_loop(p, "ladder_dr" + sfx, NB, a2, cs, LOFF)
+            p.iconst(0, L.buf + 8 * HIST)
+            p.seti(4, 0)
+            p.iconst(0, L.pairs + 4 * 32 + 8 * DRIVE_AT)
+            p.seti(3, 0, "I3: the drive's window of the ladder's words")
+            packed_loop(p, "drive", NB, at, TANH, LOFF_D)
+        chosen(F_DRIVE, driven, lambda: packed_loop(p, "ladder" + sfx, NB, a2, cs, LOFF))
+
+    def lad_fm():
+        fk_pairs(p, L, F_FKL, L.fkb, L.nz, NB)
+        p.iconst(0, L.nz)
+        p.seti(1, 0)
+        lad(True)
+    chosen(3 * F_FKL, lad_fm, lambda: lad(False))
     p.iconst(0, L.pairs + 8 * LW.index("G"))
     p.seti(3, 0, "the far coefficients, over words the ladder has done with")
     for j in range(HB_PINNED, 13):
@@ -2270,7 +2945,13 @@ def pair(p: Prog, L: Layout) -> None:
     p.seti(3, 0, "I3: filter 2's words")
     p.iconst(0, L.buf)
     p.seti(4, 0)
-    packed_loop(p, "filter2", BLOCK, {"w": 3, "x": 4}, {}, FOFF)
+
+    def f2_fm():                                 # t44: the fork's F2FRQ (I1, in the second oscillator's place)
+        fk_pairs(p, L, F_FKF, L.fkb + 8 * NB, L.o2, BLOCK)
+        p.iconst(0, L.o2)
+        p.seti(1, 0)
+        packed_loop(p, "filter2_fm", BLOCK, {"w": 3, "x": 4, "f": 1}, {"one": 1.0, "two": 2.0, "f2top": FK_G_TOP}, FOFF)
+    chosen(3 * F_FKF, f2_fm, lambda: packed_loop(p, "filter2", BLOCK, {"w": 3, "x": 4}, {}, FOFF))
     _simd_regs(p, L, False)
 
 
@@ -2422,6 +3103,7 @@ def _play(p: Prog, L: Layout) -> None:
     envelopes(p)
     amp_gain(p)
     routes(p, L)
+    fork_pre(p, L)                               # t44: the tuning fork's block-rate routes (before any knob is read)
     knob(p, 4, "DRFT")                           # (ENV2 may move it)
     kmul(p, 4, 1.0 / 127.0)
     st(p, "drft", 4)
@@ -2433,7 +3115,7 @@ def _play(p: Prog, L: Layout) -> None:
     ld(p, 9, "n")
     p.ifz(9, "NE", lambda: p.iop(8, 8, "OR", 0))
     st(p, "flags", 8)
-    noise(p, L)
+    fork_gen(p, L)                               # t44 (the noise is made after the oscillators: its place holds the fork's)
     for n, buf in ((1, L.buf + 8 * HIST), (2, L.o2)):
         lane_at(p, 12, buf)
         st(p, f"out{n}", 12)
@@ -2466,8 +3148,11 @@ def _play(p: Prog, L: Layout) -> None:
             p.e("I1 = R8;")
             p.e("I2 = R9;")
             p.place(go)
+        fork_osc(p, L, False)
         oscillator(p)
+        fork_osc(p, L, True)
     p.loop(L.scratch + 4 * W["cnt"], 2, one)
+    noise(p, L)
     for n in (1, 2):
         ld(p, 0, f"ndt{n}")
         st(p, f"dt{n}", 0)
@@ -2558,7 +3243,7 @@ def layout() -> Layout:
     """where the build puts it (dnfw.waverider.dsp)"""
     from ..waverider import dsp
     end = dsp.VA_STATE_L2 + 16 * STRIDE
-    assert end + 0x48 <= dsp.VA_STATE_L2 + dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
+    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
     return Layout(state=dsp.VA_STATE_L2, scratch=dsp.VA_SCRATCH_DM, cost=end, order_i=end + 0x40)
 
 

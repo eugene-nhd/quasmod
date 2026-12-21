@@ -10,6 +10,7 @@
  *  3. (2026-12-21) stock's AMP envelope is left open: VA4's AMP is the DSP program's own (the A4's). ATK DEC SUS REL keep
  *     their value in half steps (OUT >> 7, 0..254 = 0..127: p-locks, slides and LFOs in it; t44) in their LOW byte, for our DSP, under a high
  *     byte stock reads as open (ATK 0, DEC SUS REL 127: layout.AMP_OPEN); MODE is ADSR and RSET off (AMP_FIXED).
+ *  4. (t44) the tuning-fork LFO's fields, packed (fork() below), for the DSP program, which runs it.
  * OUT and SRC are rewritten every block by stock (the smoother), so nothing here outlives the block.
  */
 #include "wr_gen.h"
@@ -25,6 +26,52 @@ typedef signed char s8;
 #define VTYPE(v) (*(volatile s8 *)(0x8000487Cu + 153u * (u32)(v)))   /* the voice's copy of sound+222: its type */
 
 u32 va4_frames __attribute__((section(".data"))) = 0;   /* blocks with a VA4 voice (the emulator checks) */
+
+int va4_fork_on(int v, int j);   /* lfob.c */
+
+/* t44: the tuning fork (dnfw.va4.layout FORK_*): LFO1 or LFO2 as FORK says, its fields packed into seven bytes
+ * of frame words stock does not use on a VA4 voice (AMP HOLD whole; FLTR TYPE, DEL, RSET, KEY.T and AMP MODE's low
+ * bytes), all 0 without one. A knob's value from OUT's high byte (smoothed, an LFO's move in it), the DEST from SRC (OUT's
+ * is va4_lfo_pre's 0xFF), DST B from SRC (exact) */
+static void fork(int v)
+{
+    u32 f[VA4_FK_N];
+    unsigned char b[7];
+    int j = va4_fork_on(v, 0) ? 0 : va4_fork_on(v, 1) ? 1 : -1;
+    for (int k = 0; k < VA4_FK_N; k++)
+        f[k] = 0;
+    if (j >= 0) {
+        u32 o = 8u * (u32)j;
+#define HI(s) ((OUT[IDX(v, (s))] >> 8) & 0x7Fu)
+        f[VA4_FK_M] = (SRC[IDX(v, VA4_FORK_SLOT)] & 0xFFu) - 12u * (u32)j;
+        f[VA4_FK_J] = (u32)j;
+        f[VA4_FK_SPD] = HI(o + 1u);
+        f[VA4_FK_FAD] = HI(o + 3u);
+        f[VA4_FK_WAV] = HI(o + 5u) > 6u ? 6u : HI(o + 5u);
+        f[VA4_FK_SPH] = HI(o + 6u);
+        f[VA4_FK_MODE] = HI(o + 7u) > 4u ? 4u : HI(o + 7u);
+        f[VA4_FK_DA] = HI(o + 8u);
+        f[VA4_FK_IA] = va4_fork_ia[(SRC[IDX(v, o + 4u)] >> 8) & 0x7Fu];
+        f[VA4_FK_DB] = HI(va4_lfob_dep[j]);
+        f[VA4_FK_IB] = va4_fork_ib[(SRC[IDX(v, va4_lfob_dst[j])] >> 8) & 0x7Fu];
+#undef HI
+    }
+    for (int k = 0; k < 7; k++)
+        b[k] = 0;
+    for (int k = 0; k < VA4_FK_PARTS; k++) {
+        const unsigned char *q = va4_fk_part[k];
+        u32 at = 0;
+        for (int i = 0; i < k; i++)
+            if (va4_fk_part[i][0] == q[0])
+                at += va4_fk_part[i][3];
+        b[q[1]] = (unsigned char)(b[q[1]] | (((f[q[0]] >> at) & ((1u << q[3]) - 1u)) << q[2]));
+    }
+    for (int k = 0; k < 7; k++) {
+        u32 h = IDX(v, va4_fork_wslot[k]);
+        u32 sh = va4_fork_wshift[k];
+        OUT[h] = (u16)((OUT[h] & ~(0xFFu << sh)) | ((u32)b[k] << sh));
+    }
+}
 
 void va4_frame(void)
 {
@@ -50,6 +97,7 @@ void va4_frame(void)
         }
         for (int k = 0; k < VA4_FIXED_N; k++)
             OUT[IDX(v, va4_fixed_slot[k])] = va4_fixed_word[k];
+        fork(v);
     }
     if (any)
         va4_frames++;

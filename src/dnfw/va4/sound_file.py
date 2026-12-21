@@ -12,6 +12,7 @@ from ..va import machines as VM
 from ..va import presets as P
 from ..va import sound_file as SF
 from . import a4 as A4
+from . import layout as X4
 
 # the borrowed slots VA4 writes whole (both bytes), and LFO3's other fields, cleared
 LFO3 = tuple(range(17, 25))
@@ -61,6 +62,25 @@ def sound(msg: bytes, template: bytes, name: str | None = None) -> tuple[bytes, 
         _put(raw, slot, 0)
     # VA4's own settings
     vals = A4.values(msg)
+    fj, fm = A4.fork_of(msg)
+    for k in range(2):                           # t44: a second tuning fork (one a voice) moves nothing, B route neither
+        if 24 <= msg_byte(msg, (221, 223)[k]) <= 35 and k != fj:
+            vals[f"LFO{k + 1} DST B"] = X4.NONE
     for slot, (hi, lo) in A4.LAYOUT.items():
         _put(raw, slot, vals[hi], vals[lo] if lo else 0)
+    # t44: the tuning fork: FORK (LFO1's MULT's low byte), 1..12 LFO1 x1..x2k, 13..24 LFO2. Its LFO's own fields are
+    # its A route's (above; without one, the LFO's defaults with SPD WAV SPH MODE FADE the A4's, DEST none)
+    if fj >= 0:
+        if f"LFO{fj + 1} A" not in a_routes:
+            b = A4.Sound(msg).byte
+            shp, mode, sph, fad, spd = ((239, 235, 230, 225, 216), (241, 237, 232, 228, 219))[fj]
+            s7 = A4.Sound(msg).s7
+            _lfo(raw, fj, dict(P.LFO_DEFAULTS[fj], SPD=b(spd) & 0x7F, MULT=0, FADE=s7(fad), WAVE=min(b(shp), 6),
+                               SPH=b(sph) & 0x7F, MODE=min(b(mode), 4), DEST=None, DEP=0))
+        lock = SF.LOCK_OF_SLOT[X4.FORK_SLOT]
+        raw[0x20 + 2 * lock] = fm + 12 * fj
     return bytes(raw), r["lost"]
+
+
+def msg_byte(msg: bytes, at: int) -> int:
+    return A4.Sound(msg).byte(at)

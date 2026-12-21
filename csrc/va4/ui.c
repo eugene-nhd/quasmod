@@ -37,7 +37,7 @@ static int row_of_slot(int slot)
 
 static int top_of(int kind)
 {
-    return kind == VA4_K_SHAPE ? 11 : kind == VA4_K_F2TYPE ? 6 : 127;
+    return kind == VA4_K_SHAPE ? 11 : kind == VA4_K_F2TYPE ? 6 : kind == VA4_K_FORK ? 24 : 127;
 }
 
 static int dest_at(int v)                       /* the list's place of an A4 number (the nearest above) */
@@ -65,7 +65,7 @@ static int step(int kind, int v, int dir)
 /* a hidden byte V of KIND turned DELTA counts (pages.c, slide.c): a list one item a click, a number by the counts */
 int va4_step(int kind, int v, int delta)
 {
-    if (kind == VA4_K_SHAPE || kind == VA4_K_DEST || kind == VA4_K_F2TYPE)
+    if (kind == VA4_K_SHAPE || kind == VA4_K_DEST || kind == VA4_K_F2TYPE || kind == VA4_K_FORK)
         return step(kind, v, delta);
     v += delta;
     return v < 0 ? 0 : v > 127 ? 127 : v;
@@ -136,6 +136,7 @@ void va4_show(int kind, int v, char *b)
     switch (kind) {
     case VA4_K_SHAPE: put(b, va4_shape_name[v > 11 ? 11 : v]); break;
     case VA4_K_F2TYPE: put(b, va4_f2_name[v > 6 ? 6 : v]); break;
+    case VA4_K_FORK: put(b, va4_fork_name[v > 24 ? 0 : v]); break;   /* t44: the tuning fork */
     case VA4_K_DEST: put(b, va4_dest_name[dest_at(v)]); break;
     case VA4_K_BIP:
         if (v == 64) put(b, "0");
@@ -150,9 +151,9 @@ static void fmt(int k, int v, char *b)
     va4_show(va4_ui_hi[k], (v >> 8) & 0xFF, b);
 }
 #define F(k) static void va4_f##k(int v, char *b) { fmt(k, v, b); }
-F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7) F(8) F(9) F(10) F(11) F(12)
+F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7) F(8) F(9) F(10) F(11) F(12) F(13)
 static void (*const va4_fns[])(int, char *) = {va4_f0, va4_f1, va4_f2, va4_f3, va4_f4, va4_f5, va4_f6, va4_f7,
-                                                va4_f8, va4_f9, va4_f10, va4_f11, va4_f12};
+                                                va4_f8, va4_f9, va4_f10, va4_f11, va4_f12, va4_f13};
 _Static_assert(sizeof va4_fns / sizeof va4_fns[0] == VA4_UI_N, "one formatter a VA4 record");
 static void *va4_stock_fmt[VA4_UI_N] D;
 static int va4_saved D = 0;
@@ -166,6 +167,6 @@ void va4_formats(int on)
             va4_stock_fmt[k] = RECORD_FMT(va4_ui_rid[k]);
         va4_saved = 1;
     }
-    for (int k = 0; k < VA4_UI_N; k++)
-        RECORD_FMT(va4_ui_rid[k]) = on ? (void *)va4_fns[k] : va4_stock_fmt[k];
+    for (int k = 0; k < VA4_UI_N; k++)                /* (t44: a "stock" knob, LFO1's MULT, keeps stock's) */
+        RECORD_FMT(va4_ui_rid[k]) = on && va4_ui_hi[k] != VA4_K_STOCK ? (void *)va4_fns[k] : va4_stock_fmt[k];
 }
