@@ -58,6 +58,10 @@ static float tk_env(const tk_state *s, int32_t lag)   /* the envelope lag steps 
     return s->env[(s->env_w - lag) & TK_MASK];
 }
 
+/* ep/stretch (TSTRETCH): tk_sum's value without its calls (TK_X16, the hot loop's); tk_zc below reads each sample
+   once (it read each twice, by two calls: up to ~23,000 instructions in the block a hit was found) */
+#define TK_SUM(s, j) (TK_X16((s)->pcm_l, j) + TK_X16((s)->pcm_r, j))
+
 /* the best cut at or near t: the zero crossing of the mono sum closest before it (within TK_ZC_BACK),
    else after it (within TK_ZC_FWD), else t. Of a crossing's two samples, the one nearer zero */
 static int32_t tk_zc(const tk_state *s, int32_t t)
@@ -66,27 +70,31 @@ static int32_t tk_zc(const tk_state *s, int32_t t)
     int32_t lo = t - TK_ZC_BACK;
     if (lo < 1) lo = 1;
     if (j > s->n - 1) j = s->n - 1;
+    int32_t b = (j >= lo) ? TK_SUM(s, j) : 0;   /* ep/stretch: each sum read once, carried to the next step */
     while (j >= lo) {
-        const int32_t a = tk_sum(s, j - 1), b = tk_sum(s, j);
+        const int32_t a = TK_SUM(s, j - 1);
         if (b == 0) return j;
         if ((a < 0) != (b < 0)) {
             const int32_t aa = a < 0 ? -a : a, bb = b < 0 ? -b : b;
             return (aa < bb) ? j - 1 : j;
         }
         j--;
+        b = a;
     }
     j = t + 1;
     int32_t hi = t + TK_ZC_FWD;
     if (hi > s->n - 1) hi = s->n - 1;
     if (j < 1) j = 1;
+    int32_t a = (j <= hi) ? TK_SUM(s, j - 1) : 0;
     while (j <= hi) {
-        const int32_t a = tk_sum(s, j - 1), b = tk_sum(s, j);
+        b = TK_SUM(s, j);
         if (b == 0) return j;
         if ((a < 0) != (b < 0)) {
             const int32_t aa = a < 0 ? -a : a, bb = b < 0 ? -b : b;
             return (aa < bb) ? j - 1 : j;
         }
         j++;
+        a = b;
     }
     if (t < 0) return 0;
     if (t > s->n - 1) return s->n - 1;

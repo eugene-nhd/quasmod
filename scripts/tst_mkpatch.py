@@ -3,12 +3,12 @@ github.com/heavylight-industries/keyframer-lab, kf/), with ep/stretch's changes.
 
     python scripts/tst_mkpatch.py KEYFRAMER_LAB/kf
 
-kf.c: three changes (the third: under KF_ASM kf_init clears the voice by words, tk_fast.s's tk_zero), 1. KX reads a stereo frame's mid when bit 0 of the pcm address is set (the address itself less
+kf.c: four changes (the third: under KF_ASM kf_init clears the voice by words, tk_fast.s's tk_zero; the fourth: under KF_ASM kseek is kf_seek.s's), 1. KX reads a stereo frame's mid when bit 0 of the pcm address is set (the address itself less
 that bit: frames of one word, L the low half, R the high): (L + R) >> 1, so the analyzer and every decision run on the
 mid; 2. kone's (and the C kf_run's) reads give both channels at the same heads: L to out[i], R to out[i + 32]. A mono
 sample's R is its L. kf_run.s (scripts/gen_tst_asm.py) does the same between events.
 kf_grow_lo.c: the analyzer's left side apart (the right side is kf_grow_hi.s).
-tkeo.c: two changes, a channel's address with bit 0 set reads frames of one word (4 bytes apart), as kf.c's; under\nKF_ASM tk_init clears the envelope by tk_zero (tk_fast.s, scripts/gen_tk_asm.py), not its C loop.
+tkeo.c: three changes (the third: tk_zc reads each sample once, by TK_SUM), a channel's address with bit 0 set reads frames of one word (4 bytes apart), as kf.c's; under\nKF_ASM tk_init clears the envelope by tk_zero (tk_fast.s, scripts/gen_tk_asm.py), not its C loop.
 kf.h, tkeo.h: unchanged."""
 import pathlib, sys
 up = pathlib.Path(sys.argv[1])
@@ -121,6 +121,11 @@ old_kd = "void kf_init(kf_voice *v, int32_t *ring, int32_t ring_size)\n{"
 assert src.count(old_kd) == 1
 src = src.replace(old_kd, "#ifdef KF_ASM\nvoid tk_zero(float *p, int32_t n);   /* ep/stretch: tk_fast.s's, n words to 0 */\n"
                   "typedef char kf_voice_words[(sizeof(kf_voice) % 4u) == 0u ? 1 : -1];\n#endif\n" + old_kd)
+k0 = src.index("static void kbisect(const kf_voice *v, kf_head *h, int32_t a, int32_t b)")
+k1 = src.index("    h->m = m;\n}\n", k0) + len("    h->m = m;\n}\n")
+src = (src[:k0] + "#ifdef KF_ASM   /* ep/stretch: kseek and its bisection by hand (kf_seek.s, scripts/gen_tst_asm.py): the same "
+       "steps, ~250 instructions a call -> ~40 */\nvoid kseek(const kf_voice *v, kf_head *h);\n#else\n" + src[k0:k1]
+       + "#endif\n" + src[k1:])
 out.write_text(src)
 # the analyzer's left side apart
 a = src.index("/* ---- the PCM"); b = src.index("/* ---- the analyzer")
@@ -201,6 +206,10 @@ void tk_onset(tk_onio *o);
 """ + old_i, 1)
 assert tk.count(old_i) == 1
 tk = tk.replace(old_i, "#ifdef KF_ASM\nvoid tk_zero(float *p, int32_t n);   /* ep/stretch: tk_fast.s's, n words to 0 */\n#endif\n" + old_i)
+# tk_zc: each sample read once, without calls (ep/stretch 2026-12-20; the same cut)
+for _o, _n in (('    while (j >= lo) {\n        const int32_t a = tk_sum(s, j - 1), b = tk_sum(s, j);\n        if (b == 0) return j;', '    int32_t b = (j >= lo) ? TK_SUM(s, j) : 0;   /* ep/stretch: each sum read once, carried to the next step */\n    while (j >= lo) {\n        const int32_t a = TK_SUM(s, j - 1);\n        if (b == 0) return j;'), ('        j--;\n    }\n    j = t + 1;', '        j--;\n        b = a;\n    }\n    j = t + 1;'), ('    while (j <= hi) {\n        const int32_t a = tk_sum(s, j - 1), b = tk_sum(s, j);\n        if (b == 0) return j;', '    int32_t a = (j <= hi) ? TK_SUM(s, j - 1) : 0;\n    while (j <= hi) {\n        b = TK_SUM(s, j);\n        if (b == 0) return j;'), ('        j++;\n    }\n    if (t < 0) return 0;', '        j++;\n        a = b;\n    }\n    if (t < 0) return 0;'), ('/* the best cut at or near t: the zero crossing', "/* ep/stretch (TSTRETCH): tk_sum's value without its calls (TK_X16, the hot loop's); tk_zc below reads each sample\n   once (it read each twice, by two calls: up to ~23,000 instructions in the block a hit was found) */\n#define TK_SUM(s, j) (TK_X16((s)->pcm_l, j) + TK_X16((s)->pcm_r, j))\n\n/* the best cut at or near t: the zero crossing")):
+    assert tk.count(_o) == 1, _o
+    tk = tk.replace(_o, _n)
 tk = tk.replace("tkeo.c -- transient detection for slicing (tkeo.h). GNU AGPL-3.0-or-later.",
                 "tkeo.c -- transient detection for slicing (tkeo.h). GNU AGPL-3.0-or-later.\n * ep/stretch (TSTRETCH): heavylight's kf/tkeo.c with scripts/tst_mkpatch.py's two changes (TK_A16; tk_init's clear by "
                 "tk_zero, tk_peak's onset walks by tk_onset, both under KF_ASM).")

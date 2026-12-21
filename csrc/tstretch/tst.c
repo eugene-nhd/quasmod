@@ -44,6 +44,8 @@ static int32_t det_blk = -1;            /* the block it last ran in: once a bloc
 static uintptr_t det_pcm;               /* the sample it runs on */
 static int32_t det_n;
 static int32_t tend[TST_TRACKS];        /* the L run's end flag, for the R run */
+static uint32_t tsz_h[TST_TRACKS];      /* (2026-12-20) SIZE's last h and its K, a track's: K made again only when */
+static int32_t tsz_k[TST_TRACKS];       /*  SIZE moves (tsz_k 0: none yet; K is at least 1) */
 
 #ifdef TST_HOST                         /* the host's build (dnfw.tstretch.host: the DSL's run mode, the tests) */
 extern int32_t tst_h_rings[], tst_h_scr[];
@@ -198,7 +200,11 @@ void tst_block(void)
             kf_params p;
             p.stretch = m->stretch;
             p.pitch = m->pitch;
-            p.k = tst_size_k(m->size_h);
+            if (tsz_k[t] == 0 || tsz_h[t] != m->size_h) {
+                tsz_h[t] = m->size_h;
+                tsz_k[t] = tst_size_k(m->size_h);
+            }
+            p.k = tsz_k[t];
             p.s = m->s;
             p.e = m->e;
             p.eps = KF_EPS;
@@ -230,7 +236,7 @@ tk_event tst_h_ev[TK_MAX_EV];
 void tst_host_reset(void)
 {
     int32_t t;
-    for (t = 0; t < TST_TRACKS; t++) { tst_ready[t] = 0; tslot[t] = -1; tend[t] = 0; }
+    for (t = 0; t < TST_TRACKS; t++) { tst_ready[t] = 0; tslot[t] = -1; tend[t] = 0; tsz_k[t] = 0; }
     det_slot = -1;
     det_blk = -1;
     det_pcm = 0;

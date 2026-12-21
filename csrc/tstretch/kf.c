@@ -79,6 +79,9 @@ static int32_t kpos(const kf_voice *v, int32_t m)
    or a note's jump: hundreds of keyframes in dense material, each step a slow read on the DSP), a bisection
    of the rest, the ring ascending: the same keyframe either way */
 #define KSEEK_WALK 4   /* (a probe this far, not a counted walk: selcc makes a counted loop a hardware loop) */
+#ifdef KF_ASM   /* ep/stretch: kseek and its bisection by hand (kf_seek.s, scripts/gen_tst_asm.py): the same steps, ~250 instructions a call -> ~40 */
+void kseek(const kf_voice *v, kf_head *h);
+#else
 static void kbisect(const kf_voice *v, kf_head *h, int32_t a, int32_t b)   /* the last at or before ip in [a, b]: a's is */
 {
     int32_t c;
@@ -113,6 +116,7 @@ static void kseek(const kf_voice *v, kf_head *h)
     }
     h->m = m;
 }
+#endif
 
 /* a fresh window at position u (wrapped r): one keyframe there, the anchor */
 static void kreset(kf_voice *v, int32_t u, int32_t r)
