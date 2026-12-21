@@ -1,0 +1,154 @@
+"""VA4's panel and frame hook on the ColdFire emulator (csrc/va4; notes/VA4.md BATCH 1). Category 2: the modified
+ColdFire alone, no DSP.
+
+Track 0 is put on VA4 (the VA's type, 18). Then stock's own value writer SET_VALUE (0x40037326, the knob's path: its
+quantiser hook smp_quant -> va4_quant) writes each case's value with FUNC held or not, and the sound's word is checked:
+  - a plain turn of a borrowed knob keeps the hidden (low) byte;
+  - FUNC + turn steps the hidden value (a shape 0..11, a destination through the list), the knob's value kept;
+  - filter 2's TYPE and an LFO B destination step one a click and land on the nearest on a jump;
+  - a stock machine's track: the write as stock's (the low byte not kept).
+Then the frame hook (va4_frame_stub) on voice 0 playing VA4: the carriers' low bytes get the 16 values, the 8 borrowed
+words their neutral values; a voice of another type is untouched.
+
+Usage: emu_va4_panel.py --build BUILD.syx [--snapshot SNAP] [--json OUT]. PASS/FAIL on the last line."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import struct
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "src"))
+import emu_encoder_trace as T                                   # noqa: E402
+
+UI_OWNER, PARAM_SET, SET_VALUE, MACHINE_SET = 0x4018A97A, 0x40041A40, 0x40037326, 0x40031880
+NOW = 0x4058E8D4
+SRC, OUT, VTYPE = 0x80003AF0, 0x800068E4, 0x8000487C
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--build", required=True)
+    p.add_argument("--snapshot", default=os.environ.get("DNFW_GATE_UI_SNAP", T.SNAP))
+    p.add_argument("--json", default=None)
+    a = p.parse_args()
+    from emulib.image import differences
+    from emulib.machine import Machine
+    from emulib.panel import Panel
+    from dnfw.cli.files import read_image
+    from dnfw.firmware.load import load
+    from dnfw.mods import platform
+    from dnfw.va4 import layout as L
+    from dnfw.va import machines as VM
+    m = Machine(a.snapshot)
+    stock = open(pathlib.Path(os.environ.get("DT2_SECTIONS", HERE.parent.parent / "sec111")) / "section_3_MAIN_OS.bin",
+                 "rb").read()
+    m.apply([(va, stock[va - 0x40000400:va - 0x40000400 + len(b)])
+             for va, b in differences(stock, open(a.snapshot + ".section_3_MAIN_OS.bin", "rb").read())
+             if va + len(b) <= 0x40000400 + len(stock)])
+    sec3 = load(read_image(pathlib.Path(a.build))).container.find(3).unpack()
+    m.apply(differences(stock, sec3))
+    for va_, blob in platform.runtime(sec3):
+        m.write(va_, blob)
+    m.flush()
+    code = json.load(open(HERE.parent / "src/dnfw/mods/waverider_code.json"))
+    sym = code["layout"] if "layout" in code else code
+    need = ("smp_func_held", "smp_knob_d", "smp_knob_at", "va4_frame_stub")
+    syms = {k: sym[k] for k in need if k in sym}
+    if len(syms) != len(need):
+        print(f"FAIL: symbols missing from waverider_code.json: {[k for k in need if k not in syms]}")
+        return 1
+    panel = Panel(m, png_dir=str(pathlib.Path(a.json or "out/va4panel").with_suffix("")) + "_png")
+    panel.settle(5_000_000)
+    g = lambda fn, *xs: T.guest(m, fn, *xs)                     # noqa: E731
+    snd = m.long(T.KIT) + 52
+
+    def word(slot):
+        return struct.unpack(">H", bytes(m.read(snd + 0x14 + 2 * slot, 2)))[0]
+
+    def poke(slot, w):
+        m.uc.mem_write(snd + 0x14 + 2 * slot, struct.pack(">H", w))
+
+    def func(held, d=0):
+        m.uc.mem_write(syms["smp_func_held"], struct.pack(">i", 1 if held else 0))
+        m.uc.mem_write(syms["smp_knob_d"], struct.pack(">i", d))
+        m.uc.mem_write(syms["smp_knob_at"], struct.pack(">I", m.long(NOW)))
+
+    def put(rid, value):
+        owner = g(UI_OWNER)
+        ps = g(PARAM_SET, owner, rid, 0)
+        g(SET_VALUE, ps, rid, value, 0, 0, 0, 1)
+
+    results, ok = [], True
+
+    def check(name, got, want):
+        nonlocal ok
+        good = got == want
+        ok &= good
+        results.append({"case": name, "got": hex(got), "want": hex(want), "ok": good})
+        print(f"{'ok  ' if good else 'FAIL'} {name}: {got:#06x} (want {want:#06x})")
+
+    g(MACHINE_SET, g(UI_OWNER) + 0xF4, 0, VM.TYPE, 1, 1)
+    panel.settle(5_000_000)
+    check("track 0 is VA4", struct.unpack(">b", bytes(m.read(snd + 0xDE, 1)))[0], VM.TYPE)
+    D = L.DEST_LIST
+    # ENVF DEP A (slot 70, record 44) + ENVF SHP (its low byte)
+    poke(70, 0x4005); func(False); put(44, 0x5000)
+    check("plain turn keeps the hidden byte", word(70), 0x5005)
+    func(True, 1); put(44, 0x5100)
+    check("FUNC + turn right: shape 5 -> 6, knob kept", word(70), 0x5006)
+    poke(70, 0x5000); func(True, -1); put(44, 0x4f00)
+    check("FUNC + turn left at 0: stays 0", word(70), 0x5000)
+    poke(70, 0x500B); func(True, 1); put(44, 0x5100)
+    check("FUNC + turn right at the last shape: stays", word(70), 0x500B)
+    # ENV2 SUS (slot 77, record 53) + ENVF DST A: a destination
+    poke(77, 0x7F00 | L.NONE); func(True, 1); put(53, 0x7F00)
+    check("FUNC + turn: destination NONE -> the first", word(77), 0x7F00 | D[1])
+    func(True, 1); put(53, 0x7F00)
+    check("... and the next", word(77), 0x7F00 | D[2])
+    # filter 2's type (slot 66, record 38): 0..6, one a click
+    poke(66, 0x0300); func(False, 1); put(38, 0x0400)
+    check("F2 TYPE one click right: 3 -> 4", word(66), 0x0400)
+    func(False, 1); m.uc.mem_write(syms["smp_knob_at"], struct.pack(">I", 0)); put(38, 0x7F00)
+    check("F2 TYPE a jump to the top: 6", word(66), 0x0600)
+    # LFO1 DST B (slot 19, record 97): the list on the knob's byte
+    poke(19, L.NONE << 8); func(False, 1); put(97, (L.NONE + 1) << 8)
+    check("LFO1 DST B one click right: NONE -> the first", word(19), D[1] << 8)
+    # a stock machine: as stock (FM Tone, type 0)
+    g(MACHINE_SET, g(UI_OWNER) + 0xF4, 0, 0, 1, 1)
+    panel.settle(5_000_000)
+    poke(70, 0x4005); func(False); put(44, 0x5000)
+    check("a stock track: the write as stock's", word(70) & 0xFF00, 0x5000)
+    check("... its low byte not VA4's", int(word(70) & 0xFF != 0x05), 1)
+    func(False)
+    # the frame hook: voice 0 VA4, voice 1 another type
+    def cell(base, v, s):
+        return base + 34 + 202 * v + 2 * s
+
+    for v, ty in ((0, VM.TYPE), (1, 0)):
+        m.uc.mem_write(VTYPE + 153 * v, struct.pack(">b", ty))
+        for s in range(101):
+            m.uc.mem_write(cell(SRC, v, s), struct.pack(">H", 0x4000 + s))
+            m.uc.mem_write(cell(OUT, v, s), struct.pack(">H", ((0x10 + s) << 8) | 0xEE))
+    g(syms["va4_frame_stub"])
+    rd = lambda base, v, s: struct.unpack(">H", bytes(m.read(cell(base, v, s), 2)))[0]   # noqa: E731
+    for x in L.DSP_SIDE:
+        c = VM.SLOTS[L.CARRIER_OF[x.name]][1]
+        want_lo = (0x10 + x.slot) if x.half == "hi" else (x.slot & 0xFF)
+        check(f"frame: {x.name} in {L.CARRIER_OF[x.name]}'s low byte", rd(OUT, 0, c), ((0x10 + c) << 8) | want_lo)
+    for s in L.BORROWED:
+        check(f"frame: slot {s} neutral", rd(OUT, 0, s), L.NEUTRAL[s])
+    check("frame: another type's voice untouched", rd(OUT, 1, 70), ((0x10 + 70) << 8) | 0xEE)
+    if a.json:
+        pathlib.Path(a.json).write_text(json.dumps(results, indent=1))
+    print("PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

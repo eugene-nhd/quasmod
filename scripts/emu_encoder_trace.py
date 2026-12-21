@@ -85,7 +85,10 @@ def main() -> int:
     p.add_argument("--machine", type=int, default=None,
                    help="put track 0 on this machine type first (MACHINE SEL's commit, 0x40031880, called "
                         "as smp_assign calls it; e.g. 8 ONESHOT, 10 STRETCH, 12 GRID)")
-    p.add_argument("--page", default="0,2", help="the page key to tap, channel,bit (0,2 FLTR; 0,1 SYN)")
+    p.add_argument("--page", default="0,2", help="the page key to tap, channel,bit (0,2 FLTR; 0,1 SYN); "
+                                                 "several taps with ';' (0,2;0,2: FLTR's page 2)")
+    p.add_argument("--poke", action="append", default=[], help="SLOT:WORD: put WORD in track 0's sound at SLOT "
+                                                               "before the page is opened (va4: a hidden byte)")
     p.add_argument("--records", default="", help="comma list of record ids to dump (range, default, flag, "
                                                  "formatter, value type) before and after the turn")
     p.add_argument("--watch", action="append", default=[], help="ADDR:LEN: log every write into it (pc, address, value)")
@@ -201,8 +204,13 @@ def main() -> int:
             out_[i] = {"range": r[3], "default": r[4], "flag": r[5], "fmt": hex(r[13] & 0xFFFFFFFF),
                        "type": [hex(x) for x in t]}
         return out_
-    panel.tap(tuple(int(x) for x in a.page.split(",")))
-    panel.settle(10_000_000)
+    for pk in a.poke:
+        sl, w = (int(x, 0) for x in pk.split(":"))
+        m.uc.mem_write(snd + 0x14 + 2 * sl, struct.pack(">H", w))
+    for pg in a.page.split(";"):                # channel,bit[,dwell instructions]
+        ks = [int(x) for x in pg.split(",")]
+        panel.tap(tuple(ks[:2]), **({"dwell": ks[2]} if len(ks) > 2 else {}))
+        panel.settle(10_000_000)
     if a.lead:
         panel.settle(a.lead)
     plan = []
