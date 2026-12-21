@@ -69,7 +69,11 @@ LFO_DEFAULTS = ({"SPD": 48, "MULT": 1, "FADE": 0, "DEST": None, "WAVE": 1, "SPH"
                 {"SPD": 48, "MULT": 3, "FADE": 0, "DEST": None, "WAVE": 0, "SPH": 0, "MODE": 0, "DEP": 0},
                 {"SPD": 48, "MULT": 3, "FADE": 0, "DEST": None, "WAVE": 0, "SPH": 0, "MODE": 0, "DEP": 0})
 # an LFO's DEST is the target's slot (docs/fx-master-modulation.md 4b): ours (machines.SLOTS) or the DN2's
-DN2_SLOTS = {"F2FRQ": 67, "F2RES": 68, "F2ENV": 69, "PAN": 89, "VOL": 90, "CHR": 88, "DELS": 86, "REVS": 87}
+DN2_SLOTS = {"F2FRQ": 67, "F2RES": 68, "F2ENV": 69, "PAN": 89, "VOL": 90, "CHR": 88, "DELS": 86, "REVS": 87,
+             # 2026-12-20 (A4 ports): the FLTR and AMP envelopes' stages, and LFO j's SPD MULT FADE SPH DEP (slot 8j + f + 1)
+             "FATK": 71, "FDEC": 72, "FSUS": 73, "FREL": 74, "AATK": 81, "ADEC": 83, "ASUS": 84, "AREL": 85,
+             **{f"L{j + 1}{n}": 8 * j + f + 1 for j in range(3) for f, n in ((0, "SPD"), (1, "MUL"), (2, "FAD"),
+                                                                              (5, "SPH"), (7, "DEP"))}}
 
 
 def _dest(name: str | None) -> int:

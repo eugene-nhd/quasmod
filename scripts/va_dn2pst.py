@@ -1,7 +1,7 @@
 """Write VA presets as Digitone II sound files (.dn2pst) for Elektron Transfer (notes/VA-ON-T18.md, "Presets on the
 +Drive"). Each is TEMPLATE (an untouched sound exported from the unit) with the preset over it (dnfw.va.sound_file).
 
-    DNFW_VA_A4=ports.json python scripts/va_dn2pst.py TEMPLATE.dn2pst OUTDIR [--bank N] [--factory]
+    DNFW_VA_A4=ports.json python scripts/va_dn2pst.py TEMPLATE.dn2pst OUTDIR [--bank N] [--start S] [--factory]
 
 Only the A4 ports by default (--factory: the 14 factory sounds too). Never commit what it writes from A4 ports
 (Elektron's sound packs).
@@ -27,6 +27,7 @@ def main(argv=None) -> int:
     ap.add_argument("template")
     ap.add_argument("outdir")
     ap.add_argument("--bank", type=int, default=0, help="+Drive bank for the slot field (0 = A)")
+    ap.add_argument("--start", type=int, default=1, help="the first slot in the bank (1..256), so a set can follow another")
     ap.add_argument("--factory", action="store_true")
     a = ap.parse_args(argv)
     _man, t = D.read(a.template)
@@ -39,7 +40,7 @@ def main(argv=None) -> int:
         name = P.PRESETS[k][0][:SF.NAME_LEN]
         raw = SF.sound(k, t["raw"], name)
         safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in name).strip()
-        D.write(out / f"{n + 1:03d} {safe}.dn2pst", name, raw, a.bank * 256 + n % 256, flag=t["flag"])
+        D.write(out / f"{n + 1:03d} {safe}.dn2pst", name, raw, a.bank * 256 + (a.start - 1 + n) % 256 + 256 * ((a.start - 1 + n) // 256), flag=t["flag"])
         assert D.read(out / f"{n + 1:03d} {safe}.dn2pst")[1]["raw"] == raw
     print(f"wrote {len(P.PRESETS) - first} sounds to {out}")
     return 0
