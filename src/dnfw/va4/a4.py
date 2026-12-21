@@ -144,6 +144,11 @@ def port(raw: bytes) -> dict:
             lost.append("OSC1 keytrack off (we fix OSC2 only, or both)")
         else:
             p["KTRK"] = "FIX" if not trk1 else "FIX2"
+            # (from va, synth-model bb016a4; Eugene, 011: every key the same note) our sync makes the slave take the
+            # fixed oscillator's pitch; the A4's demo keeps its melody over the fixed one: sync off here
+            if p["SMD"] != "OFF":
+                lost.append(f"sync {p['SMD']} with a fixed oscillator (off: ours locks every key to it)")
+                p["SMD"] = "OFF"
             for k in (("TUN1", "TUN2") if not trk1 else ("TUN2",)):
                 p[k] = _fold(s.s7(43 if k == "TUN1" else 45) - 24)
     for k in ("TUN1", "TUN2"):
@@ -324,7 +329,10 @@ def va4_port(raw: bytes) -> dict:
     s = Sound(raw)
     b = s.byte
     r["panel"]["DEP"] = s.s7(129)
-    r["f2"] = dict(TYPE=min(b(136), 6), FREQ=b(132) & 0x7F, RESO=b(134) & 0x7F, ENV=s.s7(141), KEYT=b(139) & 0x7F)
+    # filter 2's keytrack: the A4's -64..+63 (32 a semitone a note); ours is unipolar (0 none, 32 a semitone a note).
+    # 2026-12-21: it was written raw (64, the A4's "none", read as 2 semitones a note: Eugene's faint sounds)
+    trk = s.s7(139)
+    r["f2"] = dict(TYPE=min(b(136), 6), FREQ=b(132) & 0x7F, RESO=b(134) & 0x7F, ENV=s.s7(141), KEYT=max(0, trk))
     # ENV2 A: its own first route, to a VA destination (DST2's list); else nothing on the VA's ENV2 controls
     for k in ("DST2", "DEP2", "ATK2", "DEC2"):
         r["panel"].pop(k, None)
@@ -341,5 +349,7 @@ def va4_port(raw: bytes) -> dict:
         if b(dst) != NONE and abs(s.depth(dep)) >= 1 and f"LFO{k + 1} A" not in routes:
             why = "pitch-locked" if b(mul) >= 24 else A4_NAMES.get(b(dst), hex(b(dst)))
             lost.append(f"LFO{k + 1} A -> {why}")
+    if trk < 0:
+        lost.append(f"filter 2 keytrack {trk} (ours: 0 or more; 0)")
     r["lost"] = lost
     return r
