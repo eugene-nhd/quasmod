@@ -164,7 +164,7 @@ PAGE_TAG = 10                                   # the ninth column (the track le
 # a cell: (label, what): ("va", VA control) one of the VA's 40, drawn as the VA draws it; ("x", EXTRAS name) a VA4
 # setting (its half of its host's word); ("rec", record, kind) a stock record on a VA4 sound (filter 2, the FLTR
 # envelope's ATK..REL)
-_F = ("FLTR", "AMP", "LFO")
+_F = ("FLTR", "AMP", "LFO", "FX")
 PAGES = (
     (37, "FLTR", "FILTERS", "VA4 Filters", (
         ("F1FRQ", ("va", "FRQ")), ("F1RES", ("va", "RES")), ("OVR", ("va", "OVR")), ("F1TRK", ("va", "FTRK")),
@@ -187,12 +187,25 @@ PAGES = (
         ("1DSTB", ("x", "LFO1 DST B")), ("1DEPB", ("x", "LFO1 DEP B")), ("2DSTB", ("x", "LFO2 DST B")),
         ("2DEPB", ("x", "LFO2 DEP B")), ("V.SPD", ("x", "VIB SPD")), ("V.DEP", ("x", "VIB DEP")),
         ("V.FAD", ("x", "VIB FAD")), None)),
+    # 2026-12-21 (owner-approved: every control named, no stock knob whose storage VA4 borrows): AMP's first page and
+    # FX's page are VA4's own. AMP: the amp envelope (stock's ATK DEC SUS REL records) and its A4 shape, PAN, VOL;
+    # stock's HOLD (ENV2 DEP B's host), MODE and RSET are gone. FX: the sends; BR SRR OVER (VIB SPD/DEP/FAD and
+    # ENV2 LEN/DST B, AMP SHP's hosts) are gone, and so are SR.RT and OD.RT (they route SRR and the overdrive, both off
+    # on a VA4 voice: frame.c's NEUTRAL)
+    (43, "AMP", "AMP", "VA4 Amp", (
+        ("ATK", ("rec", 62, "knob")), ("DEC", ("rec", 64, "knob")), ("SUS", ("rec", 65, "knob")),
+        ("REL", ("rec", 66, "knob")), ("SHP", ("x", "AMP SHP")), None, ("PAN", ("rec", 71, "bip")),
+        ("VOL", ("rec", 72, "knob")))),
+    (44, "FX", "FX", "VA4 FX", (
+        None, None, None, None, ("DEL", ("rec", 68, "knob")), ("REV", ("rec", 69, "knob")),
+        ("CHR", ("rec", 67, "knob")), None)),
 )
 # each key's pages on a VA4 track (stock ids where a stock page stays: AMP's 14, LFO1 4, LFO2 5)
-KEY_PAGES = {"FLTR": (37, 38, 39), "AMP": (14, 40, 41), "LFO": (4, 5, 42)}
+KEY_PAGES = {"FLTR": (37, 38, 39), "AMP": (43, 40, 41), "LFO": (4, 5, 42), "FX": (44,)}
 # the keys' views: their place in the main view (*0x44647980) and their class (vtable), 1.11
-KEY_VIEWS = {"FLTR": (0x114, 0x401E20B4), "AMP": (0x11C, 0x401E1F10), "LFO": (0x12C, 0x40205614)}
-KEY_STOCK = {"FLTR": (12, 13), "AMP": (14,), "LFO": (4, 5, 6)}
+KEY_VIEWS = {"FLTR": (0x114, 0x401E20B4), "AMP": (0x11C, 0x401E1F10), "LFO": (0x12C, 0x40205614),
+             "FX": (0x124, 0x401E1038)}
+KEY_STOCK = {"FLTR": (12, 13), "AMP": (14,), "LFO": (4, 5, 6), "FX": (16,)}
 HOSTS = tuple(sorted({x.slot for x in EXTRAS if any(y.slot == x.slot and y.half == "lo" for y in EXTRAS)}))
 CELL_KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "va")
 
@@ -206,7 +219,8 @@ def cell_of(what) -> tuple[int, int, int, str, int]:
     if what[0] == "x":
         x = BY_NAME[what[1]]
         return RECORD[x.slot], x.slot, int(x.half == "lo"), x.kind, -1
-    return what[1], {36: 67, 37: 68, 38: 66, 51: 79, 45: 71, 46: 72, 47: 73, 48: 74, 49: 69}[what[1]], 0, what[2], -1
+    return what[1], {36: 67, 37: 68, 38: 66, 51: 79, 45: 71, 46: 72, 47: 73, 48: 74, 49: 69,
+                     62: 81, 64: 83, 65: 84, 66: 85, 71: 89, 72: 90, 67: 88, 68: 86, 69: 87}[what[1]], 0, what[2], -1
 
 
 def pages_c_header() -> str:
@@ -265,4 +279,35 @@ def pages_c_header() -> str:
         " * stock never turns it) and the tag */",
         "typedef struct { const char *title, *sub; unsigned int rec[9]; } va4_desc_t;",
         f"static const va4_desc_t va4_desc[VA4_PG_N] = {{{', '.join(descs)}}};",
-        "#endif", ""])
+        "#endif", ""]) + lfob_c_header()
+
+
+# ---- LFO1 and LFO2's B routes (csrc/va4/lfob.c; 2026-12-21) ------------------------------------------------------
+# On a VA4 voice, once a block after stock's LFOs (the frame hook), LFO j also moves its B destination by DEP B, with
+# the A route's own output (waveform, phase, fade: the LFO's state), scaled as stock scales its DEP: DEP B 127 moves as
+# DEP 127 does. DST B is an A4 routing number: LFO_B_SLOT gives the slot a DN2 LFO reaches for it (dnfw.va4.a4
+# LFO_DST, the converter's A-route map, as the slot presets._dest gives), 0 where none: an LFO's own settings (L1..:
+# stock's LFOs have run by then), the borrowed settings (frame.c writes them neutral after) and LFO3's.
+LFO_B = (("LFO1 DST B", "LFO1 DEP B"), ("LFO2 DST B", "LFO2 DEP B"))
+
+
+def lfo_b_slot() -> tuple[int, ...]:
+    """A4 routing number (0..127) -> the OUT slot LFO B moves, 0 none"""
+    from . import a4 as A4
+    from ..va import presets as P
+    out = []
+    for d in range(128):
+        n = A4.LFO_DST.get(d)
+        s = 0 if n is None or n.startswith("L1") else P._dest(n)
+        out.append(0 if s in BORROWED or s in LFO3 or s <= 16 or s > 100 else s)
+    return tuple(out)
+
+
+def lfob_c_header() -> str:
+    q = lambda n: BY_NAME[n].slot          # noqa: E731
+    assert all(BY_NAME[a].half == BY_NAME[b].half == "hi" for a, b in LFO_B)
+    return "\n".join([
+        "/* LFO1 and LFO2's B routes (dnfw.va4.layout LFO_B, lfo_b_slot) */",
+        f"static const unsigned char va4_lfob_dst[2] = {{{q(LFO_B[0][0])}, {q(LFO_B[1][0])}}};",
+        f"static const unsigned char va4_lfob_dep[2] = {{{q(LFO_B[0][1])}, {q(LFO_B[1][1])}}};",
+        f"static const unsigned char va4_lfob_slot[128] = {{{', '.join(str(s) for s in lfo_b_slot())}}};", ""])

@@ -1,5 +1,6 @@
-/* VA4's own pages on the FLTR, AMP and LFO keys (owner's design 2026-12-20; the table: dnfw.va4.layout PAGES, as
- * wr_gen.h's VA4_PG lines). Every A4 setting on a knob of its own, named; no FUNC + turn.
+/* VA4's own pages on the FLTR, AMP, LFO and FX keys (owner's design 2026-12-20; the table: dnfw.va4.layout PAGES, as
+ * wr_gen.h's VA4_PG lines). Every A4 setting on a knob of its own, named; no FUNC + turn. (2026-12-21: AMP's first page
+ * and the FX page are ours too, so no stock knob shows a word VA4 borrows; FX: the main view's +0x124.)
  *
  * Stock's page keys each show a view (FLTR, AMP, LFO: the main view's +0x114, +0x11c, +0x12c) whose pages are a list of
  * page ids (the view's std::vector<int> at +0x7c, its current page's index at +0x90); a page id is a 44-byte
@@ -45,6 +46,7 @@ typedef unsigned char u8;
 #define FLTR_DRAW 0x4006EF2Au
 #define AMP_DRAW 0x4006DFB6u
 #define LFO_DRAW 0x4010E0B4u
+#define FX_DRAW 0x40065A0Cu
 #define LFO_COLUMN 0x4010DAFCu
 #define BASE_COLUMN 0x40063F24u
 
@@ -173,7 +175,7 @@ void va4_poll(void)
 }
 
 /* ---- the descriptors: 0x400c2474's hook (hooks.S va4_desc_stub) ----------------------------------------------- */
-_Static_assert(VA4_PG_FIRST == 37 && VA4_PG_N == 6, "hooks.S va4_desc_stub's range");
+_Static_assert(VA4_PG_FIRST == 37 && VA4_PG_N == 8, "hooks.S va4_desc_stub's range");
 u32 va4_desc_of(u32 id)
 {
     return (u32)&va4_desc[id - VA4_PG_FIRST];
@@ -243,6 +245,15 @@ void va4_lfo_draw(void *view, void *c)
         page_draw(view, c, id);
     else
         ((void (*)(void *, void *))LFO_DRAW)(view, c);
+}
+
+void va4_fx_draw(void *view, void *c)
+{
+    int id = view_id((u32)view);
+    if (ours(id))
+        page_draw(view, c, id);
+    else
+        ((void (*)(void *, void *))FX_DRAW)(view, c);
 }
 
 /* the LFO view's column method: LFO3's SPH column (record 101: LFO2 DST B on a VA4 sound) is stock's special case */

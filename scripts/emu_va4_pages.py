@@ -12,7 +12,11 @@ Track 0 is put on VA4 (MACHINE SEL's commit, smp_machine_commit). Then, through 
   - its value is drawn as its name (a shape LIN.., a destination NONE DET1 ..) in its cell's box;
   - with RECORD on, a trig on step 1 and [TRIG 1] held: a hidden byte's knob p-locks step 1's word (the high byte the
     sound's), the sound itself unchanged;
-  - an FM Tone track: stock's lists back on the three views, stock's FLTR page drawn.
+  - an FM Tone track: stock's lists back on the four views, stock's FLTR page drawn;
+  - LFO1/LFO2's B routes (csrc/va4/lfob.c, through the frame hook's stub): on a VA4 voice, DEP B x the LFO's output
+    (its state) added to the B destination's OUT word, as stock's DEP arithmetic (DEP B 127 as DEP 127), clamped
+    0..0x7f00; nothing on an FM Tone voice, nothing for a routing number with no slot; LFO3's DEST put back to none;
+    the instructions it takes (1 and 16 VA4 voices, both routes on) printed.
 Usage: emu_va4_pages.py --build BUILD.syx [--snapshot SNAP] [--json OUT] [--stock-sections DIR] (ship_gate's "va4pages"). PASS/FAIL on the last line."""
 
 from __future__ import annotations
@@ -33,8 +37,11 @@ UI_OWNER, PARAM_SET, SET_VALUE = 0x4018A97A, 0x40041A40, 0x40037326
 MAIN_VIEW = 0x44647980
 LABEL_TEXT = 0x40115668                       # the 4 x 5 label font's text routine (smp_page.c LABEL)
 SAMP_LOCK_GET = 0x40037C52
-KEY = {"SYN": (0, 1), "FLTR": (0, 2), "AMP": (0, 3), "LFO": (0, 5), "RECORD": (2, 2), "TRIG1": (3, 0)}
-VIEW_AT = {"FLTR": 0x114, "AMP": 0x11C, "LFO": 0x12C, "SYN": 0x10C}
+KEY = {"SYN": (0, 1), "FLTR": (0, 2), "AMP": (0, 3), "FX": (0, 4), "LFO": (0, 5), "RECORD": (2, 2), "TRIG1": (3, 0)}
+VIEW_AT = {"FLTR": 0x114, "AMP": 0x11C, "LFO": 0x12C, "SYN": 0x10C, "FX": 0x124}
+KEYS = ("FLTR", "AMP", "LFO", "FX")
+SRC, OUT, VTYPE = 0x80003AF0, 0x800068E4, 0x8000487C
+LFO_STATE = 0x4463FC18                        # stock's LFO state: 120 bytes a voice, 40 an LFO; +4 the output
 NOW = 0x4058E8D4
 SHORT = 300_000                               # a short press: the next page (a longer one shows values)
 
@@ -67,7 +74,8 @@ def main() -> int:
     m.flush()
     code = json.load(open(HERE.parent / "src/dnfw/mods/waverider_code.json"))
     sym = code["layout"] if "layout" in code else code
-    need = ("smp_machine_commit", "va4_pg_on", "va4_pg_turns", "va4_pg_locks", "smp_knob_d", "smp_knob_at")
+    need = ("smp_machine_commit", "va4_pg_on", "va4_pg_turns", "va4_pg_locks", "smp_knob_d", "smp_knob_at",
+            "va4_frame_stub", "va4_lfob", "va4_lfob_moves")
     if any(k not in sym for k in need):
         print(f"FAIL: symbols missing from waverider_code.json: {[k for k in need if k not in sym]}")
         return 1
@@ -90,6 +98,13 @@ def main() -> int:
             labels.append((args[2], args[3], cstr(args[8])))
 
     m.uc.hook_add(UC_HOOK_CODE, on_label, begin=LABEL_TEXT, end=LABEL_TEXT)   # (before anything runs: translated
+    count = [0, False]                          # va4_lfob's instructions while counting (a hook added later never fires)
+
+    def on_ins(uc, addr, size, user):
+        if count[1]:
+            count[0] += 1
+
+    m.uc.hook_add(UC_HOOK_CODE, on_ins, begin=sym["va4_lfob"], end=sym["va4_lfob"] + 0x400)
     panel = Panel(m, png_dir=str(out.with_suffix("")) + "_png")
     panel.settle(5_000_000)
     g = lambda fn, *xs: T.guest(m, fn, *xs)                     # noqa: E731
@@ -151,18 +166,18 @@ def main() -> int:
     # --- a stock track first: its FLTR page's picture -------------------------------------------------------------
     tap("FLTR")
     stock_fltr = panel.screen("stock_fltr")
-    stock_lists = {k: ids(k) for k in ("FLTR", "AMP", "LFO")}
+    stock_lists = {k: ids(k) for k in KEYS}
     check("an FM Tone track: stock's lists", stock_lists == {k: L.KEY_STOCK[k] for k in stock_lists}, stock_lists)
     # --- VA4 ------------------------------------------------------------------------------------------------------
     g(sym["smp_machine_commit"], g(UI_OWNER) + 0xF4, 0, VM.TYPE, 1, 1)   # MACHINE SEL's commit, through our hook
     panel.settle(8_000_000)
     check("track 0 is VA4", struct.unpack(">b", bytes(m.read(snd + 0xDE, 1)))[0] == VM.TYPE)
     check("va4_poll: VA4's lists on", lng(sym["va4_pg_on"]) == 1)
-    for k in ("FLTR", "AMP", "LFO"):
+    for k in KEYS:
         check(f"{k}: VA4's page list", ids(k) == L.KEY_PAGES[k], ids(k))
     pics = {}
     by_id = {p[0]: p for p in L.PAGES}
-    for k in ("FLTR", "AMP", "LFO"):
+    for k in KEYS:
         n = len(L.KEY_PAGES[k])
         # the key's first press opens its view on the page it was left at: walk to index 0 first
         tap(k)
@@ -241,13 +256,14 @@ def main() -> int:
     knob("AMP", pg["ENV 2"], 4, 82, 0x4002, 0x4003, "ENV2 SHP (hidden)", L.SHAPES[3])
     knob("AMP", pg["ENV 2"], 5, 95, 0x2000, 0x2001, "ENV2 LEN (hidden)")
     knob("AMP", pg["ENV2 ROUTE"], 2, 96, 0x0000 | L.NONE, 0x0000 | D[1], "ENV2 DST B (hidden)", L.DEST[D[1]])
+    knob("AMP", pg["AMP"], 4, 98, 0x4002, 0x4003, "AMP SHP (hidden, VIB FAD's word)", L.SHAPES[3])
     knob("FLTR", pg["ENVF ROUTE"], 0, 77, 0x7F00 | L.NONE, 0x7F00 | D[1], "ENVF DST A under SUS 127 (the record's top)")
-    check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 8, lng(sym["va4_pg_turns"]) - t0)
+    check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 9, lng(sym["va4_pg_turns"]) - t0)
     # high bytes and whole records: stock's knob. In this emulator a turn does not reach stock's value step (its
     # encoder path stops short on every page, the SYN pages' too), so as emu_va4_panel: (1) each view's column method
     # (class method 47, the knob -> record map stock's turn uses) gives each page of ours its descriptor's records,
     # a hidden byte's none; (2) stock's setter (SET_VALUE, the knob's write) on those records keeps the low byte
-    for k in ("FLTR", "AMP", "LFO"):
+    for k in KEYS:
         v = view(k)
         col = struct.unpack(">I", bytes(m.read(lng(v) + 4 * 47, 4)))[0]
         i0 = index(k)
@@ -307,7 +323,7 @@ def main() -> int:
     g(sym["smp_machine_commit"], g(UI_OWNER) + 0xF4, 0, 0, 1, 1)
     panel.settle(8_000_000)
     check("an FM Tone track again: VA4's lists off", lng(sym["va4_pg_on"]) == 0)
-    for k in ("FLTR", "AMP", "LFO"):
+    for k in KEYS:
         check(f"{k}: stock's list back", ids(k) == L.KEY_STOCK[k], ids(k))
     tap("FLTR")
     for _ in range(3):
@@ -318,6 +334,78 @@ def main() -> int:
     check("stock's FLTR page drawn again (none of VA4's)", all(last != pics[(k, i)] for k, i in pics))
     check("... its labels not VA4's", not any(t in ("F1FRQ", "F2FRQ", "F2TYP") for x, y, t in labels),
           sorted({t for x, y, t in labels})[:12])
+    tap("FX")
+    check("FX on an FM Tone track: not VA4's page", pathlib.Path(panel.screen("stock_fx")).read_bytes() != pics[("FX", 0)])
+
+    # --- LFO1 / LFO2's B routes (lfob.c, from the frame hook's stub) ----------------------------------------------
+    def cell(base, v, s):
+        return base + 34 + 202 * v + 2 * s
+
+    rd = lambda base, v, s: struct.unpack(">H", bytes(m.read(cell(base, v, s), 2)))[0]   # noqa: E731
+    wr = lambda base, v, s, w: m.uc.mem_write(cell(base, v, s), struct.pack(">H", w))   # noqa: E731
+
+    def lfo_out(v, j, x):
+        m.uc.mem_write(LFO_STATE + 120 * v + 40 * j + 4, struct.pack(">i", x))
+
+    def frac(a, b):                              # stock's DEP: mac.l (fractional) + movclr.l
+        return (a * b) >> 31
+
+    def stock_move(cellw, dep_word, out):
+        c = cellw + frac((dep_word - 0x4000) * 2, out)
+        return max(0, min(0x7F00, c))
+
+    slot = L.lfo_b_slot()
+    frq, pan = slot[0x22], slot[0x30]            # F1 FRQ (a VA control), PAN (stock's AMP)
+    check("LFO B map: F1 FRQ -> FRQ's slot, PAN -> 89, LFO1 SPD (0x4C) none, NONE none",
+          frq == VM.SLOTS["FRQ"][1] and pan == 89 and slot[0x4C] == 0 and slot[L.NONE] == 0, (frq, pan))
+    cases = (                                     # voice, type, LFO1 (dst, dep B, out), LFO2 (dst, dep B, out)
+        (0, VM.TYPE, (0x22, 127, 0x40000000), (0x30, 0, 0x20000000)),
+        (1, 0, (0x22, 127, 0x40000000), (0x30, 0, 0x20000000)),
+        (2, VM.TYPE, (0x4C, 127, 0x40000000), (L.NONE, 127, 0x7FFFFFFF)),
+        (3, VM.TYPE, (0x22, 127, -0x80000000), (0x30, 127, 0x7FFFFFFF)),
+        (4, VM.TYPE, (0x22, 64, 0x7FFFFFFF), (0x30, 96, -0x30000000)))
+    for v, ty, *routes in cases:
+        m.uc.mem_write(VTYPE + 153 * v, struct.pack(">b", ty))
+        for s in range(101):
+            wr(SRC, v, s, 0)
+            wr(OUT, v, s, 0x2000 + s)
+        wr(SRC, v, 20, 0x1500 if v == 0 else 0)
+        for j, (dst, dep, x) in enumerate(routes):
+            wr(SRC, v, (19, 22)[j], dst << 8)
+            wr(OUT, v, (17, 24)[j], dep << 8)
+            lfo_out(v, j, x)
+    before = {v: [rd(OUT, v, s) for s in range(101)] for v, *_r in cases}
+    n0 = lng(sym["va4_lfob_moves"])
+    g(sym["va4_frame_stub"])
+    for v, ty, *routes in cases:
+        want = list(before[v])
+        if ty == VM.TYPE:
+            for j, (dst, dep, x) in enumerate(routes):
+                if slot[dst]:
+                    want[slot[dst]] = stock_move(want[slot[dst]], dep << 8, x)
+        got = [rd(OUT, v, s) for s in range(101)]
+        skip = set(L.BORROWED) | {VM.SLOTS[c][1] for c in L.CARRIERS}     # (the frame hook's own writes)
+        diff = [(s, hex(got[s]), hex(want[s])) for s in range(101) if s not in skip and got[s] != want[s]]
+        name = {0: "VA4: LFO1 B -> FRQ +full, LFO2 B -> PAN at DEP B 0 (-64)", 1: "FM Tone voice: untouched",
+                2: "VA4: LFO1 B -> LFO1 SPD (no slot), LFO2 B NONE: nothing", 3: "VA4: clamped at 0 and 0x7f00",
+                4: "VA4: DEP B 64 nothing; 96 against a negative output"}[v]
+        check(f"LFO B, voice {v}: {name}", not diff, diff[:6])
+    check("LFO B: six moves (voices 0, 3, 4: two routes each)", lng(sym["va4_lfob_moves"]) - n0 == 6, lng(sym["va4_lfob_moves"]) - n0)
+    check("LFO B: a VA4 voice's LFO3 DEST put back to none (SRC)", rd(SRC, 0, 20) >> 8 == 0, hex(rd(SRC, 0, 20)))
+    # the ColdFire time: instructions va4_lfob runs in one block (both routes on)
+    def cost(nv):
+        for v in range(16):
+            m.uc.mem_write(VTYPE + 153 * v, struct.pack(">b", VM.TYPE if v < nv else 0))
+            wr(SRC, v, 19, 0x22 << 8)
+            wr(SRC, v, 22, 0x30 << 8)
+        count[0], count[1] = 0, True
+        g(sym["va4_lfob"])
+        count[1] = False
+        return count[0]
+
+    c0, c1, c16 = cost(0), cost(1), cost(16)
+    check(f"LFO B cost: {c0} instructions with no VA4 voice, {c1} with one, {c16} with sixteen (both routes on)",
+          0 < c1 and c16 < 4000, c16)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=1))
     print("PASS" if ok else "FAIL")
