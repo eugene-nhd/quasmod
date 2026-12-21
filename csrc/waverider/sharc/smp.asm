@@ -6113,7 +6113,7 @@ wr_sm_else_440.:
       R12 = R12 + R13;
       R13 = LSHIFT R9 BY 1;
       R10 = R12 + R13;
-      R12 = 0x25c56c;
+      R12 = 0x25c578;
       R0 = R12 + R10;
       R12 = 0x2;
       R1 = R0 AND R12;
@@ -13312,7 +13312,7 @@ wr_sm_else_932.:
       R12 = 0x7f;
       R4 = MIN(R4, R12);
       DM(18, I5) = R4;
-      R12 = 0x25c56c;
+      R12 = 0x25c578;
       R0 = R12 + R10;
       R12 = 0x2;
       R1 = R0 AND R12;

@@ -55,7 +55,8 @@ RECORDS = {238: (25, 4, 120), 254: (41, 0, 127), 256: (43, 0, 255), 239: (26, 0,
            259: (46, 0, 2), 251: (33, 0, 1),
            # ep/stretch, SMEAR (RIFT v0.16/v0.22): its page 2 (OVLP is 260) and FRZ on OFS1 (0..100,
            # WaveTone's default 50: OFF); slots 36, 48, 49 and 28 are no other sample machine's
-           245: (36, 0, 127), 261: (48, 0, 127), 262: (49, 0, 127), 246: (28, 0, 100)}
+           245: (36, 0, 127), 261: (48, 0, 127), 262: (49, 0, 127), 246: (28, 0, 100),
+           250: (34, 0, 100)}   # ep/stretch (2026-12-20): SMEAR's FRZ and TSTRETCH's HITS (OFS2), off 246 (the stereo lane's)
 
 # the eight controls each machine shows, in page order A..H: (record, short, long)
 PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty), D SAMP on top
@@ -89,19 +90,21 @@ PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty),
 }
 # RIFT v0.16: a sample machine with a page 2 of its own (else page 2 is page 1 again)
 PAGES2 = {"SMEAR": ((260, "OVLP", "Grain Overlap"), (245, "SPRY", "Grain Spray"), (261, "PRND", "Pitch Random"),
-                    (262, "WIN", "Grain Window"), (246, "FRZ", "Freeze"), (0, "-", "Unused"), (0, "-", "Unused"),
+                    (262, "WIN", "Grain Window"), (250, "FRZ", "Freeze"), (0, "-", "Unused"), (0, "-", "Unused"),
                     (0, "-", "Unused")),   # RIFT v0.22: FRZ
           # ep/stretch: TSTRETCH's page 2 is the DT2's (page 1 over the waveform), HITS on A for TUNE (the sample's
           # transients as the engine's borders: each hit plays once)
-          "TSTRETCH": ((246, "HITS", "Hit Borders"), (254, "PLAY", "Play Mode"), (260, "SIZE", "Grain Size"),
+          "TSTRETCH": ((250, "HITS", "Hit Borders"), (254, "PLAY", "Play Mode"), (260, "SIZE", "Grain Size"),
                        (256, "SAMP", "Sample Slot"), (239, "STRT", "Start"), (258, "LEN", "Length"),
                        (240, "BARS", "Bars"), (241, "LEV", "Sample Level"))}
-# ep/stretch, TSTRETCH's records: SIZE on CFAD's (no other control of TSTRETCH's), HITS on FRZ's (OFF, ON as FRZ)
-TST_SIZE_REC, TST_HITS_REC = 260, 246
+# ep/stretch, TSTRETCH's records: SIZE on CFAD's (no other control of TSTRETCH's), HITS on FRZ's (OFF, ON as FRZ).
+# Both on 250 (OFS2, slot 34) since 2026-12-20: on 246 they were the stereo lane's STEREO/MONO (ST_REC), so HITS ON
+# set the track MONO (Eugene's unit: HITS on, a burst, then silence)
+TST_SIZE_REC, TST_HITS_REC = 260, 250
 TST_SIZE_DEFAULT = 70                      # K 128 (60: 64, 80: 256)
 # SMEAR's knobs in the voice's order (dnfw.smear.live.CONTROLS) -> their records
 SMEAR_RECORDS = dict(TUNE=238, SPD=254, BLND=255, SAMP=256, STRT=239, SIZE=258, DENS=257, OVLP=260,
-                     SPRY=245, PRND=261, WIN=262, LEV=241, FRZ=246)
+                     SPRY=245, PRND=261, WIN=262, LEV=241, FRZ=250)
 # RIFT v0.22: FRZ's two choices on its record's 0..100: OFF below FRZ_ON_RAW, ON from it; read as a knob
 # (x 127 / 100, truncated) that is live.FRZ_ON (64) and over exactly from 51
 FRZ_ON_RAW = 51
@@ -111,7 +114,7 @@ SMEAR_TOPS = {"STRT": 120, "SIZE": 120}
 # how page.c draws each control (v0.15, after the DT2's widgets)
 WIDGETS = {238: "bipolar", 254: "play", 260: "knob", 256: "samp", 239: "knob", 258: "knob",
            257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars",
-           245: "knob", 261: "knob", 262: "knob", 246: "knob"}   # ep/stretch: SMEAR's page 2 (its page 1: all knobs, smp_page.c)
+           245: "knob", 261: "knob", 262: "knob", 246: "knob", 250: "knob"}   # ep/stretch: SMEAR's page 2 (its page 1: all knobs, smp_page.c)
 # what each control's value means here
 TUNE_REC, PLAY_REC, SAMP_REC, LEV_REC = 238, 254, 256, 241
 STRT_REC, LEN_REC, LOOP_REC = 239, 258, 257
@@ -296,7 +299,7 @@ QUANT = (
     (("GRID",), GRID_REC, (24, 48, 72, 96), (0, 24, 48, 72, 96)),
     # ep/stretch, SMEAR (RIFT v0.16): WIN, seven windows, one a detent (live: k * 7 >> 7); FRZ (v0.22): OFF, ON
     (("SMEAR",), 262, _zones(7, 128), tuple(-(-128 * k // 7) + 9 for k in range(7))),
-    (("SMEAR", "TSTRETCH"), 246, (FRZ_ON_RAW,), (0, 100)),      # (TSTRETCH: HITS)
+    (("SMEAR", "TSTRETCH"), 250, (FRZ_ON_RAW,), (0, 100)),      # (TSTRETCH: HITS)
     # (v0.15..v0.21 had the recorder's SRC here: v0.22's recorder is a screen of its own)
 )
 QUANT_STEP = (                                  # (machines, record, raw coarse a choice)

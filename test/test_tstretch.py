@@ -87,3 +87,15 @@ def test_every_sample_machine_has_two_syn_pages():
     last_kind = P.SMP_FIRST_KIND + len(SM.NAMES) - 1
     assert last_kind == SM.TYPE_OF["TSTRETCH"] - 4
     assert f"moveq   #{last_kind - 1},%d1" in body
+
+
+def test_hits_and_freeze_off_the_stereo_record():
+    """2026-12-20 (Eugene's unit: HITS on, a burst, then silence): HITS and SMEAR's FRZ sat on record 246, the
+    stereo lane's STEREO/MONO (ST_REC) on every sample machine's track. No control of a sample machine's pages
+    may share a record or a frame slot with it"""
+    from dnfw.sampler import machines as SM
+    st_slot = SM.RECORDS[SM.ST_REC][0]
+    pages = [r for page in (*SM.PAGES.values(), *SM.PAGES2.values()) for r, _s, _l in page if r]
+    assert SM.ST_REC not in pages
+    assert st_slot not in {SM.RECORDS[r][0] for r in pages if r in SM.RECORDS}
+    assert SM.TST_HITS_REC != SM.ST_REC and SM.SMEAR_RECORDS["FRZ"] != SM.ST_REC
