@@ -1871,6 +1871,12 @@ u32 smp_ui_pop(void *queue)                   /* -> the item, in d0 as the stock
         smp_knob_at = *(volatile u32 *)0x4058E8D4u;
         smp_knob_seq++;
         smp_knob_code = (int)code;
+        /* VA4 (csrc/va4/pages.c): a hidden byte's knob on VA4's pages (and, with a trig held, a two-value word's) */
+        extern int va4_knob(int code, int delta);
+        if (va4_knob((int)code, (signed char)it[8])) {
+            it[0] = IT_DROP;
+            return (u32)it;
+        }
     }
     u32 flags = (u32)it[8] << 24 | (u32)it[9] << 16 | (u32)it[10] << 8 | it[11];
     /* v0.25: a key's item: bit 0 while it is down (a press), bit 4 on most keys' release,

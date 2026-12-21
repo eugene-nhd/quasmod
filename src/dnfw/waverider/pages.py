@@ -60,6 +60,7 @@ from ..sampler import machines as _smp
 from ..mfx import fxmachine as _fxm             # noqa: E402
 from ..va import machines as _va         # ep/va: the VA synth, type 18 (kind 14)
 from ..va import presets as _va_presets
+from ..va4 import layout as _va4l       # VA4: its SYN pages (the rest on FLTR, AMP, LFO: csrc/va4/pages.c)
 TYPES_LAST = max(13, *_mnm_types.TYPES, _fxm.FX_TYPE, _va.TYPE)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
                                   # SLICE, had been left out here: its track got WaveTone's pages;
                                   # v0.26: the Monomachine's from 14 on)
@@ -729,7 +730,7 @@ wr_count:
 3:  moveq   #{_va.KIND - 1},%d1                        | ep/va: the VA synth: its pages
     cmp.l   %d1,%d0
     bne.s   11f
-    moveq   #{len(_va.PAGES)},%d0
+    moveq   #{_va4l.SYN_PAGES},%d0                     | VA4: OSC1 NOISE OSC2 OSC1+2 (FILTER, ENV2 on FLTR, AMP)
     rts
 11: moveq   #2,%d1                         | d0 = kind - 1: 1, 2 and 9.. the Monomachine's
     cmp.l   %d1,%d0
@@ -778,7 +779,7 @@ wr_page:
     cmp.l   %d1,%d0
     bne.w   12f
     move.l  %sp@(16),%d0
-    moveq   #{len(_va.PAGES)},%d1
+    moveq   #{_va4l.SYN_PAGES},%d1
     cmp.l   %d1,%d0
     bcc.w   6b
     moveq   #44,%d1

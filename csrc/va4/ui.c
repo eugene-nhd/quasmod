@@ -3,11 +3,11 @@
  * On a VA4 track (the VA's type, this firmware) 13 stock records show VA4's settings: the FLTR page's Multimode TYPE
  * (filter 2's type), FLTR DEL BASE WDTH, AMP DEL HOLD, FX BR SRR OVER and four of LFO3's. Eight of them hold a second,
  * hidden value in their word's low byte:
- *  - a plain turn moves the knob's value and keeps the hidden one (stock's write would clear it);
- *  - FUNC + turn moves the hidden one, one step a click (a shape, a length, a destination), the knob's kept;
- *  - the value shown (header, page, popup) is the knob's, or the hidden one while FUNC is held.
- * Lists (filter 2's type, a destination) step one a click; a MIDI CC lands on the nearest.
- * Not yet: a p-lock or a slide of a hidden value (batch 2). */
+ *  - a turn moves the knob's value and keeps the hidden one (stock's write would clear it);
+ *  - the hidden ones have knobs of their own on VA4's pages (pages.c: FLTR, AMP, LFO), which turn and p-lock them.
+ *    (Until 2026-12-20 FUNC + turn moved the hidden one, and the value shown with FUNC held was it: both gone, the
+ *    owner's "things that should get their own control or page should".)
+ * Lists (filter 2's type, a destination) step one a click; a MIDI CC lands on the nearest. */
 #include "wr_gen.h"
 
 typedef unsigned int u32;
@@ -24,7 +24,7 @@ typedef unsigned char u8;
 #define RECORD_FMT(id) (*(void **)(0x401F7F94u + 60u * (id) + 0x34u))
 #define KNOB_FRESH 150u
 
-extern int smp_func_held, smp_knob_d;
+extern int smp_knob_d;
 extern u32 smp_knob_at;
 
 static int row_of_slot(int slot)
@@ -51,6 +51,7 @@ static int dest_at(int v)                       /* the list's place of an A4 num
 /* one step of a KIND value V the way DIR goes */
 static int step(int kind, int v, int dir)
 {
+    dir = dir > 0 ? 1 : dir < 0 ? -1 : 0;
     if (kind == VA4_K_DEST) {
         int i = dest_at(v) + dir;
         i = i < 0 ? 0 : i >= VA4_NDEST ? VA4_NDEST - 1 : i;
@@ -59,6 +60,15 @@ static int step(int kind, int v, int dir)
     v += dir;
     int top = top_of(kind);
     return v < 0 ? 0 : v > top ? top : v;
+}
+
+/* a hidden byte V of KIND turned DELTA counts (pages.c, slide.c): a list one item a click, a number by the counts */
+int va4_step(int kind, int v, int delta)
+{
+    if (kind == VA4_K_SHAPE || kind == VA4_K_DEST || kind == VA4_K_F2TYPE)
+        return step(kind, v, delta);
+    v += delta;
+    return v < 0 ? 0 : v > 127 ? 127 : v;
 }
 
 /* a jump (a MIDI CC, a far knob move): a list's nearest value to where the 0..127 value lands */
@@ -74,17 +84,21 @@ static int land(int kind, int c)
 
 /* from smp_quant (csrc/sampler/fmt.c), a VA4 sound S's write of VALUE over OLD0 to SLOT -> the word to write, or -1
  * (not VA4's: as before) */
+int va4_force_slot D = -1;                     /* pages.c: a hidden byte's write (the word as it says) */
+int va4_force_word D = 0;
+
 int va4_quant(u8 *s, int slot, int old0, int value)
 {
     (void)s;
+    if (slot == va4_force_slot)
+        return va4_force_word;                  /* (the setter clamps the value to its record's range first: a word
+                                                   with the high byte at the top and a hidden byte would not pass) */
     int k = row_of_slot(slot);
     if (k < 0)
         return -1;
     int hk = va4_ui_hi[k], lk = va4_ui_lo[k];
     int oh = (old0 >> 8) & 0xFF, ol = old0 & 0xFF, nh = (value >> 8) & 0xFF;
     int fresh = smp_knob_d && NOW - smp_knob_at <= KNOB_FRESH;
-    if (lk != VA4_K_NONE && smp_func_held && fresh)
-        return (oh << 8) | step(lk, ol, smp_knob_d > 0 ? 1 : -1);
     if (hk == VA4_K_DEST || hk == VA4_K_F2TYPE) {
         int d = nh - oh;
         if (!d)
@@ -117,7 +131,7 @@ static void num(char *b, int v)
     b[i] = 0;
 }
 
-static void show(int kind, int v, char *b)
+void va4_show(int kind, int v, char *b)
 {
     switch (kind) {
     case VA4_K_SHAPE: put(b, va4_shape_name[v > 11 ? 11 : v]); break;
@@ -133,13 +147,7 @@ static void show(int kind, int v, char *b)
 
 static void fmt(int k, int v, char *b)
 {
-    int lk = va4_ui_lo[k];
-    if (lk != VA4_K_NONE && smp_func_held && UI_TRACK < 16 && KIT) {     /* the hidden value, from the sound */
-        u16 w = *(volatile u16 *)(SOUND(UI_TRACK) + SOUND_VALUES + 2 * va4_ui_slot[k]);
-        show(lk, w & 0xFF, b);
-        return;
-    }
-    show(va4_ui_hi[k], (v >> 8) & 0xFF, b);
+    va4_show(va4_ui_hi[k], (v >> 8) & 0xFF, b);
 }
 #define F(k) static void va4_f##k(int v, char *b) { fmt(k, v, b); }
 F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7) F(8) F(9) F(10) F(11) F(12)

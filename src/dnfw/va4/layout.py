@@ -89,12 +89,13 @@ def c_header() -> str:
 # slot -> its record on a VA4 sound (the FLTR page's Multimode, AMP, FX, LFO3; dump_param_sets, 1.11)
 RECORD = {66: 38, 70: 44, 76: 52, 77: 53, 80: 61, 82: 63, 95: 301, 96: 302, 98: 304, 17: 95, 19: 97, 22: 101, 24: 103}
 KINDS = ("none", "knob", "bip", "shape", "dest", "f2type")
-# record -> (short label, long name) on a VA4 track: the knob's value + FUNC + turn's hidden one (long: 18 at most)
+# record -> (short label, long name) on a VA4 track: the knob's value (its word's high byte; the hidden low byte has
+# its own knob on VA4's pages, PAGES below). Long: 18 at most
 NAMES = {38: ("F2TYP", "Filter2 Type"),
-         44: ("DEP.A", "EnvF Depth A+Shape"), 52: ("DEP.B", "EnvF Depth B+Len"),
-         53: ("E2SUS", "Env2 Sus+EnvF DstA"), 61: ("E2REL", "Env2 Rel+EnvF DstB"),
-         63: ("E2DPB", "Env2 DepB+Shape"), 301: ("V.SPD", "Vib Speed+Env2 Len"),
-         302: ("V.DEP", "Vib Depth+Env2DstB"), 304: ("V.FAD", "Vib Fade+Amp Shape"),
+         44: ("DEP.A", "EnvF Depth A"), 52: ("DEP.B", "EnvF Depth B"),
+         53: ("E2SUS", "Env2 Sustain"), 61: ("E2REL", "Env2 Release"),
+         63: ("E2DPB", "Env2 Depth B"), 301: ("V.SPD", "Vibrato Speed"),
+         302: ("V.DEP", "Vibrato Depth"), 304: ("V.FAD", "Vibrato Fade"),
          95: ("1DP.B", "LFO1 Depth B"), 97: ("1DS.B", "LFO1 Dest B"), 101: ("2DS.B", "LFO2 Dest B"),
          103: ("2DP.B", "LFO2 Depth B")}
 
@@ -150,3 +151,118 @@ def defaults_c_header() -> str:
                       f"static const unsigned short va4_def_rid[VA4_DEF_N] = {{{', '.join(str(r) for r in d)}}};",
                       f"static const unsigned short va4_def_word[VA4_DEF_N] = {{{', '.join(str(v) for v in d.values())}}};",
                       ""])
+
+
+# ---- VA4's own pages on the FLTR, AMP and LFO keys (csrc/va4/pages.c; owner's design 2026-12-20) ----------------
+# Every A4 setting on a knob of its own, named: the same job on the same knob on similar pages, every page titled. The
+# keys' page lists are swapped while the active track is VA4 (stock's otherwise); a page id above stock's 36 is ours
+# (0x400c2474, the id -> descriptor accessor, answers for them). SYN keeps the VA's first SYN_PAGES pages (OSC1, NOISE,
+# OSC2, OSC1+2): its FILTER and ENV2 controls moved here. FX stays stock's.
+SYN_PAGES = 4
+PAGE_FIRST = 37
+PAGE_TAG = 10                                   # the ninth column (the track level), as every stock sound page's
+# a cell: (label, what): ("va", VA control) one of the VA's 40, drawn as the VA draws it; ("x", EXTRAS name) a VA4
+# setting (its half of its host's word); ("rec", record, kind) a stock record on a VA4 sound (filter 2, the FLTR
+# envelope's ATK..REL)
+_F = ("FLTR", "AMP", "LFO")
+PAGES = (
+    (37, "FLTR", "FILTERS", "VA4 Filters", (
+        ("F1FRQ", ("va", "FRQ")), ("F1RES", ("va", "RES")), ("OVR", ("va", "OVR")), ("F1TRK", ("va", "FTRK")),
+        ("F2FRQ", ("rec", 36, "knob")), ("F2RES", ("rec", 37, "knob")), ("F2TYP", ("rec", 38, "f2type")),
+        ("F2TRK", ("rec", 51, "knob")))),
+    (38, "FLTR", "ENV F", "VA4 Filter Env", (
+        ("ATK", ("rec", 45, "knob")), ("DEC", ("rec", 46, "knob")), ("SUS", ("rec", 47, "knob")),
+        ("REL", ("rec", 48, "knob")), ("SHP", ("x", "ENVF SHP")), ("LEN", ("x", "ENVF LEN")),
+        ("F1DEP", ("va", "DEP")), ("F2DEP", ("rec", 49, "bip")))),
+    (39, "FLTR", "ENVF ROUTE", "VA4 EnvF Route", (
+        ("DST A", ("x", "ENVF DST A")), ("DEP A", ("x", "ENVF DEP A")), ("DST B", ("x", "ENVF DST B")),
+        ("DEP B", ("x", "ENVF DEP B")), None, None, None, None)),
+    (40, "AMP", "ENV 2", "VA4 Env 2", (
+        ("ATK", ("va", "ATK2")), ("DEC", ("va", "DEC2")), ("SUS", ("x", "ENV2 SUS")), ("REL", ("x", "ENV2 REL")),
+        ("SHP", ("x", "ENV2 SHP")), ("LEN", ("x", "ENV2 LEN")), None, None)),
+    (41, "AMP", "ENV2 ROUTE", "VA4 Env2 Route", (
+        ("DST A", ("va", "DST2")), ("DEP A", ("va", "DEP2")), ("DST B", ("x", "ENV2 DST B")),
+        ("DEP B", ("x", "ENV2 DEP B")), None, None, None, None)),
+    (42, "LFO", "LFO ROUTE", "VA4 LFO Route", (
+        ("1DSTB", ("x", "LFO1 DST B")), ("1DEPB", ("x", "LFO1 DEP B")), ("2DSTB", ("x", "LFO2 DST B")),
+        ("2DEPB", ("x", "LFO2 DEP B")), ("V.SPD", ("x", "VIB SPD")), ("V.DEP", ("x", "VIB DEP")),
+        ("V.FAD", ("x", "VIB FAD")), None)),
+)
+# each key's pages on a VA4 track (stock ids where a stock page stays: AMP's 14, LFO1 4, LFO2 5)
+KEY_PAGES = {"FLTR": (37, 38, 39), "AMP": (14, 40, 41), "LFO": (4, 5, 42)}
+# the keys' views: their place in the main view (*0x44647980) and their class (vtable), 1.11
+KEY_VIEWS = {"FLTR": (0x114, 0x401E20B4), "AMP": (0x11C, 0x401E1F10), "LFO": (0x12C, 0x40205614)}
+KEY_STOCK = {"FLTR": (12, 13), "AMP": (14,), "LFO": (4, 5, 6)}
+HOSTS = tuple(sorted({x.slot for x in EXTRAS if any(y.slot == x.slot and y.half == "lo" for y in EXTRAS)}))
+CELL_KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "va")
+
+
+def cell_of(what) -> tuple[int, int, int, str, int]:
+    """-> (record, slot, half (0 the knob's byte, 1 the hidden one), kind, VA control index or -1)"""
+    from ..va import machines as VM
+    if what[0] == "va":
+        r, s, _lo, _t = VM.SLOTS[what[1]]
+        return r, s, 0, "va", VM.CONTROLS.index(what[1])
+    if what[0] == "x":
+        x = BY_NAME[what[1]]
+        return RECORD[x.slot], x.slot, int(x.half == "lo"), x.kind, -1
+    return what[1], {36: 67, 37: 68, 38: 66, 51: 79, 45: 71, 46: 72, 47: 73, 48: 74, 49: 69}[what[1]], 0, what[2], -1
+
+
+def pages_c_header() -> str:
+    """wr_gen.h's VA4 page lines (csrc/va4/pages.c)"""
+    q = chr(34)
+    n = len(PAGES)
+    assert [p[0] for p in PAGES] == list(range(PAGE_FIRST, PAGE_FIRST + n))
+    rid, slot, half, kind, vaj, host, labels = [], [], [], [], [], [], []
+    for _id, _key, title, sub, cells in PAGES:
+        assert len(cells) == 8 and len(title) <= 15 and len(sub) <= 15
+        for c in cells:
+            if c is None:
+                rid.append(0); slot.append(0); half.append(0); kind.append(0); vaj.append(-1); host.append(0)
+                labels.append("")
+                continue
+            lab, what = c
+            assert len(lab) <= 5
+            r, s, h, k, j = cell_of(what)
+            rid.append(r); slot.append(s); half.append(h); kind.append(CELL_KINDS.index(k)); vaj.append(j)
+            host.append(int(s in HOSTS)); labels.append(lab)
+    rows = lambda xs: ", ".join(str(int(x)) for x in xs)   # noqa: E731
+    lists = []
+    for k in _F:
+        ids, st = KEY_PAGES[k], KEY_STOCK[k]
+        at, vt = KEY_VIEWS[k]
+        lists.append(f"{{{at:#x}, {vt:#x}u, {len(ids)}, {{{rows(ids + (0,) * (4 - len(ids)))}}}, "
+                     f"{len(st)}, {{{rows(st + (0,) * (4 - len(st)))}}}}}")
+    descs = []
+    for i, (_id, _key, _t, _s, cells) in enumerate(PAGES):
+        recs = [0 if c is None or cell_of(c[1])[2] else cell_of(c[1])[0] for c in cells] + [PAGE_TAG]
+        descs.append(f"{{va4_pg_str[{2 * i}].s, va4_pg_str[{2 * i + 1}].s, {{{rows(recs)}}}}}")
+    titles = []
+    for _id, _key, title, sub, _c in PAGES:
+        titles.append(f"{{{len(title)}, {len(title)}, -1, {q}{title}{q}}}")
+        titles.append(f"{{{len(sub)}, {len(sub)}, -1, {q}{sub}{q}}}")
+    return "\n".join([
+        "/* VA4's pages on FLTR, AMP and LFO (dnfw.va4.layout PAGES) */",
+        f"#define VA4_SYN_PAGES {SYN_PAGES}", f"#define VA4_PG_FIRST {PAGE_FIRST}", f"#define VA4_PG_N {n}",
+        "enum { VA4_C_NONE, VA4_C_KNOB, VA4_C_BIP, VA4_C_SHAPE, VA4_C_DEST, VA4_C_F2TYPE, VA4_C_VA };",
+        "#ifdef VA4_PAGES_TABLES                 /* (csrc/va4/pages.c's only) */",
+        f"static const unsigned short va4_pg_rid[VA4_PG_N * 8] = {{{rows(rid)}}};",
+        f"static const unsigned char va4_pg_slot[VA4_PG_N * 8] = {{{rows(slot)}}};",
+        f"static const unsigned char va4_pg_lo[VA4_PG_N * 8] = {{{rows(half)}}};",
+        f"static const unsigned char va4_pg_kind[VA4_PG_N * 8] = {{{rows(kind)}}};",
+        f"static const signed char va4_pg_va[VA4_PG_N * 8] = {{{rows(vaj)}}};",
+        f"static const unsigned char va4_pg_host[VA4_PG_N * 8] = {{{rows(host)}}};",
+        f"static const char va4_pg_label[VA4_PG_N * 8][6] = {{{', '.join(q + x + q for x in labels)}}};",
+        "/* the keys' views (their place in the main view, their class) and page lists, ours and stock's */",
+        "typedef struct { unsigned short at; unsigned int vt; int n; int ids[4]; int sn; int sids[4]; } va4_list_t;",
+        f"#define VA4_KEYS {len(_F)}",
+        f"static const va4_list_t va4_key_pages[VA4_KEYS] = {{{', '.join(lists)}}};",
+        "/* the descriptors' title and subtitle: std::string's characters, after their (length, capacity, -1) */",
+        "typedef struct { int len, cap, ref; char s[16]; } va4_str_t;",
+        f"static const va4_str_t va4_pg_str[VA4_PG_N * 2] = {{{', '.join(titles)}}};",
+        "/* the page descriptors stock reads (0x400c2474's, 44 bytes): title, subtitle, 8 records (a hidden half's 0:",
+        " * stock never turns it) and the tag */",
+        "typedef struct { const char *title, *sub; unsigned int rec[9]; } va4_desc_t;",
+        f"static const va4_desc_t va4_desc[VA4_PG_N] = {{{', '.join(descs)}}};",
+        "#endif", ""])

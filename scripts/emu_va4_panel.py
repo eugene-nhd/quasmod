@@ -3,8 +3,8 @@ ColdFire alone, no DSP.
 
 Track 0 is put on VA4 (the VA's type, 18). MACHINE SEL's commit writes VA4's starting values (layout.default_words). Then stock's own value writer SET_VALUE (0x40037326, the knob's path: its
 quantiser hook smp_quant -> va4_quant) writes each case's value with FUNC held or not, and the sound's word is checked:
-  - a plain turn of a borrowed knob keeps the hidden (low) byte;
-  - FUNC + turn steps the hidden value (a shape 0..11, a destination through the list), the knob's value kept;
+  - a turn of a borrowed knob keeps the hidden (low) byte, FUNC held or not (2026-12-20: FUNC + turn no longer edits
+    the hidden value: it has a knob of its own on VA4's pages, scripts/emu_va4_pages.py);
   - filter 2's TYPE and an LFO B destination step one a click and land on the nearest on a jump;
   - a stock machine's track: the write as stock's (the low byte not kept).
 Then the frame hook (va4_frame_stub) on voice 0 playing VA4: the carriers' low bytes get the 16 values, the 8 borrowed
@@ -104,16 +104,10 @@ def main() -> int:
     poke(70, 0x4005); func(False); put(44, 0x5000)
     check("plain turn keeps the hidden byte", word(70), 0x5005)
     func(True, 1); put(44, 0x5100)
-    check("FUNC + turn right: shape 5 -> 6, knob kept", word(70), 0x5006)
-    poke(70, 0x5000); func(True, -1); put(44, 0x4f00)
-    check("FUNC + turn left at 0: stays 0", word(70), 0x5000)
-    poke(70, 0x500B); func(True, 1); put(44, 0x5100)
-    check("FUNC + turn right at the last shape: stays", word(70), 0x500B)
-    # ENV2 SUS (slot 77, record 53) + ENVF DST A: a destination
-    poke(77, 0x7F00 | L.NONE); func(True, 1); put(53, 0x7F00)
-    check("FUNC + turn: destination NONE -> the first", word(77), 0x7F00 | D[1])
-    func(True, 1); put(53, 0x7F00)
-    check("... and the next", word(77), 0x7F00 | D[2])
+    check("FUNC + turn: the knob's value, the hidden byte kept (no FUNC edit of it now)", word(70), 0x5105)
+    # ENV2 SUS (slot 77, record 53) + ENVF DST A: a destination, kept under FUNC + turn too
+    poke(77, 0x7E00 | L.NONE); func(True, 1); put(53, 0x7F00)
+    check("FUNC + turn ENV2 SUS: DST A kept", word(77), 0x7F00 | L.NONE)
     # filter 2's type (slot 66, record 38): 0..6, one a click
     poke(66, 0x0300); func(False, 1); put(38, 0x0400)
     check("F2 TYPE one click right: 3 -> 4", word(66), 0x0400)
