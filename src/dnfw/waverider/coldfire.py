@@ -521,6 +521,7 @@ QUANT_SITE = 0x40037BE6                  # the setter's write: movea.l %d0,%a0 ;
 QUANT_STOCK = bytes.fromhex("204031832a14")
 CLEAR_SITE, CLEAR_STOCK = 0x40071F1E, "4fef001c4a00"   # RIFT v0.4: TRK + CLEAR, after 0x4004d5f0 re-inits the sound
 MUTE_SITE, MUTE_STOCK = 0x400275B0, "4eb940134490"   # v0.52: the frame ISR, after its voice loop: jsr 0x40134490 (a copy)
+VA4_FRAME_SITE, VA4_FRAME_STOCK = 0x400274BA, "47f980005e60"   # VA4: the frame builder's first instruction, lea 0x80005e60,%a3
 TDM_SITE = 0x40026098                    # the SSI ISR, its transmit fill done: move.l %fp,%d2 ; addi.l #-72,%d2 (v0.16)
 TDM_STOCK = bytes.fromhex("240e0682ffffffb8")
 # DIRECT JUMP (csrc/jump, docs/jump.md): the PTN view's single cue, the sequencer tick ISR's
@@ -618,7 +619,8 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     from .. import slides as SL
     from .. import modversion                   # v0.39: the mod's version (VERSION), shown at the browser's top
     from . import tunings as TU                 # v0.61: the factory tunings
-    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header()
+    from ..va4 import layout as VA4L          # VA4: the frame hook's table
+    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header() + VA4L.c_header()
                                     + modversion.c_define(),
                                      base=pages.C_LOAD)
     if cbss:
@@ -1032,6 +1034,13 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(SL.SMOOTH_SITE, bytes.fromhex("4eb9") + _long(csyms["sl_smooth"]),
          "slides: the frame's smoother through sl_smooth (stock's, then every slide one frame on)",
          bytes.fromhex(SL.SMOOTH_STOCK))
+    # VA4 (csrc/va4, notes/VA4.md BATCH 1): just before the frame is built, a VA4 voice's settings go into its own
+    # words' low bytes and the borrowed words get neutral values (stock's DSP never sees VA4's)
+    _need(content, VA4_FRAME_SITE - 6, bytes.fromhex("33c280005e60"), "the ISR stores the frame's first word just before")
+    _need(content, VA4_FRAME_SITE + 6, bytes.fromhex("4282284b2a4a"), "... and the builder goes on: clrl %d2 ; movea %a3,%a4 ; movea %a2,%a5")
+    edit(VA4_FRAME_SITE, bytes.fromhex("4eb9") + _long(csyms["va4_frame_stub"]),
+         "VA4: the frame builder's lea, after va4_frame (VA4's settings carried, the borrowed words neutral)",
+         bytes.fromhex(VA4_FRAME_STOCK))
     edit(SL.BUILD_SITE, bytes.fromhex("4ef9") + _long(csyms["sl_build"]),
          "slides: the lock-list builder through sl_build (stock's, then the step's SLD/SLEN)",
          bytes.fromhex(SL.BUILD_STOCK))

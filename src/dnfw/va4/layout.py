@@ -68,3 +68,18 @@ def carrier_word(words: dict[int, int], x: X) -> int:
     """the byte the hook carries for X, from the sound's (or SRC's) words by slot"""
     w = words[x.slot]
     return (w >> 8) & 0xFF if x.half == "hi" else w & 0xFF
+
+
+def c_header() -> str:
+    """wr_gen.h's VA4 lines: the frame hook's table (csrc/va4/frame.c)"""
+    from ..va import machines as VM
+    side = DSP_SIDE
+    rows = lambda xs: ", ".join(str(x) for x in xs)   # noqa: E731
+    return "\n".join([
+        "/* VA4's frame-side settings (dnfw.va4.layout) */",
+        f"#define VA4_TYPE {VM.TYPE}", f"#define VA4_CARRIED {len(side)}", f"#define VA4_BORROWED {len(BORROWED)}",
+        f"static const unsigned char va4_host[VA4_CARRIED] = {{{rows(x.slot for x in side)}}};",
+        f"static const unsigned char va4_hi[VA4_CARRIED] = {{{rows(int(x.half == 'hi') for x in side)}}};",
+        f"static const unsigned char va4_carrier[VA4_CARRIED] = {{{rows(VM.SLOTS[CARRIER_OF[x.name]][1] for x in side)}}};",
+        f"static const unsigned char va4_borrowed[VA4_BORROWED] = {{{rows(BORROWED)}}};",
+        f"static const unsigned short va4_neutral[VA4_BORROWED] = {{{rows(NEUTRAL[s] for s in BORROWED)}}};", ""])
