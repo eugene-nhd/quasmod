@@ -2435,7 +2435,7 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                 w[i] = max(0, min(0x7F00, base[i] + d)) & 0xFF00
         return {**w, **smp_words({SM.TUNE_REC: 60 + 3 * (b % 5)})}
 
-    def fb_of(cf, trig=(1,), busy=0, pans=None):
+    def fb_of(cf, trig=(1,), busy=0, pans=None, quiet_from=None):
         # BUSY = V > 0 (v0.76-t3, NiKo on t2: stereo goes mono, and the sampler can fall silent,
         # when a stereo note lands on voices 9..16): the frame's records are per voice (the
         # ColdFire allocates voices), so the note is put on record V: ONESHOT there with the moving
@@ -2447,7 +2447,9 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
 
         def fb(b):
             if not busy:
-                f = base_frame(sound, machines, t0=ONE, overrides=moving(b), trigger=b in trig)
+                # QUIET_FROM: the volume (frame index 90) at 0 from that block on, the voice silent after its AMP
+                fq = {90: 0} if quiet_from is not None and b >= quiet_from else {}
+                f = base_frame(sound, machines, t0=ONE, overrides={**moving(b), **fq}, trigger=b in trig)
                 f.header(FR.FILTER, 0, FR.FILTER_TO_DSP[cf])
                 return panned(f).to_bytes()
             f = base_frame(sound, machines, t0=4, others={busy: ONE})
@@ -2461,8 +2463,8 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             return panned(f).to_bytes()
         return fb
 
-    def run(words, fmt, cf=0, trig=(1,), frames=None, busy=0, pans=None):
-        fb = fb_of(cf, trig, busy, pans)
+    def run(words, fmt, cf=0, trig=(1,), frames=None, busy=0, pans=None, quiet_from=None):
+        fb = fb_of(cf, trig, busy, pans, quiet_from)
         nfr = len(kpcm) if frames is None else frames
         tb, mix = [], []
         done = []
@@ -2596,8 +2598,11 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             "same_rt": run(st(kpcm, kpcm), SM.FMT_I16S, trig=(1, 4)),
             "half_rt": run(st(kpcm, rpcm), SM.FMT_I16S, trig=(1, 4)),
             # v0.76-t2 (a tester on v0.76-t1: stereo at first, then mono): a stereo note that ends
-            # gives its slot back. KICK's first 64 frames as a stereo sample: it ends in a few blocks
-            "short": run(st(kpcm[:64], kpcm[:64]), SM.FMT_I16S, frames=64)}
+            # gives its slot back. KICK's first 64 frames as a stereo sample: it ends in a few blocks.
+            # Stereo lane 2026-12-21: since 0.648 a slot is kept while the voice's output rings (ST.TAIL), and with
+            # the moving parameters track 0 rings on long after the 64 frames (mono's the same, p4/short.py, 40
+            # blocks): the volume goes to 0 at block 4, so the voice falls silent and the release is seen
+            "short": run(st(kpcm[:64], kpcm[:64]), SM.FMT_I16S, frames=64, quiet_from=4)}
     # v0.76-t3 (NiKo on t2: stereo goes mono on voices 9-16, and another track can fall silent):
     # the note on a high voice. The runner's frame records are per voice (the ColdFire allocates
     # voices), so the ONESHOT is put on record V. t1/t2's hooks took the voice's block from a table
@@ -2686,6 +2691,10 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                         for x, y in [(blk_h[t * 64:t * 64 + 64], blk_m[t * 64:t * 64 + 64]) for t in range(16)])
                 and all(x[32:64] == y[32:64] for blk_h, blk_r in zip(hh["tb"], hr["tb"])
                         for x, y in [(blk_h[t * 64:t * 64 + 64], blk_r[t * 64:t * 64 + 64]) for t in range(16)]))
+    # track 0 sounding (peak > 0.05, either half) after the sum, each block of the short run. Not "nonzero": after the
+    # voice falls silent (its post-chain output 0, ST.TAIL clear, block 6) track 0 holds a constant ~0.043 (p4/short4.py)
+    short_snd = [max(abs(struct.unpack("<f", struct.pack("<I", w))[0]) for w in blk[0:64]) > 0.05
+                 for blk in runs["short"]["tb"]]
     checks = {
         "v0.76-t5 (De-Pattern's, ported): a stereo note on frame records 0, 4, 8 and 12, its PAN hard left and "
         "hard right, every other voice at centre: every voice's stereo buffer R side is the mono R sample's on "
@@ -2739,9 +2748,11 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             and all(not runs[b]["odd"] for a, b in pairs if "Comb" not in FR.FILTER_NAMES[int(b[-1]) if b[-1].isdigit() else 0]),
         "stereo: R silent leaves every track's L half the mono run's; track 0's R half differs (R's path is live)":
             ok and lh(lo["tb"]) == lh(m["tb"]) and n["lonly_r_half_words_differing"] > 0,
-        "stereo (v0.76-t2): a stereo note holds a slot while it plays and gives it back when its sample "
-        "ends (64 frames: in use, then free, the slot table cleared, before the run's last block)":
-            ok and any(a == 1 and l0 != 0 for a, l0 in runs["short"]["anys"])
+        "stereo (v0.76-t2; 0.648's tail rule): a stereo note holds a slot while it sounds, and gives it back once "
+        "its voice is silent (64 frames, the volume 0 from block 4: in use while track 0 sounds, then free, the slot "
+        "table cleared, before the run's last block)":
+            ok and any(a == 1 and l0 != 0 and snd for (a, l0), snd in zip(runs["short"]["anys"], short_snd))
+            and all(a != (0, 0) for a, snd in zip(runs["short"]["anys"][1:], short_snd[1:]) if snd)
             and runs["short"]["anys"][-1] == (0, 0),
         "stereo: R = -L/2 renders R's slot block bit for bit the mono -L/2 sample (sounds, > 0.02)":
             ok and n["peak_r_half"] > 0.02 and smp_rseries(hf, 0) == smp_series(runs["mono_r"], 0)
