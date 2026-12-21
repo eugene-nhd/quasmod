@@ -126,4 +126,27 @@ def ui_c_header() -> str:
         f"static const unsigned char va4_dest[VA4_NDEST] = {{{', '.join(str(d) for d in DEST_LIST)}}};",
         f"static const char va4_dest_name[VA4_NDEST][6] = {{{', '.join(q + n + q for n in dn)}}};",
         f"static const char va4_shape_name[{len(SHAPES)}][6] = {{{', '.join(q + n + q for n in SHAPES)}}};",
-        f"static const char va4_f2_name[{len(F2_TYPES)}][6] = {{{', '.join(q + n + q for n in F2_TYPES)}}};", ""])
+        f"static const char va4_f2_name[{len(F2_TYPES)}][6] = {{{', '.join(q + n + q for n in F2_TYPES)}}};", ""]) \
+        + defaults_c_header()
+
+
+# what MACHINE SEL and TRK + CLEAR write on a VA4 track beside the VA's 40 (rec.c fsc_write_defaults): the A4's init
+# sound's VA4 settings (both bytes) and filter 2 (LP2, open, no resonance, DEP 0, TRK 0) on the Multimode's records
+F2_DEFAULT = {38: 0 << 8, 36: 127 << 8, 37: 0, 49: 64 << 8, 51: 0}     # TYPE FREQ RESO ENV KEY.T
+
+
+def default_words() -> dict[int, int]:
+    """record -> its word on a fresh VA4 sound"""
+    w: dict[int, int] = {}
+    for x in EXTRAS:
+        r = RECORD[x.slot]
+        w[r] = w.get(r, 0) | (x.default << 8 if x.half == "hi" else x.default)
+    return {**F2_DEFAULT, **w, 98: 0}          # LFO3's DEST: none (its SPD and DEP hold VA4's LFO B settings)
+
+
+def defaults_c_header() -> str:
+    d = default_words()
+    return "\n".join([f"#define VA4_DEF_N {len(d)}",
+                      f"static const unsigned short va4_def_rid[VA4_DEF_N] = {{{', '.join(str(r) for r in d)}}};",
+                      f"static const unsigned short va4_def_word[VA4_DEF_N] = {{{', '.join(str(v) for v in d.values())}}};",
+                      ""])

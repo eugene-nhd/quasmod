@@ -669,6 +669,11 @@ static void fsc_write_defaults(const wr_mach_t *M, u32 track)
         if (ps)
             SET_VALUE(ps, M->rid[j], (u32)M->def[j], track, 0, 0, 1);
     }
+    for (int j = 0; owner && M->type == VA4_TYPE && j < VA4_DEF_N; j++) {    /* VA4: filter 2 and its A4 settings */
+        u32 ps = PARAM_SET(owner, va4_def_rid[j], track);                   /* (dnfw.va4.layout default_words) */
+        if (ps)
+            SET_VALUE(ps, va4_def_rid[j], (u32)va4_def_word[j], track, 0, 0, 1);
+    }
     fsc_q_off = 0;
 }
 

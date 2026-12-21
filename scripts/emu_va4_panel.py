@@ -1,7 +1,7 @@
 """VA4's panel and frame hook on the ColdFire emulator (csrc/va4; notes/VA4.md BATCH 1). Category 2: the modified
 ColdFire alone, no DSP.
 
-Track 0 is put on VA4 (the VA's type, 18). Then stock's own value writer SET_VALUE (0x40037326, the knob's path: its
+Track 0 is put on VA4 (the VA's type, 18). MACHINE SEL's commit writes VA4's starting values (layout.default_words). Then stock's own value writer SET_VALUE (0x40037326, the knob's path: its
 quantiser hook smp_quant -> va4_quant) writes each case's value with FUNC held or not, and the sound's word is checked:
   - a plain turn of a borrowed knob keeps the hidden (low) byte;
   - FUNC + turn steps the hidden value (a shape 0..11, a destination through the list), the knob's value kept;
@@ -58,7 +58,7 @@ def main() -> int:
     m.flush()
     code = json.load(open(HERE.parent / "src/dnfw/mods/waverider_code.json"))
     sym = code["layout"] if "layout" in code else code
-    need = ("smp_func_held", "smp_knob_d", "smp_knob_at", "va4_frame_stub")
+    need = ("smp_func_held", "smp_knob_d", "smp_knob_at", "va4_frame_stub", "smp_machine_commit")
     syms = {k: sym[k] for k in need if k in sym}
     if len(syms) != len(need):
         print(f"FAIL: symbols missing from waverider_code.json: {[k for k in need if k not in syms]}")
@@ -93,9 +93,12 @@ def main() -> int:
         results.append({"case": name, "got": hex(got), "want": hex(want), "ok": good})
         print(f"{'ok  ' if good else 'FAIL'} {name}: {got:#06x} (want {want:#06x})")
 
-    g(MACHINE_SET, g(UI_OWNER) + 0xF4, 0, VM.TYPE, 1, 1)
+    g(syms["smp_machine_commit"], g(UI_OWNER) + 0xF4, 0, VM.TYPE, 1, 1)   # MACHINE SEL's commit, through our hook
     panel.settle(5_000_000)
     check("track 0 is VA4", struct.unpack(">b", bytes(m.read(snd + 0xDE, 1)))[0], VM.TYPE)
+    check("MACHINE SEL: the VA's FRQ at its default", word(VM.SLOTS["FRQ"][1]), VM.default_words()["FRQ"])
+    for slot, rid in sorted(L.RECORD.items()):              # MACHINE SEL wrote VA4's starting values
+        check(f"MACHINE SEL: slot {slot} (record {rid}) VA4's default", word(slot), L.default_words()[rid])
     D = L.DEST_LIST
     # ENVF DEP A (slot 70, record 44) + ENVF SHP (its low byte)
     poke(70, 0x4005); func(False); put(44, 0x5000)
@@ -120,7 +123,7 @@ def main() -> int:
     poke(19, L.NONE << 8); func(False, 1); put(97, (L.NONE + 1) << 8)
     check("LFO1 DST B one click right: NONE -> the first", word(19), D[1] << 8)
     # a stock machine: as stock (FM Tone, type 0)
-    g(MACHINE_SET, g(UI_OWNER) + 0xF4, 0, 0, 1, 1)
+    g(syms["smp_machine_commit"], g(UI_OWNER) + 0xF4, 0, 0, 1, 1)
     panel.settle(5_000_000)
     poke(70, 0x4005); func(False); put(44, 0x5000)
     check("a stock track: the write as stock's", word(70) & 0xFF00, 0x5000)
