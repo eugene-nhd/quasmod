@@ -244,7 +244,7 @@ static int continuous(int type, u32 slot, u32 v)
      * the note sounds; PERC's track effects, and the controls of its machine (TYPE's value as
      * the DSP reads it: the voice's target, 0..127 over the machines) that its code hears
      * mid-note. Choices, and controls taken only at the note, never slide */
-    if (type >= 8 && type <= 15)                /* ep/stretch: 14 SMEAR, 15 TSTRETCH */
+    if (type >= 8 && type <= 14)                /* ep/stretch: 14 TSTRETCH */
         return (sl_samp[type - 8][slot >> 5] >> (slot & 31)) & 1;
     if (type == SL_VA_TYPE)                         /* ep/va: the VA synth's continuous controls */
         return (sl_va[slot >> 5] >> (slot & 31)) & 1;

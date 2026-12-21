@@ -60,8 +60,7 @@ LONG_NAME, SHORT_NAME = "Machinedrum", "MD"     # v0.11: PERC in Waverider's pla
 MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  8: ("Oneshot", "ONE"), 9: ("Werp", "WRP"), 10: ("Stretch", "STR"),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
-                 14: ("Smear", "SMR"),              # ep/stretch: De-Pattern's RIFT machine (dnfw.smear)
-                 15: ("TStretch", "TST"),           # ep/stretch: heavylight's keyframe stretch (csrc/tstretch)
+                 14: ("TStretch", "TST"),           # ep/stretch: heavylight's keyframe stretch (csrc/tstretch)
                  **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)},   # v0.26
                  _va.TYPE: (_va.LONG, _va.SHORT),             # ep/va: the VA synth
                  }                                  # quasmod 1.0: no FX machine (v0.640..0.648: type 21)
@@ -83,7 +82,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 15, 11, 13, 12, 14, 4)   # ep/stretch: TSTRETCH after STRETCH, SMEAR after GRID   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
+LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 14, 11, 13, 12, 4)   # ep/stretch: TSTRETCH after STRETCH   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
 #   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
 #   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
 #   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
@@ -187,8 +186,8 @@ def _long(v: int) -> bytes:
 
 SAMPLE_GROUP = 3                        # our synth machines: PERC (5), the Monomachine's (6, 7, 14..)
 FX_GROUP = 5                            # v0.645: the FX machine, a section of its own
-SAMPLER_GROUP = 4                       # the sample machines (8..13; ep/stretch: and SMEAR, 14), a section of their own
-SAMPLER_FIRST, SAMPLER_LAST = 8, 15     # ep/stretch: 14 SMEAR, 15 TSTRETCH
+SAMPLER_GROUP = 4                       # the sample machines (8..13; ep/stretch: and TSTRETCH, 14), a section of their own
+SAMPLER_FIRST, SAMPLER_LAST = 8, 14     # ep/stretch: 14 TSTRETCH
 TYPES_LAST = NEW_TYPES[-1]              # every type 5..TYPES_LAST is a WaveTone clone
 
 # MACHINE SEL (and the second list at 0x40059cdc) inserts a divider row -- an

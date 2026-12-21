@@ -273,43 +273,21 @@ PB0_SW = L1_SW + 3
 
 DDR_FLOOR = 0x80600000                       # nothing of ours below this in DDR
 
-# ep/stretch: SMEAR (De-Pattern's RIFT v0.16..v0.30 machine, type 14 here; dnfw.smear, docs/smear.md):
-# smear.asm between smp.asm and the shared tail (ping.asm). Its code in the room the Monomachine effects
-# left (mfx2.asm's, 0x200a9400..0x200b0000: L2 proven on units, quasmod 1.0 loads nothing there); its
-# voice's words, the stage's words and the mailboxes in the Machinedrum voices' former L2 (as RIFT's);
-# its tables, states and (unused: the FFT vocoder is off) lanes in DDR where the Machinedrum's tables
-# were. Its tables are in the image (RIFT sends them over the link: its DSP image had no room)
-SMEAR_L2_LOAD = 0x200A9400
-SMEAR_L2_SPAN = 0x6C00                       # 27 KB, to 0x200b0000 (stereo.asm's code from 0x200b0400)
-SMEAR_SW = 0xB80000 + (SMEAR_L2_LOAD - 0x20000000) // 2
-SMEAR_VB_L2 = 0x200A0000                     # program.VLayout (9.2 KB)
-SMEAR_SCR_L2 = 0x200A2800                    # the stage's words (64 B; zeros: the power-on flag)
-SMEAR_MBOX = 0x200A3000                      # 16 mailboxes x 128 B, then the guard's 16 cost words
-SMEAR_DDR = 0x82000000                       # (the Machinedrum's tables until quasmod 1.0)
-SMEAR_TABLES_DDR = SMEAR_DDR                 # WIN and the transform's tables (VOC only: not computed)
-SMEAR_STATE_DDR = SMEAR_DDR + 0x14000        # 16 x 512 B
-SMEAR_LANE0_DDR = SMEAR_DDR + 0x18000        # P, RING (16,392 B each lane; VOC only)
-SMEAR_LANE1_DDR = SMEAR_DDR + 0x1C800
-SMEAR_LANE1_W = SMEAR_DDR + 0x21000          # lane 1's WF, WB (16 KB)
-SMEAR_LANE0_W = SMEAR_DDR + 0x25000          # lane 0's (RIFT: in L2)
-SMEAR_VTABLES_DDR = SMEAR_DDR + 0x2A000      # the voice's tables and grain windows (the image)
-SMEAR_QSIN_DDR = SMEAR_DDR + 0x2C000         # the quarter sine (the image)
-SMEAR_PAIRS_DDR = SMEAR_DDR + 0x2D000        # the transform's swap pairs (the image)
-SMEAR_DDR_END = SMEAR_DDR + 0x30000
-# ep/stretch: TSTRETCH (type 15; csrc/tstretch, heavylight's keyframe engine, AGPL-3.0; notes/STRETCH.md): its object
+# ep/stretch: TSTRETCH (type 14; csrc/tstretch, heavylight's keyframe engine, AGPL-3.0; notes/STRETCH.md): its object
 # (scripts/build_tstretch.py, selcc) in three pieces, where quasmod (1.0-t7: the sample machines' 64 KB, the VA)
 # leaves room, all in L2 proven on units: the code from TST_SW (entered from smp.asm by tst_entry) in the free
 # 48 KB after the VA's span (0x200dc000..0x200e8000, where PERC's span ran v0.59..0.648); the detector's code
-# (tkeo.c) in SMEAR's span after smear.asm (the Monomachine effects' former room); the data (the mailbox, 16
-# engines' state and buffers, the bridge's save area and stack) after the VA's slots, below the Machinedrum's
-# former state. In DDR, after SMEAR's: 16 keyframe rings (8 KB each), the slots' transient cuts, the detector
+# (tkeo.c) in the Monomachine effects' former room (mfx2.asm's, 0x200a9400..0x200b0000; SMEAR's until 2026-12-20,
+# Eugene: dropped); the data (the mailbox, 16 engines' state and buffers, the bridge's save area and stack) after
+# the VA's slots, below the Machinedrum's former state. In DDR (the Machinedrum's former tables' area): 16 keyframe
+# rings (8 KB each), the slots' transient cuts, the detector
 TST_L2_LOAD = 0x200DC000
 TST_CODE_SPAN = 0xC000                       # 48 KB, to LP0's span (0x200e8000)
 TST_SW = 0xB80000 + (TST_L2_LOAD - 0x20000000) // 2          # 0xbee000
-TST_DETC_L2 = SMEAR_L2_LOAD + 0x2000         # 0x200ab400: 8 KB for smear.asm first
-TST_DETC_SPAN = SMEAR_L2_LOAD + SMEAR_L2_SPAN - TST_DETC_L2  # 19 KB, to 0x200b0000
+TST_DETC_L2 = 0x200A9400
+TST_DETC_SPAN = 0x200B0000 - TST_DETC_L2     # 27 KB, to stereo.asm's room (0x200b0400)
 TST_DATA_L2 = 0x2009A800                     # after VA_STATE_L2's 0x2080 bytes
-TST_DATA_SPAN = 0x200A0000 - TST_DATA_L2     # 22 KB, to SMEAR_VB_L2
+TST_DATA_SPAN = 0x200A0000 - TST_DATA_L2     # 22 KB, to the Machinedrum voices' former state
 assert VA_L2_LOAD + VA_L2_SPAN <= TST_L2_LOAD and TST_L2_LOAD + TST_CODE_SPAN <= LP0_L2_LOAD
 assert VA_STATE_L2 + VA_STATE_BYTES <= TST_DATA_L2
 TST_DDR = 0x82040000
@@ -431,7 +409,7 @@ def objects() -> dict[str, bytes]:
     return {name: sharc_object.load_bytes(bytes.fromhex(spec[name]["object_parcels_be"]))
             for name in ("perc", "smp", "entry_jump", "idle_load", "idle_jump", "block_count",
                          "entry_mark", "emark_jump", "output_jump", "lookup_ptr", "ping",
-                         "pvmix", "pvmix_jump", "lp0", "l1", "pb0_jump", "va", "smear")}   # ep/stretch: SMEAR's stage   # quasmod 1.0: no effects (mfx2*) and no filter map
+                         "pvmix", "pvmix_jump", "lp0", "l1", "pb0_jump", "va")}   # quasmod 1.0: no effects (mfx2*) and no filter map
 
 
 def pvmix_object() -> bytes:
@@ -520,25 +498,6 @@ def _perc_tables() -> bytes:
     return perc_machines.tables_bytes()[0]
 
 
-def smear_layout():
-    """ep/stretch: SMEAR's stage at these addresses (dnfw.smear.stage.SLayout); its tables in the image
-    (READY None: from the first block)"""
-    from ..smear import stage as SG
-    from ..perc import program as PP
-    return SG.SLayout(SMEAR_SCR_L2, SMEAR_MBOX, SMEAR_STATE_DDR, SMEAR_VB_L2, SMEAR_TABLES_DDR,
-                      SMEAR_VTABLES_DDR, SMEAR_QSIN_DDR,
-                      ((SMEAR_LANE0_W, SMEAR_LANE0_DDR), (SMEAR_LANE1_W, SMEAR_LANE1_DDR)), PP.BUFFERS,
-                      pairs=SMEAR_PAIRS_DDR, ready=None, cost=SMEAR_MBOX + 16 * 128,
-                      smp_pos=SMP_STATE_DM)   # (the guard's cost words after the mailboxes)
-
-
-def _smear_tables() -> list[tuple[str, int, bytes]]:
-    from ..smear import ddr as SD               # (the committed words: the build needs no numpy)
-    return [("SMEAR's voice tables and grain windows (ep/stretch)", SMEAR_VTABLES_DDR, SD.table_bytes("vtables")),
-            ("SMEAR's quarter sine (ep/stretch)", SMEAR_QSIN_DDR, SD.table_bytes("qsin")),
-            ("SMEAR's transform pairs (ep/stretch)", SMEAR_PAIRS_DDR, SD.table_bytes("pairs"))]
-
-
 def ddr_spans() -> list[tuple[str, int, bytes]]:
     """(what, load address, payload) of each DDR span (load address = address): the
     machines' and filters' state (zeros, so fill blocks) and tables."""
@@ -557,7 +516,7 @@ def ddr_spans() -> list[tuple[str, int, bytes]]:
          SMP_POOL_DDR, _smp_pool()[:8]),
         ("sample pool: the rest of its directory and names (zeros)", SMP_POOL_DDR + 8,
          bytes(len(_smp_pool()) - 8)),
-] + _smear_tables()                             # ep/stretch: SMEAR's tables, last
+]
 
 
 def efx_tables_bytes() -> bytes:
@@ -663,10 +622,6 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         if span - len(code) < 64:
             raise DspError(f"{name}.asm ({len(code)} bytes) leaves fewer than 64 bytes of its L2 span")
         out.append((what, at, code + bytes(span - len(code))))
-    code = obj["smear"]                          # ep/stretch: SMEAR's stage (RIFT v0.16)
-    if TST_DETC_L2 - SMEAR_L2_LOAD - len(code) < 256:
-        raise DspError(f"smear.asm ({len(code)} bytes) leaves fewer than 256 bytes before TSTRETCH's detector")
-    out.append(("smear.asm (wr_smr), in L2 (ep/stretch)", SMEAR_L2_LOAD, code + bytes(256)))
     tst = tst_object()                           # ep/stretch: TSTRETCH's code and data
     out.append(("TSTRETCH's code (csrc/tstretch, selcc; ep/stretch)", TST_L2_LOAD,
                 tst["code"] + bytes(TST_CODE_SPAN - len(tst["code"]))))
@@ -674,7 +629,6 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
                 tst["det_code"] + bytes(TST_DETC_SPAN - len(tst["det_code"]))))
     out.append(("TSTRETCH's data (the mailbox, the engines; ep/stretch)", TST_DATA_L2,
                 tst["data"] + bytes(TST_DATA_SPAN - len(tst["data"]))))
-    out.append(("SMEAR's stage words, in L2 (zeros: the power-on flag; ep/stretch)", SMEAR_SCR_L2, bytes(128)))
     out.append(("the VA synth's 16 slots, in L2 (zeros; ep/va)", VA_STATE_L2, bytes(VA_STATE_BYTES)))
     # v0.32: the voices' working state (zeros)
     # quasmod 1.0: no Machinedrum voices or DPRO tables; the scratch keeps the voice order the sample machines read
@@ -788,7 +742,6 @@ def runtime_ddr() -> list[tuple[str, int, int]]:
     return [                                    # quasmod 1.0: no effects' rooms, no Machinedrum lines
         ("the sample pool (its directory, the samples of bank A, the recordings, the slice and table areas)",
          SMP_POOL_DDR, SMP_POOL_DDR + _SM.POOL_BYTES),
-        ("SMEAR's tables, voice states and lanes (ep/stretch)", SMEAR_DDR, SMEAR_DDR_END),
         ("TSTRETCH's keyframe rings, transient cuts and detector (ep/stretch)", TST_DDR, TST_DDR_END),
     ]
 

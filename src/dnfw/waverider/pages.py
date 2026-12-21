@@ -397,7 +397,7 @@ static inline const wr_mach_t *wr_mach_kind(int kind) { return kind == VA_KIND ?
 
 def smp_named(name: str) -> dict[int, tuple[str, str]]:
     """record -> (long, short) on a sample machine's track"""
-    out = {r: (lo, sh) for r, sh, lo in _smp.PAGES.get(name, _smp.PAGES["ONESHOT"]) + _smp.PAGES2.get(name, ()) if r}   # ep/stretch: SMEAR's page 2
+    out = {r: (lo, sh) for r, sh, lo in _smp.PAGES.get(name, _smp.PAGES["ONESHOT"]) + _smp.PAGES2.get(name, ()) if r}   # ep/stretch: TSTRETCH's page 2
     out.update({r: (UNUSED_LONG, UNUSED_SHORT) for r in range(238, 263) if r not in out})
     return out
 
@@ -519,15 +519,11 @@ def smp_c_header() -> str:
             f"#define SMP_SLICE_KIND {SMP_FIRST_KIND + _smp.NAMES.index('SLICE')}\n"
             f"#define SMP_STRETCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('STRETCH')}\n"
             f"#define SMP_REPITCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('REPITCH')}\n"
-            # ep/stretch: SMEAR (RIFT v0.16..v0.22): its kind, its page 2's records, its controls' records
-            f"#define SMP_SMEAR_KIND {SMP_FIRST_KIND + _smp.NAMES.index('SMEAR')}\n"
-            f"static const unsigned short smp_smr2_ids[8] = {{{', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['SMEAR'])}}};\n"
-            + "".join(f"#define SMR_{n}_ID {r}\n" for n, r in _smp.SMEAR_RECORDS.items())
-            + f"#define SMP_SIZE_ID {_smp.SMEAR_RECORDS['SIZE']}\n#define SMR_FRZ_ON {_smp.FRZ_ON_RAW}\n"
             # ep/stretch: TSTRETCH (heavylight's keyframe stretch): its kind, its page 2's records, SIZE and HITS
             f"#define SMP_TSTRETCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('TSTRETCH')}\n"
             f"static const unsigned short smp_tst2_ids[8] = {{{', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['TSTRETCH'])}}};\n"
             f"#define TST_SIZE_ID {_smp.TST_SIZE_REC}\n#define TST_HITS_ID {_smp.TST_HITS_REC}\n"
+            f"#define TST_HITS_ON {_smp.HITS_ON_RAW}\n"
             f"#define SMP_BARS_ID {_smp.BARS_REC}\n#define SMP_SEG_ID {_smp.SEG_REC}\n"
             f"#define SMP_MODE_ID {_smp.MODE_REC}\n"
             f"#define SMP_ST_ID {_smp.ST_REC}\n#define SMP_ST_SLOT {_smp.ST_SLOT}\n#define SMP_ST_TOP {_smp.ST_TOP}\n"
@@ -547,29 +543,12 @@ def smp_c_header() -> str:
             f"static const unsigned char smp_seg_steps[7] = {{{', '.join(map(str, _smp.SEG_STEPS))}}};\n"
             f"static const char smp_play[4][5] = {{{', '.join(q + m + q for m in _smp.PLAY_MODES)}}};\n"
             f"static const unsigned char smp_grids[{len(_smp.GRIDS)}] = {{{', '.join(map(str, _smp.GRIDS))}}};\n"
-            + smp_widgets_header() + smp_quant_header() + smr_defaults_header() + tst_defaults_header() +
+            + smp_widgets_header() + smp_quant_header() + tst_defaults_header() +
             f"#define SMP_SOUNDS {len(smp_live.TEST_NAMES)}\n"
             f"static const char smp_sound[SMP_SOUNDS][6] = {{{snd}}};\n")
 
 
 SMP_FIRST_KIND = 4                 # is_wr's answer for type 8; 5..8 for 9..12
-
-
-def smr_defaults_header() -> str:
-    """ep/stretch (RIFT v0.16): SMEAR's start (dnfw.smear.live.DEFAULTS) on its records, which rec.c writes
-    when a track becomes SMEAR (the records' own defaults are WaveTone's: SPD would start at +4)"""
-    from ..smear import live as _sl
-    def word(c, r):
-        top = _smp.SMEAR_TOPS.get(c, _smp.RECORDS[r][2])
-        k = round(_sl.DEFAULTS[c] * top / 127)
-        if r == 262:                              # WIN: its choice's own value (smp_quant's rep)
-            q = [x for x in _smp.QUANT if x[1] == 262][0]
-            k = q[3][min(6, _sl.DEFAULTS[c] * 7 >> 7)]
-        return _knob_word(k, _smp.RECORDS[r][2], _smp.RECORDS[r][1])
-    rows = [(r, word(c, r)) for c, r in _smp.SMEAR_RECORDS.items() if c not in ("TUNE", "SAMP")]
-    return (f"#define SMR_N {len(rows)}\n"
-            f"static const unsigned short smr_rid[SMR_N] = {{{', '.join(str(r) for r, _w in rows)}}};\n"
-            f"static const unsigned short smr_default[SMR_N] = {{{', '.join(str(w) for _r, w in rows)}}};\n")
 
 
 def tst_defaults_header() -> str:
@@ -722,9 +701,6 @@ def source(page_draw: int) -> str:
                               f"    .long {TAG}" for k, entries in enumerate(SMP_PAGES))
     smp_page_data += ("\nsmp_rec_descriptor:\n    .long smp_rec_title, smp_rec_subtitle\n"
                       f"    .long {', '.join(str(e) for e in SMP_REC_IDS)}\n    .long {TAG}")
-    _smr = _smp.NAMES.index("SMEAR")             # ep/stretch: SMEAR's page 2, its grains' controls (RIFT v0.16)
-    smp_page_data += (f"\nsmp_smr2_descriptor:\n    .long smp_title_{_smr}, smp_subtitle_{_smr}\n"
-                      f"    .long {', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['SMEAR'])}\n    .long {TAG}")
     _tst = _smp.NAMES.index("TSTRETCH")          # ep/stretch: TSTRETCH's page 2 (page 1 with HITS for TUNE)
     smp_page_data += (f"\nsmp_tst2_descriptor:\n    .long smp_title_{_tst}, smp_subtitle_{_tst}\n"
                       f"    .long {', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['TSTRETCH'])}\n    .long {TAG}")
@@ -775,7 +751,7 @@ wr_count:
     cmp.l   %d1,%d0
     bls.s   4f
     moveq   #{SMP_FIRST_KIND - 2 + len(_smp.NAMES)},%d1   | ep/stretch: every sample machine (was 8: SLICE's kind 9 the last,
-    cmp.l   %d1,%d0                        | so SMEAR's 10 and TSTRETCH's 11 had one page, their page 2 unreachable)
+    cmp.l   %d1,%d0                        | so TSTRETCH's 10 had one page, its page 2 unreachable)
     bls.s   5f
 4:  moveq   #1,%d0                         | a Monomachine machine: its one page
     rts
@@ -832,7 +808,7 @@ wr_page:
     bcs.w   6b                             | (no other kind below 3: the stock empty page)
     moveq   #{SMP_FIRST_KIND - 1 + len(_smp.NAMES)},%d1
     cmp.l   %d1,%d0
-    bcs.w   4f                             | 3..9: a sample machine (ep/stretch: 9 SMEAR)
+    bcs.w   4f                             | a sample machine (ep/stretch: and TSTRETCH)
     moveq   #{_fxm.FX_TYPE - NEW_TYPE},%d1 | FX has no A..H parameters but does own LEVEL
     cmp.l   %d1,%d0
     bne.w   6b                             | any kind added later: the stock empty page
@@ -849,17 +825,8 @@ wr_page:
 4:  subq.l  #2,%d0
 | a sample machine (d0 = its kind - 3): pages 0 and 1 its own (the DT2's SRC page 1 and
 | page 2, the same parameters), page 2 the recorder
-| ep/stretch: SMEAR's page 1 is its own (RIFT v0.16): its grains' controls
-    moveq   #{_smp.NAMES.index("SMEAR") + 1},%d1
-    cmp.l   %d1,%d0
-    bne.s   8f
-    move.l  %sp@(16),%d1
-    subq.l  #1,%d1
-    bne.s   8f
-    move.l  #smp_smr2_descriptor,%d0
-    bra.w   2f
 | ep/stretch: TSTRETCH's page 1 (the DT2's page 2) is its own: HITS on A
-8:  moveq   #{_smp.NAMES.index("TSTRETCH") + 1},%d1
+    moveq   #{_smp.NAMES.index("TSTRETCH") + 1},%d1
     cmp.l   %d1,%d0
     bne.s   8f
     move.l  %sp@(16),%d1

@@ -28,7 +28,7 @@ OUT = ROOT / "csrc" / "waverider" / "sharc" / "smp.asm"
 
 
 def build() -> str:
-    return P.program(SL.layout(), dsp.SMEAR_SW)   # ep/stretch: on to SMEAR, which goes on to the VA (ep/va), then PING
+    return P.program(SL.layout(), dsp.VA_SW)       # entered from PERC's tail; on to the VA (ep/va), which goes on to PING
 
 
 def main(argv=None) -> int:

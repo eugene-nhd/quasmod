@@ -393,9 +393,7 @@ def _code_lines(name):
 
 
 def test_smp_hands_on_to_the_va_and_writes_only_saved_registers():
-    # ep/stretch: smp -> SMEAR's stage (smear.asm) -> the VA (ep/va) -> PING
-    _hands_on("smp", dsp.SMEAR_SW)
-    assert f"JUMP {dsp.VA_SW:#x};" in _code_lines("smear")
+    _hands_on("smp", dsp.VA_SW)
 
 
 def test_the_va_hands_on_to_ping_and_writes_only_saved_registers():

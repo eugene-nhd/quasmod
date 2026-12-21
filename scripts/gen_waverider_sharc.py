@@ -101,7 +101,6 @@ def main(argv=None) -> int:
             jump = one_jump(ENTRY_LINE, dsp.ENTRY_SW, work)
             ijump = one_jump(IDLE_LINE, dsp.IDLE_SITE_SW, work)
             lp0 = assemble("lp0", dsp.LP0_SW, work)                    # the fast link's receiver
-            smear = assemble("smear", dsp.SMEAR_SW, work)              # ep/stretch: SMEAR's stage
             l1 = assemble("l1", dsp.L1_SW, work)                       # the second link's request task (drive lane)
             pb0 = one_jump(f"JUMP {dsp.PB0_SW:#x};", dsp.PB0_SITE_SW, work)   # its PB_00 hook
             va = assemble("va", dsp.VA_SW, work)                       # ep/va
@@ -123,7 +122,6 @@ def main(argv=None) -> int:
                 raise SystemExit("no entry or idle JUMP committed yet: run with --assemble")
             jump, ijump = old["entry_jump"], old["idle_jump"]
             lp0 = committed("lp0")
-            smear = committed("smear")
             l1 = committed("l1")
             pb0 = old.get("pb0_jump") or one_jump(f"JUMP {dsp.PB0_SW:#x};", dsp.PB0_SITE_SW, work)
             va = committed("va")
@@ -146,7 +144,6 @@ def main(argv=None) -> int:
             "stereo": {k: v for k, v in stereo.items() if k != "instruction_offsets"},
             "stereo_jumps": sjumps,
             "lp0": {k: v for k, v in lp0.items() if k != "instruction_offsets"},
-            "smear": {k: v for k, v in smear.items() if k != "instruction_offsets"},
             "l1": {k: v for k, v in l1.items() if k != "instruction_offsets"},
             "pb0_jump": pb0,
             "va": {k: v for k, v in va.items() if k != "instruction_offsets"}}

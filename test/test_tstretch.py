@@ -1,4 +1,4 @@
-"""ep/stretch: TSTRETCH (type 15, heavylight's keyframe stretch: csrc/tstretch, notes/STRETCH.md).
+"""ep/stretch: TSTRETCH (type 14, heavylight's keyframe stretch: csrc/tstretch, notes/STRETCH.md).
 
 The engine itself is held bit for bit to the DSP's build on the SHARC runner (sharc_waverider_m5's smp step renders
 every sample machine, TSTRETCH's through dnfw.tstretch.host); these check the machine's tables, the screen's SIZE
@@ -14,14 +14,14 @@ from dnfw.tstretch import host as TH
 from dnfw.waverider import dsp
 
 
-def test_the_machine_is_type_15_with_its_two_pages():
-    assert SM.TYPE_OF["TSTRETCH"] == 15 and 15 not in SM.RETIRED_TYPES
+def test_the_machine_is_type_14_with_its_two_pages():
+    assert SM.TYPE_OF["TSTRETCH"] == 14 and 14 not in SM.RETIRED_TYPES   # (15 until SMEAR, 14, was dropped)
     page = [r for r, _sh, _lo in SM.PAGES["TSTRETCH"]]
     assert page == [SM.TUNE_REC, SM.PLAY_REC, SM.TST_SIZE_REC, SM.SAMP_REC, SM.STRT_REC, SM.LEN_REC,
                     SM.BARS_REC, SM.LEV_REC]
     page2 = [r for r, _sh, _lo in SM.PAGES2["TSTRETCH"]]
     assert page2[0] == SM.TST_HITS_REC and page2[1:] == page[1:]
-    # HITS: OFF / ON as SMEAR's FRZ (one detent a choice); BARS as STRETCH's
+    # HITS: OFF / ON (one detent a choice); BARS as STRETCH's
     assert any("TSTRETCH" in q[0] and q[1] == SM.TST_HITS_REC for q in SM.QUANT)
     assert any("TSTRETCH" in q[0] and q[1] == SM.BARS_REC for q in SM.QUANT)
 
@@ -79,7 +79,7 @@ def test_the_host_engine_plays_a_stereo_note_and_its_r_run_reuses_it():
 
 
 def test_every_sample_machine_has_two_syn_pages():
-    """wr_count gave two pages only up to kind 9 (SLICE), so SMEAR (10) and TSTRETCH (11) had one: their page 2
+    """wr_count gave two pages only up to kind 9 (SLICE), so TSTRETCH (10) had one: its page 2
     was unreachable. The bound now follows the machine list (is_wr: kind = type - 4; wr_count compares kind - 1)."""
     from dnfw.waverider import pages as P
     src = P.source(0)
@@ -90,12 +90,12 @@ def test_every_sample_machine_has_two_syn_pages():
 
 
 def test_hits_and_freeze_off_the_stereo_record():
-    """2026-12-20 (Eugene's unit: HITS on, a burst, then silence): HITS and SMEAR's FRZ sat on record 246, the
+    """2026-12-20 (Eugene's unit: HITS on, a burst, then silence): HITS (and SMEAR's FRZ, SMEAR since dropped) sat on record 246, the
     stereo lane's STEREO/MONO (ST_REC) on every sample machine's track. No control of a sample machine's pages
     may share a record or a frame slot with it"""
     from dnfw.sampler import machines as SM
-    st_slot = SM.RECORDS[SM.ST_REC][0]
+    st_slot = SM.ST_SLOT
     pages = [r for page in (*SM.PAGES.values(), *SM.PAGES2.values()) for r, _s, _l in page if r]
     assert SM.ST_REC not in pages
     assert st_slot not in {SM.RECORDS[r][0] for r in pages if r in SM.RECORDS}
-    assert SM.TST_HITS_REC != SM.ST_REC and SM.SMEAR_RECORDS["FRZ"] != SM.ST_REC
+    assert SM.TST_HITS_REC != SM.ST_REC

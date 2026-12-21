@@ -139,7 +139,7 @@ def test_the_pages_follow_the_dt2_layout():
         assert page[1][0] == SM.PLAY_REC, name
         assert page[3][0] == SM.SAMP_REC, name     # (v0.44..v0.634: FLEX's D was BUF)
         assert page[7][0] == SM.LEV_REC, name
-        assert page[2][0] == 0 or name in ("SMEAR", "TSTRETCH"), name   # the DT2: C is an empty box (ep/stretch: SMEAR's BLND, TSTRETCH's SIZE)
+        assert page[2][0] == 0 or name == "TSTRETCH", name   # the DT2: C is an empty box (ep/stretch: TSTRETCH's SIZE)
     from dnfw.waverider import pages
     hdr = pages.smp_widgets_header()
     assert "#define W_SAMP" in hdr and "smp_test_wave[4][SMP_WAVE_W]" in hdr

@@ -137,8 +137,6 @@ static int widget_of(u32 id, int kind)
         return W_BARS;                          /* GRID: the slice count, drawn as bars */
     if ((kind == SMP_GRID_KIND || kind == SMP_SLICE_KIND) && id == SMP_SLEN_ID)
         return W_KNOB;
-    if (kind == SMP_SMEAR_KIND && id != SMP_SAMP_ID && id != SMR_LEV_ID && id != SMR_TUNE_ID)
-        return W_KNOB;                          /* ep/stretch, SMEAR (RIFT v0.16): its controls are knobs (TUNE, SAMP, LEV as every machine's) */
     for (int k = 0; k < SMP_WIDGETS; k++)
         if (smp_widget_ids[k] == id)
             return smp_widget_kind[k];
@@ -1563,7 +1561,7 @@ int smp_fb_unused_scan(u32 used[4])
         for (u32 t = 0; t < 16; t++) {
             const u8 *snd = k + 52u + 1163u * t;
             u8 ty = snd[0xDE];
-            if (ty < 8 || ty > 15)              /* ep/stretch: 14 SMEAR, 15 TSTRETCH */
+            if (ty < 8 || ty > 14)              /* ep/stretch: 14 TSTRETCH */
                 continue;
             u32 s = snd[20 + 2 * SAMP_FSLOT];   /* 0 OFF, k: slot k - 1 */
             if (s >= 1 && s <= 128)
@@ -2491,147 +2489,6 @@ void smp_fb_draw(void *c, int samp)
     if (smp_fb_menu) fb_actions_draw(c, marked);
 }
 
-/* ep/stretch: SMEAR's page 2 (De-Pattern's RIFT v0.19..v0.22, on our page 2's strip: x0 25, cy 24,
- * SRC_WAVE_COLUMNS wide). Under the knobs' pictures, the sample's waveform strip, SMEAR's loop (STRT,
- * SIZE: live.py's lstart and lsize), the read point (the DSP's own: smear's stage writes it as the
- * voice's playhead) and a cloud of grains around it, drawn from the knobs (not grain for grain) */
-static void smr_cloud(void *c, void *view)
-{
-    int slot = value(view, SMP_SAMP_ID, 0);
-    int x0 = 25, w = SRC_WAVE_COLUMNS, cy = 24;
-    waveform(c, slot, x0, cy);
-    if (slot < 1 || !smp_overview(slot - 1)) {
-        ph_was = -1;
-        ph_draw_n = wr_draws - 1u;
-        return;
-    }
-    int st = value(view, SMR_STRT_ID, 0), sz = value(view, SMP_SIZE_ID, 0);
-    if (st > 120) st = 120;                     /* (fine: 0..120, as the DSP reads them against 120) */
-    if (sz > 120) sz = 120;
-    int a = st * (w - 1) / 121;                 /* lstart = STRT of the sample */
-    int b = a + (sz * sz) * (w - 1 - a) / (120 * 120);   /* lsize = SIZE^2 of the rest */
-    if (b < a + 1) b = a + 1;
-    marker(c, x0 + a, cy, 0);
-    marker(c, x0 + b, cy, 0);
-    playhead(c, x0, w, cy);
-    int ph = ph_was;
-    if (ph < 0)
-        return;
-    int xp = x0 + (int)((unsigned)ph * (unsigned)(w - 2) / POS_ONE);
-    int spry = value(view, SMR_SPRY_ID, 0), dens = value(view, SMR_DENS_ID, 0), ovlp = value(view, SMR_OVLP_ID, 0);
-    int reach = 1 + spry * spry * (b - a) / (127 * 127 * 2);   /* half the loop at SPRY's top */
-    int n = 2 + dens / 16, len = 1 + ovlp / 32;
-    u32 seed = ((*(volatile u32 *)0x4058E8D4u) >> 4) * 2654435761u + (u32)ph;
-    for (int g = 0; g < n; g++) {
-        seed = seed * 1664525u + 1013904223u;
-        int dx = (int)((seed >> 8) % (u32)(2 * reach + 1)) - reach;
-        int dy = (int)((seed >> 20) % 15u) - 7;
-        int gx = xp + dx;
-        for (int k = 0; k < len; k++) {
-            int x = gx + k;
-            if (x >= x0 && x < x0 + w) {
-                on(c, x, cy + dy);
-                on(c, x, cy + dy + 1);
-            }
-        }
-    }
-}
-
-/* the top row's four controls as small pictures of what they do (RIFT v0.22), each in its 25 x 17 place:
- *   OVLP two grains, closer together as it rises; SPRY grains scattered round the read point, wider as
- *   it rises; PRND grains at random pitches, further from the line as it rises; WIN the window itself */
-static const u8 smr_wins[7][19] = {
-    {0, 0, 0, 0, 0, 0, 2, 5, 10, 12, 10, 5, 2, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 1, 2, 4, 6, 9, 11, 12, 11, 9, 6, 4, 2, 1, 0, 0, 0},
-    {0, 6, 8, 6, 4, 2, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 1, 3, 4, 5, 7, 8, 9, 11, 12, 11, 9, 8, 7, 5, 4, 3, 1, 0},
-    {0, 1, 1, 2, 3, 4, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 11, 11, 0}, {0, 1, 3, 5, 7, 8, 10, 11, 12, 12, 12, 11, 10, 8, 7, 5, 3, 1, 0},
-    {12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12}};
-static const signed char smr_scat[7] = {-6, 3, -2, 7, -9, 1, 5};
-
-static void smr_hump(void *c, int x, int y, int w)               /* a grain's envelope, W wide, 10 high */
-{
-    int h2 = (w - 1) * (w - 1), prev = -1;
-    for (int k = 0; k < w; k++) {
-        int d = 2 * k - (w - 1);
-        int yy = y + 10 - 10 * d * d / (h2 ? h2 : 1);
-        if (prev >= 0)
-            vline(c, x + k, prev, yy, 0);
-        else
-            on(c, x + k, yy);
-        prev = yy;
-    }
-}
-
-static void smr_icon(void *c, void *view, u32 id, int x, int y)
-{
-    int top, v = value(view, id, &top);
-    if (top <= 0) top = 127;
-    hline(c, x + 2, x + 22, y + 1, 0);                              /* the ground line */
-    if (id == SMR_OVLP_ID) {
-        int gap = 10 - v * 9 / top;
-        int x1 = x + 12 - (gap + 11) / 2;
-        smr_hump(c, x1, y + 2, 11);
-        smr_hump(c, x1 + gap, y + 2, 11);
-    } else if (id == SMR_SPRY_ID) {
-        int reach = 1 + v * 9 / top;
-        vline(c, x + 12, y + 2, y + 14, 1);                          /* the read point */
-        for (int g = 0; g < 7; g++) {
-            int gx = x + 12 + smr_scat[g] * reach / 9;
-            int gy = y + 4 + (g * 5) % 10;
-            on(c, gx, gy); on(c, gx + 1, gy); on(c, gx, gy + 1); on(c, gx + 1, gy + 1);
-        }
-    } else if (id == SMR_PRND_ID) {
-        int reach = v * 6 / top;
-        hline(c, x + 2, x + 22, y + 8, 1);                          /* the note's pitch */
-        for (int g = 0; g < 5; g++) {
-            int gx = x + 3 + 4 * g, gy = y + 8 + smr_scat[g + 1] * reach / 9;
-            hline(c, gx, gx + 2, gy, 0);
-        }
-    } else {                                                        /* WIN */
-        int k = v * 7 >> 7;
-        const u8 *h = smr_wins[k > 6 ? 6 : k];
-        for (int j = 0; j < 19; j++)
-            vline(c, x + 3 + j, y + 2, y + 2 + h[j], 0);
-    }
-}
-
-static void smr_page2(void *view, void *c)
-{
-    for (int i = 0; i < 4; i++) {               /* the top row: OVLP SPRY PRND WIN as pictures */
-        u32 id = smp_smr2_ids[i];
-        if (!id)
-            continue;
-        smr_icon(c, view, id, CELL_X(i), 42);
-        if (shows(i)) {
-            char vb[32];
-            vb[0] = 0;
-            val_text(view, id, vb);
-            vb[6] = 0;
-            LABEL(c, CELL_X(i) + 12, 42 - 7, "%s", vb);
-        }
-        if (locked(view, id))
-            invert(c, CELL_X(i) - 1, 42, CELL_X(i) + 24, 58);
-    }
-    smr_cloud(c, view);
-    for (int i = 4; i < 8; i++) {               /* the bottom row: its labels (FRZ: a bar while frozen) */
-        u32 id = smp_smr2_ids[i];
-        if (!id)
-            continue;
-        int x = CELL_X(i - 4);
-        if (shows(i)) {
-            char vb[32];
-            vb[0] = 0;
-            val_text(view, id, vb);
-            vb[6] = 0;
-            LABEL(c, x + 12, 0, "%s", vb);
-        } else
-            LABEL(c, x + 12, 0, "%.5s", NAME_SHORT(id));
-        if (id == SMR_FRZ_ID && value(view, id, 0) >= SMR_FRZ_ON)
-            fill(c, x + 1, 8, x + 23, 9);
-        if (locked(view, id))
-            invert(c, x - 1, 0, x + 24, 6);
-    }
-}
-
 /* stereo lane (2026-12-19, Eugene): the track's STEREO / MONO (rec.c, FUNC + SAMP's knob pushed; machines.ST_REC).
  * On the SRC page, while the slot's sample is stereo: in C's dotted box two rings (stereo) or one (mono); C itself
  * stays without a control (the DT2's hidden Crossfade is there). For a second after a toggle, a box saying which. */
@@ -2713,11 +2570,6 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         ids[i] = smp_ids[SMP_IDX(kind)][i];
     smp_transpose_prepare(c);
     int slot = value(view, SMP_SAMP_ID, 0);
-    if (wave && kind == SMP_SMEAR_KIND) {       /* ep/stretch: SMEAR's page 2 is its own */
-        smr_page2(view, c);
-        sample_list(view, slot, kind);
-        return;
-    }
     if (wave && kind == SMP_TSTRETCH_KIND) {    /* ep/stretch: TSTRETCH's page 2 is page 1 with HITS on A (Eugene
                                                    2026-12-20: the waveform page's raised, unlabelled top row ran
                                                    into the header; HITS had no label) */

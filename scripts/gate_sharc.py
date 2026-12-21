@@ -37,7 +37,6 @@ def default_steps() -> list[str]:
 GROUPS = (("wipe",), ("stock",), ("mfx",),                 # v0.632: the Monomachine effects in the filter slot (v0.636: RING MOD)
           ("mfx2",),                                       # v0.637: CHORUS .. REVERB ported, post-sum, with their deadline
           ("garbage",), ("stress",), ("chords",), ("smp",), ("stereo",),
-          ("smear", "mstress"),                            # ep/stretch: SMEAR (De-Pattern's RIFT machine)
           ("tstretch",),                                   # ep/stretch: TSTRETCH (heavylight's keyframe stretch)
           ("owed",),                                       # stereo lane: De-Pattern's owed notes, F30's late frame
           ("mnm", "frame"), ("decode", "map", "voice", "guard"), ("link", "rec", "mainrec", "pvmix", "tdm"),

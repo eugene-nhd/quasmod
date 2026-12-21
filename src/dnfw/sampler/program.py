@@ -204,14 +204,6 @@ def voice(p: Prog, L: Layout, t: int | None = None) -> None:
     if p.run and t is not None:               # (stereo_voice's model: C["t"] set already)
         p.iconst(9, t)
         p.st(C["t"], 9)
-    voice_head(p, L)
-    voice_body(p, L)
-
-
-def voice_head(p: Prog, L: Layout, relatch_too: bool = True) -> None:
-    """slot t's state (I2), its trigger, TUNE, LEV and the note's pitch (C['tr'], C['tr0']).
-    ep/stretch: shared with SMEAR's glue (smear_slot), which takes no relatch (its DENS rides SLCE's record)"""
-    C = L.C
     p.ld(9, C["t"])
     p.lsh(12, 9, 7)
     p.iconst(11, L.state)
@@ -225,8 +217,7 @@ def voice_head(p: Prog, L: Layout, relatch_too: bool = True) -> None:
     PP._shift_by(p, 1, 9)
     p.iop(0, 0, "AND", 1)
     p.st(C["trig"], 0)
-    if relatch_too:
-        relatch(p, L)                        # v0.28: a SLICE/GRID note whose slice came a block late
+    relatch(p, L)                            # v0.28: a SLICE/GRID note whose slice came a block late
     # the controls this block
     p.ld(9, C["t"])
     PP.t146(p, 10, 9)
@@ -271,10 +262,6 @@ def voice_head(p: Prog, L: Layout, relatch_too: bool = True) -> None:
     p.ld(8, C["tune"])                       # v0.18: TUNE alone (GRID's NOTE mode)
     PM.exp2(p, L, 9, 8)
     p.st(C["tr0"], 9)
-
-
-def voice_body(p: Prog, L: Layout) -> None:
-    C = L.C
     # v0.18: a note while the voice sounds: the old note is rendered first, fading out over
     # the block, and the new one is added to it (the DT2 gives a retrigger a second voice,
     # and fades the first): two passes, the first only for that
@@ -351,131 +338,15 @@ def voice_body(p: Prog, L: Layout) -> None:
         p.iconst(12, SM.TYPE_OF["STRETCH"])
         p.e("COMP(R0, R12);")
 
-        def not_stretch():                   # ep/stretch: TSTRETCH (type 15), heavylight's engine
+        def not_stretch():                   # ep/stretch: TSTRETCH (type 14), heavylight's engine
             v(p, 0, "mach")
             p.iconst(12, SM.TYPE_OF["TSTRETCH"])
             p.e("COMP(R0, R12);")
             p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_tstretch(p, L), lambda: render(p, L))
-
-        def not_werp():
-            p.iconst(12, SM.TYPE_OF["STRETCH"])
-            p.e("COMP(R0, R12);")
-            p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), not_stretch)
-        p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render(p, L), not_werp)
+        # (2026-12-20: the 4fd3df40 merge left STRETCH's match on render(), the plain reader, and an unreachable
+        # second STRETCH compare: STRETCH played unstretched on ts1..ts3; test_sampler's tempo test caught it)
+        p._branch(lambda: p.r[0] == p.r[12], "EQ", lambda: render_stretch(p, L), not_stretch)
     p.loop(C["lp"], 2, a_pass)
-
-
-def smear_slot(p: Prog, L: Layout) -> None:
-    """ep/stretch: a SMEAR track this block: its trigger and pitch (voice_head), then its mailbox"""
-    voice_head(p, L, relatch_too=False)
-    smear_glue(p, L)
-
-
-def smear_latch(p: Prog, L: Layout) -> None:
-    """RIFT v0.16 (ep/stretch: our pool, no FLEX buffers): a SMEAR note: the slot SAMP names latched
-    (start()'s pool reading, without the regions and slices): base, frames, rate, format, checked by
-    entry_check; on = a playable slot."""
-    C = L.C
-    p.iconst(0, 0)
-    vs(p, "on", 0)
-    vs(p, "frames", 0)
-    p.ld(9, C["t"])
-    PP.t146(p, 10, 9)
-    ctl(p, 4, SM.SAMP_REC, 10)
-    p.iconst(12, -1)
-    p.iop(4, 12, "+", 4)                     # SAMP 0 is OFF
-    p.st(C["samp"], 4)
-    p.ld(0, L.pool)
-    p.iconst(12, SM.POOL_MAGIC)
-
-    def found():
-        p.ld(0, L.pool + 4)
-        p.ld(4, C["samp"])
-        p.iconst(12, SM.REC_FIRST)
-        p.if_(4, "GE", 12, lambda: p.iconst(0, SM.POOL_SLOTS), kind="i")
-
-        def have():
-            p.ld(4, C["samp"])
-            p.lsh(4, 4, 4)
-            p.iconst(12, L.pool + 8)
-            p.iop(4, 12, "+", 4)
-            p.seti(1, 4)
-            p.ldi(5, 0, 1)
-            p.ldi(6, 1, 1)
-            p.ldi(7, 2, 1)
-            p.ldi(8, 3, 1)
-            vs(p, "rate", 7)
-            entry_check(p, L)
-            vs(p, "base", 5)
-            vs(p, "frames", 6)
-            p.iconst(12, 0xFF)
-            p.iop(8, 8, "AND", 12)
-            vs(p, "fmt", 8)
-            p.iconst(0, 0)
-            p.ifz(6, "GT", lambda: p.iconst(0, 1))
-            vs(p, "on", 0)
-
-        def inrange():
-            p.ld(4, C["samp"])
-            p.ifz(4, "GE", have)
-        p.ld(4, C["samp"])
-        p.e("COMP(R4, R0);")
-        p._branch(lambda: s32(p.r[4]) < s32(p.r[0]), "LT", inrange, None)
-    p.e("COMP(R0, R12);")
-    p._branch(lambda: p.r[0] == p.r[12], "EQ", found, None)
-
-
-def smear_glue(p: Prog, L: Layout) -> None:
-    """RIFT v0.16..v0.29: a SMEAR track: at a note the slot latched as every sample machine's (base,
-    frames, rate, format, checked against the pool; an empty or bad slot: on 0); then its mailbox
-    (dnfw.smear.stage): on, the trig, TR (the note and TUNE x the slot's rate), the rate, base, frames
-    (0 when the voice is off), format and the knobs (0..127)."""
-    from ..smear import stage as SG
-    from ..smear import live as SLV
-    from ..waverider import dsp as _dsp
-    C = L.C
-    p.ld(0, C["trig"])
-    p.ifz(0, "NE", lambda: smear_latch(p, L))
-    p.ld(9, C["t"])
-    p.lsh(9, 9, 7)
-    p.iconst(12, _dsp.SMEAR_MBOX)
-    p.iop(9, 12, "+", 9)
-    p.seti(5, 9, "the track's mailbox")
-    p.ld(0, C["trig"])
-    p.ifz(0, "NE", lambda: p.iconst(0, 1))
-    p.sti(SG.MB_TRIG, 5, 0)
-    v(p, 4, "rate")
-    p.ld(0, C["tr"])
-    p.fop(0, 0, "*", 4)
-    p.sti(SG.MB_TR, 5, 0)
-    p.sti(SG.MB_RATE, 5, 4)
-    v(p, 0, "base")
-    p.sti(SG.MB_BASE, 5, 0)
-    v(p, 1, "on")
-    v(p, 0, "frames")
-    p.ifz(1, "EQ", lambda: p.iconst(0, 0))
-    p.sti(SG.MB_FRAMES, 5, 0)
-    v(p, 0, "fmt")
-    p.sti(SG.MB_FMT, 5, 0)
-    p.ld(9, C["t"])
-    PP.t146(p, 10, 9)
-    for k, name in enumerate(SLV.CONTROLS):
-        rec = SM.SMEAR_RECORDS[name]
-        if rec in (SM.TUNE_REC, SM.SAMP_REC):
-            continue                         # (TUNE is in TR, the slot latched: the voice reads neither)
-        ctl(p, 4, rec, 10)
-        top = SM.SMEAR_TOPS.get(name, SM.RECORDS[rec][2])
-        if top != 127:                       # STRT, SIZE 0..120, FRZ 0..100: to 0..127
-            p.iconst(12, 0)
-            p.float_(4, 4, 12)
-            p.fconst(12, 127.0 / top)
-            p.fop(4, 4, "*", 12)
-            p.trunc(4, 4)
-            p.iconst(12, 127)                # RIFT v0.29: never past 127
-            p.iop(4, 4, "MIN", 12)
-        p.sti(SG.MB_KN + k, 5, 4)
-    p.iconst(0, SG.MB_MAGIC)
-    p.sti(SG.MB_ON, 5, 0)
 
 
 def out(p: Prog, L: Layout, x: int) -> None:
@@ -2356,7 +2227,7 @@ def render_stretch(p: Prog, L: Layout) -> None:
     p.ifz(0, "NE", lambda: (p.iconst(0, 0), vs(p, "on", 0)))
 
 
-# ep/stretch: TSTRETCH (type 15; notes/STRETCH.md). heavylight's keyframe engine (csrc/tstretch, AGPL-3.0), one a
+# ep/stretch: TSTRETCH (type 14; notes/STRETCH.md). heavylight's keyframe engine (csrc/tstretch, AGPL-3.0), one a
 # track, called through its mailbox (csrc/tstretch/tst.h tst_mbox: these word offsets); its object's addresses from
 # csrc/tstretch/tst.json (dnfw.waverider.dsp.tst_object)
 TST_MB = dict(op=0, t=1, pcm=2, n=3, s=4, e=5, pos=6, mode=7, stretch=8, pitch=9, size=10, slot=11, blk=12,
@@ -2401,7 +2272,7 @@ def render_tstretch(p: Prog, L: Layout) -> None:
         PP.t146(p, 10, 9)
         ctl(p, 4, SM.TST_HITS_REC, 10)
         p.iconst(5, 0)
-        p.iconst(12, SM.FRZ_ON_RAW)
+        p.iconst(12, SM.HITS_ON_RAW)
         p.if_(4, "GE", 12, lambda: p.iconst(5, TST_HITS), kind="i")
         v(p, 0, "mode")                       # PLAY 0 and 3 (REV, FWD) play once: (mode + 1) & 2 == 0
         p.iconst(12, 1)
@@ -3969,10 +3840,6 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
     run = sorted(SM.TYPE_OF[n] for n in SM.ENGINED)
     if run != list(range(run[0], run[0] + len(run))) or set(run) != set(SM.TYPES):
         raise ValueError("the sample machines' types are not one run, each engined")
-    smr = p.label("smr")
-    p.iconst(12, SM.TYPE_OF["SMEAR"])         # ep/stretch: SMEAR (type 14): its glue only (smear.asm renders it)
-    p.e("COMP(R0, R12);")
-    p.jump("EQ", smr)
     p.iconst(12, run[0])
     p.e("COMP(R0, R12);")
     p.jump("LT", other)
@@ -4001,13 +3868,6 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
              struck=G.STRUCK, stop=stop, floor=G.FLOOR_SMP,                 # v0.646: a sample voice's own floor
              settle=settle, margin_shift=G.SMP_MARGIN_SHIFT,                # x 1.5 (C2 not taken)
              trig=G.TRIG_EFF, owed=True, owed_key=lambda: PP.owed_key(p))   # stereo lane: De-Pattern's owed notes
-    p.jump("", nxt)
-    # ep/stretch, SMEAR (RIFT v0.16..v0.28): a SMEAR slot is only its glue, the mailbox smear.asm reads.
-    # Outside the guard: smear.asm renders it under a guard of its own, and the glue (about a thousand
-    # instructions) left out by this one lost the note (RIFT v0.27, "SMEAR cuts out completely")
-    p.place(smr)
-    stereo_free_t(p, L)
-    smear_slot(p, L)
     p.jump("", nxt)
     p.place(other)                           # not a sample machine: its voice off
     stereo_free_t(p, L)
