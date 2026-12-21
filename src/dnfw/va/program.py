@@ -1445,32 +1445,55 @@ def dga(field: str) -> int:
 
 
 def dg_put(p: Prog, field: str, v: int) -> None:
-    """t45: the diagnostic FIELD = Rv (an integer, held to 0..126). Clobbers R0, R9, R12, I1"""
+    """t45: the diagnostic FIELD = Rv (an integer, held to 0..126). Clobbers R0, R9, R12, I1 (and I12: one shared
+    subroutine, its code in L2 once). R9 goes in as the field x 256 + 1 + the value"""
     from ..waverider import dsp
-    old = dsp.VA_STATE_L2 + DG_OLD + 4 * DG_FIELDS.index(field)
+    base, old = dsp.VA_STATE_L2 + DG_AT, dsp.VA_STATE_L2 + DG_OLD
     p.iconst(12, 0)
     p.iop(9, v, "MAX", 12)
     p.iconst(12, DG_N - 2)
     p.iop(9, 9, "MIN", 12)
-    p.iconst(12, 1)
-    p.iop(9, 9, "+", 12)                         # the word's index: 1 + the value
-    p.ld(0, old)
+    p.iconst(12, DG_FIELDS.index(field) << 8 | 1)
+    p.iop(9, 9, "+", 12)
 
-    def change():
+    def old_at():                                # I1 = the field's last index's word
+        p.lsh(0, 9, -8)
         p.lsh(0, 0, 2)
-        p.iconst(12, dga(field))
+        p.iconst(12, old)
         p.iop(0, 12, "+", 0)
         p.seti(1, 0)
-        p.iconst(12, 0)
-        p.sti(0, 1, 12)
-        p.lsh(0, 9, 2)
-        p.iconst(12, dga(field))
+
+    def word_at():                               # I1 = the field's word R0 (an index)
+        p.lsh(0, 0, 2)
+        p.lsh(12, 9, -8)
+        p.lsh(12, 12, 2 + 7)                     # x DG_N words
+        p.iop(0, 12, "+", 0)
+        p.iconst(12, base)
         p.iop(0, 12, "+", 0)
         p.seti(1, 0)
-        p.iconst(12, DG_NAN)
-        p.sti(0, 1, 12)
-        p.st(old, 9)
-    p.if_(9, "NE", 0, change, kind="i")
+
+    def body():
+        old_at()
+        p.ldi(0, 0, 1)                           # R0 = the last index (0: none yet)
+
+        def change():
+            word_at()
+            p.iconst(12, 0)
+            p.sti(0, 1, 12)                      # the last index's word back to 0
+            p.iconst(12, 0xFF)
+            p.iop(0, 9, "AND", 12)
+            word_at()
+            p.iconst(12, DG_NAN)
+            p.sti(0, 1, 12)                      # the new index's word: NaN
+            old_at()
+            p.iconst(12, 0xFF)
+            p.iop(0, 9, "AND", 12)
+            p.sti(0, 1, 0)
+        p.iconst(12, 0xFF)
+        p.iop(12, 9, "AND", 12)
+        p.if_(12, "NE", 0, change, kind="i")
+    assert DG_N == 1 << 7
+    p.call("dgput", body)
 
 
 def dg_float(p: Prog, field: str, f: int, scale: float, offset: float) -> None:
