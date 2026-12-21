@@ -75,7 +75,7 @@ def main() -> int:
     code = json.load(open(HERE.parent / "src/dnfw/mods/waverider_code.json"))
     sym = code["layout"] if "layout" in code else code
     need = ("smp_machine_commit", "va4_pg_on", "va4_pg_turns", "va4_pg_locks", "smp_knob_d", "smp_knob_at",
-            "va4_frame_stub", "va4_lfob", "va4_lfob_moves")
+            "va4_frame_stub", "va4_lfob", "va4_lfob_moves", "va4_tips")
     if any(k not in sym for k in need):
         print(f"FAIL: symbols missing from waverider_code.json: {[k for k in need if k not in sym]}")
         return 1
@@ -247,6 +247,7 @@ def main() -> int:
 
     pg = {p[2]: p[0] for p in L.PAGES}
     t0 = lng(sym["va4_pg_turns"])
+    tips0 = lng(sym["va4_tips"])
     knob("FLTR", pg["ENV F"], 4, 70, 0x4005, 0x4006, "ENV F SHP (hidden): one shape", L.SHAPES[6])
     knob("FLTR", pg["ENV F"], 4, 70, 0x400B, 0x400B, "ENV F SHP at the last shape: stays")
     knob("FLTR", pg["ENV F"], 5, 76, 0x2010, 0x2011, "ENV F LEN (hidden): one count")
@@ -263,6 +264,9 @@ def main() -> int:
          L.FORK_NAMES[1])
     knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0318, 0x0318, "FORK at 2x2K: stays")
     check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 10, lng(sym["va4_pg_turns"]) - t0)
+    # t45: each hidden knob's turn shows its name and value in a box at the top (stock never sees these knobs)
+    check("hidden knobs: the name-and-value box at the top drawn", lng(sym["va4_tips"]) > tips0,
+          lng(sym["va4_tips"]) - tips0)
     # high bytes and whole records: stock's knob. In this emulator a turn does not reach stock's value step (its
     # encoder path stops short on every page, the SYN pages' too), so as emu_va4_panel: (1) each view's column method
     # (class method 47, the knob -> record map stock's turn uses) gives each page of ours its descriptor's records,

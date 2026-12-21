@@ -728,6 +728,17 @@ void smp_va4_cell(void *c, int i, int v, int top, const char *text, const char *
         invert(c, x - 1, y - 8, x + 24, y + 19);
 }
 
+/* VA4 t45: a hidden byte's knob just turned (pages.c): its name and value in a box under the title, as stock shows a
+ * turned knob's (stock never sees these knobs; the title bar is drawn over the page after it). Y0..Y1: the box's rows */
+#define VA4_TIP_Y0 39
+#define VA4_TIP_Y1 50
+void smp_va4_tip(void *c, const char *name, const char *value_text)
+{
+    ((void (*)(void *, int, int, int, int, int))0x40114842u)(c, 17, VA4_TIP_Y0 - 1, 127, VA4_TIP_Y1 + 1, 0);
+    box(c, 18, VA4_TIP_Y0, 126, VA4_TIP_Y1, 0);
+    LABEL(c, 72, VA4_TIP_Y0 + 4, "%.19s: %.6s", name, value_text);
+}
+
 int smp_va4_value(void *view, u32 id, int *top)
 {
     return value(view, id, top);

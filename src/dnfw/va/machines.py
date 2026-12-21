@@ -100,6 +100,7 @@ LABELS = {"TUN1": "TUN", "FIN1": "FIN", "DET1": "DET", "LEV1": "LEV", "WAV1": "W
           "PW1": "PW", "PWM1": "PWM", "TUN2": "TUN", "FIN2": "FIN", "DET2": "DET", "LEV2": "LEV",
           "WAV2": "WAV", "SUB2": "SUB", "PW2": "PW", "PWM2": "PWM", "NSH": "S&H", "NCOL": "COL",
           "NFAD": "FAD", "NLEV": "LEV", "FTRK": "TRK",
+          "SPD1": "PWS1", "SPD2": "PWS2",       # VA4 t45 (Eugene: SPD1/SPD2 on NOISE read as unrelated): OSC1/OSC2's PWM speed
           "ATK2": "ATK", "DEC2": "DEC", "DST2": "DST", "DEP2": "DEP"}
 LONG_NAMES = {
     "TUN1": "OSC1 Coarse Tune", "FIN1": "OSC1 Fine Tune", "DET1": "OSC1 Linear Detune", "LEV1": "OSC1 Level",

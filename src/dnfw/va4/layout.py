@@ -276,13 +276,14 @@ PAGE_TAG = 10                                   # the ninth column (the track le
 _F = ("FLTR", "AMP", "LFO", "FX")
 PAGES = (
     (37, "FLTR", "FILTERS", "VA4 Filters", (
-        ("F1FRQ", ("va", "FRQ")), ("F1RES", ("va", "RES")), ("OVR", ("va", "OVR")), ("F1TRK", ("va", "FTRK")),
-        ("F2FRQ", ("rec", 36, "knob")), ("F2RES", ("rec", 37, "knob")), ("F2TYP", ("rec", 38, "f2type")),
-        ("F2TRK", ("rec", 51, "knob")))),
+        # t45 (Eugene 2026-12-21): the envelope depths beside the cutoffs; the keytracks (set once) on ENV F
+        ("F1FRQ", ("va", "FRQ")), ("F1RES", ("va", "RES")), ("F1DEP", ("va", "DEP")), ("OVR", ("va", "OVR")),
+        ("F2FRQ", ("rec", 36, "knob")), ("F2RES", ("rec", 37, "knob")), ("F2DEP", ("rec", 49, "bip")),
+        ("F2TYP", ("rec", 38, "f2type")))),
     (38, "FLTR", "ENV F", "VA4 Filter Env", (
         ("ATK", ("rec", 45, "knob")), ("DEC", ("rec", 46, "knob")), ("SUS", ("rec", 47, "knob")),
         ("REL", ("rec", 48, "knob")), ("SHP", ("x", "ENVF SHP")), ("LEN", ("x", "ENVF LEN")),
-        ("F1DEP", ("va", "DEP")), ("F2DEP", ("rec", 49, "bip")))),
+        ("F1TRK", ("va", "FTRK")), ("F2TRK", ("rec", 51, "knob")))),
     (39, "FLTR", "ENVF ROUTE", "VA4 EnvF Route", (
         ("DST A", ("x", "ENVF DST A")), ("DEP A", ("x", "ENVF DEP A")), ("DST B", ("x", "ENVF DST B")),
         ("DEP B", ("x", "ENVF DEP B")), None, None, None, None)),
@@ -332,24 +333,33 @@ def cell_of(what) -> tuple[int, int, int, str, int]:
                      62: 81, 64: 83, 65: 84, 66: 85, 71: 89, 72: 90, 67: 88, 68: 86, 69: 87}[what[1]], 0, what[2], -1
 
 
+# t45 (Eugene: SHP and LEN don't show the box at the top): a hidden byte's knob never reaches stock's knob path, so
+# stock's name-and-value box never shows for it; pages.c draws its own, at the top, with these names (<= 19 chars)
+TIPS = {"ENVF SHP": "EnvF Shape", "ENVF LEN": "EnvF Gate Length", "ENVF DST A": "EnvF Destination A",
+        "ENVF DST B": "EnvF Destination B", "ENV2 SHP": "Env2 Shape", "ENV2 LEN": "Env2 Gate Length",
+        "ENV2 DST B": "Env2 Destination B", "AMP SHP": "Amp Shape", "FORK": "LFO Tuning Fork"}
+
+
 def pages_c_header() -> str:
     """wr_gen.h's VA4 page lines (csrc/va4/pages.c)"""
     q = chr(34)
     n = len(PAGES)
     assert [p[0] for p in PAGES] == list(range(PAGE_FIRST, PAGE_FIRST + n))
-    rid, slot, half, kind, vaj, host, labels = [], [], [], [], [], [], []
+    rid, slot, half, kind, vaj, host, labels, tips = [], [], [], [], [], [], [], []
     for _id, _key, title, sub, cells in PAGES:
         assert len(cells) == 8 and len(title) <= 15 and len(sub) <= 15
         for c in cells:
             if c is None:
                 rid.append(0); slot.append(0); half.append(0); kind.append(0); vaj.append(-1); host.append(0)
-                labels.append("")
+                labels.append(""); tips.append("")
                 continue
             lab, what = c
             assert len(lab) <= 5
             r, s, h, k, j = cell_of(what)
             rid.append(r); slot.append(s); half.append(h); kind.append(CELL_KINDS.index(k)); vaj.append(j)
             host.append(int(s in HOSTS)); labels.append(lab)
+            tips.append(TIPS[what[1]] if h else "")
+            assert len(tips[-1]) <= 19 and (not h or tips[-1])
     rows = lambda xs: ", ".join(str(int(x)) for x in xs)   # noqa: E731
     lists = []
     for k in _F:
@@ -377,6 +387,7 @@ def pages_c_header() -> str:
         f"static const signed char va4_pg_va[VA4_PG_N * 8] = {{{rows(vaj)}}};",
         f"static const unsigned char va4_pg_host[VA4_PG_N * 8] = {{{rows(host)}}};",
         f"static const char va4_pg_label[VA4_PG_N * 8][6] = {{{', '.join(q + x + q for x in labels)}}};",
+        f"static const char va4_pg_tip[VA4_PG_N * 8][20] = {{{', '.join(q + x + q for x in tips)}}};",
         "/* the keys' views (their place in the main view, their class) and page lists, ours and stock's */",
         "typedef struct { unsigned short at; unsigned int vt; int n; int ids[4]; int sn; int sids[4]; } va4_list_t;",
         f"#define VA4_KEYS {len(_F)}",
