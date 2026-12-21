@@ -49,7 +49,8 @@ def test_the_panel_is_the_prototypes():
         if c in V.SPARE:                    # 2026-12-15: the FLTR envelope drives the ladder; these are spare here
             assert V.label(c) == "-" and V.LONG_NAMES[c] == "Unused" and V.DEFAULTS[c] == p.default, c
         else:
-            assert V.label(c) == p.short and V.LONG_NAMES[c] == p.long and V.DEFAULTS[c] == p.default, c
+            shown = {"SPD1": "PWS1", "SPD2": "PWS2"}.get(p.short, p.short)    # t45 (va4): PWM speeds shown as PWS1/PWS2
+        assert V.label(c) == shown and V.LONG_NAMES[c] == p.long and V.DEFAULTS[c] == p.default, c
         assert V.CHOICES.get(c, ()) == p.choices, c
         for v in range(p.lo, p.hi + 1):     # every value has a word, and reads back
             assert V.value(c, V.word_of(c, v)) == v, (c, v)
