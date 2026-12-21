@@ -55,7 +55,11 @@ RSLOT = 1 << RSLOT_SHIFT         # bytes of R's columns a slot
 if sum(TABLE_BYTES) > RSLOT:
     raise ValueError("R's columns exceed a slot")
 # words the body itself writes into a table (not through a call), copied L to R before each R call
-BODY_WORDS = {2: (0x0, 0x4), 3: (0x0, 0x4), 4: (0x0, 0x4), 6: (0x28,)}
+# 1.0-t965 (O-22): table 2's 0x8 and table 5's seven words were missing. Every body store (sw 0x1c8ef1..0x1c9c70) traced
+# by the value it changes, 6 filter types, parameters moving (p4/o22g.py): 2: 0x0 0x8; 3, 4: 0x0; 5: 0x4..0x14, 0x1c,
+# 0x24 (sw 0x1c913c..0x1c914f, the envelope's words before stage 0's call). Without them R's stage 0 read the words of
+# the block its slot was claimed in: R's envelope drifted from L's while the parameters moved.
+BODY_WORDS = {2: (0x0, 0x4, 0x8), 3: (0x0, 0x4), 4: (0x0, 0x4), 5: (0x4, 0x8, 0xC, 0x10, 0x14, 0x1C, 0x24), 6: (0x28,)}
 # (call site sw, the routine, its table): every body call whose R4 is a voice's column (traced at the
 # callee's entry, all six filter types and a type change). Not here: 0xb82440 (R4 outside the region),
 # the machine renders, and 0xb81526 at 0x1c9c08 (the comb mix writes a buffer of its own; below)
