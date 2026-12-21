@@ -1,0 +1,70 @@
+"""VA4's 20 A4 settings: where each is stored, its range, and how it reaches the DSP. The one table the converter
+(dnfw.va4.a4 / sound_file), the DSP program, the ColdFire hook and the pages read (notes/VA4.md, LAYOUT and BATCH 1).
+
+Storage: a borrowed DN2 setting (one the A4 has no use for) on a VA4 sound. A word in RAM is value << 8 | fine: the
+knob's value is the high byte ("hi"); the low byte ("lo", the fine byte) holds a second, hidden value. Stock's save,
+load and copies keep both bytes (notes/VA4.md, emulator 2026-12-20).
+
+To the DSP: each block the ColdFire hook (VA4 voices only) copies the 16 frame-side values into the LOW bytes of 16 of
+the VA's own frame words (CARRIERS: the DSP masks those low bytes off the controls), and writes NEUTRAL into the 8
+borrowed frame words, so stock's DSP (FLTR delay, base-width, AMP delay/hold, bit/sample-rate reduction, overdrive) never
+sees VA4's values. The LFO B settings (on LFO3's records) never reach the DSP: the ColdFire uses them.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+SHAPES = ("LIN", "LIN.R", "EXP", "EXP.R", "XA.L", "XA.LR", "XX", "XX.R", "FA.L", "FA.LR", "FA.X", "FA.XR")  # the A4's 12
+NONE = 0x60                                      # the A4's "no destination"
+
+
+@dataclass(frozen=True)
+class X:
+    name: str               # the A4's name (page label: LABEL)
+    slot: int               # the borrowed DN2 setting's slot (live sound + 0x14 + 2 slot)
+    half: str               # "hi" (the knob's byte) or "lo" (the hidden byte)
+    kind: str               # "knob" 0..127, "bip" 0..127 with 0 at 64, "shape" SHAPES' index, "dest" an A4 routing number
+    default: int            # the A4's init sound's value (as stored)
+    side: str               # "dsp" (carried in the frame) or "cf" (ColdFire only)
+
+
+EXTRAS = (
+    X("ENVF DEP A", 70, "hi", "bip", 64, "dsp"), X("ENVF SHP", 70, "lo", "shape", 2, "dsp"),
+    X("ENVF DEP B", 76, "hi", "bip", 64, "dsp"), X("ENVF LEN", 76, "lo", "knob", 0, "dsp"),
+    X("ENV2 SUS", 77, "hi", "knob", 64, "dsp"), X("ENVF DST A", 77, "lo", "dest", NONE, "dsp"),
+    X("ENV2 REL", 80, "hi", "knob", 8, "dsp"), X("ENVF DST B", 80, "lo", "dest", NONE, "dsp"),
+    X("ENV2 DEP B", 82, "hi", "bip", 64, "dsp"), X("ENV2 SHP", 82, "lo", "shape", 2, "dsp"),
+    X("VIB SPD", 95, "hi", "knob", 32, "dsp"), X("ENV2 LEN", 95, "lo", "knob", 0, "dsp"),
+    X("VIB DEP", 96, "hi", "knob", 0, "dsp"), X("ENV2 DST B", 96, "lo", "dest", NONE, "dsp"),
+    X("VIB FAD", 98, "hi", "bip", 64, "dsp"), X("AMP SHP", 98, "lo", "shape", 2, "dsp"),
+    X("LFO1 DEP B", 17, "hi", "bip", 64, "cf"), X("LFO1 DST B", 19, "hi", "dest", NONE, "cf"),
+    X("LFO2 DST B", 22, "hi", "dest", NONE, "cf"), X("LFO2 DEP B", 24, "hi", "bip", 64, "cf"),
+)
+BY_NAME = {x.name: x for x in EXTRAS}
+BORROWED = (70, 76, 77, 80, 82, 95, 96, 98)      # frame-side hosts, in the frame (stock reads them: NEUTRAL)
+LFO3 = tuple(range(17, 25))                      # LFO3's records on a VA4 sound: 17 19 22 24 hold VA4's, DEST (20) stays 0
+# what stock's DSP must see in each borrowed frame word on a VA4 voice (the feature off)
+NEUTRAL = {70: 0, 76: 0, 77: 0x7F00, 80: 0, 82: 0, 95: 0, 96: 0, 98: 0}
+# the VA controls whose frame word's LOW byte carries a VA4 value (the DSP masks it off the control): the 10 lists, then
+# six whose fraction does not matter (tunes are whole semitones; rates). Order: DSP_SIDE's.
+CARRIERS = ("WAV1", "WAV2", "SUB1", "SUB2", "SMD", "KTRK", "DST2", "AM1", "AM2", "TRG",
+            "TUN1", "TUN2", "SPD1", "SPD2", "NSH", "SLI")
+DSP_SIDE = tuple(x for x in EXTRAS if x.side == "dsp")
+CARRIER_OF = {x.name: c for x, c in zip(DSP_SIDE, CARRIERS)}
+assert len(DSP_SIDE) == len(CARRIERS) == 16
+
+# VA4's destinations for ENVF A/B and ENV2 B (the A4's routing numbers): what the DSP can move. A VA control's name, or
+# PIT / PIT1 / PIT2 (semitones) or F2FRQ F2RES F2DEP (filter 2). Others are stored, shown, and move nothing (batch 1).
+DEST = {0x02: "DET1", 0x03: "DET2", 0x06: "LEV1", 0x07: "LEV2", 0x0C: "PW1", 0x0D: "PW2", 0x0E: "SPD1", 0x0F: "SPD2",
+        0x10: "PWM1", 0x11: "PWM2", 0x12: "PIT1", 0x13: "PIT2", 0x14: "PIT", 0x15: "NSH", 0x17: "NLEV", 0x1B: "SNC",
+        0x22: "FRQ", 0x23: "RES", 0x24: "OVR", 0x26: "DEP", 0x27: "F2FRQ", 0x28: "F2RES", 0x2B: "F2DEP", 0x64: "NCOL"}
+DEST_LIST = (NONE,) + tuple(sorted(DEST))        # the page's list, in the A4's order (NONE first)
+# filter 2's controls: the Multimode's records on a VA4 sound (its type the A4's 7)
+F2_TYPES = ("LP2", "LP1", "BP", "HP1", "HP2", "BS", "PK")
+F2_SLOTS = {"TYPE": 66, "FREQ": 67, "RESO": 68, "DEP": 69, "TRK": 79}
+
+
+def carrier_word(words: dict[int, int], x: X) -> int:
+    """the byte the hook carries for X, from the sound's (or SRC's) words by slot"""
+    w = words[x.slot]
+    return (w >> 8) & 0xFF if x.half == "hi" else w & 0xFF
