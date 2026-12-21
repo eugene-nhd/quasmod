@@ -127,6 +127,13 @@ def _g13() -> None:
     global G13_APPLIED
     if G13_APPLIED or os.environ.get("DNFW_G13") == "0":
         return
+    try:                                        # (ep/stretch, 2026-12-20) a runner that has upstream's correction
+        from sharc_core import encoding as _enc  # noqa: PLC0415   itself (TYPE4B_ACCESS_WIDTHS) needs no G13: applying
+        if getattr(_enc, "TYPE4B_ACCESS_WIDTHS", {}).get((1, 1, 1)) == "normal-word":   # it twice breaks the boot
+            G13_APPLIED = True                  # (the widths are right: SNAP_TAG's "_g13" holds as it is)
+            return
+    except ImportError:
+        pass
     from sharc_core import forms as _forms  # noqa: PLC0415
     import sharc_core.memory as _mem  # noqa: PLC0415
     import sharc_core.forms_move as _fmv  # noqa: PLC0415
