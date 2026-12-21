@@ -120,23 +120,29 @@ _QSITES = {0x1C9151: ("I15", 0x254B14), 0x1C9268: ("I15", 0x254B18), 0x1C929B: (
      # 1.0-t965: the note-start stages (p4/vreg2.py: 1 on voices 0, 4, 9; 10..17 on voices 0, 4, the parameter half's
      # pointer as at 18..28, traced on all 16)
      0x1C91BB: ("I15", 0x254B14),
+     # 35..37, every block (p4/vreg3.py, parameters moving: voices 0, 4, 9, 13, all filter types)
+     **{s_: ("I5", 0x254A60) for s_ in (0x1C9935, 0x1C9B7A, 0x1C9B8F)},
      **{s_: ("I15", 0x254B18) for s_ in (0x1C964B, 0x1C9673, 0x1C9684, 0x1C9692, 0x1C96AA, 0x1C96B3, 0x1C96BE, 0x1C96CB)}}
 QUICK = {k: _QSITES[site] for k, (site, *_r) in enumerate(STAGES) if site in _QSITES}
-assert len(QUICK) == len(_QSITES) == 30 and not set(QUICK) & LANE_STAGES
+assert len(QUICK) == len(_QSITES) == 33 and not set(QUICK) & LANE_STAGES
 VW_D = 7                          # sw from wr_st_qb<k> to wr_st_qs<k> (checked against the assembly: tests, hook ABI)
 # 1.0-t965 phase 2: parameter stages whose R call is L's call over again (no audio in, the same words out): R's words
 # are L's, copied, and R's call not made. The words each writes (byte offsets in its table's column), traced on every
 # call of 6 filter types with the parameters moving (p4/wset.py) and complete: every instruction of the routine ran
 # (p4/cover.py), each store always lands on the same word, and the code not run (a shared maths helper of 21's) has no
-# store. R's words were L's on every block (p4/phase2.py, R = -L/2). 25 keeps R's call: a PM store (0xb81794) never
-# ran.
+# store. R's words were L's on every block (p4/phase2.py, R = -L/2). Every unrun path of each, walked through its
+# jumps to where it rejoins run code or returns (p4/walk2.py), has no store.
 COPY_R = {3: (0x0, 0x4, 0x8, 0xC, 0x10, 0x14),                   # table 9
           4: (0x0, 0x4, 0x8, 0xC, 0x10, 0x14, 0x18),             # table 12
           21: (0x0, 0x4, 0x8, 0xC, 0x10, 0x38, 0x3C, 0x40),      # table 8
           # table 7: its own code all run, its loop a fixed LCNTR = 4 (0xb81c4d), its helpers' code not run no store
           19: tuple(range(0x4, 0x28, 4)) + tuple(x + d for x in range(0x30, 0x11C, 0x1C) for d in (0, 4, 8)),
           # table 10 (one routine, 0xb80607): the code not run has no store (a stack load in a helper)
-          23: (0x8, 0x28, 0x2C, 0x3C), 27: (0x8, 0x28, 0x2C, 0x3C)}
+          23: (0x8, 0x28, 0x2C, 0x3C), 27: (0x8, 0x28, 0x2C, 0x3C),
+          # table 11: unrolled, one store an instruction; the code not run is store-free (p4/walk2.py: 0xb81794 is
+          # not an instruction, the runner runs 0xb81792 (16-bit), 0xb81793, 0xb81795)
+          25: (0xC, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x2C, 0x30, 0x34, 0x48, 0x4C, 0x50, 0x64, 0x68, 0x6C, 0x80, 0x84,
+               0x88, 0x9C, 0xA0, 0xA4, 0xB8, 0xBC, 0xC0)}
 COPY_FLAG = 4                     # CURFL's bit: L's call, then COPY_R's words; CURTR holds the copy's address - 1
 
 
