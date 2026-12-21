@@ -10,8 +10,11 @@ walks the slots newest first (perc.program ORDER), renders each slot whose frame
 guard, and jumps on to the shared tail at PING_SW. A voice rests, is struck and is stolen by the same words as
 PERC's (RESTS_OFF, STRIKES_OFF), which PERC's entry keeps for every machine of ours.
 
+VA4 (2026-12-20): the program is VA4's (see VA4 below): the reference is dnfw.va4.proto (synth-model's vasynth forked at
+bb016a4, with VA4's envelopes, routes, vibrato and filter 2).
+
 A block: 32 samples at 48 kHz, rendered at 96 kHz (64) in L1 scratch and halved by the prototype's 47-tap
-halfband (its odd taps are zero but the centre). Knobs, envelope and cutoff move once a block; the oscillators'
+halfband (its odd taps are zero but the centre); VA4: then filter 2 at 48 kHz. Knobs, envelope and cutoff move once a block; the oscillators'
 steps and the ladder's g are ramped across it. The slot's state lives in L2.
 
 One loop plays every wave (`wave`): a cycle is two pieces, 0..d and d..1, each a parabola c0 + q (c1 + q c2), and where
@@ -44,6 +47,15 @@ from ..perc import program as PP
 from ..perc.dsl import Prog, Mem, bits, f32, imm
 from . import kernel as K
 from . import machines as VM
+from ..va4 import layout as X4
+
+# 2026-12-20 (Eugene: VA4 is a separate synth and firmware; VA4 takes the VA's place there): this program is VA4's. The
+# A4's ENVF and ENV2 (our own, the A4's time law and 12 shapes, LEN), their four routes, vibrato, filter 2 (the A4's 2-pole
+# multimode after the ladder) and the stock FLTR switched off on our tracks; VA4's 16 frame-side values ride the low bytes
+# of 16 of the VA's frame words (dnfw.va4.layout CARRIERS). The VA's own program (the DN2's FLTR envelope, ENV2 on its
+# tables) is ep/va's: VA4 = False is not kept here.
+VA4 = True
+assert VA4, "the VA's own behaviour lives on ep/va"
 
 TYPE = VM.TYPE
 BLOCK, OS = 32, 2
@@ -59,7 +71,9 @@ VEL_OFFSET = 52                                  # header word 52 + 2t: the trig
 # 0 (no velocity sent) plays at full level.
 MAGIC = 0x5641_0007                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLUSH = 30_000                                   # a pair's ladder, halfband and finish, whichever voice waits for it:
+FLUSH = 30_000                                   # a pair's ladder, halfband, filter 2 and finish, whichever voice waits:
+                                                 # VA4 2026-12-20: filter 2 adds 32 x 23 = 736 instructions (+160 stalls,
+                                                 # kernels.json); a worst flush 18,492 by instructions in the model
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
                                                  # 16,928 at worst (mix_am, ladder_dr, drive, halfband) by instructions,
                                                  # 28,288 with the chip's stalls (B's: 15,072 / 25,152)
@@ -108,13 +122,17 @@ BELOW1 = 1.0 - 2.0 ** -24
 # the slot's words (L2), then the halfband's history. An oscillator's own, a set of each:
 OSET = ("p", "last", "dt", "sp", "sl", "st", "lfo", "cv", "do")
 OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "need", "out")
-MISC = ("g", "ev", "stage", "ea", "ev0", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
-        "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st")   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
+MISC = ("g", "ev", "stage", "ea", "elt", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
+        "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st",   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
+        "e2a", "e2lt", "vph", "q1", "q2", "q3")
+# VA4: ENVF is ev (its level), stage (0 idle, 1 attack, 2 decay / sustain, 3 release), ea (a full attack's progress), elt
+# (LEN's progress); ENV2 e2v e2st e2a e2lt the same; vph the vibrato's phase; q1..q3 filter 2's a1..a3 at the block's end
 OWN = ("magic",) + MISC + tuple(n + "1" for n in OSET) + tuple(n + "2" for n in OSET)      # prep's
 KL = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "seed", "m0", "m1", "m2", "m3", "hs")  # the ladder loop's (fb: its last
 # v3; hs: the feedback highpass's state)
 KM = ("hx1", "hy1", "hx2", "hy2")                # the mix loop's
-STATE = OWN + KL + KM
+F2K = ("z1", "z2")                               # VA4: filter 2's loop's state
+STATE = OWN + KL + KM + F2K
 SW = {n: k for k, n in enumerate(STATE)}
 NS = len(STATE)
 STRIDE = 512
@@ -122,7 +140,8 @@ assert 4 * (NS + HIST) <= STRIDE
 # the block's words (L1), at DM(k, I3); an oscillator's set is at DM(k, I1) or DM(k, I2) while it is played
 TEMPS = ("t", "k146", "sbase", "trig", "goff", "n", "flags", "lane0", "lane1", "cnt",
          "d", "a0", "a1", "a2", "b0", "b1", "b2", "j0", "j1", "g0", "g1", "v0", "m", "dm", "idm", "win",
-         "drft", "lfc", "f", "res", "shp", "din", "dout", "sf", "nl", "nA", "nB", "ncf", "hold", "e2d", "e2m")
+         "drft", "lfc", "f", "res", "shp", "din", "dout", "sf", "nl", "nA", "nB", "ncf", "hold",
+         "vib", "es", "ef", "ex", "ey", "ft")      # VA4: the vibrato (semitones), the envelopes' and filter 2's
 WORDS = (TEMPS[:26] + ("magic",) + MISC + TEMPS[26:] + tuple(n + "1" for n in OSET + OTMP) + tuple(n + "2" for n in OSET + OTMP))
 W = {n: k for k, n in enumerate(WORDS)}
 OS_ = {n: k for k, n in enumerate(OSET + OTMP)}  # in a set
@@ -136,15 +155,27 @@ LOFF = {n: 2 * k - 32 for k, n in enumerate(LW)}
 DRIVE_AT = len(LW) - 32
 LOFF_D = {n: 2 * (k - DRIVE_AT) - 32 for k, n in enumerate(LW) if k >= DRIVE_AT}
 MOFF = {n: 2 * k for k, n in enumerate(MW)}
+# VA4: filter 2's loop's words (z1 z2 its state; a1..a3 ramped by d1..d3 a sample; out = m0 x + m1 bp + m2 lp)
+F2W = F2K + ("fa1", "fa2", "fa3", "fd1", "fd2", "fd3", "fm0", "fm1", "fm2")
+FOFF = {n: 2 * k for k, n in enumerate(F2W)}
 assert LW.index("n15") < 32 and LW.index("dx") >= DRIVE_AT and len(MW) <= 16
 PAIR_AT = (4 * len(WORDS) + 7) & ~7              # the scratch: the words above, the pairs, the buffers, the registers
 MIX_AT = PAIR_AT + 8 * len(LW)
-BUF_AT = MIX_AT + 8 * len(MW)
+F2_AT = MIX_AT + 8 * len(MW)
+BUF_AT = F2_AT + 8 * len(F2W)
 O2_AT = BUF_AT + 8 * (HIST + NB)
 NZ_AT = O2_AT + 8 * NB
 SAVE_AT = NZ_AT + 8 * NB
 SCRATCH_BYTES = SAVE_AT + 8 * 16
-PAIRS = {n: PAIR_AT + 8 * k for k, n in enumerate(LW)} | {n: MIX_AT + 8 * k for k, n in enumerate(MW)}
+PAIRS = ({n: PAIR_AT + 8 * k for k, n in enumerate(LW)} | {n: MIX_AT + 8 * k for k, n in enumerate(MW)}
+         | {n: F2_AT + 8 * k for k, n in enumerate(F2W)})
+assert len(PAIRS) == len(LW) + len(MW) + len(F2W)
+# VA4: the routes' table, a word a destination (MODS), summed each block from the four envelope routes. It lives in the
+# pair pass's register save area (SAVE_AT), free while a voice's own part runs (each prep clears it first)
+MODS = tuple({"S&H": "NSH"}.get(d, d) for d in VM.CHOICES["DST2"]) + ("F2FRQ", "F2RES", "F2DEP")
+MOD_OF = {n: k for k, n in enumerate(MODS)}
+assert len(MODS) <= 32 and MODS[:3] == ("PIT", "PIT1", "PIT2")
+W.update({f"mod{k}": SAVE_AT // 4 + k for k in range(len(MODS))})
 F_AM, F_DRIVE = 1, 2                             # `flags`: a waiting lane wants the loop with it
 
 
@@ -240,32 +271,111 @@ def frac1(p: Prog, d: int, t: int = 12) -> None:
 
 
 # -- the panel ------------------------------------------------------------------------------
-# 2026-12-18 (vasynth.voice E2_KNOB): ENV2's destinations that are a knob -> their index in DST2 (PIT PIT1 PIT2: pitch())
-E2_KNOB = {{"S&H": "NSH"}.get(d, d): k for k, d in enumerate(VM.CHOICES["DST2"]) if not d.startswith("PIT")}
-E2_PIT = 48.0                                    # PIT, PIT1, PIT2: semitones at m = 1
-assert set(E2_KNOB) <= set(VM.SLOTS) and all(VM.SLOTS[c][3] == 127 and not VM.is_choice(c) for c in E2_KNOB)
+E2_PIT = 48.0                                    # a route to PIT, PIT1, PIT2: semitones at m = 1
+assert set(MODS[3:-3]) <= set(VM.SLOTS) and all(VM.SLOTS[c][3] == 127 and not VM.is_choice(c) for c in MODS[3:-3])
 def knob(p: Prog, d: int, c: str) -> None:
-    """Fd = control C in the prototype's units, with the frame word's fraction (LFOs, slides).
+    """Fd = control C in the prototype's units, with the frame word's fraction (LFOs, slides); VA4: a carrier's low byte
+    (VA4's value) masked off, and the envelopes' routes to C added (MODS: their sum x the knob's span).
     Clobbers R0, R1, R10, R12, I1."""
     _rid, slot, lo, top = VM.SLOTS[c]
     ld(p, 10, "k146")
     PP.half(p, d, 168 + 2 * slot, 10)
+    if c in X4.CARRIERS:                         # VA4: the low byte is one of VA4's values, not this knob's fraction
+        p.iconst(12, 0xFF00)
+        p.iop(d, d, "AND", 12)
     p.iconst(12, -8)
     p.float_(d, d, 12)
     clamp(p, d, float(lo), float(lo + top))
     if c in VM.BIPOLAR:
         kadd(p, d, -64.0)
-    if c in E2_KNOB:                             # 2026-12-18: ENV2, when C is its destination: m x the knob's span
+    if c in MOD_OF:                              # VA4: the routes to C (the table is cleared before any are added)
         b = -64.0 if c in VM.BIPOLAR else 0.0
+        ld(p, 12, f"mod{MOD_OF[c]}")
+        kmul(p, 12, float(top), 10)
+        p.fop(d, d, "+", 12)
+        clamp(p, d, lo + b, lo + top + b, 10)
 
-        def add():
-            ld(p, 12, "e2m")
-            kmul(p, 12, float(top), 10)
-            p.fop(d, d, "+", 12)
-            clamp(p, d, lo + b, lo + top + b, 10)
-        ld(p, 10, "e2d")
-        p.iconst(12, E2_KNOB[c])
-        p.if_(10, "EQ", 12, add, kind="i")
+
+def extra(p: Prog, d: int, name: str) -> None:
+    """Rd = VA4's value NAME (dnfw.va4.layout), its carrier's low byte: 0..255 as stored (D not R0, R1, R10, R12).
+    Clobbers R0, R1, R10, R12, I1"""
+    ld(p, 10, "k146")
+    PP.half(p, d, 168 + 2 * VM.SLOTS[X4.CARRIER_OF[name]][1], 10)
+    p.iconst(12, 0xFF)
+    p.iop(d, d, "AND", 12)
+
+
+def xf(p: Prog, d: int, name: str) -> None:
+    """Fd = VA4's value NAME as a number: a "bip" one -64..63 (64 its 0), any other as stored"""
+    extra(p, d, name)
+    p.iconst(12, 0)
+    p.float_(d, d, 12)
+    if X4.BY_NAME[name].kind == "bip":
+        kadd(p, d, -64.0)
+
+
+# 2026-12-20 (VA4): log2 on [1, 2) as x + x (x - 1) r(x), r a quartic (3e-6 at worst, exact at both ends)
+LOG2_C = (-0.4425071600370356, 0.275217390939756, -0.18073168284665148, 0.09444635227683908, -0.02520672286972229)
+
+
+def log2(p: Prog) -> None:
+    """F0 = log2(F0), F0 > 0 and normal. Clobbers R12..R15"""
+    def body():
+        p.lsh(13, 0, -23)                        # the biased exponent
+        p.iconst(12, 127)
+        p.iop(13, 13, "-", 12)
+        p.iconst(12, 0x7FFFFF)
+        p.iop(14, 0, "AND", 12)
+        p.iconst(12, 0x3F800000)
+        p.iop(14, 14, "OR", 12)                  # 1 .. 2
+        p.fconst(12, 1.0)
+        p.fop(14, 14, "-", 12)                   # x
+        p.iconst(12, 0)
+        p.float_(15, 13, 12)
+        p.fconst(0, LOG2_C[-1])
+        for c in LOG2_C[-2::-1]:
+            p.fop(0, 0, "*", 14)
+            kadd(p, 0, c)
+        p.fpass(13, 14)
+        kadd(p, 13, -1.0)
+        p.fop(0, 0, "*", 13)
+        p.fop(0, 0, "*", 14)
+        p.fop(0, 0, "+", 14)
+        p.fop(0, 0, "+", 15)
+    p.call("log2", body)
+
+
+def sin2pi(p: Prog) -> None:
+    """F0 = sin(2 pi F0), F0 0..1: folded into -1/4..1/4 of a cycle, its Taylor series to y^9. Clobbers R12..R14"""
+    kadd(p, 0, -0.5)                             # sin(2 pi (x + 1/2)) = -sin(2 pi x)
+    p.fconst(12, 0.25)
+    p.if_(0, "GT", 12, lambda: (p.fconst(13, 0.5), p.fop(0, 13, "-", 0)))
+    p.fconst(12, -0.25)
+    p.if_(0, "LT", 12, lambda: (p.fconst(13, -0.5), p.fop(0, 13, "-", 0)))
+    kmul(p, 0, -2.0 * math.pi)                   # (the sign: -sin y = sin -y)
+    p.fop(13, 0, "*", 0)
+    p.fconst(14, 1.0 / 362880.0)
+    for c in (-1.0 / 5040.0, 1.0 / 120.0, -1.0 / 6.0, 1.0):
+        p.fop(14, 14, "*", 13)
+        kadd(p, 14, c)
+    p.fop(0, 14, "*", 0)
+
+
+# 2026-12-20 (VA4, notes/VA4.md 0j): the A4's envelope times, one law for every stage: T(v) = A4_T0 v^A4_P seconds
+# (54: 1.0 s, 95: 3.8, 127: 7.6; fitted to the pack demos' attacks [Likely within ~30%]); 0 instant; DEC and REL 127
+# infinite (the A4 sysex reference). A block's part of a stage: BDT / T(v) = 2^(log2(BDT / A4_T0) - A4_P log2 v)
+A4_T0, A4_P = 1.1e-4, 2.29
+LOG2_100 = math.log2(100.0)
+
+
+def a4_step(p: Prog) -> None:
+    """F0 = BDT / T(F4), F4 the time knob 0..127 (held to 0.01..127: 0 is a step past any stage). Clobbers F4, R12..R15"""
+    clamp(p, 4, 0.01, 127.0)
+    p.fpass(0, 4)
+    log2(p)
+    kmul(p, 0, -A4_P)
+    kadd(p, 0, math.log2(BDT / A4_T0))
+    exp2(p)
 
 
 def thresholds(c: str) -> list[int]:
@@ -350,22 +460,12 @@ def note_on(p: Prog) -> None:
     p.ifz(9, "EQ", lambda: st(p, "cur", 4))
 
     p.iconst(0, 1)
-
-    def e2_new():                                # 2026-12-18: a new note's ENV2 rises from 0; a legato one leaves it
-        p.fconst(5, 0.0)                         # alone, so it keeps falling (va-env2: a legato line never decayed)
-        st(p, "e2v", 5)
-        st(p, "e2st", 0)                         # (R0 = 1: rising)
-    p.ifz(8, "EQ", e2_new)                       # (R8: the gate before this note)
     st(p, "gate", 0)
-    st(p, "stage", 0)
     p.fconst(0, 0.0)
-    st(p, "ea", 0)
     st(p, "nft", 0)
-    ld(p, 0, "ev")
-    st(p, "ev0", 0)
-    fltr(p, 4, FL_RST)                           # 2026-12-19: RSET on: this trig's attack from 0 ("ea", 0 above: DEL's clock)
-    p.fconst(5, 0.0)
-    p.if_(4, "GT", 5, lambda: st(p, "ev", 5))
+    st(p, "vph", 0)                              # VA4: the vibrato's phase starts again
+    env_trig(p, ENVF)                            # VA4: every trig starts both envelopes (an odd shape from 0)
+    env_trig(p, ENV2)
     knob(p, 4, "BND")
     kmul(p, 4, 24.0 / 64.0)
     st(p, "bend", 4)
@@ -463,14 +563,13 @@ def pitch(p: Prog, n: int) -> None:
     kmul(p, 4, 1.0 / 64.0)
     p.fop(2, 2, "+", 4)
 
-    def e2pit():                                 # ENV2 on PIT or PIT<n>: +- E2_PIT semitones
-        ld(p, 4, "e2m")
-        kmul(p, 4, E2_PIT)
-        p.fop(2, 2, "+", 4)
-    ld(p, 10, "e2d")
-    p.ifz(10, "EQ", e2pit)
-    p.iconst(12, n)
-    p.if_(10, "EQ", 12, e2pit, kind="i")
+    ld(p, 4, "mod0")                             # VA4: the routes to PIT and PIT<n>: +- E2_PIT semitones; the vibrato
+    ld(p, 5, f"mod{n}")
+    p.fop(4, 4, "+", 5)
+    kmul(p, 4, E2_PIT)
+    p.fop(2, 2, "+", 4)
+    ld(p, 4, "vib")
+    p.fop(2, 2, "+", 4)
     ld(p, 4, "bend")                             # with sync only the synced one bends
     p.iconst(12, n)
     p.if_(11, "EQ", 12, lambda: p.fconst(4, 0.0), kind="i")
@@ -545,6 +644,54 @@ def pitch(p: Prog, n: int) -> None:
     st(p, f"sub{n}", 8)
 
 
+def vibrato(p: Prog) -> None:
+    """VA4: vib = the vibrato in semitones, both oscillators': a block-rate sine at 0.1 x 2^(SPD / 16) Hz, VIB / 127 x 2
+    semitones deep [Guessing both], its phase from 0 at each note. FAD (the A4 manual: above 0 fades it out, below 0 in)
+    over T(|FAD|), the envelopes' law [Guessing], from the note's trig (nft)"""
+    p.fconst(0, 0.0)
+    st(p, "vib", 0)
+
+    def on():
+        p.iconst(12, 0)
+        p.float_(4, 8, 12)
+        kmul(p, 4, 2.0 / 127.0)
+        st(p, "vib", 4)
+        xf(p, 4, "VIB SPD")
+        kmul(p, 4, 1.0 / 16.0)
+        kadd(p, 4, math.log2(0.1 * BDT))
+        p.fpass(0, 4)
+        exp2(p)
+        ld(p, 5, "vph")
+        p.fop(5, 5, "+", 0)
+        frac1(p, 5)
+        st(p, "vph", 5)
+        p.fpass(0, 5)
+        sin2pi(p)
+        ld(p, 4, "vib")
+        p.fop(4, 4, "*", 0)
+        st(p, "vib", 4)
+        xf(p, 4, "VIB FAD")
+
+        def fade():
+            st(p, "ex", 4)
+            fabs(p, 4, 5)
+            a4_step(p)
+            ld(p, 5, "nft")
+            p.fop(5, 5, "*", 0)
+            kmul(p, 5, 1.0 / BDT)
+            clamp(p, 5, 0.0, 1.0)
+            ld(p, 4, "ex")
+            p.fconst(12, 0.0)
+            p.if_(4, "GT", 12, lambda: (p.fconst(6, 1.0), p.fop(5, 6, "-", 5)))
+            ld(p, 4, "vib")
+            p.fop(4, 4, "*", 5)
+            st(p, "vib", 4)
+        p.fconst(12, 0.0)
+        p.if_(4, "NE", 12, fade)
+    extra(p, 8, "VIB DEP")
+    p.ifz(8, "GT", on)
+
+
 def _speed(p: Prog, c: str, lo: float, hi: float) -> None:
     """F0 = control C's speed (ktime lo..hi hertz) x a block"""
     knob(p, 4, c)
@@ -569,6 +716,7 @@ def controls(p: Prog) -> None:
     p.fconst(12, 0.0)
     p.if_(4, "NE", 12, lambda: drift(p))
     slide(p)
+    vibrato(p)
     choice(p, 11, "SMD")
     assert VM.CHOICES["SMD"] == ("OFF", "2>1", "1>2", "METAL")
     st(p, "hold", 11)
@@ -661,6 +809,7 @@ def controls(p: Prog) -> None:
     st(p, "dout", 6)
     levels(p)
     cutoff(p)
+    filter2_controls(p)
 
 
 def levels(p: Prog) -> None:
@@ -795,12 +944,7 @@ def noise_controls(p: Prog) -> None:
 
 
 def cutoff(p: Prog) -> None:
-    """the ladder's envelope, its cutoff and vasynth.ladder.coeffs"""
-    if USE_DN2_FENV:
-        envelope(p)                              # (the DN2's: its own stage, every block)
-    else:
-        ld(p, 8, "stage")
-        p.ifz(8, "NE", lambda: envelope(p))
+    """the ladder's cutoff (ENVF's level ev moved on before) and vasynth.ladder.coeffs"""
     knob(p, 4, "FRQ")
     kmul(p, 4, math.log2(1000.0) / 127.0)
     kadd(p, 4, math.log2(20.0))
@@ -895,9 +1039,22 @@ def cutoff(p: Prog) -> None:
         p.fop(6, 6, "*", 5)
     p.if_(8, "EQ", 12, fdb, kind="i")
     stp(p, "kf", 6)
-    # G = tan(pi f / FS) up to 0.45 FS (x 1.41): tan's [5/4] Pade at the half angle (at most 0.71), then 2 t / (1 - t^2)
     ld(p, 2, "f")
-    kmul(p, 2, 0.5 * math.pi / FS)
+    tanpi(p, FS)                                 # G
+    ld(p, 3, "g")
+    p.fconst(12, 0.0)
+    p.if_(3, "EQ", 12, lambda: p.fpass(3, 2))
+    st(p, "g", 2)                                # where this block's ramp ends
+    p.fop(2, 2, "-", 3)
+    kmul(p, 2, 1.0 / NB)
+    stp(p, "dG", 2)
+    stp(p, "G", 3)
+
+
+def tanpi(p: Prog, fs: float) -> None:
+    """F2 = tan(pi F2 / FS) up to 0.45 FS (x 1.41): tan's [5/4] Pade at the half angle (at most 0.71), then 2 t / (1 - t^2).
+    Clobbers F4, F7..F10, R12"""
+    kmul(p, 2, 0.5 * math.pi / fs)
     p.fop(4, 2, "*", 2)
     p.fpass(7, 4)
     kadd(p, 7, -105.0)
@@ -916,15 +1073,7 @@ def cutoff(p: Prog) -> None:
     p.fop(7, 7, "-", 4)
     recip(p, 9, 7, 10)
     p.fop(2, 2, "+", 2)
-    p.fop(2, 2, "*", 9)                          # G
-    ld(p, 3, "g")
-    p.fconst(12, 0.0)
-    p.if_(3, "EQ", 12, lambda: p.fpass(3, 2))
-    st(p, "g", 2)                                # where this block's ramp ends
-    p.fop(2, 2, "-", 3)
-    kmul(p, 2, 1.0 / NB)
-    stp(p, "dG", 2)
-    stp(p, "G", 3)
+    p.fop(2, 2, "*", 9)
 
 
 def _rate(p: Prog, c: str, lo: float, hi: float) -> None:
@@ -936,12 +1085,14 @@ def _rate(p: Prog, c: str, lo: float, hi: float) -> None:
     exp2(p)
 
 
-# 2026-12-15 (Eugene: "lets try having ladder use fltr envelope"): the ladder follows the DN2 FLTR page's envelope (its
-# ATK DEC SUS REL, frame slots 71..74), as the A4's ENVF moves both its filters; DEP stays the ladder's amount. Our own
-# ATK DEC SHP are no longer read (3 slots for later). vasynth.env.FltrEnv, its closed forms (stock's AMP law, measured)
+# 2026-12-15: the ladder follows ENVF on the DN2's FLTR page records (ATK DEC SUS REL, frame slots 71..74), as the A4's
+# ENVF moves both its filters; DEP stays the ladder's amount. VA4 (2026-12-20): ENVF is our own A4 envelope on them
 FL_ATK, FL_DEC, FL_SUS, FL_REL = 71, 72, 73, 74
-FL_DEL, FL_RST = 70, 75                         # 2026-12-19: the FLTR page's DEL and RSET
-from .machines import TAU_Q, TAU_KNEE, TAU_SLOPE, TAU_AT_KNEE, ATK_A, ATK_B, FALL_UNDER   # noqa: E402 (the times' laws)
+# filter 2's records (dnfw.va4.layout F2_SLOTS): TYPE the A4's 0..6 as stored (more is PK), FREQ RESO 0..127, DEP 64 = 0,
+# TRK unipolar (the A4's KEYT: 32 a semitone a note; its record runs 0..100)
+F2_TYPE, F2_FREQ, F2_RESO, F2_DEP, F2_TRK = (X4.F2_SLOTS[k] for k in ("TYPE", "FREQ", "RESO", "DEP", "TRK"))
+F2_KMIN = 0.05                                   # filter 2's 1/Q at RES 127 (2 at RES 0, exponential between) [Guessing]
+F2_TOP = 0.45 * RATE
 
 
 def fltr(p: Prog, d: int, slot: int) -> None:
@@ -953,187 +1104,315 @@ def fltr(p: Prog, d: int, slot: int) -> None:
     clamp(p, d, 0.0, 127.0)
 
 
-def _under(p: Prog) -> None:
-    """F5 = (F5 + FALL_UNDER) F0 - FALL_UNDER, stopped at 0 (2026-12-18: the DN2's FLTR fall, aimed below 0). Clobbers R12, F6"""
-    kadd(p, 5, FALL_UNDER)
-    p.fop(5, 5, "*", 0)
-    kadd(p, 5, -FALL_UNDER)
-    p.fconst(6, 0.0)
-    p.fop(5, 5, "MAX", 6)
+# -- VA4's envelopes (dnfw.va4.proto.env.A4Env) -----------------------------------------------------------------------
+# The A4 manual 14.3's 12 shapes: rise linear (0..3), exponential (4..7: (v + 1/99) 100^s - 1/99, quicker and quicker) or
+# full (8..11: 1 at once, held for ATK's time); fall (decay to SUS, release to 0) linear for shape / 2 even, exponential
+# (100^-s a block: within 1% after T) for odd; an odd shape starts again from 0 at a trig. A linear stage runs the whole
+# 0..1 in T. LEN > 0: let go T(LEN) after the trig, the note's end ignored [Guessing: the manual counts LEN in steps].
+# Every trig starts both envelopes (legato too). The exponential attack's curve and the 1% are [Guessing].
+ENVF = dict(v="ev", st="stage", a="ea", lt="elt", shp="ENVF SHP", len="ENVF LEN")
+ENV2 = dict(v="e2v", st="e2st", a="e2a", lt="e2lt", shp="ENV2 SHP", len="ENV2 LEN")
 
 
-def _fall(p: Prog, slot: int) -> None:
-    """F0 = a block's factor exp(-BDT / tau) for the FLTR control in SLOT (vasynth.env.fltr_tau)"""
-    fltr(p, 4, slot)
-    _fall_f4(p)
+def env_trig(p: Prog, E: dict) -> None:
+    """a trig: the envelope E to its attack (an odd shape from 0). Clobbers R0, R1, R8, R10, R12, F5, I1"""
+    extra(p, 8, E["shp"])
+    p.iconst(12, 11)
+    p.iop(8, 8, "MIN", 12)
+    p.iconst(12, 1)
+    p.iop(8, 8, "AND", 12)
+    p.ifz(8, "NE", lambda: (p.fconst(5, 0.0), st(p, E["v"], 5)))
+    p.iconst(0, 1)
+    st(p, E["st"], 0)
+    p.fconst(0, 0.0)
+    st(p, E["a"], 0)
+    st(p, E["lt"], 0)
 
 
-def _fall_f4(p: Prog) -> None:
-    """F0 = a block's factor exp(-BDT / tau) for the time knob (0..127) in F4. Clobbers R12"""
-    p.fconst(12, TAU_KNEE)
-
-    def low():
-        p.fconst(0, TAU_Q[2])
-        p.fop(0, 0, "*", 4)
-        kadd(p, 0, TAU_Q[1])
-        p.fop(0, 0, "*", 4)
-        kadd(p, 0, TAU_Q[0])
-
-    def high():
-        p.fpass(0, 4)
-        kadd(p, 0, -TAU_KNEE)
-        kmul(p, 0, TAU_SLOPE)
-        kadd(p, 0, TAU_AT_KNEE)
-    p.if_(4, "LE", 12, low, high)
-    kmul(p, 0, -1.0)
-    exp2(p)                                      # 1 / tau
-    kmul(p, 0, -BDT * LOG2E)
-    exp2(p)
+def env_off(p: Prog, E: dict) -> None:
+    """the note's end: E lets go (from its attack or decay), unless its LEN is set"""
+    def release():
+        ld(p, 9, E["st"])
+        p.iconst(12, 3)
+        p.if_(9, "LT", 12, lambda: p.ifz(9, "NE", lambda: (p.iconst(0, 3), st(p, E["st"], 0))), kind="i")
+    extra(p, 8, E["len"])
+    p.ifz(8, "EQ", release)
 
 
-# 2026-12-19: the DN2's own FLTR envelope (its firmware, notes/VA-ON-T18.md): stock code keeps one 0x30-byte record a
-# track at DM 0x2502a0 + 0x30 t, its word 6 minus the level (-1 full), every track's, ours too. The ladder reads it, so it
-# follows the FLTR page exactly (DEL, RSET, the trig, the attack's line, decay to SUS, release); DEP stays ours.
-# The three tables its knobs index (vasynth.env.Dn2Env), for ENV2: attack, decay / release, delay
-DN2_FENV, DN2_FENV_STRIDE, DN2_FENV_V = 0x2502A0, 0x30, 6
-DN2_ATTACK, DN2_FALL, DN2_DELAY = 0x26AD80, 0x26AF80, 0x26B180
-USE_DN2_FENV = True                              # False: envelope_own (our copy of it)
+def env_advance(p: Prog, E: dict, atk, dec, sus, rel) -> None:
+    """E a block on (env.A4Env.advance). ATK DEC REL put their time knob (0..127) in F4, SUS its level (0..1); each may
+    clobber R0, R1, R10, R12, I1. Clobbers R0..R9, R12..R15"""
+    def stage(n):
+        ld(p, 9, E["st"])
+        p.iconst(12, n)
 
+    def to(n):
+        p.iconst(0, n)
+        st(p, E["st"], 0)
 
-def envelope(p: Prog) -> None:
-    """ev = the DN2's FLTR envelope's level on this track (vasynth.env.Dn2Env). Clobbers R0, R12, R13, I1"""
-    if not USE_DN2_FENV:
-        envelope_own(p)
-        return
-    ld(p, 9, "t")
-    p.lsh(12, 9, 5)
-    p.lsh(13, 9, 4)
-    p.iop(12, 12, "+", 13)                       # 48 t
-    p.iconst(13, DN2_FENV + 4 * DN2_FENV_V)
-    p.iop(0, 12, "+", 13)
-    p.seti(1, 0)
-    p.ldi(5, 0, 1)
-    kmul(p, 5, -1.0)
-    st(p, "ev", 5)
+    def timed():                                 # LEN: let go once its time has run
+        ld(p, 9, E["st"])
+        p.iconst(12, 3)
 
-
-def dn2_table(p: Prog, d: int, base: int, x: int) -> None:
-    """Fd = the DN2 table at BASE's entry for the knob in Fx (0..127, to the nearest). Clobbers Fx, R0, R12, I1"""
-    clamp(p, x, 0.0, 127.0)
-    kadd(p, x, 0.5)
-    p.trunc(0, x)
-    p.lsh(0, 0, 2)
-    p.iconst(12, base)
-    p.iop(0, 12, "+", 0)
-    p.seti(1, 0)
-    p.ldi(d, 0, 1)
-
-
-def envelope_own(p: Prog) -> None:
-    """(kept to switch back: our own copy, before 2026-12-19) vasynth.env.FltrEnv.advance: stage 1 rises (a line) to 1, 2 falls to SUS, 3 (let go) falls to 0"""
-    def rise():
-        fltr(p, 4, FL_DEL)                       # 2026-12-19: DEL (its law: the attack's [Guessing]): the attack waits
-        p.fconst(5, ATK_B)
-        p.fop(5, 5, "*", 4)
-        kadd(p, 5, ATK_A)
-        p.fop(5, 5, "*", 4)
-        p.fop(5, 5, "*", 4)
-        ld(p, 6, "ea")
-
-        def waiting():
-            kadd(p, 6, BDT)
-            st(p, "ea", 6)
-        p.if_(6, "LT", 5, waiting, attack)
+        def run():
+            a4_step(p)
+            ld(p, 5, E["lt"])
+            p.fop(5, 5, "+", 0)
+            st(p, E["lt"], 5)
+            p.fconst(12, 1.0)
+            p.if_(5, "GE", 12, lambda: to(3))
+        p.if_(9, "NE", 12, run, kind="i")
 
     def attack():
-        fltr(p, 4, FL_ATK)
-        p.fconst(5, ATK_B)
-        p.fop(5, 5, "*", 4)
-        kadd(p, 5, ATK_A)
-        p.fop(5, 5, "*", 4)
-        p.fop(5, 5, "*", 4)                      # the attack's time
-        p.fconst(12, BDT)
+        atk()
+        a4_step(p)                               # F0: this block's part of it
+        ld(p, 8, "es")
 
         def top():
-            p.iconst(0, 2)
-            st(p, "stage", 0)
+            to(2)
             p.fconst(0, 1.0)
-            st(p, "ev", 0)
+            st(p, E["v"], 0)
 
-        def going():
-            recip(p, 6, 5, 7)
-            kmul(p, 6, BDT)
-            ld(p, 4, "ev")
-            p.fop(4, 4, "+", 6)
+        def rose():
             p.fconst(12, 1.0)
-            p.if_(4, "GE", 12, top, lambda: st(p, "ev", 4))
-        p.if_(5, "LE", 12, top, going)
+            p.if_(5, "GE", 12, top, lambda: st(p, E["v"], 5))
 
-    def hold():                                  # 2026-12-18: toward SUS - FALL_UNDER (1 - SUS), stopped at SUS
-        fltr(p, 4, FL_SUS)
-        kmul(p, 4, 1.0 / 127.0)
-        p.fpass(6, 4)
-        _fall(p, FL_DEC)                         # (F0; F6 kept)
-        p.fpass(7, 6)
-        kmul(p, 7, 1.0 + FALL_UNDER)
-        kadd(p, 7, -FALL_UNDER)                  # the target
-        ld(p, 5, "ev")
-        p.fop(5, 5, "-", 7)
-        p.fop(5, 5, "*", 0)
-        p.fop(5, 5, "+", 7)
-        p.fop(5, 5, "MAX", 6)
-        st(p, "ev", 5)
+        def lin():
+            ld(p, 5, E["v"])
+            p.fop(5, 5, "+", 0)
+            rose()
 
-    def release():                               # toward -FALL_UNDER, stopped at 0
-        _fall(p, FL_REL)
-        ld(p, 5, "ev")
-        _under(p)
-        st(p, "ev", 5)
-    ld(p, 8, "stage")
-    p.iconst(12, 2)
-    p.if_(8, "LT", 12, rise, lambda: p.if_(8, "EQ", 12, hold, release, kind="i"), kind="i")
+        def expo():
+            kmul(p, 0, LOG2_100)
+            exp2(p)
+            ld(p, 5, E["v"])
+            kadd(p, 5, 1.0 / 99.0)
+            p.fop(5, 5, "*", 0)
+            kadd(p, 5, -1.0 / 99.0)
+            rose()
+
+        def full():
+            p.fconst(5, 1.0)
+            st(p, E["v"], 5)
+            ld(p, 6, E["a"])
+            p.fop(6, 6, "+", 0)
+            st(p, E["a"], 6)
+            p.fconst(12, 1.0)
+            p.if_(6, "GE", 12, lambda: to(2))
+        p.iconst(12, 8)
+        p.if_(8, "GE", 12, full, lambda: (p.iconst(12, 4), p.if_(8, "GE", 12, expo, lin, kind="i")), kind="i")
+
+    def step_or_still(knob_):
+        """F0 = the falling stage's part a block, 0 at 127 (infinite); kept in ex"""
+        knob_()
+        p.fconst(12, 127.0)
+        p.if_(4, "GE", 12, lambda: p.fconst(0, 0.0), lambda: a4_step(p))
+        st(p, "ex", 0)
+
+    def falls(exp_, lin_):
+        ld(p, 8, "ef")
+        p.ifz(8, "NE", exp_, lin_)
+
+    def decay():
+        step_or_still(dec)
+        sus()
+        st(p, "ey", 4)
+
+        def exp_():
+            ld(p, 0, "ex")
+            kmul(p, 0, -LOG2_100)
+            exp2(p)
+            ld(p, 4, "ey")
+            ld(p, 5, E["v"])
+            p.fop(5, 5, "-", 4)
+            p.fop(5, 5, "*", 0)
+            p.fop(5, 5, "+", 4)
+            st(p, E["v"], 5)
+
+        def lin_():
+            ld(p, 0, "ex")
+            ld(p, 4, "ey")
+            ld(p, 5, E["v"])
+            p.fop(5, 5, "-", 0)
+            p.fop(5, 5, "MAX", 4)
+            st(p, E["v"], 5)
+        falls(exp_, lin_)
+
+    def release():
+        step_or_still(rel)
+
+        def exp_():
+            kmul(p, 0, -LOG2_100)
+            exp2(p)
+            ld(p, 5, E["v"])
+            p.fop(5, 5, "*", 0)
+            st(p, E["v"], 5)
+
+        def lin_():
+            ld(p, 5, E["v"])
+            p.fop(5, 5, "-", 0)
+            p.fconst(4, 0.0)
+            p.fop(5, 5, "MAX", 4)
+            st(p, E["v"], 5)
+        falls(exp_, lin_)
+
+    def live():
+        extra(p, 8, E["shp"])
+        p.iconst(12, 11)
+        p.iop(8, 8, "MIN", 12)
+        st(p, "es", 8)
+        p.lsh(9, 8, -1)
+        p.iconst(12, 1)
+        p.iop(9, 9, "AND", 12)
+        st(p, "ef", 9)
+        xf(p, 4, E["len"])
+        p.fconst(12, 0.0)
+        p.if_(4, "GT", 12, timed)
+        stage(1)
+        p.if_(9, "EQ", 12, attack, lambda: (p.iconst(12, 2), p.if_(9, "EQ", 12, decay, release, kind="i")), kind="i")
+    ld(p, 9, E["st"])
+    p.ifz(9, "NE", live)
 
 
-def env2(p: Prog) -> None:
-    """2026-12-19, ENV2 on the DN2's FLTR law and tables (vasynth.env.Dn2Env, SUS 0, never let go; it rises from its
-    trig's block): stage 1 rises by the attack table's step (ATK2 x 1.27) to 1, then falls by DEC2's factor to 0; then
-    e2m = its value x DEP / 64 and e2d its destination (DST2's index)"""
-    def rise():
-        knob(p, 4, "ATK2")
-        kmul(p, 4, 127.0 / 100.0)
-        dn2_table(p, 6, DN2_ATTACK, 4)           # -1/N
-        ld(p, 4, "e2v")
-        p.fop(4, 4, "-", 6)
-        p.fconst(12, 1.0)
+def envelopes(p: Prog) -> None:
+    """ENV2 and ENVF a block on (after the note's trig or end)"""
+    env_advance(p, ENV2, lambda: (knob(p, 4, "ATK2"), kmul(p, 4, 127.0 / 100.0)), lambda: knob(p, 4, "DEC2"),
+                lambda: (xf(p, 4, "ENV2 SUS"), kmul(p, 4, 1.0 / 127.0)), lambda: xf(p, 4, "ENV2 REL"))
+    env_advance(p, ENVF, lambda: fltr(p, 4, FL_ATK), lambda: fltr(p, 4, FL_DEC),
+                lambda: (fltr(p, 4, FL_SUS), kmul(p, 4, 1.0 / 127.0)), lambda: fltr(p, 4, FL_REL))
 
-        def top():
-            p.iconst(0, 2)
-            st(p, "e2st", 0)
-            p.fconst(0, 1.0)
-            st(p, "e2v", 0)
-        p.if_(4, "GE", 12, top, lambda: st(p, "e2v", 4))
 
-    def fall():
-        knob(p, 4, "DEC2")
-        dn2_table(p, 6, DN2_FALL, 4)             # -c
-        ld(p, 5, "e2v")
-        p.fop(5, 5, "*", 6)
-        kmul(p, 5, -1.0)
-        st(p, "e2v", 5)
-    ld(p, 8, "e2st")                             # 0 idle (no note yet), 1 rising (note_on sets it), 2 falling
-    p.iconst(12, 1)
+def a4dest(p: Prog) -> None:
+    """R8 = the routes' table's index (MOD_OF) of the A4 destination number in R8 (layout.DEST), -1 for any other (NONE
+    among them). A search in the sorted numbers. Clobbers R12"""
+    keys = sorted((n, MOD_OF[name]) for n, name in X4.DEST.items())
 
-    def not_rising():
-        p.iconst(12, 2)
-        p.if_(8, "EQ", 12, fall, kind="i")
-    p.if_(8, "EQ", 12, rise, not_rising, kind="i")
-    knob(p, 4, "DEP2")
-    kmul(p, 4, 1.0 / 64.0)
-    ld(p, 5, "e2v")
+    def tree(ks):
+        if len(ks) == 1:
+            p.iconst(12, ks[0][0])
+            p.if_(8, "EQ", 12, lambda: p.iconst(8, ks[0][1]), lambda: p.iconst(8, -1), kind="i")
+            return
+        m = len(ks) // 2
+        p.iconst(12, ks[m][0])
+        p.if_(8, "LT", 12, lambda: tree(ks[:m]), lambda: tree(ks[m:]), kind="i")
+    p.call("a4dest", lambda: tree(keys))
+
+
+def routes(p: Prog, L: Layout) -> None:
+    """the four envelope routes into the table (cleared before the note): ENVF A and B, ENV2 A (DST2, the VA's list) and B,
+    each the envelope x DEP / 64 on its destination"""
+    def add():                                   # table[R8] += F4, if R8 >= 0
+        def go():
+            p.lsh(8, 8, 2)
+            p.iconst(12, L.scratch + 4 * W["mod0"])
+            p.iop(0, 12, "+", 8)
+            p.seti(1, 0)
+            p.ldi(5, 0, 1)
+            p.fop(5, 5, "+", 4)
+            p.sti(0, 1, 5)
+        p.ifz(8, "GE", go)
+    for env, dep, dst in (("ev", "ENVF DEP A", "ENVF DST A"), ("ev", "ENVF DEP B", "ENVF DST B"),
+                          ("e2v", "DEP2", None), ("e2v", "ENV2 DEP B", "ENV2 DST B")):
+        if dst:
+            xf(p, 4, dep)
+        else:
+            knob(p, 4, dep)
+        kmul(p, 4, 1.0 / 64.0)
+        ld(p, 5, env)
+        p.fop(4, 4, "*", 5)
+        st(p, "ex", 4)
+        if dst:
+            extra(p, 8, dst)
+            a4dest(p)
+        else:
+            choice(p, 8, "DST2")                 # (DST2's options are MODS' first)
+        ld(p, 4, "ex")
+        add()
+
+
+def filter2_controls(p: Prog) -> None:
+    """filter 2's block (proto.voice.f2_coeffs): a1..a3 ramped from the last block's, m0..m2 for its type, into the lane's
+    words. The ENVF level (ev) and the note (cur) as the ladder has them"""
+    ld(p, 10, "k146")
+    PP.half(p, 8, 168 + 2 * F2_TYPE, 10)
+    p.lsh(8, 8, -8)
+    p.iconst(12, 6)
+    p.iop(8, 8, "MIN", 12)
+    st(p, "ft", 8)
+
+    def moved(d, slot, mod, lo, hi, b=0.0):
+        fltr(p, d, slot)
+        if b:
+            kadd(p, d, b)
+        ld(p, 12, f"mod{MOD_OF[mod]}")
+        kmul(p, 12, 127.0, 10)
+        p.fop(d, d, "+", 12)
+        clamp(p, d, lo, hi, 10)
+    moved(4, F2_FREQ, "F2FRQ", 0.0, 127.0)
+    kmul(p, 4, math.log2(1000.0) / 127.0)
+    kadd(p, 4, math.log2(20.0))
+    st(p, "ex", 4)
+    fltr(p, 4, F2_TRK)
+    kmul(p, 4, 1.0 / (32.0 * 12.0))
+    ld(p, 5, "cur")
+    kadd(p, 5, -48.0)
     p.fop(4, 4, "*", 5)
-    st(p, "e2m", 4)
-    choice(p, 8, "DST2")
-    st(p, "e2d", 8)
+    ld(p, 5, "ex")
+    p.fop(4, 4, "+", 5)
+    st(p, "ex", 4)
+    moved(4, F2_DEP, "F2DEP", -64.0, 63.0, -64.0)
+    kmul(p, 4, 8.0 / 64.0)
+    ld(p, 5, "ev")
+    p.fop(4, 4, "*", 5)
+    ld(p, 0, "ex")
+    p.fop(0, 0, "+", 4)
+    clamp(p, 0, 3.0, math.log2(F2_TOP))
+    exp2(p)
+    p.fpass(2, 0)
+    tanpi(p, RATE)
+    st(p, "ey", 2)                               # g
+    moved(4, F2_RESO, "F2RES", 0.0, 127.0)
+    kmul(p, 4, -math.log2(2.0 / F2_KMIN) / 127.0)
+    kadd(p, 4, 1.0)
+    p.fpass(0, 4)
+    exp2(p)                                      # k
+    ld(p, 8, "ft")
+    p.iconst(12, 6)
+    p.if_(8, "EQ", 12, lambda: kmul(p, 0, 0.5), kind="i")   # PK: k halved (flat at RES 0)
+    st(p, "ex", 0)
+    ld(p, 2, "ey")
+    p.fop(3, 2, "+", 0)
+    p.fop(3, 3, "*", 2)
+    kadd(p, 3, 1.0)
+    recip(p, 4, 3, 5)                            # a1
+    p.fop(5, 4, "*", 2)                          # a2
+    p.fop(6, 5, "*", 2)                          # a3
+    for q, r, a, dn in (("q1", 4, "fa1", "fd1"), ("q2", 5, "fa2", "fd2"), ("q3", 6, "fa3", "fd3")):
+        ld(p, 7, q)                              # where the last block's ramp ended (0: none yet)
+        p.fconst(12, 0.0)
+        p.if_(7, "EQ", 12, lambda r=r: p.fpass(7, r))
+        st(p, q, r)
+        stp(p, a, 7)
+        p.fop(r, r, "-", 7)
+        kmul(p, r, 1.0 / BLOCK)
+        stp(p, dn, r)
+    ld(p, 0, "ex")
+    p.fconst(1, 1.0)
+    p.fop(1, 1, "-", 0)                          # 1 - k
+    neg(p, 2, 0)                                 # -k
+    one, zero, mone = 3, 6, 7
+    p.fconst(one, 1.0)
+    p.fconst(zero, 0.0)
+    p.fconst(mone, -1.0)
+    ms = [(zero, zero, one), (zero, one, one), (zero, one, zero), (one, 1, mone), (one, 2, mone), (one, 2, zero),
+          (one, 1, zero)]                        # LP2 LP1 BP HP1 HP2 BS PK: out = m0 x + m1 bp + m2 lp
+    ld(p, 8, "ft")
+    for k, m in enumerate(ms):
+        def put(m=m):
+            for n, r in zip(("fm0", "fm1", "fm2"), m):
+                stp(p, n, r)
+        p.iconst(12, k)
+        p.if_(8, "EQ", 12, put, kind="i")
 
 
 # -- the audio --------------------------------------------------------------------------------
@@ -1770,8 +2049,33 @@ def halfband() -> K.Body:
     return b
 
 
+def filter2() -> K.Body:
+    """VA4: filter 2 (proto.voice.filter2), a TPT state-variable filter at 48 kHz on a sample of the buffer in place: a1..a3
+    ramped a sample on, v3 = x - z2, bp = a1 z1 + a2 v3, lp = z2 + a2 z1 + a3 v3, out = m0 x + m1 bp + m2 lp. One body for
+    all seven types (m0..m2 pick it), so a lane's type never changes the other's"""
+    b = K.Body("filter2")
+
+    def w(n):
+        return b.ld("w", n)
+    a = []
+    for j in (1, 2, 3):
+        v = b.add(w(f"fa{j}"), w(f"fd{j}"))
+        b.st("w", f"fa{j}", v)
+        a.append(v)
+    x = b.ld("x", 0)
+    s1, s2 = w("z1"), w("z2")
+    v3 = b.sub(x, s2)
+    v1 = b.add(b.mul(a[0], s1), b.mul(a[1], v3))
+    v2 = b.add(b.add(s2, b.mul(a[1], s1)), b.mul(a[2], v3))
+    b.st("w", "z1", b.sub(b.add(v1, v1), s1))
+    b.st("w", "z2", b.sub(b.add(v2, v2), s2))
+    o = b.add(b.add(b.mul(w("fm0"), x), b.mul(w("fm1"), v1)), b.mul(w("fm2"), v2))
+    b.st("x", ("post", "M4", STEPS["M4"]), o)
+    return b
+
+
 BODIES = {"mix": mix, "mix_am": lambda: mix(True), "ladder": ladder, "ladder_dr": lambda: ladder(True), "drive": drive,
-          "halfband": halfband}
+          "halfband": halfband, "filter2": filter2}
 
 
 @functools.lru_cache(None)
@@ -1911,6 +2215,11 @@ def pair(p: Prog, L: Layout) -> None:
     p.seti(1, 0, "the far taps")
     p.seti(2, 0, "the outputs")
     packed_loop(p, "halfband", BLOCK, {"c": 4, "f": 1, "o": 2, "h": 3}, {f"h{j}": HB[j] * OUT for j in range(HB_PINNED)})
+    p.iconst(0, L.scratch + F2_AT)               # VA4: filter 2 on the 48 kHz outputs, in place
+    p.seti(3, 0, "I3: filter 2's words")
+    p.iconst(0, L.buf)
+    p.seti(4, 0)
+    packed_loop(p, "filter2", BLOCK, {"w": 3, "x": 4}, {}, FOFF)
     _simd_regs(p, L, False)
 
 
@@ -1923,6 +2232,7 @@ def prep(p: Prog, L: Layout) -> None:
     p.st(L.scratch + 4 * W["sbase"], 12)
     PP.t146(p, 10, 9)
     p.st(L.scratch + 4 * W["k146"], 10)
+    stock_filter_off(p)
     p.iconst(1, 1)
     PP._shift_by(p, 1, 9)
     p.ld(0, PP.TRIG_WORD + 4)                    # the frame's +36, a bit a voice: note off
@@ -1957,16 +2267,13 @@ def prep(p: Prog, L: Layout) -> None:
     p.ldi(4, 0, 1)
     p.iconst(12, PP.MNM_QUIET_BLOCKS)
     p.if_(4, "GE", 12, lambda: p.ifz(0, "EQ", lambda: p.iconst(2, 1)), kind="i")
-    if USE_DN2_FENV:                             # 2026-12-19 (Eugene, va-batch2: DEL 40+ often silent): never while the
-        p.lsh(12, 9, 5)                          # DN2's FLTR envelope waits (DEL) or rises: the ladder is shut, the
-        p.lsh(13, 9, 4)                          # voice quiet, and it would rest before its filter opened
-        p.iop(12, 12, "+", 13)
-        p.iconst(13, DN2_FENV)
-        p.iop(12, 13, "+", 12)
-        p.seti(1, 12)
-        p.ldi(4, 0, 1)                           # its stage: 3 waiting, 2 rising, 1 decay / sustain, 0 release
-        p.iconst(12, 2)
-        p.if_(4, "GE", 12, lambda: p.iconst(2, 0), kind="i")
+    # 2026-12-19 (Eugene, va-batch2: DEL 40+ often silent): never while ENVF rises: the ladder may be shut, the voice
+    # quiet, and it would rest before its filter opened. VA4: our ENVF's stage (1 attack), from the slot's state
+    p.ld(12, L.scratch + 4 * W["sbase"])
+    p.seti(1, 12)
+    p.ldi(4, SW["stage"], 1)
+    p.iconst(12, 1)
+    p.if_(4, "EQ", 12, lambda: p.iconst(2, 0), kind="i")
 
     def rest():
         ld(p, 0, "sbase")                        # (a sound that has died is not one to slide from)
@@ -1975,6 +2282,27 @@ def prep(p: Prog, L: Layout) -> None:
         p.sti(SW["gate"], 1, 0)
         zero_out(p)
     p.ifz(2, "NE", rest, lambda: _play(p, L))
+
+
+R_DSPFILTER = 0x1DC                              # a track record's DSP filter number (dnfw.mfx.program's)
+
+
+def stock_filter_off(p: Prog) -> None:
+    """VA4: no stock FLTR (the Multimode) on slot R9's track: its record's DSP filter number 0, every block (as dnfw.mfx's
+    effects; stock reads it after wr_va). Filter 2 is ours. Clobbers R11..R13, I1"""
+    assert PP.RECORD_STRIDE == 0x234
+    p.lsh(12, 9, 9)
+    p.lsh(13, 9, 5)
+    p.iop(12, 12, "+", 13)
+    p.lsh(13, 9, 4)
+    p.iop(12, 12, "+", 13)
+    p.lsh(13, 9, 2)
+    p.iop(12, 12, "+", 13)
+    p.iconst(11, PP.RECORDS)
+    p.iop(12, 11, "+", 12)
+    p.seti(1, 12)
+    p.iconst(13, 0)
+    p.sti(R_DSPFILTER // 4, 1, 13, "no stock filter on this track")
 
 
 def owe_off(p: Prog, L: Layout) -> None:
@@ -2012,7 +2340,7 @@ def _play(p: Prog, L: Layout) -> None:
         st(p, n, 0)
     lane_at(p, 12, L.pairs)
     p.seti(2, 12, "I2: the lane's words for the loops")
-    for n in KL + KM:
+    for n in KL + KM + F2K:
         p.ldpost(0, 4)
         stp(p, n, 0)
     lane_at(p, 12, L.buf)
@@ -2020,8 +2348,9 @@ def _play(p: Prog, L: Layout) -> None:
     for _ in range(HIST):
         p.ldpost(0, 4)
         stpair(p, 1, 0)
-    p.iconst(0, -1)                              # ENV2 on nothing until env2() (the note's reads)
-    st(p, "e2d", 0)
+    p.fconst(0, 0.0)                             # VA4: no route moves anything until routes() (the note's reads)
+    for k in range(len(MODS)):
+        st(p, f"mod{k}", 0)
     knob(p, 4, "DRFT")
     kmul(p, 4, 1.0 / 127.0)
     st(p, "drft", 4)
@@ -2031,11 +2360,11 @@ def _play(p: Prog, L: Layout) -> None:
     def let_go():
         p.iconst(0, 0)
         st(p, "gate", 0)
-        ld(p, 8, "stage")                        # the FLTR envelope's release
-        p.iconst(0, 3)
-        p.ifz(8, "NE", lambda: st(p, "stage", 0))
+        env_off(p, ENVF)                         # VA4: both envelopes let go (unless their LEN is set)
+        env_off(p, ENV2)
     p.ifz(0, "NE", lambda: note_on(p), lambda: p.ifz(2, "NE", let_go))
-    env2(p)
+    envelopes(p)
+    routes(p, L)
     knob(p, 4, "DRFT")                           # (ENV2 may move it)
     kmul(p, 4, 1.0 / 127.0)
     st(p, "drft", 4)
@@ -2107,7 +2436,7 @@ def finish(p: Prog, L: Layout, lane: int) -> None:
     p.seti(2, 12)
     p.iconst(1, 0x7FFFFFFF)
     p.iconst(2, 0)
-    for base, names in ((PAIR_AT, KL), (MIX_AT, KM)):
+    for base, names in ((PAIR_AT, KL), (MIX_AT, KM), (F2_AT, F2K)):
         p.iconst(0, L.scratch + base + 4 * lane)
         p.seti(4, 0)
         for n in names:

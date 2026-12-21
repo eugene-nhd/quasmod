@@ -3,15 +3,9 @@
 block it plays starts or ends the note. Run in the model (dnfw.perc.dsl's run mode), the same calls that emit the code."""
 from __future__ import annotations
 
-import pathlib
-import sys
 
 import pytest
 
-SYNTH = pathlib.Path(__file__).resolve().parents[3] / "synth-model" / "src"
-if not SYNTH.is_dir():
-    pytest.skip("the prototype (synth-model) is not here", allow_module_level=True)
-sys.path.insert(0, str(SYNTH))         # (the bench's DN2 FLTR envelope)
 
 from dnfw.perc import guard as G
 from dnfw.perc import program as PP

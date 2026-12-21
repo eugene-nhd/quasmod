@@ -1,18 +1,16 @@
 """ep/va: the VA's DSP program (dnfw.va.program, run as its model) beside the prototype's whole voice
-(vasynth.voice.render). The assembled code is held to the model bit for bit by the SHARC runner (its smp step)."""
-import pathlib
+(VA4, 2026-12-20: dnfw.va4.proto.voice.render, the fork of synth-model's vasynth with VA4's additions). The assembled code
+is held to the model bit for bit by the SHARC runner (its smp step)."""
 import random
-import sys
 
 import pytest
 
 np = pytest.importorskip("numpy")
-SYNTH = pathlib.Path(__file__).resolve().parents[3] / "synth-model" / "src"
-if not SYNTH.is_dir():
-    pytest.skip("the prototype (synth-model) is not here", allow_module_level=True)
-sys.path.insert(0, str(SYNTH))
+pytest.importorskip("scipy")
 
 from dnfw.va import bench as B, machines as VM, presets as PS, program as P      # noqa: E402
+from dnfw.va4 import layout as X4                                                 # noqa: E402
+from dnfw.va4.proto import env as PE                                              # noqa: E402
 
 START = 96                                       # (the prototype's AMP opens over the first block)
 FIRST = {0: 48}
@@ -94,57 +92,217 @@ def test_velocity_sets_each_notes_level_at_its_trig():
         assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
 
 
-@pytest.mark.parametrize("fl", [dict(ATK=60, DEC=50, SUS=64, REL=60), dict(ATK=0, DEC=10, SUS=25, REL=10),
-                                dict(ATK=100, DEC=90, SUS=127, REL=100), dict(ATK=8, DEC=50, SUS=64, REL=60, DEL=10)],
-                         ids=["slow", "quick", "long", "delayed"])
-def test_the_ladder_follows_the_fltr_envelope(fl):
-    """2026-12-15: the FLTR page's ATK DEC SUS REL move the ladder (DEP its amount), held then let go"""
-    v = panel(FRQ=30, RES=60, DEP=40)
-    a, _ = B.play(lambda b: v, {0: 48}, 400, off={250}, fl=fl)
-    r = B.prototype(lambda b: v, {0: 48}, 400, exact=False, off={250}, fl=fl)
-    assert apart(a, r) < (-42 if fl.get("DEL") else -45)    # (delayed: -43.6, the same envelope; longer at a low cutoff)
+# ---- VA4 (2026-12-20): our own ENVF and ENV2 (the A4's law and shapes), their routes, vibrato, filter 2 ----------------
+def _env_run(fl, x, blocks, trigs=(0,), offs=(), word="ev", knobs=None):
+    """the DSP's envelope word, block by block, and the model's (proto.env.A4Env) for the same events"""
+    d, m = B.Dsp(), PE.A4Env()
+    xs = {**B.PV.X0, **x}
+    f = {**B.FL0, **fl}
+    w = B.words(**(knobs or {}))
+    got, want = [], []
+    for b in range(blocks):
+        d.block(0, w, 48.0, b in trigs, b in offs, fl=fl, x=x)
+        got.append(d.state(0, word))
+        if word == "ev":
+            if b in trigs:
+                m.trig(xs["ENVF SHP"])
+            elif b in offs and not xs["ENVF LEN"]:
+                m.release()
+            want.append(m.advance(f["ATK"], f["DEC"], f["SUS"] / 127, f["REL"], xs["ENVF SHP"], xs["ENVF LEN"]))
+        else:
+            k = knobs or {}
+            if b in trigs:
+                m.trig(xs["ENV2 SHP"])
+            elif b in offs and not xs["ENV2 LEN"]:
+                m.release()
+            want.append(m.advance(k.get("ATK2", 0) * 1.27, k.get("DEC2", 40), xs["ENV2 SUS"] / 127, xs["ENV2 REL"],
+                                  xs["ENV2 SHP"], xs["ENV2 LEN"]))
+    return np.array(got), np.array(want)
 
 
-def test_the_fltr_envelope_holds_its_sustain_and_falls_when_let_go():
-    """2026-12-19: the DN2's own envelope (its record, as the bench plays it): a trig's block sets it, the next rises"""
+@pytest.mark.parametrize("shp", [0, 2, 4, 6, 8, 10], ids=lambda s: X4.SHAPES[s])
+def test_envf_is_the_a4s_envelope_in_each_shape(shp):
+    """each of the six curves (rise LIN / EXP / FULL, fall LIN / EXP): attack, decay to SUS, release at the note's end, as
+    the model block for block; the law's times (T(v) = 1.1e-4 v^2.29 s)"""
+    fl = dict(ATK=14, DEC=16, SUS=64, REL=16)
+    got, want = _env_run(fl, {"ENVF SHP": shp}, 260, offs={170})
+    assert np.abs(got - want).max() < 2e-3, np.abs(got - want).max()
+    ta = PE.a4_time(14) / P.BDT                  # the attack's blocks (65)
+    top = int(np.argmax(want >= 1.0))
+    if shp < 8:
+        assert abs(top - ta) <= 2
+    else:
+        assert want[0] == 1.0 and abs(int(np.argmax(want < 1.0)) - ta) <= 2
+    assert abs(want[169] - 64 / 127) < 0.02 and want[259] < 0.02
+    if shp in (0, 4, 8):                         # linear falls: done at T x the range
+        assert want[169] == pytest.approx(64 / 127, abs=1e-9)
+        assert want[170 + int(PE.a4_time(16) * 64 / 127 / P.BDT) + 2] == 0.0
+
+
+def test_an_odd_shape_restarts_from_0_and_an_even_one_does_not():
+    fl = dict(ATK=14, DEC=127, SUS=127, REL=16)
+    for shp, first in ((2, 1.0), (3, 0.0)):
+        got, want = _env_run(fl, {"ENVF SHP": shp}, 120, trigs=(0, 100))
+        assert np.abs(got - want).max() < 2e-3
+        assert got[99] == 1.0 and (got[100] < 0.05 if first == 0.0 else got[100] == 1.0)
+
+
+def test_dec_and_rel_127_never_fall():
+    got, want = _env_run(dict(ATK=0, DEC=127, SUS=0, REL=127), {"ENVF SHP": 0}, 60, offs={30})
+    assert (got == 1.0).all() and (want == 1.0).all()
+
+
+def test_len_lets_go_after_its_time_whatever_the_note():
+    """LEN 20 (T(20) = 0.105 s, 157 blocks): released then though the note is held; the note's end ignored before it"""
+    fl = dict(ATK=0, DEC=127, SUS=127, REL=10)
+    got, want = _env_run(fl, {"ENVF SHP": 0, "ENVF LEN": 20}, 200, offs={40})
+    assert np.abs(got - want).max() < 2e-3
+    n = PE.a4_time(20) / P.BDT
+    assert got[int(n) - 2] == 1.0 and 0.0 < got[int(n) + 20] < 0.5 and got[int(n) + 40] == 0.0
+
+
+def test_env2_is_the_same_envelope_with_its_own_sus_rel_shp():
+    got, want = _env_run({}, {"ENV2 SHP": 7, "ENV2 SUS": 40, "ENV2 REL": 18}, 220, offs={150}, word="e2v",
+                         knobs=dict(ATK2=12, DEC2=15))
+    assert np.abs(got - want).max() < 2e-3 and got[149] == pytest.approx(40 / 127, abs=0.03) and got[219] < 0.05
+
+
+ENV_CASES = {
+    "envf ladder lin": (dict(FRQ=30, RES=60, DEP=40), dict(ATK=20, DEC=30, SUS=50, REL=25), {"ENVF SHP": 0}),
+    "envf ladder exp attack": (dict(FRQ=30, RES=60, DEP=40), dict(ATK=20, DEC=30, SUS=50, REL=25), {"ENVF SHP": 7}),
+    "envf ladder full": (dict(FRQ=30, RES=60, DEP=-30), dict(ATK=15, DEC=30, SUS=50, REL=25), {"ENVF SHP": 10}),
+    "envf len": (dict(FRQ=30, RES=60, DEP=40), dict(ATK=10, DEC=127, SUS=127, REL=25), {"ENVF LEN": 25}),
+    "envf A pit": ({}, dict(ATK=10, DEC=25, SUS=0, REL=25), {"ENVF DST A": 0x14, "ENVF DEP A": 70}),
+    "envf B lev2 and A pw1": (dict(WAV1="PULS", WAV2="TRI"), dict(ATK=10, DEC=25, SUS=30, REL=25),
+                              {"ENVF DST B": 0x07, "ENVF DEP B": 120, "ENVF DST A": 0x0C, "ENVF DEP A": 20}),
+    "env2 B frq, A pit2": (dict(FRQ=40, RES=50, DST2="PIT2", DEP2=10, LEV2=90, ATK2=8, DEC2=25),
+                           {}, {"ENV2 DST B": 0x22, "ENV2 DEP B": 110, "ENV2 SUS": 30, "ENV2 REL": 20}),
+    "env2 B ovr, sustain": (dict(FRQ=90, ATK2=10, DEC2=20), {}, {"ENV2 DST B": 0x24, "ENV2 DEP B": 30,
+                                                                  "ENV2 SUS": 100, "ENV2 SHP": 1}),
+    "vibrato": ({}, {}, {"VIB DEP": 90, "VIB SPD": 90}),
+    "vibrato fading in": ({}, {}, {"VIB DEP": 120, "VIB SPD": 80, "VIB FAD": 64 - 20}),
+    "vibrato fading out": ({}, {}, {"VIB DEP": 120, "VIB SPD": 80, "VIB FAD": 64 + 18}),
+}
+
+
+@pytest.mark.parametrize("name", ENV_CASES)
+def test_va4s_envelopes_routes_and_vibrato_sound_as_the_prototype(name):
+    knobs, fl, x = ENV_CASES[name]
+    v = panel(**knobs)
+    notes = {0: 48, 200: 43}
+    a, steps = B.play(lambda b: v, notes, 260, off={150}, fl=fl, x=x)
+    r = B.prototype(lambda b: v, notes, 260, exact=False, off={150}, fl=fl, x=x)
+    assert apart(a, r) < -45 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
+
+
+F2_CASES = [(t, fr, rs) for t in range(7) for fr, rs in ((40, 20), (85, 100))]
+
+
+@pytest.mark.parametrize("typ,freq,reso", F2_CASES, ids=[f"{X4.F2_TYPES[t]} {f} {r}" for t, f, r in F2_CASES])
+def test_filter2_each_type_sounds_as_the_prototype(typ, freq, reso):
+    """(the first blocks differ: the prototype's AMP opens over the first block, and a resonant filter 2 keeps it a while)"""
+    v = panel(WAV1="SAW", FRQ=110, DEP=20)
+    f2 = dict(TYPE=typ, FREQ=freq, RESO=reso, DEP=64 + 30, TRK=32)
+    notes = {0: 40, 40: 52}
+    fl = dict(ATK=8, DEC=20, SUS=40, REL=20)
+    a, _ = B.play(lambda b: v, notes, 80, fl=fl, f2=f2)
+    r = B.prototype(lambda b: v, notes, 80, exact=False, fl=fl, f2=f2)
+    a, r = np.array(a)[1200:], r[1200:]
+    assert 10 * np.log10(np.mean((a - r) ** 2) / np.mean(r ** 2)) < -45
+
+
+def _resp(c, f):
+    """filter 2's response at F hertz for the coefficients C (the SVF's own equations, on a 48 kHz complex tone)"""
+    a1, a2, a3, m0, m1, m2 = c
+    n = 6000
+    x = np.exp(2j * np.pi * f / P.RATE * np.arange(n))
+    s1 = s2 = 0j
+    y = np.zeros(n, complex)
+    for i in range(n):
+        v3 = x[i] - s2
+        v1 = a1 * s1 + a2 * v3
+        v2 = s2 + a2 * s1 + a3 * v3
+        s1, s2 = 2 * v1 - s1, 2 * v2 - s2
+        y[i] = m0 * x[i] + m1 * v1 + m2 * v2
+    return abs(y[-1] / x[-1])
+
+
+def test_filter2_types_respond_as_the_a4_manual_says():
+    from dnfw.va4.proto import voice as PV
+    fc = 20.0 * 1000.0 ** (64 / 127)             # FREQ 64
+    lo, hi = fc / 16, min(fc * 16, 20000)
+
+    def c(t, r):
+        return PV.f2_coeffs(t, 64, r, 0, 0, 48, 0)
+    lp2, lp1, bp, hp1, hp2, bs, pk = (c(t, 0) for t in range(7))
+    assert _resp(lp2, lo) == pytest.approx(1, abs=0.01) and _resp(lp2, hi) < 0.01            # 12 dB/oct
+    assert _resp(lp1, lo) == pytest.approx(1, abs=0.01) and 0.04 < _resp(lp1, hi) < 0.1     # 6 dB/oct (1-pole)
+    assert _resp(hp2, hi) == pytest.approx(1, abs=0.02) and _resp(hp2, lo) < 0.01
+    assert _resp(hp1, hi) == pytest.approx(1, abs=0.02) and 0.04 < _resp(hp1, lo) < 0.1
+    assert _resp(bp, fc) == pytest.approx(0.5, abs=0.02) and _resp(bp, lo) < 0.1 and _resp(bp, hi) < 0.1
+    assert _resp(bs, fc) < 0.01 and _resp(bs, lo) > 0.95 and _resp(bs, hi) > 0.95
+    assert all(abs(_resp(pk, f) - 1) < 1e-6 for f in (lo, fc, hi))                         # PK at RES 0: flat
+    pk100, bs100 = c(6, 100), c(5, 100)
+    assert _resp(pk100, fc) > 5 and _resp(pk100, lo) == pytest.approx(1, abs=0.05)          # its peak grows with RES
+    assert _resp(bs100, fc * 1.2) > _resp(bs, fc * 1.2)                                     # the notch narrows
+    assert _resp(c(0, 100), fc) > 5                                                         # resonance
+
+
+def test_vibrato_moves_both_oscillators_by_its_depth_at_its_rate():
     d = B.Dsp()
-    fl = dict(ATK=0, DEC=10, SUS=64, REL=10)
-    seen = []
-    for b in range(500):
-        d.block(0, B.words(DEP=40), 48.0, b == 0, b == 300, 0, fl)
-        seen.append(d.state(0, "ev"))
-    assert seen[0] == 0.0 and seen[1] == 1.0 and abs(seen[290] - 64 / 127) < 1e-3 and seen[499] < 0.02
-    assert d.fenv[0].stage == 3
+    x = {"VIB DEP": 127, "VIB SPD": 96}          # 6.4 Hz, 2 semitones
+    w = B.words(WAV2="SAW", LEV2=100, TUN2=7, DRFT=0)
+    c1, c2 = [], []
+    for b in range(400):
+        d.block(0, w, 48.0, b == 0, x=x)
+        c1.append(1200 * np.log2(d.state(0, "dt1") * P.FS / (440 * 2 ** (-21 / 12))))
+        c2.append(1200 * np.log2(d.state(0, "dt2") * P.FS / (440 * 2 ** (-14 / 12))))
+    c1, c2 = np.array(c1), np.array(c2)
+    assert max(c1) == pytest.approx(200, abs=3) and min(c1) == pytest.approx(-200, abs=3)
+    assert np.abs(c1 - c2).max() < 0.5
+    zs = np.flatnonzero(np.sign(c1[:-1]) != np.sign(c1[1:]))      # half periods
+    period = 2 * np.diff(zs).mean() * P.BDT
+    assert period == pytest.approx(1 / 6.4, rel=0.02)
 
 
-def test_fltr_del_holds_the_attack_back_and_rset_restarts_it():
-    """2026-12-19: DEL waits (8: 256 samples, 8 blocks, the DN2's table) before the attack (8: 90 blocks); RSET on starts a
-    trig's attack from 0, off from where it is"""
-    def run(rst):
-        d, seen = B.Dsp(), []
-        fl = dict(ATK=8, DEC=60, SUS=127, REL=40, DEL=8, RST=rst)
-        for b in range(400):
-            d.block(0, B.words(DEP=40), 48.0, b in (0, 250), False, 0, fl)
-            seen.append(d.state(0, "ev"))
-        return seen
-    on, off = run(1), run(0)
-    assert on[8] == 0.0 and 0.0 < on[10] < 0.1 and 0.3 < on[50] < 0.7 and on[120] == 1.0
-    assert on[251] == 0.0 and 0.0 < on[300] < 0.6 and off[251] == 1.0 and off[330] == 1.0
+def test_carriers_low_bytes_are_not_the_knobs_and_the_borrowed_words_are_not_read():
+    """VA4's values ride the low bytes of 16 VA controls' frame words: the program masks them off (here: values that move
+    nothing, AMP SHP on SLI's word and the vibrato's rate with its depth 0, and unmapped destinations); stock's 8
+    borrowed words (what the ColdFire leaves there, or anything else) change nothing"""
+    v = panel(WAV1="PULS", SLI=0, TUN1=5, SPD1=60, PWM1=40, NLEV=30, NSH=40, LEV2=80, WAV2="SAW", SMD="METAL", SNC=100)
+    base, _ = B.play(lambda b: v, {0: 48, 10: 55}, 20)
+    junk = {"AMP SHP": 0xFF, "VIB SPD": 0xFF, "VIB FAD": 0x13, "ENVF DST A": 0x77, "ENVF DST B": 0xFE, "ENV2 DST B": 0x01,
+            "ENV2 LEN": 0, "ENVF LEN": 0}
+    other, _ = B.play(lambda b: v, {0: 48, 10: 55}, 20, x=junk)
+    assert other == base
+    d, e = B.Dsp(), B.Dsp()
+    e.borrowed = {s: (0x5A5A + 0x1111 * k) & 0xFFFF for k, s in enumerate(X4.BORROWED)}
+    w = B.words(**{c: x for c, x in v.items() if c in VM.SLOTS and c != "DRFT"})
+    for b in range(12):
+        assert d.block(0, w, 48.0, b == 0, b == 8) == e.block(0, w, 48.0, b == 0, b == 8)
 
 
-def test_a_voice_does_not_rest_while_the_fltr_envelope_waits():
-    """2026-12-19 (Eugene, va-batch2: DEL 40+ often silent): quiet long enough to rest (PERC's count) while the DN2's
-    envelope waits: it keeps playing, and sounds as the filter opens (the bench's count stays high, so the test keeps the
-    rise long); in release it rests"""
+def test_the_stock_filter_is_switched_off_on_our_track():
+    from dnfw.perc import program as PPm
+    at = PPm.RECORDS + PPm.RECORD_STRIDE * 6 + P.R_DSPFILTER
+    d = B.Dsp(fill=lambda a: 3 if a == at else 0)
+    d.block(6, B.words(), 48.0, True)
+    assert d.mem.get(at) == 0
+
+
+def test_a_voice_does_not_rest_while_envf_rises():
+    """2026-12-19 (Eugene, va-batch2: often silent): quiet long enough to rest (PERC's count) while ENVF rises from a shut
+    ladder: it keeps playing, and sounds as the filter opens; let go, it rests"""
     from dnfw.perc import program as PPm
     rests = PPm.MNM_SCRATCH + PPm.RESTS_OFF
-    d = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
-    fl = dict(ATK=30, DEC=60, SUS=127, REL=40, DEL=40, RST=1)
-    def blk(dd, b, off):                       # (2026-12-20: the count put back each block, as PERC's entry counts on:
-        dd.mem.put(rests, PPm.MNM_QUIET_BLOCKS)     # the VA's note now clears it, as mnm_ages does)
+    fl = dict(ATK=30, DEC=60, SUS=127, REL=10)
+
+    def blk(dd, b, off):                         # (the count put back each block, as PERC's entry counts on)
+        dd.mem.put(rests, PPm.MNM_QUIET_BLOCKS)
         return max(abs(x) for x in dd.block(0, B.words(FRQ=20, DEP=60), 48.0, b == 0, off, 0, fl))
+    d = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
     out = [blk(d, b, False) for b in range(200)]
-    assert max(out[180:]) > 0.0
+    assert max(out[180:]) > 0.0 and d.state(0, "stage", raw=True) == 1
     d2 = B.Dsp(fill=lambda a: PPm.MNM_QUIET_BLOCKS if a == rests else 0)
     seen = [blk(d2, b, b == 10) for b in range(200)]
     assert max(seen[150:]) == 0.0
