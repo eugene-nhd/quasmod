@@ -49,7 +49,8 @@ NEUTRAL = {70: 0, 76: 0, 77: 0x7F00, 80: 0, 82: 0, 95: 0, 96: 0, 98: 0}
 # amp open (digikit-next findings/115: an index is trunc(127 x word / 32512), SUS min(word / 32512, 1); index 127 never
 # falls; mode 0x0100 ADSR; reset 0 keeps the gain at a retrigger): ATK's high byte 0, DEC SUS REL's 0x7F, and the real
 # value (OUT's high byte: p-locks and LFOs in it) in that word's LOW byte, where stock's index rule can't see it
-# (0x00FF -> 0, 0x7FFF -> 127, SUS held to 1). The DSP reads AMP_CARRY[name]'s low byte. MODE and RSET: AMP_FIXED
+# (0x00FF -> 0, 0x7FFF -> 127, SUS held to 1). t44: the low byte is OUT >> 7 (half steps, 0..254); the DSP reads AMP_CARRY[name]'s
+# low byte / 2. Full 16-bit: not taken (whether stock's unpack reads 0x8000.. as unsigned is unchecked). MODE and RSET: AMP_FIXED
 AMP_CARRY = {"ATK": 81, "DEC": 83, "SUS": 84, "REL": 85}
 AMP_OPEN = {81: 0x00, 83: 0x7F, 84: 0x7F, 85: 0x7F}            # the high byte stock sees
 AMP_FIXED = {91: 0x0100, 92: 0}                                 # MODE ADSR, RSET off

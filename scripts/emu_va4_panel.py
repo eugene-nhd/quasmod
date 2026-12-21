@@ -142,7 +142,7 @@ def main() -> int:
     for s in L.BORROWED:
         check(f"frame: slot {s} neutral", rd(OUT, 0, s), L.NEUTRAL[s])
     for s, hi in L.AMP_OPEN.items():             # 2026-12-21: stock's amp open, the AMP page's value in the low byte
-        check(f"frame: AMP slot {s} open, its value below", rd(OUT, 0, s), (hi << 8) | min(0x10 + s, 127))
+        check(f"frame: AMP slot {s} open, its value below", rd(OUT, 0, s), (hi << 8) | min((((0x10 + s) << 8) | 0xEE) >> 7, 254))   # t44: half steps
     for s, w in L.AMP_FIXED.items():
         check(f"frame: AMP slot {s} fixed", rd(OUT, 0, s), w)
     check("frame: another type's voice untouched", rd(OUT, 1, 70), ((0x10 + 70) << 8) | 0xEE)

@@ -8,7 +8,7 @@
  *  2. the 8 borrowed OUT words get their neutral value, so stock's DSP (FLTR delay, base-width, AMP delay and hold,
  *     bit and sample-rate reduction, overdrive) never sees VA4's settings;
  *  3. (2026-12-21) stock's AMP envelope is left open: VA4's AMP is the DSP program's own (the A4's). ATK DEC SUS REL keep
- *     their value (OUT's high byte, p-locks and LFOs in it, held to 127) in their LOW byte, for our DSP, under a high
+ *     their value in half steps (OUT >> 7, 0..254 = 0..127: p-locks, slides and LFOs in it; t44) in their LOW byte, for our DSP, under a high
  *     byte stock reads as open (ATK 0, DEC SUS REL 127: layout.AMP_OPEN); MODE is ADSR and RSET off (AMP_FIXED).
  * OUT and SRC are rewritten every block by stock (the smoother), so nothing here outlives the block.
  */
@@ -43,9 +43,9 @@ void va4_frame(void)
             OUT[IDX(v, va4_borrowed[k])] = va4_neutral[k];
         for (int k = 0; k < VA4_AMP_N; k++) {
             u32 h = IDX(v, va4_amp_slot[k]);
-            u32 b = (OUT[h] >> 8) & 0xFFu;
-            if (b > 127u)
-                b = 127u;
+            u32 b = (OUT[h] >> 7) & 0x1FFu;     /* half steps (2026-12-21): 0..254 = 0..127 */
+            if (b > 254u)
+                b = 254u;
             OUT[h] = (u16)(((u32)va4_amp_open[k] << 8) | b);
         }
         for (int k = 0; k < VA4_FIXED_N; k++)

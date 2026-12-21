@@ -67,7 +67,7 @@ class Dsp:
             self.half(168 + 2 * s + 146 * t, w)
         for c, v in {**PV.AMP0, **(amp or {})}.items():
             s = X4.AMP_CARRY[c]
-            self.half(168 + 2 * s + 146 * t, X4.AMP_OPEN[s] << 8 | v)
+            self.half(168 + 2 * s + 146 * t, X4.AMP_OPEN[s] << 8 | min(int(round(2 * v)), 254))   # half steps
         for s, w in X4.AMP_FIXED.items():
             self.half(168 + 2 * s + 146 * t, w)
         self.half(148 + 2 * t, VM.TYPE)

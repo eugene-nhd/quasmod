@@ -1308,13 +1308,13 @@ def envelopes(p: Prog) -> None:
 
 
 def amp_knob(p: Prog, d: int, name: str) -> None:
-    """Fd = the AMP page's NAME (ATK DEC SUS REL), 0..127: the low byte of its stock frame word (layout.AMP_CARRY). Clobbers
-    R0, R1, R10, R12, I1"""
+    """Fd = the AMP page's NAME (ATK DEC SUS REL), 0..127 in half steps: the low byte of its stock frame word
+    (layout.AMP_CARRY: the ColdFire hook writes OUT >> 7, 0..254) / 2. Clobbers R0, R1, R10, R12, I1"""
     ld(p, 10, "k146")
     PP.half(p, d, 168 + 2 * X4.AMP_CARRY[name], 10)
     p.iconst(12, 0xFF)
     p.iop(d, d, "AND", 12)
-    p.iconst(12, 0)
+    p.iconst(12, -1)
     p.float_(d, d, 12)
     clamp(p, d, 0.0, 127.0)
 
