@@ -2718,9 +2718,13 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         sample_list(view, slot, kind);
         return;
     }
-    if (wave && kind == SMP_TSTRETCH_KIND)      /* ep/stretch: TSTRETCH's page 2 is the DT2's with HITS on A */
+    if (wave && kind == SMP_TSTRETCH_KIND) {    /* ep/stretch: TSTRETCH's page 2 is page 1 with HITS on A (Eugene
+                                                   2026-12-20: the waveform page's raised, unlabelled top row ran
+                                                   into the header; HITS had no label) */
         for (int i = 0; i < 8; i++)
             ids[i] = smp_tst2_ids[i];
+        wave = 0;
+    }
     if (!wave) {                                /* page 1: the widgets and their labels */
         for (int i = 0; i < 8; i++) {
             cell_i = i;
