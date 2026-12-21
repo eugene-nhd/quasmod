@@ -770,6 +770,13 @@ def main(argv=None):
             print("     ", sow["numbers"])
             del sow
             gc.collect()
+            print("\nstep 3gq (stereo lane, the guard for quasmod): the stereo slots' share of the tail")
+            sgq = step_guardq(warm(), sound, machines)
+            results["3gq_guardq"] = sgq
+            show(sgq)
+            print("     ", sgq["numbers"])
+            del sgq
+            gc.collect()
             print("\nstep 3ow-va (ep/va): the VA's owed notes and note-offs")
             svo = step_va_owed(warm(), sound, machines)
             results["3ow_va_owed"] = svo
@@ -1436,6 +1443,73 @@ def step_guard(init, sound, machines, blocks) -> dict:
 
 
 # -- step 3s: the stress test (v0.32) -----------------------------------------------------------
+
+def step_guardq(init, sound, machines) -> dict:
+    """stereo lane (2026-12-21, the guard for quasmod, notes/GUARD.md step 2a): a stereo slot's R work in Elektron's
+    stages lands in the stock's tail; the guard takes it out of each TAIL reading (ANY x ST_EXTRA, ANY the slots held)
+    and charges the slots held now, so the limit follows the stereo voices block by block. The clock's words are fed at
+    the front door as step_guard's v0.32 check feeds them (a 666,667-cycle frame, our time 100,000, then the tail), and
+    ANY set there (back to 0 at the sample machines' entry: no slot is really held). LIMIT read at the sample machines'
+    entry, against the formula run in Python on the same readings.
+    - held: 4 slots, the tail BASE + 4 ST_EXTRA, every block: LIMIT the formula's, the same as the tail alone would give.
+    - released: 4 slots for 3 blocks, then none (the tail BASE): the limit rises the next block by 4 ST_EXTRA (the old
+      guard held the peak and gave it back over ~3 s).
+    - control: no slot, the tail BASE: the formula with no stereo term."""
+    from dnfw.perc import guard as G
+    from dnfw.sampler import stereo as ST
+    P, OURS, BASE, X = 666_667, 100_000, 250_000, G.ST_EXTRA
+
+    def fb(b):
+        return base_frame(sound, machines, t0=0, trigger=False).to_bytes()
+
+    def run(slots):
+        bb = {"b": -1}
+        got = []
+
+        def at_perc(r):
+            bb["b"] += 1
+            n_ = slots[bb["b"]]
+            mark0 = m2.word(r.state, G.MARK0) or 0
+            m2.poke(r.state, G.PREV, (mark0 - P) & 0xFFFFFFFF)
+            pm = m2.word(r.state, G.PREV_MARK) or 0
+            m2.poke(r.state, G.OURS_END, (pm + OURS) & 0xFFFFFFFF)
+            pa = m2.word(r.state, G.PREV_AFTER) or 0
+            m2.poke(r.state, G.AFTER, (pa + OURS + BASE + n_ * X) & 0xFFFFFFFF)
+            m2.poke(r.state, ST.ANY, n_)
+
+        def at_smp(r):
+            got.append(m2.word(r.state, G.LIMIT) or 0)
+            m2.poke(r.state, ST.ANY, 0)
+        rr = run_blocks(init, fb, len(slots), extra_hooks={dsp.PERC_SW: at_perc, dsp.SMP_SW: at_smp})
+        rr.pop("state", None)
+        return got
+
+    def model(slots):
+        """tail_limit on the same readings (guard.py: 0.6875 P bound, the peak held and eased by >> 12, 3P/32, P/4)"""
+        six = (P >> 1) + (P >> 4) + (P >> 5) + (P >> 7)
+        bound = (P >> 1) + (P >> 3) + (P >> 4)
+        tail, out = 0, []
+        for n_ in slots:
+            rd = BASE + n_ * X - n_ * X
+            if 0 < rd < bound:
+                tail = max(tail, rd)
+            tail -= tail >> 12
+            lim = P - tail - n_ * X - (P >> 4) - (P >> 5)
+            out.append(min(six, max(lim, P >> 2)))
+        return out
+    held, rel, ctl = [4] * 6, [4, 4, 4, 0, 0, 0], [0] * 6
+    g_held, g_rel, g_ctl = run(held), run(rel), run(ctl)
+    n = {"held": g_held, "released": g_rel, "control": g_ctl,
+         "model": {"held": model(held), "released": model(rel), "control": model(ctl)}, "ST_EXTRA": X}
+    checks = {
+        "guard (quasmod, stereo lane): 4 stereo slots held, the tail 250,000 + 4 ST_EXTRA: LIMIT the formula's "
+        "every block, P - TAIL - 4 ST_EXTRA - 3P/32": g_held == model(held),
+        "guard: the 4 slots released at block 3: the limit 4 ST_EXTRA higher that block (not held for seconds)":
+            g_rel == model(rel) and g_rel[3] - g_rel[2] >= 4 * X - 1000,
+        "guard: no slot (the control): the tail alone, as before": g_ctl == model(ctl),
+    }
+    return {"ok": all(checks.values()), "checks": checks, "numbers": n}
+
 
 def step_owed(init, sound, machines, blocks: int = 13) -> dict:
     """stereo lane (2026-12-19, Eugene: take De-Pattern's guard work): an ONESHOT on track 15, struck on block 1, the

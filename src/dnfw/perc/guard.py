@@ -123,6 +123,14 @@ FLOOR_MNM: dict[str, int] = {"SID 6581": 53_300, "DPRO-WAVE": 53_300, "DPRO-DDRW
                              "VO-6": VO6_FLOOR, "FM+STAT": 53_400, "FM+PAR": 53_400, "FM+DYN": 53_400,
                              "GND-SIN": 60_000, "GND-NOIS": 60_000,
                              "SWAVE-SAW": 60_000, "SWAVE-PULS": 60_000, "SWAVE-ENS": 60_000}
+# stereo lane (2026-12-21, the guard for quasmod, notes/GUARD.md step 2): a stereo slot's R work in Elektron's stages (the R
+# lanes, phase 1/2, and its pan) runs in the stock body, after our voices, so it lands in TAIL, which is peak-held and
+# eased over ~3 s: the limit learnt a stereo voice a block late and forgot it seconds after it ended. TAIL now holds
+# the rest (each reading less the slots held that frame x ST_EXTRA), and the limit takes the slots held now x ST_EXTRA.
+# ST_EXTRA: the R work's share of the tail [emulator, block 5, one voice: ~6.8k instructions (stage routines +4.1k,
+# our hooks ~2.7k); with the chip's stalls ~8-10k cycles est.; t963 on the unit, before phase 1/2: ~11k]. To tune
+# from the unit (the guard readout: TAIL with 8 stereo vs 8 mono tracks).
+ST_EXTRA = 11_000
 PERIOD_MIN, PERIOD_MAX = 300_000, 3_000_000
 # stereo lane (2026-12-19, Eugene: take De-Pattern's v1.06 fix, audit F30): MARK0 is stamped when a block STARTS, so
 # after a late block the difference is that block's own length, and LIMIT went UP just when it should go down (his
@@ -254,6 +262,18 @@ def good_p(p) -> None:
     p.e("R8 = PASS R8;", "AFTER's move, its flags again")
 
 
+def _less_stereo(p, d: int) -> None:
+    """stereo lane (2026-12-21): Rd -= the stereo slots in use (sampler.stereo.ANY) x ST_EXTRA, its flags set. At the
+    front door ANY is the last frame's count (no claim or release has run yet this block). Clobbers R11, R12."""
+    from ..sampler import stereo as ST
+    p.ld(11, ST.ANY)
+    p.iconst(12, ST_EXTRA)
+    p.mul_ssi(11, 11, 12)
+    p.e(f"R{d} = R{d} - R11;")
+    if p.run:
+        p.setR(d, p.r[d] - p.r[11])
+
+
 def tail_limit(p) -> None:
     """v0.32: LIMIT = min(0.6 P, max(P - TAIL - 3P/32, P/4)) (0.648-t11; P/8 until t10), P the frame's length (R9 on entry).
     TAIL: the last frame's busy stretch after our entry (idle_load's AFTER moved on: the idle
@@ -276,6 +296,7 @@ def tail_limit(p) -> None:
     p.ld(11, PREV_MARK)
     p.e("R10 = R10 - R11;", "our own time then")
     p.e("R8 = R8 - R10;", "the stock's tail")
+    _less_stereo(p, 8)                         # stereo lane: less the stereo slots' R work (ST_EXTRA a slot)
     p.jump("LE", no)
     p.lsh(10, 13, -1)                          # 0.7 P = P/2 + P/8 + P/16 (0.6875)
     p.lsh(11, 13, -3)
@@ -295,6 +316,7 @@ def tail_limit(p) -> None:
     p.ld(10, MARK)
     p.st(PREV_MARK, 10)
     p.e("R10 = R13 - R8;", "P - TAIL")
+    _less_stereo(p, 10)                        # stereo lane: and the slots held now, ST_EXTRA each
     p.lsh(11, 13, -4)                          # 0.648-t11 (owner, 2026-12-07: "Yes, margin + speedups"): the
     p.e("R10 = R10 - R11;", "less P/16")       # reserve is 3P/32 (P/16 + P/32; v0.32..t10: P/8). 8FM left the
     p.lsh(11, 13, -5)                          # sample voice out on the block after each note by <= 4,938 against
