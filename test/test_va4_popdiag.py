@@ -53,11 +53,11 @@ def test_a_note_s_first_64_samples_are_read_back(monkeypatch):
         out.append(d.block(0, w, 48.0, b in (3, 40), False, vel=100))
     monkeypatch.setattr(F.D, "scan", _scan(d.mem))
     head, x = F.read_all(None)
-    assert head["sl"] == 1 and head["n"] == 2 and x["fl"] & 1 and x["g0"] > 50
-    want = [out[39][-1]] + out[40] + out[41]
+    assert head["sl"] == 1 and head["n"] == 2 and x["fl"] & 1 and x["g0"] == 0   # t58: from 0 (the trig block faded the old note)
+    want = [out[40][-1]] + out[41] + out[42]                              # t58: the note starts a block after its trig
     got = x["samples"]
     assert [round(v * F.SM_SCALE) + F.SM_MID for v in got] == [_q(v) for v in want]
-    assert max(abs(v) for v in want) > 0.05                                  # a sounding note, not zeros
+    assert max(abs(v) for v in want) > 0.01                                  # a sounding note, not zeros
     F.show(head, x)
     assert F.wait_and_read(None, now=True) == (head, x, True)
     plan = iter([True] + [False] * 40)
@@ -83,6 +83,7 @@ def test_another_voice_is_followed_and_a_rest_drops_its_capture():
     S = dsp.VA_STATE_L2
     assert d.mem.get(S + P.RG_N) == 1
     d.block(1, w, 50.0, True, False, vel=100)
+    d.block(1, w, 50.0, False, False, vel=100)                             # t58: the note plays a block after its trig
     assert d.mem.get(S + P.RG_SL) == 2 and d.mem.get(S + P.RG_LEFT) == 1
     d.mem.put(PPm.MNM_SCRATCH + PPm.RESTS_OFF + 4, PPm.MNM_QUIET_BLOCKS)
     d.block(1, w, 50.0, False, False, vel=100)

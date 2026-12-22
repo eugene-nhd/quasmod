@@ -135,7 +135,7 @@ OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "n
         "fkp")                                   # t44: where the fork's increments for it are (0: none)
 MISC = ("g", "ev", "stage", "ea", "elt", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
         "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st",   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
-        "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd", "ge")
+        "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd", "ge", "pt", "po")
 # VA4: ENVF is ev (its level), stage (0 idle, 1 attack, 2 decay / sustain, 3 release), ea (a full attack's progress), elt
 # (LEN's progress); ENV2 e2v e2st e2a e2lt the same; vph the vibrato's phase; q1..q3 filter 2's a1..a3 at the block's end;
 # 2026-12-21: the AMP envelope av ast aa (no LEN), and the block's gain on the way to the track: ag at its start (velocity
@@ -155,7 +155,7 @@ FKS = ("fa", "fr", "fs", "fh", "qg")
 FK_SW = {n: NS + HIST + k for k, n in enumerate(FKS)}
 assert 4 * (NS + HIST + len(FKS)) <= STRIDE
 # the block's words (L1), at DM(k, I3); an oscillator's set is at DM(k, I1) or DM(k, I2) while it is played
-TEMPS = ("t", "k146", "sbase", "trig", "goff", "n", "flags", "lane0", "lane1", "cnt",
+TEMPS = ("t", "k146", "sbase", "trig", "goff", "ntr", "n", "flags", "lane0", "lane1", "cnt",
          "d", "a0", "a1", "a2", "b0", "b1", "b2", "j0", "j1", "g0", "g1", "v0", "m", "dm", "idm", "win",
          "drft", "lfc", "f", "res", "shp", "din", "dout", "sf", "nl", "nA", "nB", "ncf", "hold",
          "vib", "es", "ef", "ex", "ey", "ft",      # VA4: the vibrato (semitones), the envelopes' and filter 2's
@@ -1365,6 +1365,8 @@ def amp_gain(p: Prog) -> None:
         p.fop(7, 5, "+", 8)
         p.if_(6, "GT", 7, lambda: p.fpass(6, 7))
     p.if_(5, "GT", 8, sounding)
+    ld(p, 7, "ntr")                              # t58: a trig this block: the old sound fades to 0, the note starts next
+    p.ifz(7, "NE", lambda: p.fconst(6, 0.0))
     st(p, "ge", 6)
     p.fop(6, 6, "-", 5)
     kmul(p, 6, 1.0 / BLOCK)
@@ -3360,7 +3362,6 @@ def prep(p: Prog, L: Layout) -> None:
     p.st(L.scratch + 4 * W["k146"], 10)
     stock_filter_diag(p, L)
     stock_filter_off(p)
-    stock_fade_off(p)
     p.iconst(1, 1)
     PP._shift_by(p, 1, 9)
     p.ld(0, PP.TRIG_WORD + 4)                    # the frame's +36, a bit a voice: note off
@@ -3376,6 +3377,22 @@ def prep(p: Prog, L: Layout) -> None:
     p.lsh(0, 0, -16)
     p.iop(0, 0, "AND", 1)
     p.st(L.scratch + 4 * W["trig"], 0)
+    # t58 (the pop, 2026-12-22: the t57 readout and va-pop6.aif): a note starts a block after its trig, as stock's machines'
+    # do. On a trig block the DN2 may fade or mute the slot's block after the machines ran (stock's trigger fade, set
+    # under a condition; t56's clearing of it in prep came too early), which took a VA4 note's first block away and let
+    # the next come in at full level. So the trig block fades the voice's old sound to 0 (amp_gain, "ntr"), and the note
+    # and its note-off (delayed with it, so their order holds) start the block after, from 0
+    ld(p, 12, "sbase")
+    p.seti(1, 12)
+    p.ldi(4, SW["pt"], 1)
+    p.ldi(5, SW["po"], 1)
+    p.sti(SW["pt"], 1, 0)
+    ld(p, 6, "goff")
+    p.sti(SW["po"], 1, 6)
+    p.st(L.scratch + 4 * W["ntr"], 0)
+    p.st(L.scratch + 4 * W["trig"], 4)
+    p.st(L.scratch + 4 * W["goff"], 5)
+    p.ipass(0, 4)
 
     def fresh():                                 # 2026-12-20: a note (an owed one too) clears its rest and strikes;
         for off in (PP.RESTS_OFF, PP.STRIKES_OFF):   # mnm_ages does it for the frame's own triggers only, so an owed
