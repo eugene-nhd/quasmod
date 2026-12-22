@@ -1510,33 +1510,30 @@ def dg_float(p: Prog, field: str, f: int, scale: float, offset: float) -> None:
     dg_put(p, field, 8)
 
 
-# t49 (2026-12-21): the pop readout; t51 (2026-12-22): the voices' timeline. Eugene's t50: no pop on single notes, pops on
-# the same note overlapping itself (004, VOICES 1); the t49 capture showed the new note's voice starting from 2% (not the
-# voice still sounding) and that voice then played only now and then. So a VA4 trig now starts a capture of TL_ROWS
-# blocks of four voices: the one triggered and the three last triggered before it (move-to-front). Each block, each
-# followed voice that runs writes its cell: 1 rested, 2 played; + 3 x (1 a trig, 2 a note-off); + 12 x its gain's
-# bucket (TL_GAIN). 0: not run by the VA this block (another machine's slot, or left out). Each row also holds the
-# block's number (bk, mod 125). The header: the four voices + 1, their notes at the trig, rows written. Values are
-# written where the unit's SCAN command (scripts/va4_popdiag.py) reads them: a value 0..124 is three base-5 digits, each
-# a run of 5 words, all 0 but one NaN at the digit. A trig re-arms once a capture is complete.
-TL_ROWS = 20
-TL_SLOTS = 4
-TL_GAIN = (0.005, 0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.70, 0.90)   # bucket k: the gain at least TL_GAIN[k - 1]
+# t49 (2026-12-21): the pop readout; t51: a timeline of four voices; t52 (2026-12-22): a ring. Eugene's t50: no pop on
+# single notes, pops on the same note overlapping itself (004, VOICES 1); t51's timeline showed the overlap reusing the
+# same voice, but its rows went by the guard's clock (G.MARK), which does not move a block at a time. Now the voice that
+# got the last trig is followed: each block the VA runs it (played or rested), one row of RG_FIELDS goes into a ring of
+# RG_ROWS. A trig to that same voice, once it has RG_BEFORE rows behind it, freezes the ring RG_AFTER rows later: the
+# blocks before the retrig, the retrig's, and the ones after. A trig to another voice follows that one instead; a trig
+# while frozen starts again. Values go where the unit's SCAN command (scripts/va4_popdiag.py) reads them: a value 0..124
+# is three base-5 digits, each a run of 5 words, all 0 but one NaN at the digit.
+RG_FIELDS = ("fl", "bk", "rq", "nt", "vl", "st", "g0", "g1", "e1", "pk")
+RG_ROWS = 10
+RG_BEFORE = 5
+RG_AFTER = 5
 PD_AT = 0x6100                                   # L2, from the VA's state (after DG_END)
-TL_SL = PD_AT                                    # the four followed voices + 1 (0: none), TL_SLOTS words
-TL_N = PD_AT + 4 * TL_SLOTS                      # rows started (the capture is done at TL_ROWS)
-TL_BK = TL_N + 4                                 # the last block number seen
-TL_MRU = TL_BK + 4                               # the last triggered voices + 1, most recent first, TL_SLOTS words
+RG_SL, RG_I, RG_HIST, RG_LEFT, RG_FZ, RG_TR = (PD_AT + 4 * k for k in range(6))   # followed voice + 1; next row;
+RG_TMP = PD_AT + 24                              # rows behind it; rows to the freeze (0: none set); frozen; trig's row
 PD_RUNS = PD_AT + 0x60
-PD_HEAD = tuple(f"s{k}" for k in range(TL_SLOTS)) + tuple(f"n{k}" for k in range(TL_SLOTS)) + ("n",)
-TL_ROW = ("bk",) + tuple(f"c{k}" for k in range(TL_SLOTS))
+PD_HEAD = ("sl", "wr", "tr", "fz")
 PD_RUN = 15                                      # words a value: 3 digits x 5
-PD_END = PD_RUNS + 4 * PD_RUN * (len(PD_HEAD) + TL_ROWS * len(TL_ROW))
-assert TL_MRU + 4 * TL_SLOTS <= PD_RUNS and 2 + 3 * 3 + 12 * len(TL_GAIN) <= 124
+PD_END = PD_RUNS + 4 * PD_RUN * (len(PD_HEAD) + RG_ROWS * len(RG_FIELDS))
+assert RG_TMP + 4 * len(RG_FIELDS) <= PD_RUNS and RG_BEFORE + RG_AFTER <= RG_ROWS
 
 
 def pd_value_at(k: int) -> int:
-    """the L2 address of value K's run (K: the header's, then row r value i at len(PD_HEAD) + r x len(TL_ROW) + i)"""
+    """the L2 address of value K's run (K: the header's, then row r field i at len(PD_HEAD) + r x fields + i)"""
     from ..waverider import dsp
     return dsp.VA_STATE_L2 + PD_RUNS + 4 * PD_RUN * k
 
@@ -1570,31 +1567,55 @@ def pd_put(p: Prog) -> None:
     p.call("pdput", body)
 
 
-def tl_put_at(p: Prog, k: int) -> None:
-    """value R8 into header value K. Clobbers as pd_put, R10"""
+def _rg(name: str) -> int:
+    from ..waverider import dsp
+    return dsp.VA_STATE_L2 + name
+
+
+def rg_head(p: Prog, k: int, word: int) -> None:
+    """header value K = the word at L2 WORD. Clobbers as pd_put, R10"""
+    p.ld(8, _rg(word))
     p.iconst(10, pd_value_at(k))
     pd_put(p)
 
 
-def tl_row_put(p: Prog, i: int) -> None:
-    """value R8 into the current row's (TL_N - 1) value I. Clobbers as pd_put, R10, R14, R15"""
-    from ..waverider import dsp
-    p.ipass(15, 8)
-    p.ld(8, dsp.VA_STATE_L2 + TL_N)
-    p.iconst(12, -1)
-    p.iop(8, 8, "+", 12)
-    p.iconst(12, 4 * PD_RUN * len(TL_ROW))
-    p.mul_ssi(14, 8, 12)
-    p.iconst(12, pd_value_at(len(PD_HEAD)) + 4 * PD_RUN * i)
-    p.iop(10, 14, "+", 12)
-    p.ipass(8, 15)
-    pd_put(p)
+def rg_following(p: Prog, then) -> None:
+    """then(), if slot R9 is the one followed and the ring is not frozen. Clobbers R8, R11, R12"""
+    p.iconst(12, 1)
+    p.iop(11, 9, "+", 12)
+    p.ld(8, _rg(RG_SL))
+
+    def go():
+        p.ld(8, _rg(RG_FZ))
+        p.ifz(8, "EQ", then)
+    p.if_(8, "EQ", 11, go, kind="i")
 
 
-def tl_block_number(p: Prog) -> None:
-    """R8 = the block's number (the guard's entry clock / a block), mod 125. Clobbers R0, R12, F4, F5"""
+def rg_tmp(p: Prog, f: str, r: int) -> None:
+    p.st(_rg(RG_TMP) + 4 * RG_FIELDS.index(f), r)
+
+
+def rg_common(p: Prog, rested: bool) -> None:
+    """fl bk rq nt vl into RG_TMP from the block's words (I3). Clobbers R0..R2, R8..R12, F4, F5, I1"""
     from ..perc import guard as G
-    p.ld(0, G.MARK)
+    p.iconst(2, 16 if rested else 0)
+    ld(p, 0, "trig")
+    p.iconst(12, 1)
+    p.ifz(0, "NE", lambda: p.iop(2, 2, "OR", 12))
+    ld(p, 0, "goff")
+    p.iconst(12, 2)
+    p.ifz(0, "NE", lambda: p.iop(2, 2, "OR", 12))
+    ld(p, 9, "t")
+    for addr, bit in ((PP.TRIG_WORD, 4), (G.OWED, 8)):
+        p.iconst(1, 1)
+        PP._shift_by(p, 1, 9)
+        p.ld(0, addr)
+        p.lsh(0, 0, -16)
+        p.iop(0, 0, "AND", 1)
+        p.iconst(12, bit)
+        p.ifz(0, "NE", lambda: p.iop(2, 2, "OR", 12))
+    rg_tmp(p, "fl", 2)
+    p.ld(0, G.MARK)                              # bk: the guard's clock, in frames, mod 125 (a label only)
     p.lsh(0, 0, -1)
     p.iconst(12, 0)
     p.float_(4, 0, 12)
@@ -1607,161 +1628,162 @@ def tl_block_number(p: Prog) -> None:
     kmul(p, 5, 125.0)
     p.fop(4, 4, "-", 5)
     p.trunc(8, 4)
+    rg_tmp(p, "bk", 8)
+    ld(p, 9, "t")
+    p.lsh(12, 9, 2)
+    p.iconst(11, PP.MNM_SCRATCH + PP.RESTS_OFF)
+    p.iop(12, 11, "+", 12)
+    p.seti(1, 12)
+    p.ldi(8, 0, 1)
+    rg_tmp(p, "rq", 8)
+    for f, off in (("nt", NOTE_OFFSET), ("vl", VEL_OFFSET)):
+        ld(p, 9, "t")
+        p.iop(8, 9, "+", 9)
+        PP.half(p, 4, off, 8)
+        p.lsh(4, 4, -8)
+        rg_tmp(p, f, 4)
 
 
-def tl_new_row(p: Prog) -> None:
-    """a new row: TL_N on by one, its block number and four empty cells written, the header's count. R8 the block's
-    number. Clobbers R0..R15, I1"""
-    from ..waverider import dsp
-    S = dsp.VA_STATE_L2
-    p.ipass(3, 8)
-    p.ld(8, S + TL_N)
+def rg_commit(p: Prog) -> None:
+    """RG_TMP into ring row RG_I; RG_I on (mod RG_ROWS); RG_HIST on; the freeze's count down, and at 0 the ring frozen
+    and the header written. Clobbers R0..R15, I1"""
+    p.ld(8, _rg(RG_I))
+    p.iconst(12, 4 * PD_RUN * len(RG_FIELDS))
+    p.mul_ssi(14, 8, 12)
+    p.iconst(12, pd_value_at(len(PD_HEAD)))
+    p.iop(14, 14, "+", 12)
+    for k in range(len(RG_FIELDS)):
+        p.iconst(12, 4 * PD_RUN * k)
+        p.iop(10, 14, "+", 12)
+        p.ld(8, _rg(RG_TMP) + 4 * k)
+        pd_put(p)
+    p.ld(8, _rg(RG_I))
     p.iconst(12, 1)
     p.iop(8, 8, "+", 12)
-    p.st(S + TL_N, 8)
-    tl_put_at(p, len(PD_HEAD) - 1)
-    p.ipass(8, 3)
-    tl_row_put(p, 0)
-    for k in range(TL_SLOTS):
-        p.iconst(8, 0)
-        tl_row_put(p, 1 + k)
+    p.iconst(12, RG_ROWS)
+    p.if_(8, "GE", 12, lambda: p.iconst(8, 0), kind="i")
+    p.st(_rg(RG_I), 8)
+    p.ld(8, _rg(RG_HIST))
+    p.iconst(12, 1)
+    p.iop(8, 8, "+", 12)
+    p.iconst(12, 124)
+    p.iop(8, 8, "MIN", 12)
+    p.st(_rg(RG_HIST), 8)
+    p.ld(8, _rg(RG_LEFT))
+
+    def counting():
+        p.iconst(12, -1)
+        p.iop(8, 8, "+", 12)
+        p.st(_rg(RG_LEFT), 8)
+
+        def freeze():
+            p.iconst(8, 1)
+            p.st(_rg(RG_FZ), 8)
+            for k, word in enumerate((RG_SL, RG_I, RG_TR, RG_FZ)):
+                rg_head(p, k, word)
+        p.ifz(8, "EQ", freeze)
+    p.ifz(8, "NE", counting)
 
 
-def tl_tick(p: Prog) -> None:
-    """t51, at each VA voice's prep's start: a new block while a capture runs starts its next row. Clobbers R0..R15,
-    F4, F5, I1"""
-    from ..waverider import dsp
-    S = dsp.VA_STATE_L2
-    tl_block_number(p)
-    p.ld(9, S + TL_BK)
-
-    def changed():
-        p.st(S + TL_BK, 8)
-        p.ld(9, S + TL_N)
-        p.iconst(12, TL_ROWS)
-
-        def running():
-            p.ld(9, S + TL_SL)
-            p.ifz(9, "NE", lambda: tl_new_row(p))
-        p.if_(9, "LT", 12, running, kind="i")
-    p.if_(8, "NE", 9, changed, kind="i")
-
-
-def tl_cell(p: Prog, state: int, gain: bool) -> None:
-    """t51: slot C['t']'s cell this block, if it is followed: STATE (1 rested, 2 played) + its flags (+ its gain's bucket:
-    AMP x velocity). I3 at the block's words. Clobbers R0..R15, F4, F5, I1"""
-    from ..waverider import dsp
-    S = dsp.VA_STATE_L2
-    p.ld(9, S + TL_N)
-    p.iconst(12, 0)
-    p.ifz(9, "EQ", lambda: p.iconst(12, 1))
-    p.iconst(13, TL_ROWS)
-    p.if_(9, "GT", 13, lambda: p.iconst(12, 1), kind="i")
-    p.iconst(8, 0)
-
-    def live():
-        p.iconst(10, state)
-        ld(p, 0, "trig")
-        p.iconst(12, 3)
-        p.ifz(0, "NE", lambda: p.iop(10, 10, "+", 12))
-        ld(p, 0, "goff")
-        p.iconst(12, 6)
-        p.ifz(0, "NE", lambda: p.iop(10, 10, "+", 12))
-        if gain:
-            ld(p, 4, "av")
-            ld(p, 5, "vel")
-            p.fop(4, 4, "*", 5)
-            p.iconst(13, 12)
-            for th in TL_GAIN:
-                p.fconst(5, th)
-                p.if_(4, "GE", 5, lambda: p.iop(10, 10, "+", 13))
-        p.ipass(3, 10)                           # R3: the cell
-        ld(p, 9, "t")
-        p.iconst(12, 1)
-        p.iop(9, 9, "+", 12)
-        p.ipass(2, 9)                            # R2: this voice + 1
-        for k in range(TL_SLOTS):
-            p.ld(11, S + TL_SL + 4 * k)
-
-            def mine(k=k):
-                p.ipass(8, 3)
-                tl_row_put(p, 1 + k)
-            p.if_(11, "EQ", 2, mine, kind="i")
-    p.ifz(12, "EQ", live)
-
-
-def tl_trig(p: Prog) -> None:
-    """t51, in _play on a trig: the voice to the front of TL_MRU; if no capture runs, one starts: the four voices of
-    TL_MRU followed, their notes in the header, the first row (this block). I3 at the block's words. Clobbers R0..R15,
-    F4, F5, I1"""
-    from ..waverider import dsp
-    S = dsp.VA_STATE_L2
+def rg_trig(p: Prog) -> None:
+    """a trig to slot C['t']: frozen: start again on it; another voice: follow it; the one followed, with RG_BEFORE rows
+    behind it and no freeze set: freeze RG_AFTER rows on (this block's row the trig's). Clobbers R0..R15, I1"""
     ld(p, 9, "t")
     p.iconst(12, 1)
-    p.iop(9, 9, "+", 12)                         # R9: this voice + 1
-    # move to front: the others, in order, after it (this voice's old entry dropped, else the last)
-    for k in range(TL_SLOTS):
-        p.ld(8, S + TL_MRU + 4 * k)
-        p.st(S + TL_TMP + 4 * k, 8)
-    p.iconst(10, 1)                              # R10: where the next kept entry goes
-    for k in range(TL_SLOTS):
-        p.ld(8, S + TL_TMP + 4 * k)
+    p.iop(9, 9, "+", 12)
+    p.ld(8, _rg(RG_SL))
+    p.ld(10, _rg(RG_FZ))
 
-        def keep():
-            p.iconst(12, TL_SLOTS)
-
-            def put():
-                p.iconst(11, S + TL_MRU)
-                p.lsh(13, 10, 2)
-                p.iop(13, 11, "+", 13)
-                p.seti(1, 13)
-                p.sti(0, 1, 8)
-                p.iconst(12, 1)
-                p.iop(10, 10, "+", 12)
-            p.if_(10, "LT", 12, put, kind="i")
-        p.if_(8, "NE", 9, keep, kind="i")
-    p.st(S + TL_MRU, 9)
-    # a new capture, unless one runs
-    p.ld(8, S + TL_N)
-    p.iconst(12, TL_ROWS)
-    p.iconst(2, 0)
-    p.if_(8, "GE", 12, lambda: p.iconst(2, 1), kind="i")
-    p.ld(8, S + TL_SL)
-    p.ifz(8, "EQ", lambda: p.iconst(2, 1))
-
-    def start():
-        for k in range(TL_SLOTS):
-            p.ld(8, S + TL_MRU + 4 * k)
-            p.st(S + TL_SL + 4 * k, 8)
-            tl_put_at(p, k)
-            p.ld(9, S + TL_SL + 4 * k)       # its note now: the frame's word, high byte (0: none)
-            p.iconst(8, 0)
-
-            def note(k=k):
-                p.iconst(12, -1)
-                p.iop(9, 9, "+", 12)
-                p.iop(9, 9, "+", 9)
-                PP.half(p, 8, NOTE_OFFSET, 9)
-                p.lsh(8, 8, -8)
-            p.ifz(9, "NE", note)
-            tl_put_at(p, TL_SLOTS + k)
+    def follow():
+        p.st(_rg(RG_SL), 9)
         p.iconst(0, 0)
-        p.st(S + TL_N, 0)
-        tl_block_number(p)
-        p.st(S + TL_BK, 8)
-        tl_new_row(p)
-    p.ifz(2, "NE", start)
+        for w in (RG_I, RG_HIST, RG_LEFT, RG_FZ):
+            p.st(_rg(w), 0)
+        for k, word in enumerate((RG_SL, RG_I, RG_TR, RG_FZ)):   # the header: following, not frozen
+            rg_head(p, k, word)
+
+    def same():
+        p.ld(8, _rg(RG_HIST))
+        p.iconst(12, RG_BEFORE)
+
+        def enough():
+            p.ld(8, _rg(RG_LEFT))
+
+            def arm():
+                p.iconst(8, RG_AFTER)
+                p.st(_rg(RG_LEFT), 8)
+                p.ld(8, _rg(RG_I))
+                p.st(_rg(RG_TR), 8)
+            p.ifz(8, "EQ", arm)
+        p.if_(8, "GE", 12, enough, kind="i")
+
+    def unfrozen():
+        p.if_(8, "EQ", 9, same, follow, kind="i")
+    p.ifz(10, "NE", follow, unfrozen)
 
 
-TL_TMP = TL_MRU + 4 * TL_SLOTS                   # tl_trig's copy of TL_MRU
-assert TL_TMP + 4 * TL_SLOTS <= PD_RUNS
-
-
-def tl_play(p: Prog) -> None:
-    """t51, in _play after the envelopes and the gain: a trig's capture, then this voice's cell"""
+def rg_play(p: Prog) -> None:
+    """t52, in _play after the envelopes and the gain: the trig's part, then (followed) this block's values but the
+    peak (finish's). I3 at the block's words. Clobbers R0..R15, F4..F6, I1"""
     ld(p, 0, "trig")
-    p.ifz(0, "NE", lambda: tl_trig(p))
-    tl_cell(p, 2, True)
+    p.ifz(0, "NE", lambda: rg_trig(p))
+
+    def values():
+        rg_common(p, False)
+        ld(p, 8, "ast")                          # st: AMP's stage x 5 + ENVF's
+        p.lsh(9, 8, 2)
+        p.iop(8, 8, "+", 9)
+        ld(p, 9, "stage")
+        p.iop(8, 8, "+", 9)
+        rg_tmp(p, "st", 8)
+        ld(p, 4, "apv")                          # g0 g1: the gain at the block's start and end, e1 ENVF, x 124
+        ld(p, 5, "av")
+        ld(p, 6, "vel")
+        p.fop(5, 5, "*", 6)
+        ld(p, 6, "ev")
+        for f, r in (("g0", 4), ("g1", 5), ("e1", 6)):
+            kmul(p, r, 124.0)
+            kadd(p, r, 0.5)
+            p.trunc(8, r)
+            rg_tmp(p, f, 8)
+    ld(p, 9, "t")
+    rg_following(p, values)
+
+
+def rg_rest(p: Prog) -> None:
+    """t52, in prep's rest(): a rested row (fl + 16; nothing sounds), if followed. I3 at the block's words. Clobbers
+    R0..R15, F4, F5, I1"""
+    def row():
+        rg_common(p, True)
+        p.iconst(8, 0)
+        for f in ("st", "g0", "g1", "e1", "pk"):
+            rg_tmp(p, f, 8)
+        rg_commit(p)
+    ld(p, 9, "t")
+    rg_following(p, row)
+
+
+def rg_finish(p: Prog, L: Layout, lane: int) -> None:
+    """t52, at finish's end: LANE's slot, if followed: its track's peak this block (x 300), then the row committed.
+    Clobbers R0..R15, F0, F1, F5, I1, I4"""
+    p.ld(9, L.scratch + 4 * W[f"lane{lane}"])
+
+    def row():
+        track_buffer(p, 4)
+        p.fconst(1, 0.0)
+
+        def peak():
+            p.ldpost(0, 4)
+            neg(p, 5, 0)
+            p.fop(1, 1, "MAX", 0)
+            p.fop(1, 1, "MAX", 5)
+        p.loop_r(15, BLOCK, peak)
+        kmul(p, 1, 300.0)
+        kadd(p, 1, 0.5)
+        p.trunc(8, 1)
+        rg_tmp(p, "pk", 8)
+        rg_commit(p)
+    rg_following(p, row)
 
 
 def dg_count(p: Prog, field: str) -> None:
@@ -3345,7 +3367,6 @@ def pair(p: Prog, L: Layout) -> None:
 
 def prep(p: Prog, L: Layout) -> None:
     """slot C['t']'s own part of the block: its sound and state left in the waiting lane, unless it rests"""
-    tl_tick(p)                                   # t51: the pop readout's next row, on a new block
     p.iconst(0, L.scratch)
     p.seti(3, 0, "I3: the block's words")
     p.ld(9, L.t)
@@ -3406,7 +3427,7 @@ def prep(p: Prog, L: Layout) -> None:
         p.sti(SW["gate"], 1, 0)
         settle(p)
         zero_out(p)
-        tl_cell(p, 1, False)                     # t51: the pop readout
+        rg_rest(p)                               # t52: the pop readout
     p.ifz(2, "NE", rest, lambda: _play(p, L))
 
 
@@ -3554,7 +3575,7 @@ def _play(p: Prog, L: Layout) -> None:
     p.ifz(0, "NE", lambda: note_on(p), lambda: p.ifz(2, "NE", let_go))
     envelopes(p)
     amp_gain(p)
-    tl_play(p)                                   # t49/t51: the pop readout
+    rg_play(p)                                   # t49/t52: the pop readout
     routes(p, L)
     fork_pre(p, L)                               # t44: the tuning fork's block-rate routes (before any knob is read)
     knob(p, 4, "DRFT")                           # (ENV2 may move it)
@@ -3670,6 +3691,7 @@ def finish(p: Prog, L: Layout, lane: int) -> None:
         zero_out(p)
     p.iconst(12, 0x49800000)
     p.if_(2, "GE", 12, again, kind="i")
+    rg_finish(p, L, lane)                        # t52: the pop readout
 
 
 def flush(p: Prog, L: Layout) -> None:

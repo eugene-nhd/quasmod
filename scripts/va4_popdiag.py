@@ -1,13 +1,13 @@
-"""VA4 t51: read the pop readout from the unit (dnfw.va.program TL_* / PD_*), over USB MIDI, read-only.
+"""VA4 t52: read the pop readout from the unit (dnfw.va.program RG_* / PD_*), over USB MIDI, read-only.
 
-    python3 scripts/va4_popdiag.py            play the notes that pop on a VA4 sound, then run this
+    python3 scripts/va4_popdiag.py            play a note, then the same note again while it sounds; then run this
 
-On a VA4 trig the DSP follows four voices for 20 blocks (0.67 ms each, 13 ms in all): the voice that got the trig and the
-three voices triggered last before it. For each block it writes, for each of them, whether the VA ran it (played,
-rested, or not at all), its trig and note-off, and its gain (AMP x velocity) in steps. The next trig after the 20th block
-starts a new capture. This asks the DSP's own scanner (SysEx 25, as tools/dn2diag.py scan) for each value (three base-5
-digits, each a run of 5 words with one NaN), prints the table, then reads the header again a second later to say whether
-a new note started a new capture meanwhile. Needs mido and python-rtmidi, as dn2diag.py. About 30 s.
+The DSP follows the VA4 voice that got the last trig and keeps its last 10 blocks (0.67 ms each) in a ring: each block,
+whether it played or rested, its trig and note-off, the note and velocity, the envelopes' stages, the gain at the
+block's start and end, the filter envelope's level and the track's peak. When that same voice gets another trig, the
+ring stops 5 blocks later: it then holds the 5 blocks before that trig, the trig's own block and the 4 after. This asks
+the DSP's own scanner (SysEx 25, as tools/dn2diag.py scan) for each value (three base-5 digits, each a run of 5 words
+with one NaN). Needs mido and python-rtmidi, as dn2diag.py. About 30 s.
 """
 from __future__ import annotations
 
@@ -21,18 +21,16 @@ sys.path.insert(0, str(HERE.parent / "src"))
 
 import dn2diag as D  # noqa: E402
 
-# dnfw.va.program's TL_* / PD_* and dnfw.waverider.dsp.VA_STATE_L2, copied so this runs on a computer without the
+# dnfw.va.program's RG_* / PD_* and dnfw.waverider.dsp.VA_STATE_L2, copied so this runs on a computer without the
 # build's files (test_va4_popdiag holds them equal)
-TL_ROWS = 20
-TL_SLOTS = 4
-TL_GAIN = (0.005, 0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.70, 0.90)
-PD_HEAD = tuple(f"s{k}" for k in range(TL_SLOTS)) + tuple(f"n{k}" for k in range(TL_SLOTS)) + ("n",)
-TL_ROW = ("bk",) + tuple(f"c{k}" for k in range(TL_SLOTS))
+RG_FIELDS = ("fl", "bk", "rq", "nt", "vl", "st", "g0", "g1", "e1", "pk")
+RG_ROWS = 10
+PD_HEAD = ("sl", "wr", "tr", "fz")
 PD_RUN = 15
 VA_STATE_L2 = 0x20098400
 PD_RUNS = 0x6100 + 0x60
+STAGES = {0: "off", 1: "atk", 2: "dec", 3: "rel", 4: "end"}
 NOTES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-GAINS = ("<0.5%",) + tuple(f"{100 * a:g}-{100 * b:g}%" for a, b in zip(TL_GAIN, TL_GAIN[1:])) + (">90%",)
 
 
 def value_at(k: int) -> int:
@@ -51,11 +49,14 @@ def read_value(link, k: int) -> int | None:
 
 
 def read_all(link):
+    """the header, and the ring's rows oldest first (as (ring index, row))"""
     head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+    start = head["wr"] or 0
     rows = []
-    for r in range(min(head["n"] or 0, TL_ROWS)):
-        base = len(PD_HEAD) + r * len(TL_ROW)
-        rows.append({f: read_value(link, base + i) for i, f in enumerate(TL_ROW)})
+    for j in range(RG_ROWS):
+        r = (start + j) % RG_ROWS
+        base = len(PD_HEAD) + r * len(RG_FIELDS)
+        rows.append((r, {f: read_value(link, base + i) for i, f in enumerate(RG_FIELDS)}))
     return head, rows
 
 
@@ -63,39 +64,37 @@ def note_name(n: int) -> str:
     return f"{NOTES[n % 12]}{n // 12 - 2}"
 
 
-def cell(c: int | None) -> str:
-    """a cell: '-' not run by the VA; rest; play GAIN; T a trig, o a note-off"""
-    if c is None:
-        return "?"
-    if c == 0:
-        return "-"
-    st, fl, g = c % 3, c % 12 // 3, c // 12
-    flags = ("T" if fl & 1 else "") + ("o" if fl & 2 else "")
-    if st == 1:
-        return ("rest " + flags).strip()
-    return f"{flags + ' ' if flags else ''}play {GAINS[g]}"
+def pct(v: int | None) -> str:
+    return "?" if v is None else f"{v / 124 * 100:.0f}%"
 
 
 def show(head, rows) -> None:
-    if head["s0"] is None or head["n"] is None:
-        print("Nothing recorded yet: play notes on a VA4 track (t51 build), then run this again.")
+    if head["sl"] is None or not head["sl"]:
+        print("Nothing recorded yet: play notes on a VA4 track (t52 build), then run this again.")
         return
-    voices = [(k, head[f"s{k}"]) for k in range(TL_SLOTS) if head[f"s{k}"]]
-    print(f"{head['n']} block(s) recorded (20 is a full capture). Voice A got the trig; B, C, D were triggered before it.")
+    if head["fz"] == 1:
+        print(f"Voice {head['sl']} got a second trig while followed; the ring stopped 5 blocks later.")
+    else:
+        print(f"Voice {head['sl']} is followed, but the ring has not stopped: that voice has not had a second trig yet")
+        print("(so the second note went to another voice, or came less than 5 blocks after the first). Rows as they are now:")
     print()
-    names = "ABCD"
-    hdr = "blk  blk#  " + "".join(f"{names[k]}: voice {s:<2d} {note_name(head[f'n{k}']) if head[f'n{k}'] else '':4s}  ".ljust(22)
-                                  for k, s in voices)
-    print(hdr)
-    for r, x in enumerate(rows):
-        line = f"{r + 1:3d}  {x['bk'] if x['bk'] is not None else '?':>4}  "
-        line += "".join(cell(x[f"c{k}"]).ljust(22) for k, _ in voices)
-        print(line)
+    print("row  blk#  trig   quiet  note  vel  AMP  ENVF  gain start>end  ENVF lvl  peak")
+    for n, (r, x) in enumerate(rows):
+        if any(v is None for v in x.values()):
+            print(f"{n + 1:3d}  (not written yet)")
+            continue
+        fl = x["fl"]
+        trig = (("T" if fl & 1 else "-") + ("o" if fl & 2 else "-") + ("f" if fl & 4 else "-") + ("w" if fl & 8 else "-")
+                + ("R" if fl & 16 else "-"))
+        st = x["st"]
+        mark = "  <- the second trig" if head["fz"] == 1 and r == head["tr"] else ""
+        print(f"{n + 1:3d}  {x['bk']:4d}  {trig}  {x['rq']:5d}  {note_name(x['nt']):4s}  {x['vl']:3d}  "
+              f"{STAGES.get(st // 5, st // 5):3s}  {STAGES.get(st % 5, st % 5):4s}  "
+              f"{pct(x['g0']):>5s} > {pct(x['g1']):<5s}    {pct(x['e1']):>5s}   {x['pk'] / 300:.3f}{mark}")
     print()
-    print("Each cell: '-' the VA did not run that voice that block (another machine's, or left out); 'rest' it ran it")
-    print("silent (resting); 'play' it played it, with its gain (AMP x velocity) at the block's end. T a trig, o a note-off.")
-    print("Row 1: a voice the DSP ran before A in that block shows '-' (the capture starts at A's trig).")
-    print("blk#: the DSP's block number (mod 125): rows one apart mean consecutive blocks.")
+    print("trig: T a trig this block, o a note-off, f the frame's own trig bit, w a note owed, R the voice rested (silent).")
+    print("blk#: the guard's clock in frames, mod 125 (a label; rows are the voice's own blocks, one after another).")
+    print("quiet: blocks the voice had been quiet (64+ = resting). gain: AMP x velocity; peak: the track, 1 = full.")
 
 
 def main() -> int:
