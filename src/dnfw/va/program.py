@@ -1525,34 +1525,32 @@ def dg_float(p: Prog, field: str, f: int, scale: float, offset: float) -> None:
     dg_put(p, field, 8)
 
 
-# t49 (2026-12-21): the pop readout; t51: a timeline of four voices; t52: a ring; t55 (2026-12-22): two rings. The voice
-# that got the last trig is followed: each block the VA runs it (played, or rested), one row of RG_FIELDS goes into the
-# recording ring (RG_ROWS rows). A trig to that same voice with RG_BEFORE rows behind it stops that ring RG_AFTER rows
-# later (the blocks before the retrig, its own, the ones after): it becomes the latest capture (the header says which
-# ring, its trig's row, where it starts, and a capture count), and the other ring records from then on. So every retrig
-# is caught, and the last one stays readable once the playing stops (t52 caught every other one: a trig while stopped
-# only started it again). A trig to another voice follows that one. Values go where the unit's SCAN command
-# (scripts/va4_popdiag.py) reads them: a value 0..124 is three base-5 digits, each a run of 5 words, all 0 but one NaN.
-RG_FIELDS = ("fl", "g0", "e1", "pp", "pk", "dx")   # flags; the gain at the block's start; ENVF; the peak before the
-# gain; the output's peak; its largest step from one sample to the next (the last block's last sample included)
-RG_ROWS = 8
-RG_BEFORE = 4
-RG_AFTER = 4                                     # the trig's row and 3 more
+# t57 (2026-12-22, the pop after t56): the followed voice's own samples. A trig on any VA4 voice follows it and captures
+# its trig block and the next one, 64 output samples, with the last sample before them and the trig block's flags, gain
+# at its start and ENVF. Each is held to 0..124 (samples x 150 + 62: 0.0067 a step, +-0.41) in SM_RAW as it comes; in
+# the blocks after, SM_PER values a block are written where the unit's SCAN command (scripts/va4_popdiag.py) reads them
+# (a value 0..124: three base-5 digits, each a run of 5 words, all 0 but one NaN), then the header: the voice, a capture
+# count. A trig while one is written starts a new capture (the latest wins).
 PD_AT = 0x6100                                   # L2, from the VA's state (after DG_END)
-RG_SL, RG_I, RG_HIST, RG_LEFT, RG_REC, RG_TR, RG_N, RG_LAST = (PD_AT + 4 * k for k in range(8))
-# followed voice + 1; next row; rows behind it; rows to the stop (0: none set); the recording ring (0, 1); the trig's
-# row; captures (mod 125); the followed voice's last output sample
-RG_TMP = PD_AT + 32
+RG_SL, RG_I, RG_LEFT, RG_E, RG_N, RG_LAST, RG_K = (PD_AT + 4 * k for k in range(7))
+# followed voice + 1; the next sample's value index; blocks left to capture; the next value to write (0: none);
+# captures (mod 125); the followed voice's last output sample; a loop count
 PD_RUNS = PD_AT + 0x60
-PD_HEAD = ("sl", "lr", "tr", "wr", "n")          # voice + 1; the latest capture's ring, its trig's row, its oldest row;
-PD_RUN = 15                                      # captures (mod 125). Words a value: 3 digits x 5
-RG_RING = RG_ROWS * len(RG_FIELDS)               # values a ring
-PD_END = PD_RUNS + 4 * PD_RUN * (len(PD_HEAD) + 2 * RG_RING)
-assert RG_TMP + 4 * len(RG_FIELDS) <= PD_RUNS and RG_BEFORE + RG_AFTER <= RG_ROWS
+PD_HEAD = ("sl", "n", "fl", "g0", "e1")          # voice + 1; captures; the trig block's flags, its gain at the start, ENVF
+SM_PREV = len(PD_HEAD)                           # the last sample before the trig block
+SM_N = 2 * BLOCK                                 # samples captured
+PD_VALUES = SM_PREV + 1 + SM_N
+PD_RUN = 15                                      # words a value: 3 digits x 5
+PD_END = PD_RUNS + 4 * PD_RUN * PD_VALUES
+SM_RAW = PD_END                                  # the values as captured, a word each
+SM_END = SM_RAW + 4 * PD_VALUES
+SM_SCALE, SM_MID = 150.0, 62
+SM_PER = 4                                       # values written a block
+assert 4 * 7 <= 0x60
 
 
 def pd_value_at(k: int) -> int:
-    """the L2 address of value K's run (K: the header's, then row r field i at len(PD_HEAD) + r x fields + i)"""
+    """the L2 address of value K's run"""
     from ..waverider import dsp
     return dsp.VA_STATE_L2 + PD_RUNS + 4 * PD_RUN * k
 
@@ -1591,13 +1589,6 @@ def _rg(name: int) -> int:
     return dsp.VA_STATE_L2 + name
 
 
-def rg_head(p: Prog, k: int, word: int) -> None:
-    """header value K = the word at L2 WORD. Clobbers as pd_put, R10"""
-    p.ld(8, _rg(word))
-    p.iconst(10, pd_value_at(k))
-    pd_put(p)
-
-
 def rg_following(p: Prog, then) -> None:
     """then(), if slot R9 is the one followed. Clobbers R8, R11, R12"""
     p.iconst(12, 1)
@@ -1606,15 +1597,28 @@ def rg_following(p: Prog, then) -> None:
     p.if_(8, "EQ", 11, then, kind="i")
 
 
-def rg_tmp(p: Prog, f: str, r: int) -> None:
-    p.st(_rg(RG_TMP) + 4 * RG_FIELDS.index(f), r)
+def sm_raw(p: Prog, r: int) -> None:
+    """SM_RAW[R11] = Rr. Clobbers R12, I1"""
+    p.iconst(12, _rg(SM_RAW))
+    p.lsh(11, 11, 2)
+    p.iop(12, 12, "+", 11)
+    p.lsh(11, 11, -2)
+    p.seti(1, 12)
+    p.sti(0, 1, r)
 
 
-def rg_flags(p: Prog, rested: bool) -> None:
-    """fl into RG_TMP: 1 a trig (the frame's or owed), 2 a note-off, 4 the frame's own trig, 8 owed, 16 rested. I3 at
-    the block's words. Clobbers R0..R2, R9, R12"""
+def sm_q(p: Prog, f: int) -> None:
+    """R8 = Ff held to a value (x SM_SCALE + SM_MID, rounded). Clobbers F12"""
+    kmul(p, f, SM_SCALE)
+    kadd(p, f, SM_MID + 0.5)
+    p.trunc(8, f)
+
+
+def rg_flags(p: Prog) -> None:
+    """R2 = the block's flags: 1 a trig (the frame's or owed), 2 a note-off, 4 the frame's own trig, 8 owed. I3 at the
+    block's words. Clobbers R0..R2, R9, R12"""
     from ..perc import guard as G
-    p.iconst(2, 16 if rested else 0)
+    p.iconst(2, 0)
     ld(p, 0, "trig")
     p.iconst(12, 1)
     p.ifz(0, "NE", lambda: p.iop(2, 2, "OR", 12))
@@ -1630,68 +1634,11 @@ def rg_flags(p: Prog, rested: bool) -> None:
         p.iop(0, 0, "AND", 1)
         p.iconst(12, bit)
         p.ifz(0, "NE", lambda: p.iop(2, 2, "OR", 12))
-    rg_tmp(p, "fl", 2)
-
-
-def rg_commit(p: Prog) -> None:
-    """RG_TMP into the recording ring's row RG_I; on; the stop's count down, and at 0: the header (this ring the latest
-    capture), the other ring recording from its row 0. Clobbers R0..R15, I1"""
-    p.ld(8, _rg(RG_REC))
-    p.iconst(12, 4 * PD_RUN * RG_RING)
-    p.mul_ssi(14, 8, 12)
-    p.ld(8, _rg(RG_I))
-    p.iconst(12, 4 * PD_RUN * len(RG_FIELDS))
-    p.mul_ssi(13, 8, 12)
-    p.iop(14, 14, "+", 13)
-    p.iconst(12, pd_value_at(len(PD_HEAD)))
-    p.iop(14, 14, "+", 12)
-    for k in range(len(RG_FIELDS)):
-        p.iconst(12, 4 * PD_RUN * k)
-        p.iop(10, 14, "+", 12)
-        p.ld(8, _rg(RG_TMP) + 4 * k)
-        pd_put(p)
-    p.ld(8, _rg(RG_I))
-    p.iconst(12, 1)
-    p.iop(8, 8, "+", 12)
-    p.iconst(12, RG_ROWS)
-    p.if_(8, "GE", 12, lambda: p.iconst(8, 0), kind="i")
-    p.st(_rg(RG_I), 8)
-    p.ld(8, _rg(RG_HIST))
-    p.iconst(12, 1)
-    p.iop(8, 8, "+", 12)
-    p.iconst(12, 124)
-    p.iop(8, 8, "MIN", 12)
-    p.st(_rg(RG_HIST), 8)
-    p.ld(8, _rg(RG_LEFT))
-
-    def counting():
-        p.iconst(12, -1)
-        p.iop(8, 8, "+", 12)
-        p.st(_rg(RG_LEFT), 8)
-
-        def stop():
-            p.ld(8, _rg(RG_N))
-            p.iconst(12, 1)
-            p.iop(8, 8, "+", 12)
-            p.iconst(12, 125)
-            p.if_(8, "GE", 12, lambda: p.iconst(8, 0), kind="i")
-            p.st(_rg(RG_N), 8)
-            for k, word in enumerate((RG_SL, RG_REC, RG_TR, RG_I, RG_N)):
-                rg_head(p, k, word)
-            p.ld(9, _rg(RG_REC))                 # the other ring records, from its start, with no rows behind it
-            p.iconst(8, 1)
-            p.iop(8, 8, "-", 9)
-            p.st(_rg(RG_REC), 8)
-            p.iconst(0, 0)
-            p.st(_rg(RG_I), 0)
-            p.st(_rg(RG_HIST), 0)
-        p.ifz(8, "EQ", stop)
-    p.ifz(8, "NE", counting)
 
 
 def rg_trig(p: Prog) -> None:
-    """a trig to slot C['t']: another voice: follow it; the one followed, with RG_BEFORE rows behind it and no stop set:
-    stop RG_AFTER rows on (this block's row the trig's). Clobbers R0..R15, I1"""
+    """a trig to slot C['t']: follow it (a new voice: no last sample) and start a capture: the flags, gain at the start,
+    ENVF and the last sample into SM_RAW. I3 at the block's words. Clobbers R0..R15, F4, F6, I1"""
     ld(p, 9, "t")
     p.iconst(12, 1)
     p.iop(9, 9, "+", 12)
@@ -1700,98 +1647,126 @@ def rg_trig(p: Prog) -> None:
     def follow():
         p.st(_rg(RG_SL), 9)
         p.iconst(0, 0)
-        for w in (RG_I, RG_HIST, RG_LEFT, RG_LAST):
-            p.st(_rg(w), 0)
+        p.st(_rg(RG_LAST), 0)
+    p.if_(8, "NE", 9, follow, kind="i")
+    p.iconst(8, 2)
+    p.st(_rg(RG_LEFT), 8)
+    p.iconst(8, 0)
+    p.st(_rg(RG_E), 8)                           # a capture being written stops: this one is the latest
+    rg_flags(p)
+    p.iconst(11, PD_HEAD.index("fl"))
+    sm_raw(p, 2)
+    for f, w in (("g0", "apv"), ("e1", "ev")):
+        ld(p, 4, w)
+        kmul(p, 4, 124.0)
+        kadd(p, 4, 0.5)
+        p.trunc(8, 4)
+        p.iconst(11, PD_HEAD.index(f))
+        sm_raw(p, 8)
+    p.ld(6, _rg(RG_LAST))
+    sm_q(p, 6)
+    p.iconst(11, SM_PREV)
+    sm_raw(p, 8)
+    p.iconst(8, SM_PREV + 1)
+    p.st(_rg(RG_I), 8)
 
-    def same():
-        p.ld(8, _rg(RG_HIST))
-        p.iconst(12, RG_BEFORE)
 
-        def enough():
-            p.ld(8, _rg(RG_LEFT))
+def sm_write(p: Prog) -> None:
+    """SM_PER captured values into their runs, then (all written) the header's voice and count. Clobbers R0..R15, I1"""
+    for _ in range(SM_PER):
+        p.ld(11, _rg(RG_E))
 
-            def arm():
-                p.iconst(8, RG_AFTER)
-                p.st(_rg(RG_LEFT), 8)
-                p.ld(8, _rg(RG_I))
-                p.st(_rg(RG_TR), 8)
-            p.ifz(8, "EQ", arm)
-        p.if_(8, "GE", 12, enough, kind="i")
-    p.if_(8, "EQ", 9, same, follow, kind="i")
+        def one():
+            p.iconst(12, 4 * PD_RUN)
+            p.mul_ssi(10, 11, 12)
+            p.iconst(12, pd_value_at(0))
+            p.iop(10, 10, "+", 12)
+            p.iconst(12, _rg(SM_RAW))
+            p.lsh(13, 11, 2)
+            p.iop(12, 12, "+", 13)
+            p.seti(1, 12)
+            p.ldi(8, 0, 1)
+            p.iconst(12, 1)
+            p.iop(11, 11, "+", 12)
+            p.st(_rg(RG_E), 11)
+            pd_put(p)
+        p.iconst(12, PD_VALUES)
+        p.if_(11, "LT", 12, lambda: p.ifz(11, "NE", one), kind="i")
+    p.ld(11, _rg(RG_E))
+
+    def header():
+        p.ld(8, _rg(RG_N))
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.iconst(12, 125)
+        p.if_(8, "GE", 12, lambda: p.iconst(8, 0), kind="i")
+        p.st(_rg(RG_N), 8)
+        for k, word in ((0, RG_SL), (1, RG_N)):
+            p.ld(8, _rg(word))
+            p.iconst(10, pd_value_at(k))
+            pd_put(p)
+        p.iconst(0, 0)
+        p.st(_rg(RG_E), 0)
+    p.iconst(12, PD_VALUES)
+    p.if_(11, "GE", 12, header, kind="i")
 
 
 def rg_play(p: Prog) -> None:
-    """t52, in _play after the envelopes and the gain: the trig's part, then (followed) this block's flags, gain at its
-    start and ENVF (the peaks: finish's). I3 at the block's words. Clobbers R0..R15, F4..F6, I1"""
+    """t57, in _play after the envelopes and the gain: a trig starts a capture. I3 at the block's words. Clobbers
+    R0..R15, F4, F6, I1"""
     ld(p, 0, "trig")
     p.ifz(0, "NE", lambda: rg_trig(p))
 
-    def values():
-        rg_flags(p, False)
-        ld(p, 4, "apv")
-        ld(p, 6, "ev")
-        for f, r in (("g0", 4), ("e1", 6)):
-            kmul(p, r, 124.0)
-            kadd(p, r, 0.5)
-            p.trunc(8, r)
-            rg_tmp(p, f, 8)
-    ld(p, 9, "t")
-    rg_following(p, values)
-
 
 def rg_rest(p: Prog) -> None:
-    """t52, in prep's rest(): a rested row (fl + 16; nothing sounds), if followed. I3 at the block's words. Clobbers
-    R0..R15, I1"""
+    """t57, in prep's rest(): the followed voice is silent (its last sample 0; a capture still being taken is dropped);
+    values still to write are written. Clobbers R0..R15, I1"""
     def row():
-        rg_flags(p, True)
         p.iconst(8, 0)
-        for f in RG_FIELDS[1:]:
-            rg_tmp(p, f, 8)
         p.st(_rg(RG_LAST), 8)
-        rg_commit(p)
+        p.st(_rg(RG_LEFT), 8)
+        sm_write(p)
     ld(p, 9, "t")
     rg_following(p, row)
 
 
 def rg_finish(p: Prog, L: Layout, lane: int) -> None:
-    """t52, at finish's end: LANE's slot, if followed: its track's peak (x 300) and largest step (x 500), the peak
-    before the gain (x 100), then the row committed. Clobbers R0..R15, I1, I4"""
+    """t57, at finish's end: LANE's slot, if followed: a block being captured, its 32 output samples into SM_RAW (the
+    second: the capture is taken, writing starts); else values still to write. Its last sample kept. Clobbers R0..R15,
+    I1, I4"""
     p.ld(9, L.scratch + 4 * W[f"lane{lane}"])
 
     def row():
         track_buffer(p, 4)
-        p.ld(6, _rg(RG_LAST))
-        p.fconst(1, 0.0)
-        p.fconst(2, 0.0)
+        p.ld(8, _rg(RG_LEFT))
 
-        def peak():                              # the output's peak (F1) and largest step (F2)
-            p.ldpost(0, 4)
-            neg(p, 5, 0)
-            p.fop(1, 1, "MAX", 0)
-            p.fop(1, 1, "MAX", 5)
-            p.fop(7, 0, "-", 6)
-            neg(p, 5, 7)
-            p.fop(2, 2, "MAX", 7)
-            p.fop(2, 2, "MAX", 5)
-            p.fpass(6, 0)
-        p.loop_r(15, BLOCK, peak)
-        p.st(_rg(RG_LAST), 6)
-        p.iconst(0, L.buf + 4 * lane)            # the peak before the gain (filter 2's output, the lane's)
-        p.seti(4, 0)
-        p.fconst(3, 0.0)
+        def take():
+            def sample():
+                p.ldpost(6, 4)
+                p.fpass(5, 6)
+                sm_q(p, 5)
+                p.ld(11, _rg(RG_I))
+                sm_raw(p, 8)
+                p.iconst(12, 1)
+                p.iop(11, 11, "+", 12)
+                p.st(_rg(RG_I), 11)
+            p.loop_r(15, BLOCK, sample, one=14)
+            p.st(_rg(RG_LAST), 6)
+            p.ld(8, _rg(RG_LEFT))
+            p.iconst(12, -1)
+            p.iop(8, 8, "+", 12)
+            p.st(_rg(RG_LEFT), 8)
 
-        def pre():
-            ldpair(p, 0, 4)
-            neg(p, 5, 0)
-            p.fop(3, 3, "MAX", 0)
-            p.fop(3, 3, "MAX", 5)
-        p.loop_r(15, BLOCK, pre)
-        for f, r, k in (("pk", 1, 300.0), ("dx", 2, 500.0), ("pp", 3, 100.0)):
-            kmul(p, r, k)
-            kadd(p, r, 0.5)
-            p.trunc(8, r)
-            rg_tmp(p, f, 8)
-        rg_commit(p)
+            def taken():
+                p.iconst(8, PD_HEAD.index("fl"))
+                p.st(_rg(RG_E), 8)
+            p.ifz(8, "EQ", taken)
+
+        def otherwise():
+            p.ldi(6, BLOCK - 1, 4)
+            p.st(_rg(RG_LAST), 6)
+            sm_write(p)
+        p.ifz(8, "NE", take, otherwise)
     rg_following(p, row)
 
 
@@ -3770,7 +3745,7 @@ def layout() -> Layout:
     """where the build puts it (dnfw.waverider.dsp)"""
     from ..waverider import dsp
     end = dsp.VA_STATE_L2 + 16 * STRIDE
-    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= DG_AT and DG_END <= PD_AT and PD_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
+    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= DG_AT and DG_END <= PD_AT and SM_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
     return Layout(state=dsp.VA_STATE_L2, scratch=dsp.VA_SCRATCH_DM, cost=end, order_i=end + 0x40)
 
 
