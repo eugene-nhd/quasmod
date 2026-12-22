@@ -101,44 +101,55 @@ def show(head, rows) -> None:
     print("sample to the next (from the last block's last sample on): a click shows as a step much larger than its neighbours'.")
 
 
+def _head(link):
+    return {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+
+
+def _wait(link, want_fz: int, wait: float, t0: float, what: str):
+    """read the header until its fz is WANT_FZ; a status line every 10 s. -> the header, or None after WAIT s"""
+    last = 0.0
+    while True:
+        head = _head(link)
+        if head["fz"] == want_fz:
+            return head
+        now = time.time()
+        if now - t0 > wait:
+            return None
+        if now - last > 10.0:
+            sl = head["sl"]
+            print(f"  ...{what} ({int(now - t0)} s; following voice {sl if sl else 'none yet'}; "
+                  f"stopped: {'yes' if head['fz'] == 1 else 'no'}). Ctrl+C to give up.", flush=True)
+            last = now
+        time.sleep(0.5)
+
+
 def read_frozen(link, wait: float = 300.0, tries: int = 3, now: bool = False):
     """wait for the ring to stop (a retrig on the followed voice), then read it; read again if the header moved while
     it was read (a note played meanwhile). -> (head, rows, ok)"""
     t0 = time.time()
-    if not now:                                  # a recording already stopped is an older one: wait for a fresh one
-        head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
-        if head["fz"] == 1:
-            print("Ready. Play your notes now; stop as soon as you hear a pop.", flush=True)
-            while head["fz"] == 1:
-                if time.time() - t0 > wait:
-                    return head, [], False
-                time.sleep(0.5)
-                head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
-    said = False
-    while True:
-        head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
-        if head["fz"] == 1:
-            break
-        if not said:
-            print("Recording. Keep playing (a note, then the same note again while it sounds) until you hear a pop...",
-                  flush=True)
-            said = True
-        if time.time() - t0 > wait:
+    head = _head(link)
+    if not now and head["fz"] == 1:              # a recording already stopped is an older one: wait for a fresh one
+        print("Ready. Play your notes now; stop as soon as you hear a pop.", flush=True)
+        if _wait(link, 0, wait, t0, "waiting for a note") is None:
             return head, [], False
-        time.sleep(0.5)
+    if head["fz"] != 1 or not now:
+        print("Recording. Keep playing (a note, then the same note again while it sounds) until you hear a pop...",
+              flush=True)
+        head = _wait(link, 1, wait, t0, "waiting for the same voice's next note")
+        if head is None:
+            return _head(link), [], False
+    rows = []
     for _ in range(tries):
         print("Reading (about 30 s): play nothing until it is done.", flush=True)
         head, rows = read_all(link)
-        again = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+        again = _head(link)
         if again == head and head["fz"] == 1:
             return head, rows, True
         print("A note was played while reading; reading again once it stops.", flush=True)
-        while True:
-            head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
-            if head["fz"] == 1:
-                break
-            time.sleep(0.5)
-    return head, rows, False
+        head = _wait(link, 1, wait, time.time(), "waiting for the same voice's next note")
+        if head is None:
+            break
+    return _head(link), rows, False
 
 
 def main() -> int:
@@ -151,11 +162,15 @@ def main() -> int:
         port = anymidi.Port(port_name)
     try:
         link = D.Link(port)
-        head, rows, ok = read_frozen(link, now="--now" in sys.argv)
+        try:
+            head, rows, ok = read_frozen(link, now="--now" in sys.argv)
+        except KeyboardInterrupt:
+            print("\nStopped. Reading the ring as it is now (about 30 s)...", flush=True)
+            (head, rows), ok = read_all(link), False
     finally:
         port.close()
     if not rows:
-        print("Nothing recorded within 5 minutes; nothing to show.")
+        print(f"Nothing stopped the recording within 5 minutes (header: {head}); nothing to show.")
         return 1
     print()
     show(head, rows)
