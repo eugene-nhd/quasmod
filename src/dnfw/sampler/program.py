@@ -2284,7 +2284,7 @@ def render_tstretch(p: Prog, L: Layout) -> None:
         zone(SM.TST_CUT_Q[0])
         p.st(mb("cut"), 5)
         for k, rec in (("dcay", SM.TST_DCAY_REC), ("sens", SM.TST_SENS_REC), ("flux", SM.TST_FLUX_REC),
-                       ("sprd", SM.TST_SPRD_REC), ("srch", SM.TST_SRCH_REC)):
+                       ("sprd", SM.TST_SPRD_REC)):
             control(rec)
             p.st(mb(k), 4)
         control(SM.BARS_REC)

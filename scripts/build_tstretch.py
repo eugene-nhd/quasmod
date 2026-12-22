@@ -35,7 +35,7 @@ SRC = ROOT / "csrc" / "tstretch"
 OUT = SRC / "tst.json"
 BIN = pathlib.Path(os.environ.get("SELACHE_BIN", "/work/builds/wip/stretch-run/rust/target/release"))
 C_FILES = ("tst.c", "kf.c", "tkeo.c", "wsol.c")   # (wsol.c: MLDY, 2026-12-20)          # (kf_grow_lo.c: the host bench's; the DSP's is kf_grow_lo.s, 2026-12-20)
-S_FILES = ("bridge.s", "kf_run.s", "kf_grow_hi.s", "kf_grow_lo.s", "kf_seek.s", "tk_fast.s")
+S_FILES = ("bridge.s", "kf_run.s", "kf_grow_hi.s", "kf_grow_lo.s", "kf_seek.s", "tk_fast.s", "ws_fast.s")
 # the stock's encodings (section 7 of DN2 1.11 holds 248 of the first form and 99 of the second)
 SHIFT_PROBE = ("R0 = LSHIFT R1 BY -16;", "023e7800f001"), ("R0 = ASHIFT R1 BY -16;", "023e7801f001")
 
@@ -113,7 +113,7 @@ def build() -> dict:
         objs = []
         for c in C_FILES:
             s = work / (pathlib.Path(c).stem + ".s")
-            extra = ["-DKF_ASM"] if c in ("kf.c", "tkeo.c") else []   # (tkeo.c: tk_fast.s, ep/stretch 2026-12-20)
+            extra = ["-DKF_ASM"] if c in ("kf.c", "tkeo.c", "wsol.c") else []   # (tkeo.c: tk_fast.s, ep/stretch 2026-12-20)
             run([BIN / "selcc", "-proc", "ADSP-21569", "-char-size-8", *extra, *defines(), f"-I{SRC}", "-S", "-o", s,
                  SRC / c], work)
             if c in ("tkeo.c", "wsol.c"):   # (2026-12-20, quasmod 1.0-t7's L2: the detector's code in a room of its own,

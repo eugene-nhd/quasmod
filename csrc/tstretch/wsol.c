@@ -149,6 +149,7 @@ static void ws_search(ws_state *w, const ws_params *p)
     }
 }
 
+#ifndef KF_ASM
 /* candidate k's mismatch: the continuation's bits against the row's from bit k */
 static int32_t ws_score(const ws_state *w, int32_t k)
 {
@@ -167,6 +168,15 @@ static int32_t ws_score(const ws_state *w, int32_t k)
     }
     return diff;
 }
+#endif
+
+#ifdef KF_ASM   /* ep/stretch 2026-12-21: ws_score by hand (ws_fast.s, scripts/gen_ws_asm.py): ~100 instructions a word
+                   -> ~22, the same sum */
+int32_t ws_score_a(const ws_state *w, int32_t k);
+#define WS_SCORE(w_, k_) ws_score_a(w_, k_)
+#else
+#define WS_SCORE(w_, k_) ws_score(w_, k_)
+#endif
 
 /* a candidate's score kept if it is the best (ties: the nearer the target) */
 static void ws_take(ws_state *w, int32_t k, int32_t diff)
@@ -205,7 +215,7 @@ static void ws_work(ws_state *w, int32_t s, int32_t e)
         }
         {
             const int32_t k = w->k;
-            ws_take(w, k, ws_score(w, k));
+            ws_take(w, k, WS_SCORE(w, k));
             if (w->st == 2) {                   /* coarse: every WS_CSTEP */
                 w->k = k + WS_CSTEP;
                 if (w->k > 2 * w->span) {

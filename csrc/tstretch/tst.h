@@ -23,7 +23,7 @@
 #define TST_BEAT   0                    /* the keyframe engine, cut at the hits or a grid (CUT), each cut's decay (DCAY) */
 #define TST_TONE   1                    /* the keyframe engine alone (SIZE: its grain) */
 #define TST_TEXT   2                    /* the keyframe engine, each grain's start and length at random (SPRD, FLUX) */
-#define TST_MLDY   3                    /* WSOLA (wsol.c): windows joined where they agree best (SRCH: how far it looks) */
+#define TST_MLDY   3                    /* WSOLA (wsol.c): windows joined where they agree best */
 /* cut */
 #define TST_CUT_OFF  0
 #define TST_CUT_HITS 1                  /* the sample's transients (the detector), those SENS lets through */
@@ -53,7 +53,7 @@ typedef struct {
     int32_t   sens;     /* 19 0..127 (127: every hit) */
     int32_t   flux;     /* 20 0..127 */
     int32_t   sprd;     /* 21 0..127 */
-    int32_t   srch;     /* 22 0..2 */
+    int32_t   srch;     /* 22 (unused since 2026-12-21: MLDY's search always WIDE) */
     int32_t   bars;     /* 23 BARS: 1 << bars bars */
     int32_t   spare[8];
 } tst_mbox;

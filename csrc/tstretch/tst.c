@@ -432,7 +432,7 @@ void tst_block(void)
         wp.e = e;
         wp.pitch = m->pitch;
         wp.stretch = m->stretch;
-        wp.srch = m->srch;
+        wp.srch = 2;                        /* (MLDY's search always WIDE: SRCH dropped 2026-12-21) */
         wp.once = (m->mode & TST_ONCE) ? 1 : 0;
         wp.gran = xm == TST_TEXT ? 1 : 0;
         wp.ghop = tst_ghop(m->size_h);

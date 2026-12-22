@@ -601,7 +601,7 @@ static void f_slen(int v, char *buf)            /* GRID's LEN: how many slices, 
 }
 
 /* ep/stretch, TSTRETCH's page 2 (MODE, 2026-12-20): MODE and CUT's choices (their raw 0..100 in zones, as
- * machines.TST_MODE_Q / TST_CUT_Q), DCAY a number (OFF at its top), SRCH's three, the rest numbers */
+ * machines.TST_MODE_Q / TST_CUT_Q), DCAY a number (OFF at its top), the rest numbers */
 static int tst_zone(int raw, const unsigned char *th, int n)
 {
     int k = 0;
@@ -627,12 +627,6 @@ static void f_tdcay(int v, char *buf)
         put(buf, "OFF", 4);
     else
         put_num(buf, k);
-}
-
-static void f_tsrch(int v, char *buf)
-{
-    int k = coarse(v, TST_SRCH_ID);
-    put(buf, tst_srchs[k < 0 ? 0 : k > 2 ? 2 : k], 5);
 }
 
 static void f_tnum(int v, char *buf)
@@ -711,11 +705,10 @@ static void (*const fmt_fns[])(int, char *) = {f_play, f_mode, f_bars, f_seg, f_
 #define NFMT (int)(sizeof fmt_ids / sizeof fmt_ids[0])
 static void *stock_fmt[NFMT] __attribute__((section(".data")));
 /* ep/stretch: TSTRETCH's records' stock formatters (WaveTone's own), put back off TSTRETCH */
-#define TST_NF 8
+#define TST_NF 7
 static const u16 tst_fmt_ids[TST_NF] = {TST_SIZE_ID, TST_MODE_ID, TST_CUT_ID, TST_DCAY_ID, TST_SENS_ID, TST_FLUX_ID,
-                                        TST_SPRD_ID, TST_SRCH_ID};
-static void (*const tst_fmt_fns[TST_NF])(int, char *) = {f_tsize, f_tmode, f_tcut, f_tdcay, f_tnum, f_tnum, f_tnum,
-                                                         f_tsrch};
+                                        TST_SPRD_ID};
+static void (*const tst_fmt_fns[TST_NF])(int, char *) = {f_tsize, f_tmode, f_tcut, f_tdcay, f_tnum, f_tnum, f_tnum};
 static void *tst_stock_fmt[TST_NF] __attribute__((section(".data")));
 static int fmt_saved __attribute__((section(".data"))) = 0;
 

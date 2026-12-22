@@ -22,7 +22,7 @@ def test_the_machine_is_type_14_with_its_two_pages():
     # page 2: MODE, then its modes' controls (2026-12-20)
     page2 = [r for r, _sh, _lo in SM.PAGES2["TSTRETCH"]]
     assert page2 == [SM.TST_MODE_REC, SM.TST_CUT_REC, SM.TST_DCAY_REC, SM.TST_SENS_REC, SM.TST_FLUX_REC,
-                     SM.TST_SPRD_REC, SM.TST_SRCH_REC, 0]
+                     SM.TST_SPRD_REC, 0, 0]
     assert not set(page2) & set(page) - {0}
     # MODE and CUT a detent a choice; BARS as STRETCH's
     for rec, q in ((SM.TST_MODE_REC, SM.TST_MODE_Q), (SM.TST_CUT_REC, SM.TST_CUT_Q)):
@@ -204,9 +204,9 @@ def test_mldy_at_the_samples_own_rate_plays_it_as_it_is():
     assert err < 1e-3                          # each window starts where the reference is: the same frames
 
 
-def test_mldy_stretches_finite_and_sounding_at_every_srch_and_both_ways():
+def test_mldy_stretches_finite_and_sounding_both_ways():
     words, _h = _beats()
-    for srch in (0, 1, 2):
+    for srch in (2,):
         for st, pi in ((0.5, 1.0), (1.5, 1.0), (0.75, 1.5), (-0.75, -1.0)):
             y = _render(words, 300, stretch=st, pitch=pi, xmode=TH.MLDY, srch=srch)
             assert all(math.isfinite(x) for x in y) and 0.1 < max(abs(x) for x in y) < 1.5, (srch, st, pi)
