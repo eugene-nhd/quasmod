@@ -5,7 +5,7 @@ Track 0 is put on VA4 (MACHINE SEL's commit, smp_machine_commit). Then, through 
   - each key's view holds VA4's page list (layout.KEY_PAGES), and the key's short presses walk it in order, back to
     the first; each page of ours is drawn by our renderer with its eight labels (layout.PAGES; read at the label
     font's text routine as the page draws), and every page's picture differs from the others';
-  - SYN has the VA's first four pages (OSC1 NOISE OSC2 OSC1+2), its fifth press back at the first;
+  - SYN has the VA's first four pages (t46: OSC1 OSC2 NOISE/PWS OSC1+2), its fifth press back at the first;
   - each knob of ours, turned one detent with no trig held, changes exactly its byte of its word: a hidden (low) byte
     one value (a shape, a length, a destination one step through the list), a whole record or a high byte by stock's
     path with the low byte kept; no other word of the sound changes;
@@ -75,7 +75,7 @@ def main() -> int:
     code = json.load(open(HERE.parent / "src/dnfw/mods/waverider_code.json"))
     sym = code["layout"] if "layout" in code else code
     need = ("smp_machine_commit", "va4_pg_on", "va4_pg_turns", "va4_pg_locks", "smp_knob_d", "smp_knob_at",
-            "va4_frame_stub", "va4_lfob", "va4_lfob_moves", "va4_tips")
+            "va4_frame_stub", "va4_lfob", "va4_lfob_moves", "va4_titles")
     if any(k not in sym for k in need):
         print(f"FAIL: symbols missing from waverider_code.json: {[k for k in need if k not in sym]}")
         return 1
@@ -247,8 +247,19 @@ def main() -> int:
 
     pg = {p[2]: p[0] for p in L.PAGES}
     t0 = lng(sym["va4_pg_turns"])
-    tips0 = lng(sym["va4_tips"])
+    tips0 = lng(sym["va4_titles"])
+
+    def overlay(k):
+        """the title overlay's text on KEY's view (its model, the view's +108: the text a std::string at +72, its
+        frames left at +76), as the title bar draws it (0x400f854a)"""
+        mdl = lng(view(k) + 108)
+        return cstr(lng(mdl + 72)), struct.unpack(">i", bytes(m.read(mdl + 76, 4)))[0]
+
     knob("FLTR", pg["ENV F"], 4, 70, 0x4005, 0x4006, "ENV F SHP (hidden): one shape", L.SHAPES[6])
+    ov = overlay("FLTR")
+    check("t46: ENV F SHP's turn: stock's title overlay shows its name and value", ov[0] == f"EnvF Shape={L.SHAPES[6]}"
+          and ov[1] > 0, ov)
+    panel.screen("overlay_envf_shp")
     knob("FLTR", pg["ENV F"], 4, 70, 0x400B, 0x400B, "ENV F SHP at the last shape: stays")
     knob("FLTR", pg["ENV F"], 5, 76, 0x2010, 0x2011, "ENV F LEN (hidden): one count")
     knob("FLTR", pg["ENVF ROUTE"], 0, 77, 0x7F00 | L.NONE, 0x7F00 | D[1], "ENVF DST A (hidden): NONE -> the first",
@@ -262,11 +273,14 @@ def main() -> int:
     # t44: FORK (LFO1's MULT's low byte): OFF, LFO1 x1..x2k, LFO2 x1..x2k, one a click; LFO1's MULT kept
     knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0300, 0x0301, "FORK (hidden, LFO1 MULT's word): OFF -> 1x1",
          L.FORK_NAMES[1])
+    ov = overlay("LFO")
+    check("t46: FORK's turn: stock's title overlay", ov[0] == f"LFO Tuning Fork={L.FORK_NAMES[1]}" and ov[1] > 0, ov)
+    panel.screen("overlay_fork")
     knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0318, 0x0318, "FORK at 2x2K: stays")
     check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 10, lng(sym["va4_pg_turns"]) - t0)
-    # t45: each hidden knob's turn shows its name and value in a box at the top (stock never sees these knobs)
-    check("hidden knobs: the name-and-value box at the top drawn", lng(sym["va4_tips"]) > tips0,
-          lng(sym["va4_tips"]) - tips0)
+    # t46: each hidden knob's turn shows its name and value in stock's own title overlay (t45's box under it is gone)
+    check("hidden knobs: stock's title overlay set at each turn", lng(sym["va4_titles"]) - tips0 >= 11,
+          lng(sym["va4_titles"]) - tips0)
     # high bytes and whole records: stock's knob. In this emulator a turn does not reach stock's value step (its
     # encoder path stops short on every page, the SYN pages' too), so as emu_va4_panel: (1) each view's column method
     # (class method 47, the knob -> record map stock's turn uses) gives each page of ours its descriptor's records,

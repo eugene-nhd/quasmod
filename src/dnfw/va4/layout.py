@@ -265,8 +265,8 @@ def defaults_c_header() -> str:
 # ---- VA4's own pages on the FLTR, AMP and LFO keys (csrc/va4/pages.c; owner's design 2026-12-20) ----------------
 # Every A4 setting on a knob of its own, named: the same job on the same knob on similar pages, every page titled. The
 # keys' page lists are swapped while the active track is VA4 (stock's otherwise); a page id above stock's 36 is ours
-# (0x400c2474, the id -> descriptor accessor, answers for them). SYN keeps the VA's first SYN_PAGES pages (OSC1, NOISE,
-# OSC2, OSC1+2): its FILTER and ENV2 controls moved here. FX stays stock's.
+# (0x400c2474, the id -> descriptor accessor, answers for them). SYN keeps the VA's first SYN_PAGES pages (t46: OSC1,
+# OSC2, NOISE/PWS, OSC1+2): its FILTER and ENV2 controls moved here. FX stays stock's.
 SYN_PAGES = 4
 PAGE_FIRST = 37
 PAGE_TAG = 10                                   # the ninth column (the track level), as every stock sound page's
@@ -334,7 +334,8 @@ def cell_of(what) -> tuple[int, int, int, str, int]:
 
 
 # t45 (Eugene: SHP and LEN don't show the box at the top): a hidden byte's knob never reaches stock's knob path, so
-# stock's name-and-value box never shows for it; pages.c draws its own, at the top, with these names (<= 19 chars)
+# stock's name-and-value overlay never shows for it; t46: pages.c sets stock's own title overlay ("NAME=VALUE", as
+# stock's knobs) with these names (<= 19 chars); a word's high byte turned there (a trig held) uses its record's name
 TIPS = {"ENVF SHP": "EnvF Shape", "ENVF LEN": "EnvF Gate Length", "ENVF DST A": "EnvF Destination A",
         "ENVF DST B": "EnvF Destination B", "ENV2 SHP": "Env2 Shape", "ENV2 LEN": "Env2 Gate Length",
         "ENV2 DST B": "Env2 Destination B", "AMP SHP": "Amp Shape", "FORK": "LFO Tuning Fork"}

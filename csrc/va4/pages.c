@@ -64,14 +64,17 @@ extern void *wr_screen_obj;
 u32 va4_pg_on D = 0;                            /* VA4's lists are on the views (the emulator checks) */
 u32 va4_pg_turns D = 0;                         /* hidden bytes turned / locked here (the emulator checks) */
 u32 va4_pg_locks D = 0;
-/* t45: the hidden byte's knob last turned (its cell, 8 page + knob) and when: pages.c draws its name and value at the
- * top for a second (smp_va4_tip), as stock does for its own knobs */
-#define NOW (*(volatile u32 *)0x4058E8D4u)
-#define TIP_SHOW 1500u                          /* a second of the UI clock */
-int va4_tip_x D = -1;
-u32 va4_tip_at D = 0;
-u32 va4_tips D = 0;                             /* boxes drawn (the emulator checks) */
-extern void smp_va4_tip(void *c, const char *name, const char *value_text);
+/* t46 (Eugene: "the default behaviour of all encoders is the white overlay at the very top"; t45's own box under the
+ * title bar is gone): a knob va4_knob turns shows its name and value in stock's own title overlay, as stock's knob path
+ * does for its knobs: the grid view's overlay model (the view's +108; the title bar draws it, 0x400f854a) set by
+ * printf through 0x400562e6(model, "%s=%s", long name, value text) (stock's call: 0x4006782a), which also starts its
+ * timer (0x40056266: 120 frames, 30 in one UI state). */
+#define V_TITLE 108                             /* a grid view's title overlay model */
+#define TITLE_SHOW ((void (*)(u32, const char *, ...))0x400562E6u)
+u32 va4_titles D = 0;                           /* overlays shown (the emulator checks) */
+/* Not with a trig held (a p-lock): set then (in the knob's event or in the next UI loop alike), stock took one more
+ * page-key release later (the emulator: holding [TRIG 1] next moved FLTR's page on by one). A lock's turn shows the
+ * cell's value in the cell only, as t45 */
 
 static int ram_ok(u32 a)
 {
@@ -180,6 +183,7 @@ void va4_poll(void)
     int on = va4_track();
     sync(on);
     va4_pg_on = (u32)on;
+
 }
 
 /* ---- the descriptors: 0x400c2474's hook (hooks.S va4_desc_stub) ----------------------------------------------- */
@@ -190,16 +194,6 @@ u32 va4_desc_of(u32 id)
 }
 
 /* ---- the draw ------------------------------------------------------------------------------------------------- */
-static char tip_vb[8] D;
-static u32 tip_drawn_at D = 0;
-static void tip_vb_set(const char *vb)
-{
-    int i = 0;
-    for (; vb[i] && i < 7; i++)
-        tip_vb[i] = vb[i];
-    tip_vb[i] = 0;
-}
-
 static void page_draw(void *view, void *c, int id)
 {
     int p = id - VA4_PG_FIRST;
@@ -231,29 +225,12 @@ static void page_draw(void *view, void *c, int id)
         if (kind == VA4_C_SHAPE || kind == VA4_C_DEST || kind == VA4_C_F2TYPE || kind == VA4_C_FORK)
             text = vb;                          /* a list: its name in a box */
         smp_va4_cell(c, i, v, top, text, va4_pg_label[x], vb, flag != 0);
-        if (x == va4_tip_x && va4_pg_lo[x])
-            tip_vb_set(vb);
     }
     ((void (*)(void *, void *, int))(*(void ***)view)[46])(view, c, 0);
     int *b = *(int **)((u32)view + V_BEGIN), *e = *(int **)((u32)view + V_END);
     int n = (int)(e - b);
     if (n > 1)
         PAGE_DOTS(view, c, n, *(int *)((u32)view + V_INDEX), 7);
-    if (va4_tip_x >= 8 * p && va4_tip_x < 8 * p + 8 && tip_vb[0]) {
-        u32 now = NOW;
-        if (now - va4_tip_at < TIP_SHOW) {
-            smp_va4_tip(c, va4_pg_tip[va4_tip_x], tip_vb);
-            va4_tips++;
-            if (now != tip_drawn_at)            /* drawn again until the second is up; never a redraw loop on a
-                                                   clock that does not move (the emulator's) */
-                smp_overlay_dirty = 1;
-            tip_drawn_at = now;
-        } else {
-            va4_tip_x = -1;
-            smp_overlay_dirty = 1;              /* once more, without it */
-        }
-    }
-    tip_vb[0] = 0;
 }
 
 void va4_fltr_draw(void *view, void *c)
@@ -332,6 +309,28 @@ static int view_listed(u32 view)                 /* VIEW is in the screen's list
     return 0;
 }
 
+/* t46: cell X's name and its value now in stock's title overlay */
+static void title(u32 view, int x)
+{
+    u32 rid = va4_pg_rid[x];
+    /* a hidden byte: VA4's name for it (layout.TIPS); a word's high byte: its record's long name, VA4's as wr_names
+     * swapped it in on a VA4 track (pages.va_named) */
+    const char *name = va4_pg_tip[x][0] ? va4_pg_tip[x] : *(const char **)(0x401F7F94u + 60u * rid + 0x28u);
+    if (!ram_ok(view) || !ram_ok(*(volatile u32 *)(view + V_TITLE)) || !name)
+        return;
+    char vb[32];
+    u8 flag = 0;
+    int w = GET_VALUE((void *)view, rid, &flag);
+    vb[0] = 0;
+    if (va4_pg_lo[x])
+        va4_show(va4_pg_kind[x], w & 0xFF, vb);
+    else
+        ((void (*)(int, char *))RECORD_FMT(rid))(w, vb);
+    vb[31] = 0;
+    TITLE_SHOW(*(volatile u32 *)(view + V_TITLE), "%s=%s", name, vb);
+    va4_titles++;
+}
+
 /* from smp_ui_pop (rec.c): knob CODE (1..8) turned DELTA counts. -> 1: ours (done; the item is dropped) */
 int va4_knob(int code, int delta)
 {
@@ -341,11 +340,14 @@ int va4_knob(int code, int delta)
     if (!ram_ok(mv))
         return 0;
     int id = -1;
+    u32 view = 0;
     for (int k = 0; k < VA4_KEYS && id < 0; k++) {
-        u32 view = *(volatile u32 *)(mv + va4_key_pages[k].at);
-        int i = view_id(view);
-        if (ours(i) && view_listed(view))
+        u32 v = *(volatile u32 *)(mv + va4_key_pages[k].at);
+        int i = view_id(v);
+        if (ours(i) && view_listed(v)) {
             id = i;
+            view = v;
+        }
     }
     if (id < 0 || smp_question_up())
         return 0;
@@ -355,10 +357,6 @@ int va4_knob(int code, int delta)
         return 0;
     if (!lo && !(va4_pg_host[x] && smp_picker_trig_down()))
         return 0;                               /* a whole record, or a high byte with no trig held: stock's */
-    if (lo) {
-        va4_tip_x = x;                          /* t45: its name and value at the top for a second */
-        va4_tip_at = NOW;
-    }
     u32 t = UI_TRACK, rid = va4_pg_rid[x];
     volatile u16 *word = (volatile u16 *)(SOUND(t) + SOUND_VALUES + 2 * va4_pg_slot[x]);
     if (smp_picker_trig_down()) {               /* a trig held: its lock (none made where no step is held) */
@@ -383,6 +381,7 @@ int va4_knob(int code, int delta)
             va4_pg_turns++;
         }
     }
+    title(view, x);
     smp_overlay_dirty = 1;
     return 1;
 }
