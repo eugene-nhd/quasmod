@@ -90,7 +90,8 @@ def test_velocity_sets_each_notes_level_at_its_trig():
     got, _ = B.play(lambda b: v, notes, 40, vel=vel)
     k = P.f32(1.0 / 127.0)
     for i, (g, f) in enumerate(zip(got, full)):
-        if i >= P.BLOCK and not 20 * P.BLOCK <= i < 21 * P.BLOCK:    # (t48: the trig's block ramps from 64 to 100)
+        if i >= P.BLOCK and not 20 * P.BLOCK <= i < 22 * P.BLOCK:    # (t48: the trig's block ramps from 64 to 100;
+            # t53: a sounding voice's rise held to GAIN_RISE a block, 0.50 -> 0.79 takes two)
             assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
 
 
@@ -106,7 +107,7 @@ def test_a_retrig_at_another_velocity_does_not_jump_the_gain():
             ag, agd = d.state(0, "ag"), d.state(0, "agd")
             if b == 40:
                 assert ag == pytest.approx(end, rel=1e-6)
-                assert ag + P.BLOCK * agd == pytest.approx(v1 / 127, rel=1e-5)
+                assert ag + P.BLOCK * agd == pytest.approx(min(v1 / 127, end + P.GAIN_RISE), rel=1e-5)   # t53
             end = ag + P.BLOCK * agd
 
 
@@ -333,6 +334,31 @@ def test_a_rested_voice_settles_and_its_next_note_starts_clean():
     assert d.state(0, "p1") == phase
     again = first_step(d.block(0, w, 60.0, True, amp=amp))
     assert again <= 2 * clean
+
+
+def test_a_retrig_on_a_sounding_voice_rises_at_most_gain_rise_a_block():
+    """t53 (Eugene's overlap pops): a retrig while the voice still sounds (released, AMP at a few %) rises its gain at
+    most GAIN_RISE a block, then follows AMP; from silence the first block reaches AMP's level as before"""
+    assert B.PV.GAIN_RISE == P.GAIN_RISE                                     # the prototype's the same
+    w = B.words(FRQ=90, RES=20)
+    amp = dict(ATK=0, DEC=64, SUS=0, REL=64)
+    fresh = B.Dsp()
+    fresh.block(0, w, 48.0, True, amp=amp)
+    assert fresh.state(0, "ge") == pytest.approx(fresh.state(0, "av"), rel=1e-6) and fresh.state(0, "av") > 0.9
+    d = B.Dsp()
+    b = 0
+    while b < 30 or d.state(0, "ge") > 0.05:
+        d.block(0, w, 48.0, b == 0, b == 20, amp=amp)
+        b += 1
+    g = d.state(0, "ge")
+    assert 0.0 < g <= 0.05
+    seen = [g]
+    for b in range(6):
+        d.block(0, w, 48.0, b == 0, amp=amp)
+        seen.append(d.state(0, "ge"))
+        assert d.state(0, "ag") == pytest.approx(seen[-2], rel=1e-6)          # continuous block to block
+    steps = np.diff(seen)
+    assert max(steps) <= P.GAIN_RISE + 1e-6 and seen[-1] == pytest.approx(d.state(0, "av"), rel=1e-6)
 
 
 F2_CASES = [(t, fr, rs) for t in range(7) for fr, rs in ((40, 20), (85, 100))]

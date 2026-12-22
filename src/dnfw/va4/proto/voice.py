@@ -90,6 +90,7 @@ F20 = {"TYPE": 6, "FREQ": 127, "RESO": 0, "DEP": 64, "TRK": 0}       # PK at RES
 # falling), as the bench's tests had it
 AMP0 = {"ATK": 0, "DEC": 127, "SUS": 127, "REL": 127}
 AMP_FLOOR = 2.0 ** -16                           # (dnfw.va4.layout.AMP_FLOOR)
+GAIN_RISE = 0.25                                 # (dnfw.va.program.GAIN_RISE, t53)
 F2_KMIN = 0.05                                   # filter 2's 1/Q at RES 127 (2 at RES 0, exponential between) [Guessing]
 F2_TOP = 0.45 * RATE
 FK_DT_TOP = 0.45                                 # (program.FK_DT_TOP)
@@ -475,11 +476,17 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
 
     y = dsp.decimate2(out) if port else resample_poly(out, 1, OS)
     y = filter2(y, f2c, f2f)
+    ge = None                                  # t53: the gain the last block really ended at
     for b, (gp, g, a0, a1) in enumerate(gains):    # VA4: AMP and the velocity, after filter 2 (the A4's VCA is last)
-        if gp == g:
+        start = gp * a0 if ge is None else ge
+        end = g * a1
+        if start > 0.0:                        # t53: a sounding voice's gain rises at most GAIN_RISE a block
+            end = min(end, start + GAIN_RISE)
+        if gp == g and ge is None or (start == g * a0 and end == g * a1):
             y[BLOCK * b:BLOCK * (b + 1)] *= g * (a0 + (a1 - a0) / BLOCK * np.arange(1, BLOCK + 1))
         else:                                  # t48: a new velocity: from the last block's gain to this one's
-            y[BLOCK * b:BLOCK * (b + 1)] *= gp * a0 + (g * a1 - gp * a0) / BLOCK * np.arange(1, BLOCK + 1)
+            y[BLOCK * b:BLOCK * (b + 1)] *= start + (end - start) / BLOCK * np.arange(1, BLOCK + 1)
+        ge = end
     return y[: int(seconds * RATE)]
 
 

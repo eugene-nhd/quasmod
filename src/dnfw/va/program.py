@@ -135,7 +135,7 @@ OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "n
         "fkp")                                   # t44: where the fork's increments for it are (0: none)
 MISC = ("g", "ev", "stage", "ea", "elt", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
         "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st",   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
-        "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd")
+        "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd", "ge")
 # VA4: ENVF is ev (its level), stage (0 idle, 1 attack, 2 decay / sustain, 3 release), ea (a full attack's progress), elt
 # (LEN's progress); ENV2 e2v e2st e2a e2lt the same; vph the vibrato's phase; q1..q3 filter 2's a1..a3 at the block's end;
 # 2026-12-21: the AMP envelope av ast aa (no LEN), and the block's gain on the way to the track: ag at its start (velocity
@@ -1343,14 +1343,29 @@ def amp_knob(p: Prog, d: int, name: str) -> None:
     clamp(p, d, 0.0, 127.0)
 
 
+GAIN_RISE = 0.25                                 # t53: a sounding voice's gain rises at most this a block (full in ~2.7 ms)
+
+
 def amp_gain(p: Prog) -> None:
     """this block's gain on the way to the track (finish): from velocity x AMP's last level, a step a sample to velocity x
-    its level now. Clobbers R4..R6"""
+    its level now. t53 (Eugene's overlap pops: a retrig on a voice still sounding took its gain from 2% to 79% in one
+    block, 0.67 ms, a click; the model: 3.6x the note's high-frequency energy, gone when the rise takes ~2.7 ms): on a
+    voice already sounding (gain above 0 at the block's start) the gain rises at most GAIN_RISE a block, and catches up
+    with AMP over the next blocks. From silence it is as before (the filter's own rise softens a fresh note). Common
+    declick practice; the A4's own rise at ATK 0 is not measured. Clobbers R4..R8"""
     ld(p, 4, "vel")
     ld(p, 5, "apv")                              # (t48: already x the last block's velocity)
     st(p, "ag", 5)
     ld(p, 6, "av")
     p.fop(6, 6, "*", 4)
+    p.fconst(8, 0.0)
+
+    def sounding():
+        p.fconst(8, GAIN_RISE)
+        p.fop(7, 5, "+", 8)
+        p.if_(6, "GT", 7, lambda: p.fpass(6, 7))
+    p.if_(5, "GT", 8, sounding)
+    st(p, "ge", 6)
     p.fop(6, 6, "-", 5)
     kmul(p, 6, 1.0 / BLOCK)
     st(p, "agd", 6)
@@ -3432,7 +3447,7 @@ def prep(p: Prog, L: Layout) -> None:
 
 
 SETTLED = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "hs") + KM + F2K + (
-    "av", "ast", "ev", "stage", "e2v", "e2st", "g", "q1", "q2", "q3", "ag", "agd")
+    "av", "ast", "ev", "stage", "e2v", "e2st", "g", "q1", "q2", "q3", "ag", "agd", "ge")
 
 
 def settle(p: Prog) -> None:
@@ -3559,10 +3574,10 @@ def _play(p: Prog, L: Layout) -> None:
     knob(p, 4, "DRFT")
     kmul(p, 4, 1.0 / 127.0)
     st(p, "drft", 4)
-    ld(p, 0, "av")                               # 2026-12-21: AMP's level as the last block left it; t48: x the
-    ld(p, 4, "vel")                              # velocity it had (read before a trig sets the new one: a retrig
-    p.fop(0, 0, "*", 4)                          # at another velocity no longer jumps the gain, Eugene's pops)
-    st(p, "apv", 0)
+    ld(p, 0, "ge")                               # 2026-12-21: AMP's level as the last block left it; t48: x the
+    st(p, "apv", 0)                              # velocity it had (a retrig at another velocity no longer jumps the
+    # gain, Eugene's pops); t53: the gain the last block really ended at (ge, amp_gain's: AMP x velocity, but held to
+    # GAIN_RISE a block on a sounding voice); bit for bit AMP x velocity wherever the rise was not held
     ld(p, 0, "trig")
     ld(p, 2, "goff")
 
