@@ -53,6 +53,7 @@ def test_a_retrig_on_the_same_voice_freezes_the_ring_around_it(monkeypatch):
     assert [x["g0"] for x in xs[1:]] == [x["g1"] for x in xs[:-1]]           # the gain continuous, block to block
     assert all(x["pk"] > 0 for x in xs)
     F.show(head, rows)
+    assert F.read_frozen(None) == (head, rows, True)
     # frozen: later blocks change nothing; a trig starts again
     before = F.read_all(None)
     for b in range(3):

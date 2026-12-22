@@ -1,6 +1,6 @@
 """VA4 t52: read the pop readout from the unit (dnfw.va.program RG_* / PD_*), over USB MIDI, read-only.
 
-    python3 scripts/va4_popdiag.py            play a note, then the same note again while it sounds; then run this
+    python3 scripts/va4_popdiag.py            run it, then play a note and the same note again while it sounds
 
 The DSP follows the VA4 voice that got the last trig and keeps its last 10 blocks (0.67 ms each) in a ring: each block,
 whether it played or rested, its trig and note-off, the note and velocity, the envelopes' stages, the gain at the
@@ -97,6 +97,36 @@ def show(head, rows) -> None:
     print("quiet: blocks the voice had been quiet (64+ = resting). gain: AMP x velocity; peak: the track, 1 = full.")
 
 
+def read_frozen(link, wait: float = 120.0, tries: int = 3):
+    """wait for the ring to stop (a retrig on the followed voice), then read it; read again if the header moved while
+    it was read (a note played meanwhile). -> (head, rows, ok)"""
+    t0 = time.time()
+    said = False
+    while True:
+        head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+        if head["fz"] == 1:
+            break
+        if not said:
+            print("Waiting for the second note on the same voice (play the note again while it sounds)...", flush=True)
+            said = True
+        if time.time() - t0 > wait:
+            return head, [], False
+        time.sleep(0.5)
+    for _ in range(tries):
+        print("Reading (about 30 s): play nothing until it is done.", flush=True)
+        head, rows = read_all(link)
+        again = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+        if again == head and head["fz"] == 1:
+            return head, rows, True
+        print("A note was played while reading; reading again once it stops.", flush=True)
+        while True:
+            head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+            if head["fz"] == 1:
+                break
+            time.sleep(0.5)
+    return head, rows, False
+
+
 def main() -> int:
     port_name = sys.argv[sys.argv.index("--port") + 1] if "--port" in sys.argv else "Digitone II"
     if sys.platform == "win32":
@@ -107,15 +137,16 @@ def main() -> int:
         port = anymidi.Port(port_name)
     try:
         link = D.Link(port)
-        head, rows = read_all(link)
-        time.sleep(1.0)
-        again = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+        head, rows, ok = read_frozen(link)
     finally:
         port.close()
+    if not rows:
+        print("No second note on the same voice within 2 minutes; nothing to show.")
+        return 1
+    print()
     show(head, rows)
-    if again != head:
-        print(f"\n(A second later the header read {again}: a new note started a new capture while this was read; "
-              "play one note and run it again.)")
+    if not ok:
+        print("\n(Notes kept being played while this was read: the rows may mix two notes. Play the two notes, stop, run again.)")
     return 0
 
 
