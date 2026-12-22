@@ -1,14 +1,14 @@
-"""VA4 t52: read the pop readout from the unit (dnfw.va.program RG_* / PD_*), over USB MIDI, read-only.
+"""VA4 t55: read the pop readout from the unit (dnfw.va.program RG_* / PD_*), over USB MIDI, read-only.
 
-    python3 scripts/va4_popdiag.py            run it, then play overlapping notes; stop at the first pop
-    python3 scripts/va4_popdiag.py --now      read the recording already there (the last overlap played)
+    python3 scripts/va4_popdiag.py            run it, play overlapping notes; stop at the first pop
+    python3 scripts/va4_popdiag.py --now      read the latest capture already there
 
-The DSP follows the VA4 voice that got the last trig and keeps its last 10 blocks (0.67 ms each) in a ring: each block,
-whether it played or rested, its trig and note-off, the note and velocity, the envelopes' stages, the gain at the
-block's start and end, the filter envelope's level and the track's peak. When that same voice gets another trig, the
-ring stops 5 blocks later: it then holds the 5 blocks before that trig, the trig's own block and the 4 after. This asks
-the DSP's own scanner (SysEx 25, as tools/dn2diag.py scan) for each value (three base-5 digits, each a run of 5 words
-with one NaN). Needs mido and python-rtmidi, as dn2diag.py. About 30 s.
+The DSP follows the VA4 voice that got the last trig and records its blocks (0.67 ms each) in one of two rings. Each time
+that same voice gets another trig, the ring stops 3 blocks after it (holding the 4 blocks before the trig, its own block
+and 3 after) and becomes the latest capture; the other ring records from then on. So the last retrig before the playing
+stops is the one read. This waits for a capture, then for 4 s with no new one (the playing stopped), then reads it with
+the DSP's own scanner (SysEx 25, as tools/dn2diag.py scan): each value three base-5 digits, each a run of 5 words with
+one NaN. Needs mido and python-rtmidi, as dn2diag.py. About 25 s to read.
 """
 from __future__ import annotations
 
@@ -24,14 +24,14 @@ import dn2diag as D  # noqa: E402
 
 # dnfw.va.program's RG_* / PD_* and dnfw.waverider.dsp.VA_STATE_L2, copied so this runs on a computer without the
 # build's files (test_va4_popdiag holds them equal)
-RG_FIELDS = ("fl", "bk", "nt", "st", "g0", "g1", "e1", "pk", "pp", "dx")
-RG_ROWS = 10
-PD_HEAD = ("sl", "wr", "tr", "fz")
+RG_FIELDS = ("fl", "g0", "e1", "pp", "pk", "dx")
+RG_ROWS = 8
+PD_HEAD = ("sl", "lr", "tr", "wr", "n")
 PD_RUN = 15
 VA_STATE_L2 = 0x20098400
 PD_RUNS = 0x6100 + 0x60
-STAGES = {0: "off", 1: "atk", 2: "dec", 3: "rel", 4: "end"}
-NOTES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+RG_RING = RG_ROWS * len(RG_FIELDS)
+QUIET_S = 4.0
 
 
 def value_at(k: int) -> int:
@@ -49,20 +49,25 @@ def read_value(link, k: int) -> int | None:
     return v
 
 
-def read_all(link):
-    """the header, and the ring's rows oldest first (as (ring index, row))"""
-    head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+def read_head(link):
+    return {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+
+
+def read_rows(link, head):
+    """the latest capture's rows, oldest first, as (row index, row)"""
+    ring = head["lr"] or 0
     start = head["wr"] or 0
     rows = []
     for j in range(RG_ROWS):
         r = (start + j) % RG_ROWS
-        base = len(PD_HEAD) + r * len(RG_FIELDS)
+        base = len(PD_HEAD) + ring * RG_RING + r * len(RG_FIELDS)
         rows.append((r, {f: read_value(link, base + i) for i, f in enumerate(RG_FIELDS)}))
-    return head, rows
+    return rows
 
 
-def note_name(n: int) -> str:
-    return f"{NOTES[n % 12]}{n // 12 - 2}"
+def read_all(link):
+    head = read_head(link)
+    return head, read_rows(link, head)
 
 
 def pct(v: int | None) -> str:
@@ -70,16 +75,12 @@ def pct(v: int | None) -> str:
 
 
 def show(head, rows) -> None:
-    if head["sl"] is None or not head["sl"]:
-        print("Nothing recorded yet: play notes on a VA4 track (t52 build), then run this again.")
+    if not head["sl"] or head["n"] is None:
+        print("Nothing captured yet: play a note, then the same note again while it sounds (t55 build).")
         return
-    if head["fz"] == 1:
-        print(f"Voice {head['sl']} got a second trig while followed; the ring stopped 5 blocks later.")
-    else:
-        print(f"Voice {head['sl']} is followed, but the ring has not stopped: that voice has not had a second trig yet")
-        print("(so the second note went to another voice, or came less than 5 blocks after the first). Rows as they are now:")
+    print(f"Voice {head['sl']}: capture {head['n']} (a retrig on that voice; 4 blocks before it, its block, 3 after).")
     print()
-    print("row  blk#  trig   note  AMP  ENVF  gain start>end  ENVF lvl  pre-gain  peak   step")
+    print("row  trig   gain(start)  ENVF  pre-gain  peak   step")
     for n, (r, x) in enumerate(rows):
         if any(v is None for v in x.values()):
             print(f"{n + 1:3d}  (not written yet)")
@@ -87,69 +88,49 @@ def show(head, rows) -> None:
         fl = x["fl"]
         trig = (("T" if fl & 1 else "-") + ("o" if fl & 2 else "-") + ("f" if fl & 4 else "-") + ("w" if fl & 8 else "-")
                 + ("R" if fl & 16 else "-"))
-        st = x["st"]
-        mark = "  <- the second trig" if head["fz"] == 1 and r == head["tr"] else ""
-        print(f"{n + 1:3d}  {x['bk']:4d}  {trig}  {note_name(x['nt']):4s}  "
-              f"{STAGES.get(st // 5, st // 5):3s}  {STAGES.get(st % 5, st % 5):4s}  "
-              f"{pct(x['g0']):>5s} > {pct(x['g1']):<5s}    {pct(x['e1']):>5s}    {x['pp'] / 100:5.2f}   "
+        mark = "  <- the retrig" if r == head["tr"] else ""
+        print(f"{n + 1:3d}  {trig}  {pct(x['g0']):>9s}   {pct(x['e1']):>5s}    {x['pp'] / 100:5.2f}   "
               f"{x['pk'] / 300:.3f}  {x['dx'] / 500:.3f}{mark}")
     print()
     print("trig: T a trig this block, o a note-off, f the frame's own trig bit, w a note owed, R the voice rested (silent).")
-    print("blk#: the guard's clock in frames, mod 125 (a label; rows are the voice's own blocks, one after another).")
-    print("gain: the gain at the block's start (what the DSP really had) > AMP x velocity at its end (where it heads).")
+    print("gain(start): the gain the block started at (AMP x velocity as the DSP really had it). ENVF: its level.")
     print("pre-gain: the voice's peak before the gain; peak: the track's (1 = full); step: the largest jump from one")
     print("sample to the next (from the last block's last sample on): a click shows as a step much larger than its neighbours'.")
 
 
-def _head(link):
-    return {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
-
-
-def _wait(link, want_fz: int, wait: float, t0: float, what: str):
-    """read the header until its fz is WANT_FZ; a status line every 10 s. -> the header, or None after WAIT s"""
-    last = 0.0
-    while True:
-        head = _head(link)
-        if head["fz"] == want_fz:
-            return head
-        now = time.time()
-        if now - t0 > wait:
-            return None
-        if now - last > 10.0:
-            sl = head["sl"]
-            print(f"  ...{what} ({int(now - t0)} s; following voice {sl if sl else 'none yet'}; "
-                  f"stopped: {'yes' if head['fz'] == 1 else 'no'}). Ctrl+C to give up.", flush=True)
-            last = now
-        time.sleep(0.5)
-
-
-def read_frozen(link, wait: float = 300.0, tries: int = 3, now: bool = False):
-    """wait for the ring to stop (a retrig on the followed voice), then read it; read again if the header moved while
-    it was read (a note played meanwhile). -> (head, rows, ok)"""
+def wait_and_read(link, now: bool = False, wait: float = 300.0):
+    """-> (head, rows, ok)"""
     t0 = time.time()
-    head = _head(link)
-    if not now and head["fz"] == 1:              # a recording already stopped is an older one: wait for a fresh one
-        print("Ready. Play your notes now; stop as soon as you hear a pop.", flush=True)
-        if _wait(link, 0, wait, t0, "waiting for a note") is None:
-            return head, [], False
-    if head["fz"] != 1 or not now:
-        print("Recording. Keep playing (a note, then the same note again while it sounds) until you hear a pop...",
-              flush=True)
-        head = _wait(link, 1, wait, t0, "waiting for the same voice's next note")
-        if head is None:
-            return _head(link), [], False
-    rows = []
-    for _ in range(tries):
-        print("Reading (about 30 s): play nothing until it is done.", flush=True)
-        head, rows = read_all(link)
-        again = _head(link)
-        if again == head and head["fz"] == 1:
-            return head, rows, True
-        print("A note was played while reading; reading again once it stops.", flush=True)
-        head = _wait(link, 1, wait, time.time(), "waiting for the same voice's next note")
-        if head is None:
+    head = read_head(link)
+    if now:
+        return head, read_rows(link, head), True
+    n0 = head["n"]
+    print("Ready. Play your notes (a note, then the same note again while it sounds); stop as soon as you hear a pop.",
+          flush=True)
+    last_n, last_change, last_say = n0, time.time(), 0.0
+    while True:
+        head = read_head(link)
+        t = time.time()
+        if head["n"] != last_n:
+            last_n, last_change = head["n"], t
+        if last_n != n0 and t - last_change >= QUIET_S:
             break
-    return _head(link), rows, False
+        if t - t0 > wait:
+            return head, [], False
+        if t - last_say > 10.0:
+            print(f"  ...({int(t - t0)} s; following voice {head['sl'] or 'none yet'}; captures so far "
+                  f"{0 if last_n == n0 else 'some'}). Ctrl+C to read what is there.", flush=True)
+            last_say = t
+        time.sleep(0.5)
+    for _ in range(3):
+        print("Reading (about 25 s): play nothing until it is done.", flush=True)
+        rows = read_rows(link, head)
+        again = read_head(link)
+        if again == head:
+            return head, rows, True
+        print("A note was played while reading; reading the newest one.", flush=True)
+        head = again
+    return head, rows, False
 
 
 def main() -> int:
@@ -163,19 +144,19 @@ def main() -> int:
     try:
         link = D.Link(port)
         try:
-            head, rows, ok = read_frozen(link, now="--now" in sys.argv)
+            head, rows, ok = wait_and_read(link, now="--now" in sys.argv)
         except KeyboardInterrupt:
-            print("\nStopped. Reading the ring as it is now (about 30 s)...", flush=True)
+            print("\nStopped. Reading the latest capture as it is (about 25 s)...", flush=True)
             (head, rows), ok = read_all(link), False
     finally:
         port.close()
     if not rows:
-        print(f"Nothing stopped the recording within 5 minutes (header: {head}); nothing to show.")
+        print(f"No capture within 5 minutes (header: {head}): the same voice never got a second note.")
         return 1
     print()
     show(head, rows)
     if not ok:
-        print("\n(Notes kept being played while this was read: the rows may mix two notes. Play the two notes, stop, run again.)")
+        print("\n(Notes were played while this was read: the rows may mix two captures.)")
     return 0
 
 
