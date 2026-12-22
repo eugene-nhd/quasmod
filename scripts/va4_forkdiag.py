@@ -22,7 +22,9 @@ import dn2diag as D  # noqa: E402
 # dnfw.va.program's DG_* and MODS, copied so this runs on a computer without the build's files (test_va4_forkdiag
 # holds them equal)
 DG_FIELDS = ("m", "j", "ia", "ib", "da", "db", "spd", "wav", "mode", "fad", "pre", "ma", "mb", "frq", "f2q", "c1",
-             "gen", "flags", "y", "inc")
+             "gen", "flags", "y", "inc",
+             "sr", "sc", "2t", "2f", "2k", "2d", "2e", "2m", "2g", "2q")     # t47: filter 2's (scripts/va4_f2diag.py)
+FORK_FIELDS = DG_FIELDS[:20]
 DG_N = 128
 DG_BASE = 0x2009A880
 MODS = ("PIT", "PIT1", "PIT2", "DET1", "LEV1", "PW1", "PWM1", "NSH", "NCOL", "NLEV", "SPD1", "SPD2", "DET2", "LEV2",
@@ -42,9 +44,9 @@ WHAT = {"m": "fork multiplier (1 = x1 .. 12 = x2K)", "j": "which LFO (0 = LFO1, 
         "y": "the fork's first value this block (64 = 0, 32 a unit)", "inc": "its rate, x 4096 of a cycle a sample"}
 
 
-def read(link) -> dict[str, int | None]:
+def read(link, fields=FORK_FIELDS) -> dict[str, int | None]:
     out = {}
-    for f in DG_FIELDS:
+    for f in fields:
         n, first = D.scan(link, dga(f), DG_N)
         out[f] = None if n == 0 else first - 1 if n == 1 else -n
     return out
@@ -65,7 +67,7 @@ def main() -> int:
         b = read(link)
     finally:
         port.close()
-    for f in DG_FIELDS:
+    for f in FORK_FIELDS:
         x, y = a[f], b[f]
         shown = "never written" if y is None else (f"{y}" if y >= 0 else f"{-y} NaNs (memory not as expected)")
         if f in ("ia", "ib") and y is not None and 0 <= y < len(MODS):

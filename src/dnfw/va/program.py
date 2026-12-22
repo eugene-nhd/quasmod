@@ -81,16 +81,18 @@ FLUSH = 33_000                                   # t44 (Eugene 2026-12-21: raise
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
                                                  # 16,928 at worst (mix_am, ladder_dr, drive, halfband) by instructions,
                                                  # 28,288 with the chip's stalls (B's: 15,072 / 25,152)
-FLOOR = 56_700                                   # a voice's own part (9,100 measured with everything on) and the flush
+FLOOR = 57_600                                   # a voice's own part (9,100 measured with everything on) and the flush
                                                  # it may bring, a quarter over: the tests' bound on a voice's steps
-                                                 # (t44: (12,291 + 33,000) x 1.25; was 49,000)
+                                                 # (t44: (12,291 + 33,000) x 1.25; was 49,000; t47: (13,020 + 33,000) x 1.25)
 # 2026-12-19 (vap8: the eighth heavy voice left out): the guard expected max(1.5 x its last block, FLOOR) of a voice, 49,000
 # though a voice costs ~6,000 and the pair pass (FLUSH, after it, outside its measured cost) at most 30,000. Now
 # max(1.5 x last, OWN) + FLUSH: the same pass is still always covered (FLUSH is the worst pass with the chip's stalls),
 # the voice's own part a quarter over its worst (9,100) at least
 # t44: the fork's own part, worst 12,291 (heavy voice, FRQ + F2FRQ routes, METAL; out/va4/fork_cost.py) -> 1.25 x, to
 # 100s: 15,400 (was 11,400 on 8,933). No fork: 8,993.
-OWN_FLOOR = 15_400
+# t47: + filter 2's diagnostic and the cached filter number's write: worst 13,020 (out/va4/cost47.py), no fork 9,554 ->
+# 16,300 (Eugene's standing approval to raise the VA's reserve, x 1.25 kept)
+OWN_FLOOR = 16_300
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
@@ -1431,7 +1433,11 @@ FK_NAMES = {"M": "m", "J": "j", "WAV": "wav", "SPD": "spd", "SPH": "sph", "FAD":
 # can see it: each field a run of DG_N words in L2, all 0 but one NaN at 1 + the value (0..126), so a scan of the run
 # answers "1 non-finite word, the first at index 1 + value" (0 found: never written). Costs only while a fork is on.
 DG_FIELDS = ("m", "j", "ia", "ib", "da", "db", "spd", "wav", "mode", "fad", "pre", "ma", "mb", "frq", "f2q", "c1",
-             "gen", "flags", "y", "inc")
+             "gen", "flags", "y", "inc",
+             # t47: filter 2 (Eugene's unit: 004/005 silent under F2FRQ ~55..63), every VA4 voice's block, the last one's
+             # shown: the stock filter number in the record and the chain's cache as stock left them (before ours),
+             # then filter 2's inputs and coefficients (scripts/va4_f2diag.py reads them)
+             "sr", "sc", "2t", "2f", "2k", "2d", "2e", "2m", "2g", "2q")
 DG_N = 128
 DG_AT = 0x2480                                   # L2, from the VA's state (after FK_END)
 DG_OLD = DG_AT + 4 * DG_N * len(DG_FIELDS)       # each field's last index
@@ -2158,6 +2164,18 @@ def filter2_controls(p: Prog) -> None:
     p.iconst(12, 6)
     p.if_(8, "EQ", 12, lambda: kmul(p, 0, 0.5), kind="i")   # PK: k halved (flat at RES 0)
     st(p, "ex", 0)
+    # t47: filter 2's diagnostic (DG_FIELDS "2t".."2q"): type, FREQ, TRK, DEP as read; ENVF x 100; the F2FRQ route x 32
+    # (64 = 0); g x 2000 (fc = atan(g) x RATE / pi); k x 32
+    ld(p, 8, "ft")
+    dg_put(p, "2t", 8)
+    for f, slot, whole in (("2f", F2_FREQ, False), ("2k", F2_TRK, True), ("2d", F2_DEP, False)):
+        fltr(p, 4, slot, whole=whole)
+        dg_float(p, f, 4, 1.0, 0.0)
+    for f, w, sc, off in (("2e", "ev", 100.0, 0.0), ("2m", f"mod{MOD_OF['F2FRQ']}", 32.0, 64.0), ("2g", "ey", 2000.0, 0.0),
+                          ("2q", "ex", 32.0, 0.0)):
+        ld(p, 4, w)
+        dg_float(p, f, 4, sc, off)
+    ld(p, 0, "ex")                               # (k again)
     # t44: g ramped from the last block's (qg), k, and fsel 0 for filter2_fm (every voice: a lane's words stay finite)
     stp(p, "fk", 0)
     ld(p, 0, "sbase")
@@ -3080,6 +3098,7 @@ def prep(p: Prog, L: Layout) -> None:
     p.st(L.scratch + 4 * W["sbase"], 12)
     PP.t146(p, 10, 9)
     p.st(L.scratch + 4 * W["k146"], 10)
+    stock_filter_diag(p, L)
     stock_filter_off(p)
     p.iconst(1, 1)
     PP._shift_by(p, 1, 9)
@@ -3137,6 +3156,29 @@ def prep(p: Prog, L: Layout) -> None:
 R_DSPFILTER = 0x1DC                              # a track record's DSP filter number (dnfw.mfx.program's)
 
 
+def stock_filter_diag(p: Prog, L: Layout) -> None:
+    """t47: the diagnostic's "sr" and "sc": slot R9's record filter number and the chain's cached copy, as stock left them
+    this block (1 Multimode: what stock_filter_off then turns off). R9 the slot again after. Clobbers R0, R8, R11, R12, I1"""
+    for f in ("sr", "sc"):
+        if f == "sr":
+            p.lsh(12, 9, 9)
+            p.lsh(11, 9, 5)
+            p.iop(12, 12, "+", 11)
+            p.lsh(11, 9, 4)
+            p.iop(12, 12, "+", 11)
+            p.lsh(11, 9, 2)
+            p.iop(12, 12, "+", 11)
+            p.iconst(11, PP.RECORDS + R_DSPFILTER)
+        else:
+            p.lsh(12, 9, 2)
+            p.iconst(11, FCACHE)
+        p.iop(12, 11, "+", 12)
+        p.seti(1, 12)
+        p.ldi(8, 0, 1)
+        dg_put(p, f, 8)
+        p.ld(9, L.t)
+
+
 def stock_filter_off(p: Prog) -> None:
     """VA4: no stock FLTR (the Multimode) on slot R9's track: its record's DSP filter number 0, every block (as dnfw.mfx's
     effects; stock reads it after wr_va). Filter 2 is ours. Clobbers R11..R13, I1"""
@@ -3153,6 +3195,19 @@ def stock_filter_off(p: Prog) -> None:
     p.seti(1, 12)
     p.iconst(13, 0)
     p.sti(R_DSPFILTER // 4, 1, 13, "no stock filter on this track")
+    # t47 (2026-12-21, Eugene's unit: 004/005 silent until F2FRQ ~55..63 = stock's Multimode at its own law on top of our
+    # filter 2): the record alone does not stop it. The dispatch copies the record into its per-track cache before the
+    # machines render, and the chain renders by the cache (SHARC runner, out/va4/fwrite.py, fscan.py: the cache found at
+    # 0x254ad4 + 4 t; record 0 at PING_SW: 16 Multimode renders a block as before; record and cache 0: 15, track 0's gone).
+    # The next block's unpack and dispatch set both again (and run its setup), so both are written every block.
+    p.lsh(12, 9, 2)
+    p.iconst(11, FCACHE)
+    p.iop(12, 11, "+", 12)
+    p.seti(1, 12)
+    p.sti(0, 1, 13, "nor the chain's cached copy")
+
+
+FCACHE = 0x254AD4                                # the chain's per-track DSP filter number (record +0x1dc's copy), + 4 t
 
 
 def owe_off(p: Prog, L: Layout) -> None:
