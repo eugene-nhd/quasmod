@@ -3385,6 +3385,7 @@ def prep(p: Prog, L: Layout) -> None:
     p.st(L.scratch + 4 * W["k146"], 10)
     stock_filter_diag(p, L)
     stock_filter_off(p)
+    stock_fade_off(p)
     p.iconst(1, 1)
     PP._shift_by(p, 1, 9)
     p.ld(0, PP.TRIG_WORD + 4)                    # the frame's +36, a bit a voice: note off
@@ -3526,6 +3527,34 @@ def stock_filter_off(p: Prog) -> None:
     p.iop(12, 11, "+", 12)
     p.seti(1, 12)
     p.sti(0, 1, 13, "nor the chain's cached copy")
+
+
+FADE_FLAGS = (0x2578B8, 0x2578C8)                # stock's u8 a voice: its block fades out (0x1c1f1e's track sums,
+                                                 # 0x1c244d's); its send gains dip to 0 (the mixer, 0x1c1738)
+
+
+def stock_fade_off(p: Prog) -> None:
+    """t56 (the pop, 2026-12-22): no stock trigger fade on slot R9. The engine sets both flags on a note (before the
+    dispatch; cleared every block) to fade the slot's OLD sound out over the block, for machines whose new note starts a
+    block later. VA4's new note starts in that block (from 0, or from the old note's level, t53), so the fade wiped it
+    and the next block came in at full level: a one-sample jump (va-pop.aif, va-pop2.aif). VA4 fades its own retrigs,
+    so the flags go, every block. Clobbers R10..R13, I1"""
+    p.lsh(12, 9, -2)
+    p.lsh(12, 12, 2)                             # 4 (t >> 2): the word with slot t's byte
+    p.iconst(11, 3)
+    p.iop(11, 11, "AND", 9)
+    p.lsh(11, 11, 3)                             # 8 (t & 3): its bit
+    p.iconst(13, 0xFF)
+    PP._shift_by(p, 13, 11)
+    p.iconst(11, -1)
+    p.iop(13, 11, "-", 13)                       # ~(0xFF << 8 (t & 3))
+    for base in FADE_FLAGS:
+        p.iconst(11, base)
+        p.iop(11, 11, "+", 12)
+        p.seti(1, 11)
+        p.ldi(10, 0, 1)
+        p.iop(10, 10, "AND", 13)
+        p.sti(0, 1, 10, "no stock fade on this slot")
 
 
 FCACHE = 0x254AD4                                # the chain's per-track DSP filter number (record +0x1dc's copy), + 4 t
