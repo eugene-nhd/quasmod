@@ -334,6 +334,7 @@ tk_onset.:
     R4 = PASS R5;
     JUMP .L_tk_ob;
 .L_tk_obd:
+    DM (11,I0)=R3;
     F0=DM (8,I0);
     F0 = F0 - F6, F4=DM (10,I0);
     F0 = F0 * F4;

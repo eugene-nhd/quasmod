@@ -106,7 +106,20 @@ def elf_sections(data: bytes) -> dict[str, tuple[int, int, bytes]]:
     return out
 
 
+GENERATORS = ("gen_tk_asm.py", "gen_tst_asm.py", "gen_ws_asm.py")
+
+
+def regen() -> None:
+    """the hand-written .s files from their generators, every build (2026-12-22: ts8 shipped a tk_fast.s older than
+    gen_tk_asm.py, its new out word never written: tkeo.c read stack garbage, the unit's audio garbled)"""
+    import subprocess
+    here = pathlib.Path(__file__).resolve().parent
+    for g in GENERATORS:
+        subprocess.run([sys.executable, str(here / g)], check=True, stdout=subprocess.DEVNULL)
+
+
 def build() -> dict:
+    regen()
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
         probe_selas(work)

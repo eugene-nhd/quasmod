@@ -66,6 +66,7 @@ import sharc_waverider_render as m1                            # noqa: E402
 import sharc_waverider_voice as m2                             # noqa: E402
 from dnfw.image import bootstream, sharc_object                # noqa: E402
 from dnfw.waverider import dsp, testtable                       # noqa: E402
+from dnfw.tstretch import host as _tst_host                     # noqa: E402
 from dnfw.perc import live as PL                                # noqa: E402
 from dnfw.perc import machines as PM                            # noqa: E402
 from dnfw.perc import program as PP                             # noqa: E402
@@ -74,6 +75,21 @@ from dnfw.sampler import machines as SM                         # noqa: E402
 from dnfw.sampler import program as SP                          # noqa: E402
 from dnfw.sampler import stereo as ST                           # noqa: E402
 from dnfw.va import program as VAP                              # noqa: E402
+
+
+_DET_LAST = [None]
+
+
+def _det_moved(ty) -> list[int]:
+    """a TSTRETCH voice's block in which the host's hit scan moved: its progress (tk_state's i, count), compared with
+    the DSP's (2026-12-22: ts8's stale tk_fast.s scanned on garbage, every buffer still matching); [] otherwise (a
+    block it did not move in: the DSP's detector memory then holds an earlier run's)"""
+    if ty != SM.TYPE_OF.get("TSTRETCH"):
+        return []
+    now = _tst_host.det_progress()
+    moved = now != _DET_LAST[0]
+    _DET_LAST[0] = now
+    return now if moved and now[0] > 0 else []      # (a reset's 0: no scan yet)
 
 
 def s32w(x: int) -> int:
@@ -336,10 +352,12 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                         p, mem = SP.run_voice(SMP_L, lambda a, st=st: m2.word(st, a) or 0, t, ty)
                         rsl = -1
                     buf = m2.word(st, PP.BUFFERS + 4 * t) or 0
-                    model[t] = {"type": ty, "out": [mem.get(buf + 4 * k) for k in range(BLOCK)],
+                    dm = _det_moved(ty)
+                    model[t] = {"type": ty, "det": bool(dm), "out": [mem.get(buf + 4 * k) for k in range(BLOCK)],
                                 "state": [mem.get(SMP_L.state + SP.STATE_STRIDE * t + 4 * k)
                                           for k in range(SP.STATE_STRIDE // 4)]
-                                + ([mem.get(ST.RBLK + 4 * BLOCK * rsl + 4 * k) for k in range(BLOCK)] if rsl >= 0 else []),
+                                + ([mem.get(ST.RBLK + 4 * BLOCK * rsl + 4 * k) for k in range(BLOCK)] if rsl >= 0 else [])
+                                + dm,
                                 "rsl": rsl, "steps": p.steps}
                 elif SM.STEREO:
                     p = Prog("run", mem=stereo_mem)
@@ -356,7 +374,10 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                   "state": [m2.word(r.state, SMP_L.state + SP.STATE_STRIDE * t + 4 * k) or 0
                                             for k in range(SP.STATE_STRIDE // 4)]
                                   + ([m2.word(r.state, ST.RBLK + 4 * BLOCK * m["rsl"] + 4 * k) or 0 for k in range(BLOCK)]
-                                     if m["rsl"] >= 0 else [])}
+                                     if m["rsl"] >= 0 else [])
+                                  + ([s32w(m2.word(r.state, dsp.TST_DET_DDR + 12) or 0),      # tk_state's i, count
+                                      s32w(m2.word(r.state, dsp.TST_DET_DDR + 80) or 0)]
+                                     if m.get("det") else [])}
                               for t, m in tap.get("smp_model", {}).items()}
 
         def at_va(r):
@@ -2521,6 +2542,16 @@ def step_tstretch_scan(init, sound, machines) -> dict:
         words.append((v_ & 0xFFFF) | (v_ & 0xFFFF) << 16)
     rate_w = struct.unpack("<I", struct.pack("<f", float(os.environ.get("TSTSCAN_RATE", "1.0"))))[0]   # (the pool's rate: a ratio to 48 kHz)
     fmt = SM.FMT_I16S
+    if os.environ.get("TSTSCAN_WAV"):              # (a real file, 16-bit stereo: its last TSTSCAN_SECONDS)
+        import wave as _wave                        # noqa: PLC0415
+        with _wave.open(os.environ["TSTSCAN_WAV"]) as w_:
+            assert w_.getnchannels() == 2 and w_.getsampwidth() == 2, "16-bit stereo only"
+            fr_ = w_.getframerate()
+            raw = w_.readframes(w_.getnframes())
+        allw = list(struct.unpack(f"<{len(raw) // 4}I", raw))
+        nf = min(len(allw), int(fr_ * float(os.environ.get("TSTSCAN_SECONDS", "2.3"))))
+        words = allw[len(allw) - nf:]
+        rate_w = struct.unpack("<I", struct.pack("<f", fr_ / 48000.0))[0]
     if os.environ.get("TSTSCAN_KICK"):              # (narrowing a fault: the tstretch step's KICK instead)
         from dnfw.sampler import live as _SL        # noqa: PLC0415
         kp = [max(-32767, min(32767, round(x * 32767))) for x in _SL.test_samples()[0]]

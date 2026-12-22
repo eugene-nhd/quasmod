@@ -75,6 +75,15 @@ def reset() -> None:
     _frames.clear()
 
 
+def det_progress() -> list[int]:
+    """the detector's progress: tk_state's i (its next frame) and count (its events), as the m5 runner reads the DSP's
+    (2026-12-22: ts8's stale tk_fast.s ran the scan on garbage while every output still matched)"""
+    d = ctypes.c_int32.in_dll(lib(), "tst_h_det")
+    base = ctypes.addressof(d)
+    p = 2 * ctypes.sizeof(ctypes.c_void_p)          # (pcm_l, pcm_r: uintptr_t)
+    return [ctypes.c_int32.from_address(base + p + 4).value, ctypes.c_int32.from_address(base + p + 4 + 68).value]
+
+
 def _host_frames(mem, base: int, n: int, fmt: int) -> int:
     words = n if fmt == FMT_I16S else (n + 1) // 2
     k = (base, words)
