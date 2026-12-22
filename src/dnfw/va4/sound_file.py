@@ -21,7 +21,11 @@ LFO3 = tuple(range(17, 25))
 def _put(raw: bytearray, slot: int, value: int, hidden: int = 0) -> None:
     assert 0 <= value <= 127 and 0 <= hidden <= 255, (slot, value, hidden)
     lock = SF.LOCK_OF_SLOT[slot]
-    raw[0x20 + 2 * lock:0x22 + 2 * lock] = bytes((hidden, value))
+    # the stored struct is raw[5:] (its magic at raw[5]) and its words big-endian from stored + 28: lock l's word is
+    # raw[0x21 + 2l] (the value) and raw[0x22 + 2l] (the bottom byte). t46: up to t45 the hidden byte went to raw[0x20 + 2l],
+    # the bottom byte of lock l - 1's word, so every hidden setting of a converted sound loaded one word off (out/va4/
+    # loadalign.py: stock LOAD in the emulator; 004's ENVF > F2FRQ route was lost, filter 2 stayed shut)
+    raw[0x21 + 2 * lock:0x23 + 2 * lock] = bytes((value, hidden))
 
 
 def _lfo(raw: bytearray, j: int, lfo: dict | None) -> None:
@@ -78,7 +82,7 @@ def sound(msg: bytes, template: bytes, name: str | None = None) -> tuple[bytes, 
             _lfo(raw, fj, dict(P.LFO_DEFAULTS[fj], SPD=b(spd) & 0x7F, MULT=0, FADE=s7(fad), WAVE=min(b(shp), 6),
                                SPH=b(sph) & 0x7F, MODE=min(b(mode), 4), DEST=None, DEP=0))
         lock = SF.LOCK_OF_SLOT[X4.FORK_SLOT]
-        raw[0x20 + 2 * lock] = fm + 12 * fj
+        raw[0x22 + 2 * lock] = fm + 12 * fj            # (its bottom byte: _put)
     return bytes(raw), r["lost"]
 
 
