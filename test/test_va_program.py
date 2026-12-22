@@ -307,6 +307,34 @@ def test_a_voice_does_not_rest_while_amp_rises_and_rests_once_it_has_closed():
     assert max(seen[190:200]) > 0.0 and max(seen[260:]) == 0.0
 
 
+def test_a_rested_voice_settles_and_its_next_note_starts_clean():
+    """t50 (Eugene's pops): a voice rested while it still sounded came back with its frozen filters and envelopes, a
+    one-sample step at the next note's start. Resting now settles it (filters, halfband, AMP / ENVF / ENV2 at 0); the
+    oscillators' phases stay. Its next note starts as smoothly as a fresh voice's"""
+    from dnfw.perc import program as PPm
+    rests = PPm.MNM_SCRATCH + PPm.RESTS_OFF
+    w = B.words(FRQ=70, RES=60)
+    amp = dict(ATK=0, DEC=54, SUS=0, REL=59)
+
+    def first_step(out):
+        return max(abs(b - a) for a, b in zip(out[:4], out[1:5]))
+    fresh = B.Dsp()
+    clean = first_step(fresh.block(0, w, 60.0, True, amp=amp))
+    d = B.Dsp()
+    for b in range(30):
+        d.block(0, w, 60.0, b == 0, amp=amp)
+    assert d.state(0, "av") > 0.05 and d.state(0, "s0") != 0.0
+    d.mem.put(rests, PPm.MNM_QUIET_BLOCKS)       # PERC's count says quiet (as the SHARC runner's did, the voice sounding)
+    phase = d.state(0, "p1")
+    assert d.block(0, w, 60.0, False, amp=amp) == [0.0] * P.BLOCK
+    for n in P.SETTLED + ("qg",):
+        assert (d.state(0, n, raw=True) if n != "qg" else d.mem.get(d.L.slot(0) + 4 * P.FK_SW["qg"])) == 0, n
+    assert all(d.mem.get(d.L.slot(0) + 4 * (P.NS + k)) == 0 for k in range(P.HIST))
+    assert d.state(0, "p1") == phase
+    again = first_step(d.block(0, w, 60.0, True, amp=amp))
+    assert again <= 2 * clean
+
+
 F2_CASES = [(t, fr, rs) for t in range(7) for fr, rs in ((40, 20), (85, 100))]
 
 

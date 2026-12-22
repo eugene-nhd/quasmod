@@ -3379,8 +3379,31 @@ def prep(p: Prog, L: Layout) -> None:
         p.seti(1, 0)
         p.iconst(0, 0)
         p.sti(SW["gate"], 1, 0)
+        settle(p)
         zero_out(p)
     p.ifz(2, "NE", rest, lambda: _play(p, L))
+
+
+SETTLED = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "hs") + KM + F2K + (
+    "av", "ast", "ev", "stage", "e2v", "e2st", "g", "q1", "q2", "q3", "ag", "agd")
+
+
+def settle(p: Prog) -> None:
+    """t50 (2026-12-22, Eugene's pops): a resting voice settles as an analog one does when it goes quiet: the ladder's,
+    the mix's and filter 2's states, the halfband's history, AMP, ENVF and ENV2 at 0 and idle, the ramps from this
+    block's values. Its next note starts clean (before: frozen as the rest found it, so a voice rested while still
+    sounding came back with that state: a one-sample step at the note's start, SHARC runner x13.8, model x11.9). The
+    oscillators' phases, the unit's tolerances (m0..m3, cv, do) and the seeds stay: the A4's oscillators run free.
+    Every resting block (it costs less than a played one by far). Slot state at I1. Clobbers R1, R11, R12, R15, I4"""
+    p.iconst(1, 0)
+    for n in SETTLED:
+        p.sti(SW[n], 1, 1)
+    p.sti(FK_SW["qg"], 1, 1)
+    ld(p, 12, "sbase")
+    p.iconst(11, 4 * NS)
+    p.iop(12, 12, "+", 11)
+    p.seti(4, 12)
+    p.loop_r(15, HIST, lambda: p.stpost(4, 1))
 
 
 R_DSPFILTER = 0x1DC                              # a track record's DSP filter number (dnfw.mfx.program's)
