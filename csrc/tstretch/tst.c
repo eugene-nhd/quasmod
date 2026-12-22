@@ -317,6 +317,9 @@ static void tst_tcut_make(int32_t t, const kf_voice *v, const tst_mbox *m, int32
 /* DCAY (BEAT): the block's gain from the play head's distance past its cut (the last at or before it running forward,
    the next after it running back; none: the note's start, or the region's edge), in output time against DCAY's: a
    square of 1 - x. A cut passed in this block starts from full; the gain moves in a line over the block */
+#ifdef KF_ASM
+void tst_gain_a(float *o, float g, float dg);
+#endif
 static void tst_decay(int32_t t, const kf_voice *v, const tst_mbox *m, float *o, int32_t s, int32_t e)
 {
     const kf_head *h = v->splicing ? &v->temp : &v->play;
@@ -352,6 +355,10 @@ static void tst_decay(int32_t t, const kf_voice *v, const tst_mbox *m, float *o,
     if ((float)d < 48.0f * ap) e0 = 1.0f;
     g = e0;
     dg = (e1 - e0) * (1.0f / 32.0f);
+#ifdef KF_ASM   /* ep/stretch 2026-12-22: by hand (ws_fast.s's tst_gain_a), the same operations */
+    tst_gain_a(o, g, dg);
+    (void)i;
+#else
     {
         const int32_t n = tst_n32;
         i = 0;
@@ -362,6 +369,7 @@ static void tst_decay(int32_t t, const kf_voice *v, const tst_mbox *m, float *o,
             i++;
         }
     }
+#endif
     tenv[t] = e1;
 }
 

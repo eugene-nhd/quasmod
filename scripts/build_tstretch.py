@@ -126,7 +126,7 @@ def build() -> dict:
         objs = []
         for c in C_FILES:
             s = work / (pathlib.Path(c).stem + ".s")
-            extra = ["-DKF_ASM"] if c in ("kf.c", "tkeo.c", "wsol.c") else []   # (tkeo.c: tk_fast.s, ep/stretch 2026-12-20)
+            extra = ["-DKF_ASM"] if c in ("kf.c", "tkeo.c", "wsol.c", "tst.c") else []   # (tkeo.c: tk_fast.s, ep/stretch 2026-12-20; tst.c: tst_gain_a, 2026-12-22)
             run([BIN / "selcc", "-proc", "ADSP-21569", "-char-size-8", *extra, *defines(), f"-I{SRC}", "-S", "-o", s,
                  SRC / c], work)
             if c in ("tkeo.c", "wsol.c"):   # (2026-12-20, quasmod 1.0-t7's L2: the detector's code in a room of its own,

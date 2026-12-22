@@ -47,6 +47,7 @@ static void ws_norm(int32_t *ip, float *fr, int32_t s, int32_t e)
     *ip = x;
 }
 
+#ifndef KF_ASM
 /* the sign of L + R at (ip0, fr0) + off frames, the frame below it */
 static int32_t ws_bit(uintptr_t pcm, int32_t ip0, float fr0, float off, int32_t s, int32_t e)
 {
@@ -58,6 +59,12 @@ static int32_t ws_bit(uintptr_t pcm, int32_t ip0, float fr0, float off, int32_t 
     WS_RD(pcm, i, l, r);
     return (l + r) > 0;
 }
+#else
+/* ep/stretch 2026-12-22, by hand (ws_fast.s, scripts/gen_ws_asm.py), the same operations: ws_work's sign bits
+   (ws_bit's, ~170 instructions a bit in selcc's C), ws_render's 32 samples, both bit for bit the C below */
+int32_t ws_bits_a(ws_state *w, int32_t s, int32_t e, int32_t u);
+void    ws_loop_a(ws_state *w, float *out, const ws_params *p);
+#endif
 
 /* 1 / x, x > 0, by multiplications only */
 static float ws_recip(float x)
@@ -193,6 +200,9 @@ static void ws_take(ws_state *w, int32_t k, int32_t diff)
 static void ws_work(ws_state *w, int32_t s, int32_t e)
 {
     int32_t u = w->budget;
+#ifdef KF_ASM
+    u = ws_bits_a(w, s, e, u);
+#else
     const uintptr_t pcm = w->pcm;
     while (u > 0) {
         if (w->st != 1) break;
@@ -209,6 +219,7 @@ static void ws_work(ws_state *w, int32_t s, int32_t e)
         }
         u--;
     }
+#endif
     while (u > 0) {
         if (w->st != 2) {
             if (w->st != 3) break;
@@ -263,9 +274,13 @@ void ws_start(ws_state *w, uintptr_t pcm, int32_t n, int32_t pos, const ws_param
 int32_t ws_render(ws_state *w, const ws_params *p, float *out)
 {
     const int32_t s = p->s, e = p->e, len = e - s;
-    const uintptr_t pcm = w->pcm;
     const int32_t count = ws_n32;
-    int32_t pi, i = 0, ended = 0;
+    int32_t ended = 0;
+#ifdef KF_ASM
+    ws_loop_a(w, out, p);
+#else
+    const uintptr_t pcm = w->pcm;
+    int32_t pi, i = 0;
     int32_t n_ip = w->n_ip, o_ip = w->o_ip;
     float n_fr = w->n_fr, o_fr = w->o_fr, c1 = w->c1, c0 = w->c0, k2 = w->k2, pf;
     WS_FLOOR(p->pitch, pi);
@@ -311,6 +326,7 @@ int32_t ws_render(ws_state *w, const ws_params *p, float *out)
     w->o_fr = o_fr;
     w->c1 = c1;
     w->c0 = c0;
+#endif
     /* the reference: a play-once note ends when it would leave the region within the next block */
     {
         const float ahead = (float)(w->r_ip - s) + w->r_fr + 64.0f * p->stretch;

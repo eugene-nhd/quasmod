@@ -92,6 +92,22 @@ def _det_moved(ty) -> list[int]:
     return now if moved and now[0] > 0 else []      # (a reset's 0: no scan yet)
 
 
+_TST_OUT: list[int] = []
+
+
+def _tst_outs(ty, t) -> list[int]:
+    """a TSTRETCH track's engine blocks (tst_out[t], both passes: L 32 then R 32 each), the addresses to compare
+    (2026-12-22: the R half reaches the runner's buffers only through a stereo slot, which its cases never get; the
+    hand-written ws_loop_a's stereo path is checked here)"""
+    if ty != SM.TYPE_OF.get("TSTRETCH"):
+        return []
+    if not _TST_OUT:
+        from dnfw.waverider import dsp as _d      # noqa: PLC0415
+        _TST_OUT.append(_d.tst_object()["symbols"]["tst_out"])
+    base = _TST_OUT[0] + 512 * t
+    return [base + 4 * k for k in range(128)]
+
+
 def s32w(x: int) -> int:
     return x - (1 << 32) if x & 0x80000000 else x
 from dnfw.md import core as MDK                                 # noqa: E402
@@ -357,8 +373,8 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                 "state": [mem.get(SMP_L.state + SP.STATE_STRIDE * t + 4 * k)
                                           for k in range(SP.STATE_STRIDE // 4)]
                                 + ([mem.get(ST.RBLK + 4 * BLOCK * rsl + 4 * k) for k in range(BLOCK)] if rsl >= 0 else [])
-                                + dm,
-                                "rsl": rsl, "steps": p.steps}
+                                + dm + [mem.get(a) for a in _tst_outs(ty, t)],
+                                "rsl": rsl, "steps": p.steps, "tsto": _tst_outs(ty, t)}
                 elif SM.STEREO:
                     p = Prog("run", mem=stereo_mem)
                     p.iconst(9, t)
@@ -377,7 +393,8 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                      if m["rsl"] >= 0 else [])
                                   + ([s32w(m2.word(r.state, dsp.TST_DET_DDR + 12) or 0),      # tk_state's i, count
                                       s32w(m2.word(r.state, dsp.TST_DET_DDR + 80) or 0)]
-                                     if m.get("det") else [])}
+                                     if m.get("det") else [])
+                                  + [m2.word(r.state, a) or 0 for a in m.get("tsto", [])]}
                               for t, m in tap.get("smp_model", {}).items()}
 
         def at_va(r):
@@ -453,6 +470,16 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                 "out": [V.bits_f32(x) for x in got.get(t, {}).get("out", [])],
                                 "model_steps": model[t]["steps"]} for t in model})
         model, got = tap.get("smp_model", {}), tap.get("smp_dsp", {})
+        if os.environ.get("TST_DIFF") and len(out["smp"]) < int(os.environ["TST_DIFF"]):   # (narrowing a mismatch)
+            for t in model:
+                for nm in ("out", "state"):
+                    a_, b_ = model[t][nm], got.get(t, {}).get(nm, [])
+                    bad = [(k, hex(x), hex(y)) for k, (x, y) in enumerate(zip(a_, b_)) if x != y]
+                    if bad:
+                        print(f"      diff block {len(out['smp'])} t{t} {nm} ({len(a_)}): {len(bad)} {bad[:8]}", flush=True)
+                    if bad and nm == "state" and os.environ.get("TST_DIFF_FULL"):
+                        f_ = lambda x: round(struct.unpack("<f", struct.pack("<I", x or 0))[0], 5)    # noqa: E731
+                        print("      model", [f_(x) for x in a_[-128:]], "\n      dsp  ", [f_(x) for x in b_[-128:]], flush=True)
         out["smp"].append({t: {"type": model[t]["type"],
                                "out_mismatches": sum(1 for x, y in zip(model[t]["out"], got.get(t, {}).get("out", [])) if x != y)
                                + (0 if t in got else BLOCK),
@@ -2581,6 +2608,8 @@ def step_tstretch_scan(init, sound, machines) -> dict:
         tracks[0][SM.TST_MODE_REC] = int(os.environ["TSTSCAN_MODE"])
     if os.environ.get("TSTSCAN_CUT"):
         tracks[0][SM.TST_CUT_REC] = int(os.environ["TSTSCAN_CUT"])
+    if os.environ.get("TSTSCAN_DCAY"):
+        tracks[0][SM.TST_DCAY_REC] = int(os.environ["TSTSCAN_DCAY"])
     if os.environ.get("TSTSCAN_PLAY", "80") != "-":
         tracks[0][SM.PLAY_REC] = int(os.environ.get("TSTSCAN_PLAY", "80"))
     rr = run_blocks(init, lambda b: tst_frame(sound, machines, tracks, trig=(0,) if b == 1 else ()), n,
