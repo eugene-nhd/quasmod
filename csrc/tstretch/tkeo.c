@@ -106,6 +106,7 @@ typedef struct {   /* ep/stretch: tk_onset's (tk_fast.s, scripts/gen_tk_asm.py: 
     const float *env;
     int32_t ew, mask, k, kmax, li1;
     float   lim, lo, val, valley, frac;
+    int32_t kb;             /* out: where the walk back stopped (ep/stretch, 2026-12-21: tk_peak's work) */
 } tk_onio;
 void tk_onset(tk_onio *o);
 #endif
@@ -131,6 +132,7 @@ void tk_init(tk_state *s, uintptr_t pcm_l, uintptr_t pcm_r, int32_t n, tk_event 
     s->count = 0;
     s->ev = ev;
     s->lo = 0.0f;
+    s->work = 0;
 #ifdef KF_ASM   /* ep/stretch: the C took ~180 instructions a word here, 377,000 in one block (tk_fast.s) */
     (void)k;
     tk_zero(s->env, TK_ENV_N);
@@ -193,6 +195,7 @@ static int32_t tk_peak(tk_state *s, tk_hit *h)
         tk_onset(&o);
         k = o.k;
         s->lo = o.lo;
+        s->work = (o.kb - (li + 1)) + (o.kb - k) + 2;
 #else
         const float lim = val * TK_ON_FRAC;
         float lo = val;
@@ -204,6 +207,7 @@ static int32_t tk_peak(tk_state *s, tk_hit *h)
             if (ek > lo * TK_VALLEY) break;   /* well up again going back: the valley */
             k++;
         }
+        const int32_t kb = k;
         {   /* then forward from the lowest to where the hump had risen TK_ON_FRAC of the way from it to the
                peak: a hit over a bed (a pad, a violin) starts where it leaves the bed, not where the bed dipped */
             const float rise = lo + (val - lo) * TK_ON_FRAC;
@@ -211,6 +215,7 @@ static int32_t tk_peak(tk_state *s, tk_hit *h)
             while (k > li + 1 && tk_env(s, k - 1) <= rise) k--;
         }
         s->lo = lo;
+        s->work = (kb - (li + 1)) + (kb - k) + 2;
 #endif
     }
     h->value = val;
@@ -316,7 +321,9 @@ int32_t tk_run(tk_state *s, int32_t frames)
                 if (io.ev == 1) {
                     hit.older = io.older;
                     hit.newer = io.newer;
+                    s->work = 0;
                     got = tk_peak(s, &hit);
+                    left -= s->work >> TK_WALK_SHIFT;
                 }
                 tk_tail(s, &hit, got);
                 s->i++;
@@ -367,7 +374,9 @@ int32_t tk_run(tk_state *s, int32_t frames)
             if (older < 0.0f && newer >= 0.0f) {
                 hit.older = older;
                 hit.newer = newer;
+                s->work = 0;
                 got = tk_peak(s, &hit);
+                left -= s->work >> TK_WALK_SHIFT;
             }
         }
 #ifdef TK_TRACE   /* (kf/host/tkweb.c: the envelope and its average, for a picture; the other builds as they were) */

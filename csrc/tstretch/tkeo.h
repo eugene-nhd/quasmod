@@ -96,6 +96,12 @@ extern float   tk_t_rise, tk_t_rel_floor;
                                        few percent up, is no hit (the owner, 2026-10-22: the TKEO's downslope
                                        read as hits; 35-40 % by eye in kf/host/tkweb.html); 1: off */
 #endif
+#ifndef TK_WALK_SHIFT
+#define TK_WALK_SHIFT   2           /* ep/stretch (2026-12-21, Eugene's amen on the unit: three long onset walks in one
+                                       block, the voice struck by the guard): tk_run takes 2^this envelope reads of
+                                       a walk as one frame of its budget, so a block holds about one long walk. The
+                                       events are the same (the work only moves between blocks) */
+#endif
 #ifndef TK_REL_FLOOR
 #define TK_REL_FLOOR    0.001f      /* a peak lower than this share of the sample's highest is no event (the
                                        grids' and the live count's candidates): the noise between hits (the
@@ -126,6 +132,8 @@ typedef struct {
     int32_t   count;            /* peaks stored */
     tk_event *ev;
     float     env[TK_ENV_N];    /* the envelope, a rolling buffer */
+    int32_t   work;             /* ep/stretch (2026-12-21): the last peak's onset walks, envelope reads (an upper
+                                   bound): tk_run counts them against its frames (TK_WALK_SHIFT) */
 } tk_state;
 
 #ifdef TK_TRACE

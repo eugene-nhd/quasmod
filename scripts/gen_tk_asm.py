@@ -38,7 +38,7 @@ L_I0, L_I1 = 15, 16
 L_END, L_THR, L_I_START = 17, 18, 19
 FRAME = 19
 # tk_onio (tkeo.c under KF_ASM, tst_mkpatch.py), word offsets
-O_ENV, O_EW, O_MASK, O_K, O_KMAX, O_LI1, O_LIM, O_LO, O_VAL, O_VALLEY, O_FRAC = range(11)
+O_ENV, O_EW, O_MASK, O_K, O_KMAX, O_LI1, O_LIM, O_LO, O_VAL, O_VALLEY, O_FRAC, O_KB = range(12)
 ON_SAVED = ("R2", "R3", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12")
 ON_FRAME = 2 + len(ON_SAVED)
 F_NEG_MAX = "0xFF7FFFFF"                     # -FLT_MAX: no lp is below it (the threshold when nothing is pending)
@@ -333,6 +333,7 @@ def gen() -> str:
     e("R4 = PASS R5")
     e("JUMP .L_tk_ob")
     lab(".L_tk_obd")
+    e(f"DM ({O_KB},I0)=R3")                         # where the walk back stopped (tk_peak's work, 2026-12-21)
     e(f"F0=DM ({O_VAL},I0)")
     e("F0 = F0 - F6")
     e(f"F4=DM ({O_FRAC},I0)")
