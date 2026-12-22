@@ -383,5 +383,17 @@ def va4_port(raw: bytes) -> dict:
                                                        "the tuning fork can't move it)"))
     if trk < 0:
         lost.append(f"filter 2 keytrack {trk} (ours: 0 or more; 0)")
+    # t48 (Eugene, 027 FLORA: "the release builds into a very high pitch whistle that hurts my ears"): the A4's F1
+    # RESONANCE BOOST (sound menu, byte 285; the A4 manual 9.11.2: "increases the amount of resonance from the first
+    # filter"), on in 121 of the pack's 128 sounds and in kittito's A4 recordings our ladder was fitted to [Likely: the
+    # default]. Off, the A4's ladder resonates less; ours played every sound as boosted. RES x BOOST_OFF_RES then
+    # [Guessing: the manual gives no amount; 0.65 takes 027's 99 to 64, where the model's release rise over OSC2's
+    # +36 partial is +3 dB, was +7]. Off in 016 023 027 091 100 102 117 (none of Eugene's approved 001..013)
+    if not b(285) & 1 and r["panel"]["RES"]:
+        r["panel"]["RES"] = _c(r["panel"]["RES"] * BOOST_OFF_RES, 0, 127)
+        lost.append(f"F1 resonance boost off: RES {b(123) & 0x7F} played as {r['panel']['RES']} (an estimate)")
     r["lost"] = lost
     return r
+
+
+BOOST_OFF_RES = 0.65
