@@ -24,7 +24,7 @@ import dn2diag as D  # noqa: E402
 
 # dnfw.va.program's RG_* / PD_* and dnfw.waverider.dsp.VA_STATE_L2, copied so this runs on a computer without the
 # build's files (test_va4_popdiag holds them equal)
-RG_FIELDS = ("fl", "bk", "rq", "nt", "vl", "st", "g0", "g1", "e1", "pk")
+RG_FIELDS = ("fl", "bk", "nt", "st", "g0", "g1", "e1", "pk", "pp", "dx")
 RG_ROWS = 10
 PD_HEAD = ("sl", "wr", "tr", "fz")
 PD_RUN = 15
@@ -79,7 +79,7 @@ def show(head, rows) -> None:
         print(f"Voice {head['sl']} is followed, but the ring has not stopped: that voice has not had a second trig yet")
         print("(so the second note went to another voice, or came less than 5 blocks after the first). Rows as they are now:")
     print()
-    print("row  blk#  trig   quiet  note  vel  AMP  ENVF  gain start>end  ENVF lvl  peak")
+    print("row  blk#  trig   note  AMP  ENVF  gain start>end  ENVF lvl  pre-gain  peak   step")
     for n, (r, x) in enumerate(rows):
         if any(v is None for v in x.values()):
             print(f"{n + 1:3d}  (not written yet)")
@@ -89,13 +89,16 @@ def show(head, rows) -> None:
                 + ("R" if fl & 16 else "-"))
         st = x["st"]
         mark = "  <- the second trig" if head["fz"] == 1 and r == head["tr"] else ""
-        print(f"{n + 1:3d}  {x['bk']:4d}  {trig}  {x['rq']:5d}  {note_name(x['nt']):4s}  {x['vl']:3d}  "
+        print(f"{n + 1:3d}  {x['bk']:4d}  {trig}  {note_name(x['nt']):4s}  "
               f"{STAGES.get(st // 5, st // 5):3s}  {STAGES.get(st % 5, st % 5):4s}  "
-              f"{pct(x['g0']):>5s} > {pct(x['g1']):<5s}    {pct(x['e1']):>5s}   {x['pk'] / 300:.3f}{mark}")
+              f"{pct(x['g0']):>5s} > {pct(x['g1']):<5s}    {pct(x['e1']):>5s}    {x['pp'] / 100:5.2f}   "
+              f"{x['pk'] / 300:.3f}  {x['dx'] / 500:.3f}{mark}")
     print()
     print("trig: T a trig this block, o a note-off, f the frame's own trig bit, w a note owed, R the voice rested (silent).")
     print("blk#: the guard's clock in frames, mod 125 (a label; rows are the voice's own blocks, one after another).")
-    print("quiet: blocks the voice had been quiet (64+ = resting). gain: AMP x velocity; peak: the track, 1 = full.")
+    print("gain: the gain at the block's start (what the DSP really had) > AMP x velocity at its end (where it heads).")
+    print("pre-gain: the voice's peak before the gain; peak: the track's (1 = full); step: the largest jump from one")
+    print("sample to the next (from the last block's last sample on): a click shows as a step much larger than its neighbours'.")
 
 
 def read_frozen(link, wait: float = 300.0, tries: int = 3, now: bool = False):

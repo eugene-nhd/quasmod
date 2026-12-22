@@ -1533,18 +1533,20 @@ def dg_float(p: Prog, field: str, f: int, scale: float, offset: float) -> None:
 # blocks before the retrig, the retrig's, and the ones after. A trig to another voice follows that one instead; a trig
 # while frozen starts again. Values go where the unit's SCAN command (scripts/va4_popdiag.py) reads them: a value 0..124
 # is three base-5 digits, each a run of 5 words, all 0 but one NaN at the digit.
-RG_FIELDS = ("fl", "bk", "rq", "nt", "vl", "st", "g0", "g1", "e1", "pk")
+RG_FIELDS = ("fl", "bk", "nt", "st", "g0", "g1", "e1", "pk", "pp", "dx")   # t54: pp the peak before the gain, dx
+# the largest step from one output sample to the next (the last block's last sample to this block's first included)
 RG_ROWS = 10
 RG_BEFORE = 5
 RG_AFTER = 5
 PD_AT = 0x6100                                   # L2, from the VA's state (after DG_END)
 RG_SL, RG_I, RG_HIST, RG_LEFT, RG_FZ, RG_TR = (PD_AT + 4 * k for k in range(6))   # followed voice + 1; next row;
 RG_TMP = PD_AT + 24                              # rows behind it; rows to the freeze (0: none set); frozen; trig's row
+RG_LAST = RG_TMP + 4 * len(RG_FIELDS)            # t54: the followed voice's last output sample
 PD_RUNS = PD_AT + 0x60
 PD_HEAD = ("sl", "wr", "tr", "fz")
 PD_RUN = 15                                      # words a value: 3 digits x 5
 PD_END = PD_RUNS + 4 * PD_RUN * (len(PD_HEAD) + RG_ROWS * len(RG_FIELDS))
-assert RG_TMP + 4 * len(RG_FIELDS) <= PD_RUNS and RG_BEFORE + RG_AFTER <= RG_ROWS
+assert RG_LAST + 4 <= PD_RUNS and RG_BEFORE + RG_AFTER <= RG_ROWS
 
 
 def pd_value_at(k: int) -> int:
@@ -1611,7 +1613,7 @@ def rg_tmp(p: Prog, f: str, r: int) -> None:
 
 
 def rg_common(p: Prog, rested: bool) -> None:
-    """fl bk rq nt vl into RG_TMP from the block's words (I3). Clobbers R0..R2, R8..R12, F4, F5, I1"""
+    """fl bk nt into RG_TMP from the block's words (I3). Clobbers R0..R2, R8..R12, F4, F5, I1"""
     from ..perc import guard as G
     p.iconst(2, 16 if rested else 0)
     ld(p, 0, "trig")
@@ -1644,19 +1646,11 @@ def rg_common(p: Prog, rested: bool) -> None:
     p.fop(4, 4, "-", 5)
     p.trunc(8, 4)
     rg_tmp(p, "bk", 8)
-    ld(p, 9, "t")
-    p.lsh(12, 9, 2)
-    p.iconst(11, PP.MNM_SCRATCH + PP.RESTS_OFF)
-    p.iop(12, 11, "+", 12)
-    p.seti(1, 12)
-    p.ldi(8, 0, 1)
-    rg_tmp(p, "rq", 8)
-    for f, off in (("nt", NOTE_OFFSET), ("vl", VEL_OFFSET)):
-        ld(p, 9, "t")
-        p.iop(8, 9, "+", 9)
-        PP.half(p, 4, off, 8)
-        p.lsh(4, 4, -8)
-        rg_tmp(p, f, 4)
+    ld(p, 9, "t")                                # nt: the header's note word, high byte
+    p.iop(8, 9, "+", 9)
+    PP.half(p, 4, NOTE_OFFSET, 8)
+    p.lsh(4, 4, -8)
+    rg_tmp(p, "nt", 4)
 
 
 def rg_commit(p: Prog) -> None:
@@ -1712,7 +1706,7 @@ def rg_trig(p: Prog) -> None:
     def follow():
         p.st(_rg(RG_SL), 9)
         p.iconst(0, 0)
-        for w in (RG_I, RG_HIST, RG_LEFT, RG_FZ):
+        for w in (RG_I, RG_HIST, RG_LEFT, RG_FZ, RG_LAST):
             p.st(_rg(w), 0)
         for k, word in enumerate((RG_SL, RG_I, RG_TR, RG_FZ)):   # the header: following, not frozen
             rg_head(p, k, word)
@@ -1771,32 +1765,53 @@ def rg_rest(p: Prog) -> None:
     def row():
         rg_common(p, True)
         p.iconst(8, 0)
-        for f in ("st", "g0", "g1", "e1", "pk"):
+        for f in ("st", "g0", "g1", "e1", "pk", "pp", "dx"):
             rg_tmp(p, f, 8)
+        p.st(_rg(RG_LAST), 8)
         rg_commit(p)
     ld(p, 9, "t")
     rg_following(p, row)
 
 
 def rg_finish(p: Prog, L: Layout, lane: int) -> None:
-    """t52, at finish's end: LANE's slot, if followed: its track's peak this block (x 300), then the row committed.
-    Clobbers R0..R15, F0, F1, F5, I1, I4"""
+    """t52, at finish's end: LANE's slot, if followed: its track's peak this block (x 300), t54: its largest step (x 500)
+    and the peak before the gain (x 100), then the row committed. Clobbers R0..R15, I1, I4"""
     p.ld(9, L.scratch + 4 * W[f"lane{lane}"])
 
     def row():
+        p.ipass(3, 9)
         track_buffer(p, 4)
+        p.ld(6, _rg(RG_LAST))
         p.fconst(1, 0.0)
+        p.fconst(2, 0.0)
 
-        def peak():
+        def peak():                              # the output's peak (F1) and largest step (F2)
             p.ldpost(0, 4)
             neg(p, 5, 0)
             p.fop(1, 1, "MAX", 0)
             p.fop(1, 1, "MAX", 5)
+            p.fop(7, 0, "-", 6)
+            neg(p, 5, 7)
+            p.fop(2, 2, "MAX", 7)
+            p.fop(2, 2, "MAX", 5)
+            p.fpass(6, 0)
         p.loop_r(15, BLOCK, peak)
-        kmul(p, 1, 300.0)
-        kadd(p, 1, 0.5)
-        p.trunc(8, 1)
-        rg_tmp(p, "pk", 8)
+        p.st(_rg(RG_LAST), 6)
+        p.iconst(0, L.buf + 4 * lane)            # t54: the peak before the gain (filter 2's output, the lane's)
+        p.seti(4, 0)
+        p.fconst(3, 0.0)
+
+        def pre():
+            ldpair(p, 0, 4)
+            neg(p, 5, 0)
+            p.fop(3, 3, "MAX", 0)
+            p.fop(3, 3, "MAX", 5)
+        p.loop_r(15, BLOCK, pre)
+        for f, r, k in (("pk", 1, 300.0), ("dx", 2, 500.0), ("pp", 3, 100.0)):
+            kmul(p, r, k)
+            kadd(p, r, 0.5)
+            p.trunc(8, r)
+            rg_tmp(p, f, 8)
         rg_commit(p)
     rg_following(p, row)
 
@@ -3434,6 +3449,18 @@ def prep(p: Prog, L: Layout) -> None:
     p.if_(4, "EQ", 12, lambda: p.iconst(2, 0), kind="i")
     p.ldi(4, SW["ast"], 1)                       # 2026-12-21: nor while AMP rises (a slow exponential attack starts under -96 dB)
     p.if_(4, "EQ", 12, lambda: p.iconst(2, 0), kind="i")
+    # t54 (optimization 2, Eugene 2026-12-22): rest as soon as AMP has ended (its level and the gain the last block ended
+    # at both exactly 0, not rising) instead of after 64 quiet blocks (43 ms): those blocks were silent anyway (gain 0)
+    def ended():
+        p.ldi(4, SW["ge"], 1)
+
+        def done():
+            p.ldi(4, SW["ast"], 1)
+            p.iconst(12, 1)
+            p.if_(4, "NE", 12, lambda: p.ifz(0, "EQ", lambda: p.iconst(2, 1)), kind="i")
+        p.ifz(4, "EQ", done)
+    p.ldi(4, SW["av"], 1)
+    p.ifz(4, "EQ", ended)
 
     def rest():
         ld(p, 0, "sbase")                        # (a sound that has died is not one to slide from)

@@ -361,6 +361,26 @@ def test_a_retrig_on_a_sounding_voice_rises_at_most_gain_rise_a_block():
     assert max(steps) <= P.GAIN_RISE + 1e-6 and seen[-1] == pytest.approx(d.state(0, "av"), rel=1e-6)
 
 
+def test_a_voice_rests_as_soon_as_amp_has_ended():
+    """t54 (optimization 2): once AMP's level and the gain are exactly 0 (and AMP not rising) the voice rests at once,
+    without PERC's 64 quiet blocks; a voice still sounding, or rising, does not"""
+    w = B.words(FRQ=90, RES=20)
+    amp = dict(ATK=0, DEC=64, SUS=127, REL=8)
+    d = B.Dsp()
+    played = []
+    for b in range(400):
+        out = d.block(0, w, 48.0, b == 0, b == 20, amp=amp)
+        played.append((d.steps, d.state(0, "av"), max(map(abs, out))))
+    end = next(b for b, (_, av, _) in enumerate(played) if av == 0.0)
+    assert end > 20 and all(pk > 0 for _, _, pk in played[1:20])
+    assert all(st < 2000 and pk == 0.0 for st, _, pk in played[end + 1:])          # resting: ~1,100 steps
+    assert all(st > 5000 for st, _, _ in played[:end])
+    slow = B.Dsp()                                                                # a slow attack starting at 0
+    for b in range(5):
+        slow.block(0, w, 48.0, b == 0, amp=dict(ATK=100, DEC=64, SUS=127, REL=8), x={"AMP SHP": 1})
+        assert slow.steps > 5000
+
+
 F2_CASES = [(t, fr, rs) for t in range(7) for fr, rs in ((40, 20), (85, 100))]
 
 

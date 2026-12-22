@@ -49,7 +49,8 @@ def test_a_retrig_on_the_same_voice_freezes_the_ring_around_it(monkeypatch):
     xs = [x for _, x in rows]
     assert [x["fl"] & 1 for x in xs] == [0] * 5 + [1] + [0] * 4                # the retrig sixth of ten
     assert rows[5][0] == head["tr"]
-    assert all(x["nt"] == 48 and x["vl"] == 100 and x["fl"] & 16 == 0 for x in xs)
+    assert all(x["nt"] == 48 and x["fl"] & 16 == 0 for x in xs)
+    assert all(0 < x["dx"] <= 124 and x["pp"] > 0 for x in xs)
     assert [x["g0"] for x in xs[1:]] == [x["g1"] for x in xs[:-1]]           # the gain continuous, block to block
     assert all(x["pk"] > 0 for x in xs)
     F.show(head, rows)
@@ -91,7 +92,7 @@ def test_another_voice_is_followed_and_a_rest_is_a_row(monkeypatch):
     assert head["sl"] == 2 and head["fz"] == 0
     xs = [x for _, x in rows][:5]
     assert [x["fl"] & 17 for x in xs] == [1, 0, 0, 0, 16] and all(x["nt"] == 50 for x in xs)
-    assert xs[4]["g1"] == 0 and xs[4]["pk"] == 0
+    assert xs[4]["g1"] == 0 and xs[4]["pk"] == 0 and xs[4]["dx"] == 0 and xs[4]["pp"] == 0
 
 
 def test_the_readout_changes_no_sample():
