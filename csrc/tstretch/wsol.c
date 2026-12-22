@@ -13,8 +13,6 @@ static volatile int32_t ws_nmw = WS_MW;
 static volatile int32_t ws_nrw = WS_RW;
 
 #define WS_CSTEP 4                           /* the coarse pass's step, candidates */
-#define WS_C2    1.9999623505652022f    /* 2 cos(2 pi / WS_N): the weights' recurrence */
-#define WS_C0    0.9999952938095762f    /* cos(pi / WS_N): its value at h = 0 and h = -1 */
 #define WS_GAIN  (1.0f / 32768.0f)
 
 /* frame i's channels (a mono sample: both its one): as kf.c's KX2, aligned words only */
@@ -59,6 +57,57 @@ static int32_t ws_bit(uintptr_t pcm, int32_t ip0, float fr0, float off, int32_t 
     WS_WRAP(i, s, e, e - s);
     WS_RD(pcm, i, l, r);
     return (l + r) > 0;
+}
+
+/* 1 / x, x > 0, by multiplications only */
+static float ws_recip(float x)
+{
+    float r = 1.0f, u = x;
+    while (u >= 2.0f) { u *= 0.5f; r *= 0.5f; }
+    while (u < 1.0f) { u *= 2.0f; r *= 2.0f; }
+    r *= 0.5f;
+    r = r * (2.0f - x * r);
+    r = r * (2.0f - x * r);
+    r = r * (2.0f - x * r);
+    r = r * (2.0f - x * r);
+    r = r * (2.0f - x * r);
+    return r;
+}
+
+/* a hop's length and its weights' recurrence (cos of a small angle by its series: no library call) */
+static void ws_hop(ws_state *w, int32_t hop)
+{
+    const float x = 3.14159265f * ws_recip((float)hop), x2 = x * x, y2 = x2 * 0.25f;
+    w->hop = hop;
+    w->k2 = 2.0f * (1.0f - x2 * 0.5f + x2 * x2 * (1.0f / 24.0f));
+    w->kc = 1.0f - y2 * 0.5f + y2 * y2 * (1.0f / 24.0f);
+    w->c1 = w->kc;
+    w->c0 = w->kc;
+}
+
+/* TEXT: the next grain: its start near the reference (SPRD), its hop (FLUX) */
+static void ws_grain(ws_state *w, const ws_params *p)
+{
+    uint32_t sd = w->seed * 1664525u + 1013904223u;
+    int32_t hop = p->ghop, j;
+    if (p->flux > 0) {
+        const int32_t u = (int32_t)((sd >> 9) & 0x7Fu);
+        hop = hop - ((hop * p->flux * u * 3) >> 16);
+    }
+    hop = hop & ~31;
+    if (hop < 64) hop = 64;
+    sd = sd * 1664525u + 1013904223u;
+    j = 0;
+    if (p->sprd > 0) {
+        const int32_t jm = (p->sprd * WS_SPRD_MAX) >> 7;
+        j = (int32_t)((((sd >> 8) & 0xFFFFu) * (uint32_t)(2 * jm + 1)) >> 16) - jm;
+    }
+    w->seed = sd;
+    w->n_ip = w->r_ip + j;
+    w->n_fr = w->r_fr;
+    ws_norm(&w->n_ip, &w->n_fr, p->s, p->e);
+    w->st = 0;
+    ws_hop(w, hop);
 }
 
 /* the search for the window after the incoming one: its continuation a hop on against the candidates around where
@@ -193,9 +242,12 @@ void ws_start(ws_state *w, uintptr_t pcm, int32_t n, int32_t pos, const ws_param
     w->n_ip = x;
     w->n_fr = 0.0f;
     w->h = 0;
-    w->c1 = WS_C0;
-    w->c0 = WS_C0;
-    ws_search(w, p);
+    w->st = 0;
+    if (p->gran) ws_hop(w, p->ghop);
+    else {
+        ws_hop(w, WS_H);
+        ws_search(w, p);
+    }
 }
 
 int32_t ws_render(ws_state *w, const ws_params *p, float *out)
@@ -205,7 +257,7 @@ int32_t ws_render(ws_state *w, const ws_params *p, float *out)
     const int32_t count = ws_n32;
     int32_t pi, i = 0, ended = 0;
     int32_t n_ip = w->n_ip, o_ip = w->o_ip;
-    float n_fr = w->n_fr, o_fr = w->o_fr, c1 = w->c1, c0 = w->c0, pf;
+    float n_fr = w->n_fr, o_fr = w->o_fr, c1 = w->c1, c0 = w->c0, k2 = w->k2, pf;
     WS_FLOOR(p->pitch, pi);
     pf = p->pitch - (float)pi;
     WS_WRAP(n_ip, s, e, len);           /* (the region may have moved) */
@@ -238,7 +290,7 @@ int32_t ws_render(ws_state *w, const ws_params *p, float *out)
         o_ip += pi;
         if (o_fr >= 1.0f) { o_fr -= 1.0f; o_ip++; }
         WS_WRAP(o_ip, s, e, len);
-        c2 = WS_C2 * c1 - c0;
+        c2 = k2 * c1 - c0;
         c0 = c1;
         c1 = c2;
         i++;
@@ -260,16 +312,19 @@ int32_t ws_render(ws_state *w, const ws_params *p, float *out)
         ws_norm(&w->r_ip, &w->r_fr, s, e);
     }
     w->h = w->h + count;
-    if (w->h >= WS_H) {                 /* the hop: the incoming window goes out, the search's best comes in */
+    if (w->h >= w->hop) {               /* the hop: the incoming window goes out, the search's best (TEXT: a grain
+                                           near the reference) comes in */
         w->o_ip = w->n_ip;
         w->o_fr = w->n_fr;
-        w->n_ip = w->f_ip;
-        w->n_fr = w->f_fr;
         w->h = 0;
-        w->c1 = WS_C0;
-        w->c0 = WS_C0;
-        ws_search(w, p);
-    } else
+        if (p->gran) ws_grain(w, p);
+        else {
+            w->n_ip = w->f_ip;
+            w->n_fr = w->f_fr;
+            ws_hop(w, WS_H);
+            ws_search(w, p);
+        }
+    } else if (!p->gran)
         ws_work(w, s, e);
     return ended;
 }

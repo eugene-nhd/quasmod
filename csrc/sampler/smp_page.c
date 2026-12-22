@@ -2570,12 +2570,14 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         ids[i] = smp_ids[SMP_IDX(kind)][i];
     smp_transpose_prepare(c);
     int slot = value(view, SMP_SAMP_ID, 0);
+    int no_samp = 0;                            /* a page without SAMP: its D is not the sample list's */
     if (wave && kind == SMP_TSTRETCH_KIND) {    /* ep/stretch: TSTRETCH's page 2 is page 1 with HITS on A (Eugene
                                                    2026-12-20: the waveform page's raised, unlabelled top row ran
                                                    into the header; HITS had no label) */
         for (int i = 0; i < 8; i++)
             ids[i] = smp_tst2_ids[i];
         wave = 0;
+        no_samp = 1;                            /* (2026-12-21, Eugene's unit: turning SENS on D opened the pool) */
     }
     if (!wave) {                                /* page 1: the widgets and their labels */
         for (int i = 0; i < 8; i++) {
@@ -2584,7 +2586,10 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         }
         cell_i = -1;
         st_tag(c, slot);
-        sample_list(view, slot, kind);
+        if (!no_samp)
+            sample_list(view, slot, kind);
+        else if (smp_lst_open)
+            smp_list_close();
         st_message(c);
         return;
     }

@@ -47,9 +47,6 @@ def defines() -> list[str]:
                                           ("TST_TCUT_DDR", dsp.TST_TCUT_DDR), ("TST_WS_DDR", dsp.TST_WS_DDR))]
 
 
-# kf.c's splice hook: TEXT's grains (tst.c tst_splice; MODE, 2026-12-20). kf.c itself is heavylight's, unchanged here
-HOOK = "-DKF_HOOK_SPLICE(v_)=do { extern void tst_splice(kf_voice *); tst_splice(v_); } while (0)"
-
 
 def ldf() -> str:
     code_end = dsp.TST_L2_LOAD + dsp.TST_CODE_SPAN - 1
@@ -117,8 +114,6 @@ def build() -> dict:
         for c in C_FILES:
             s = work / (pathlib.Path(c).stem + ".s")
             extra = ["-DKF_ASM"] if c in ("kf.c", "tkeo.c") else []   # (tkeo.c: tk_fast.s, ep/stretch 2026-12-20)
-            if c == "kf.c":
-                extra.append(HOOK)
             run([BIN / "selcc", "-proc", "ADSP-21569", "-char-size-8", *extra, *defines(), f"-I{SRC}", "-S", "-o", s,
                  SRC / c], work)
             if c in ("tkeo.c", "wsol.c"):   # (2026-12-20, quasmod 1.0-t7's L2: the detector's code in a room of its own,

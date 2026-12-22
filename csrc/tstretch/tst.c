@@ -19,9 +19,10 @@
  * length change), TST_HITS_FRAMES frames a block, in the voice's own time; the cuts and their heights are kept per
  * slot. Until they are ready the voice plays without them. DCAY: each cut's sound fades over its time (the play
  * head's distance past the cut, in output time), the note's start the cut when there are none.
- * TONE: the keyframe engine alone. TEXT: each grain (a leash splice) starts up to SPRD of half its K keyframes from
- * the reference and lasts K less up to FLUX of three quarters of it, at random (kf.c's KF_HOOK_SPLICE, tst_splice).
- * MLDY: wsol.c's WSOLA, the engine's own state in DDR; a note switched to or from it mid-way carries its play head.
+ * TONE: the keyframe engine alone. TEXT: wsol.c's windows as a granular player (2026-12-21; the keyframe engine's
+ * spliced grains changed a pad little, and nothing at the sample's own tempo): SIZE the grain, SPRD its start's
+ * spread, FLUX its length's. MLDY: wsol.c's WSOLA. Their state in DDR; a note switched between the keyframe engine
+ * and wsol.c's, or between TEXT and MLDY, mid-way carries its play head.
  *
  * The device's selcc has no runtime library: no division, no library calls (kf.h's rules).
  */
@@ -60,10 +61,7 @@ static int32_t tnote[TST_TRACKS];       /* the note's start (DCAY's cut when the
 static float   tenv[TST_TRACKS];        /* DCAY's gain at the last block's end */
 static int32_t tdl_d[TST_TRACKS];       /* DCAY's value and its time, output samples (made when it moves) */
 static float   tdl_l[TST_TRACKS];
-static uint32_t tseed[TST_TRACKS];      /* TEXT's random numbers */
-static int32_t tkg[TST_TRACKS];         /* TEXT: this grain's K (0: SIZE's) */
-static uint32_t tnb[TST_TRACKS], tnf[TST_TRACKS];   /* TEXT: border and forced splices seen (none of them jitter) */
-int32_t tst_tx_on, tst_tx_t, tst_tx_spr, tst_tx_flux, tst_tx_k;   /* tst_splice's, for the block's kf_render */
+static uint32_t tseed[TST_TRACKS];      /* TEXT's random numbers, a note's first */
 
 #ifdef TST_HOST                         /* the host's build (dnfw.tstretch.host: the DSL's run mode, the tests) */
 extern int32_t tst_h_rings[], tst_h_scr[];
@@ -367,53 +365,14 @@ static void tst_decay(int32_t t, const kf_voice *v, const tst_mbox *m, float *o,
     tenv[t] = e1;
 }
 
-/* TEXT: kf.c's ksplice and kborder end here (KF_HOOK_SPLICE). A leash splice's incoming head (at the reference) moves
-   to a keyframe up to half its grain's K from it, SPRD's share of that, and the grain's K is less by up to FLUX's
-   share of three quarters, at random; border and forced splices are left as they are */
-void tst_splice(kf_voice *v)
+/* TEXT's hop at FLUX 0: half a grain, 256 x 2^(SIZE / 25) samples (5..170 ms), a multiple of 32, at most 8192 */
+static int32_t tst_ghop(int32_t size_h)
 {
-    const int32_t t = tst_tx_t;
-    uint32_t sd;
-    int32_t kg;
-    if (!tst_tx_on) return;
-    if (v->n_border != tnb[t] || v->n_forced != tnf[t]) {
-        tnb[t] = v->n_border;
-        tnf[t] = v->n_forced;
-        return;
-    }
-    sd = tseed[t] * 1664525u + 1013904223u;
-    kg = tst_tx_k;
-    if (tst_tx_flux > 0) {
-        const int32_t u = (int32_t)((sd >> 9) & 0x7Fu);
-        kg = tst_tx_k - ((tst_tx_k * tst_tx_flux * u * 3) >> 16);
-        if (kg < 1) kg = 1;
-    }
-    tkg[t] = kg;
-    if (tst_tx_spr > 0) {
-        const int32_t jm = (kg * tst_tx_spr) >> 8;
-        if (jm > 0) {
-            int32_t j, mm, top, ip, ri;
-            sd = sd * 1664525u + 1013904223u;
-            j = (((int32_t)((sd >> 8) & 0xFFFFu) * (2 * jm + 1)) >> 16) - jm;
-            mm = v->temp.m + j;
-            top = v->base + v->count - 1;
-            if (mm > top) mm = top;
-            if (mm < v->base) mm = v->base;
-            ip = v->ring[mm & v->mask];
-            if (ip >= v->r_s) {
-                if (ip < v->r_e - 1) {
-                    ri = ip;
-                    while (ri >= v->n) ri -= v->n;
-                    while (ri < 0) ri += v->n;
-                    v->temp.ip = ip;
-                    v->temp.fq = 0u;
-                    v->temp.ri = ri;
-                    v->temp.m = mm;
-                }
-            }
-        }
-    }
-    tseed[t] = sd;
+    int32_t h = (int32_t)(256.0f * tst_exp2((float)size_h * (1.0f / (25.0f * 256.0f))));
+    h = h & ~31;
+    if (h > 8192) h = 8192;
+    if (h < 256) h = 256;
+    return h;
 }
 
 void tst_block(void)
@@ -458,7 +417,6 @@ void tst_block(void)
             tslot[t] = (m->slot >= 0 && m->slot < TST_SLOTS) ? m->slot : -1;
             tnote[t] = m->pos;
             tenv[t] = 1.0f;
-            tkg[t] = 0;
             tseed[t] = tseed[t] * 1103515245u + 12345u + (uint32_t)m->pos;
             txm[t] = -1;                    /* (MLDY starts its windows below) */
         }
@@ -476,16 +434,26 @@ void tst_block(void)
         wp.stretch = m->stretch;
         wp.srch = m->srch;
         wp.once = (m->mode & TST_ONCE) ? 1 : 0;
-        /* MODE moved to or from MLDY mid-note: the other engine takes over at the play head */
-        if (xm == TST_MLDY) {
-            if (txm[t] != TST_MLDY) ws_start(&WSS[t], v->pcm, v->n, (txm[t] < 0) ? tnote[t] : v->play.ri, &wp);
-        } else if (txm[t] == TST_MLDY) {
+        wp.gran = xm == TST_TEXT ? 1 : 0;
+        wp.ghop = tst_ghop(m->size_h);
+        wp.sprd = m->sprd;
+        wp.flux = m->flux;
+        /* MODE moved mid-note: the other engine (or wsol.c in its other mode) takes over at the play head */
+        if (xm >= TST_TEXT) {
+            if (txm[t] != xm) {
+                int32_t at = tnote[t];
+                if (txm[t] >= TST_TEXT) at = WSS[t].n_ip;
+                else if (txm[t] >= 0) at = v->play.ri;
+                ws_start(&WSS[t], v->pcm, v->n, at, &wp);
+                WSS[t].seed = tseed[t];
+            }
+        } else if (txm[t] >= TST_TEXT) {
             const int32_t once = v->once;
             kf_trig(v, v->pcm, v->n, WSS[t].n_ip);
             v->once = once;
         }
         txm[t] = xm;
-        if (xm == TST_MLDY) {
+        if (xm >= TST_TEXT) {
             const int32_t end = ws_render(&WSS[t], &wp, o);
             if (v->once) m->ended = end;
             if (pass == 1) tend[t] = m->ended;
@@ -511,24 +479,12 @@ void tst_block(void)
                 tsz_k[t] = tst_size_k(m->size_h);
             }
             p.k = tsz_k[t];
-            tst_tx_on = 0;
-            if (xm == TST_TEXT) {           /* (tst_splice: this grain's K, at most SIZE's) */
-                tst_tx_on = 1;
-                tst_tx_t = t;
-                tst_tx_k = p.k;
-                tst_tx_spr = m->sprd;
-                tst_tx_flux = m->flux;
-                if (m->flux > 0) {
-                    if (tkg[t] > 0) { if (tkg[t] < p.k) p.k = tkg[t]; }
-                }
-            }
             p.s = m->s;
             p.e = m->e;
             p.eps = KF_EPS;
             p.max_fade = 0;
             p.gain = 1.0f / 32768.0f;
             kf_render(v, &p, o, 32);
-            tst_tx_on = 0;
             /* a play-once note: its end within the next two blocks (the reference 64 samples on reaches the edge,
                or reached it), as the DT2's end_fade: smp.asm fades this block and ends the voice */
             if (v->once) {
@@ -560,11 +516,9 @@ void tst_host_reset(void)
     int32_t t;
     for (t = 0; t < TST_TRACKS; t++) {
         tst_ready[t] = 0; tslot[t] = -1; tend[t] = 0; tsz_k[t] = 0;
-        txm[t] = -1; tnote[t] = 0; tenv[t] = 0.0f; tdl_d[t] = 0; tdl_l[t] = 0.0f; tseed[t] = 0u; tkg[t] = 0;
-        tnb[t] = 0u; tnf[t] = 0u;
+        txm[t] = -1; tnote[t] = 0; tenv[t] = 0.0f; tdl_d[t] = 0; tdl_l[t] = 0.0f; tseed[t] = 0u;
     }
     det_phase = 0;
-    tst_tx_on = 0;
     det_slot = -1;
     det_blk = -1;
     det_pcm = 0;

@@ -2066,6 +2066,10 @@ def main() -> int:
             named = [r for r, _s, _l in SMs.PAGES["TSTRETCH"] + SMs.PAGES2["TSTRETCH"] if r]
             ss += [f"mem:{recs + 60 * r + 0x30:#x}:4" for r in named]
             ss += [f"call:{lay['wr_lfo_mask']:#x}:{r}" for r in named]
+            # (2026-12-21, Eugene's unit on ts5: D on page 2, SENS, opened the sample list as page 1's SAMP does): D
+            # turned on page 2 opens nothing; on page 1 again, the same turn opens the list (the turn reaches it)
+            lo_ = f"mem:{lay['smp_lst_open']:#x}:4"
+            ss += ["spin:3:2", "wait:10", lo_, "png:p2", "tap:2:0.3", "wait:20", "spin:3:1", "wait:10", lo_, "png:p3"]
             tjs, tsf = work / "tstretch.json", work / "tstretch.steps"
             tsf.write_text(",".join(ss))
             ts_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
@@ -2080,7 +2084,8 @@ def main() -> int:
                     m = r["memory"]
                     keys = [k for k in m if not k.startswith("types")]
                     words = [int(m[k], 16) for k in keys[:len(rids)]]
-                    ptrs = [int(m[k], 16) for k in keys[len(rids):]]
+                    ptrs = [int(m[k], 16) for k in keys[len(rids):len(rids) + len(named)]]
+                    lst = [int(m[k], 16) for k in keys[len(rids) + len(named):]]
                     blobs = list(platform.runtime(sec3))
 
                     def cstr(ptr):
@@ -2099,12 +2104,14 @@ def main() -> int:
                              "page 1 and page 2 drawn, each its own": shots.get("p0") != shots.get("p1"),
                              "its records named for TSTRETCH": shorts == want_s,
                              "every one an LFO destination": len(masks) == len(named) and all(x != 0 for x in masks),
+                             "D on page 2 (SENS) opens no sample list; on page 1 (SAMP) it does": lst[:1] == [0]
+                             and len(lst) == 2 and lst[1] != 0,
                              "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees")}
                     good = all(facts.values())
                     why = (json.dumps({k: v for k, v in facts.items() if not v}) + f" words={[hex(w) for w in words]} "
-                           f"want={[hex(w) for w in dws]} shorts={shorts} masks={masks} types={types[:2]}")[:1500]
+                           f"want={[hex(w) for w in dws]} shorts={shorts} masks={masks} types={types[:2]} lst={lst}")[:1500]
                 return good, ("TSTRETCH: MACHINE SEL gives it its own start; its two pages drawn; its records "
-                              "named and offered to the LFOs" if good else why)
+                              "named and offered to the LFOs; D on page 2 opens no sample list" if good else why)
             later("tstretch", "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)",
                   "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)", [ts_cmd, sorted(EMU_ENV.items())], ts_body)
 

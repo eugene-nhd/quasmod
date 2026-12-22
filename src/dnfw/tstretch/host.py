@@ -22,8 +22,6 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SRC = ROOT / "csrc" / "tstretch"
 FILES = ("tst.c", "kf.c", "tkeo.c", "wsol.c")   # (kf.c without KF_ASM: its own kf_grow_hi/lo, kf_run in C)
-# kf.c's splice hook, as scripts/build_tstretch.py builds it for the DSP (TEXT: tst.c tst_splice)
-HOOK = "-DKF_HOOK_SPLICE(v_)=do { extern void tst_splice(kf_voice *); tst_splice(v_); } while (0)"
 
 # the mailbox (tst.h): word offsets on the DSP
 MB_OP, MB_T, MB_PCM, MB_N, MB_S, MB_E, MB_POS, MB_MODE = 0, 1, 2, 3, 4, 5, 6, 7
@@ -53,11 +51,11 @@ _frames: dict = {}                             # (base, words) -> the host copy 
 def _build() -> ctypes.CDLL:
     srcs = [SRC / f for f in FILES]
     key = hashlib.sha256(b"".join(p.read_bytes() for p in srcs + [SRC / "kf.h", SRC / "tkeo.h", SRC / "tst.h",
-                                                                  SRC / "wsol.h"]) + HOOK.encode())
+                                                                  SRC / "wsol.h"]))
     cache = pathlib.Path(os.environ.get("TST_HOST_CACHE", tempfile.gettempdir())) / f"libtst_{key.hexdigest()[:16]}.so"
     if not cache.exists():
         tmp = cache.with_suffix(f".{os.getpid()}.tmp")
-        subprocess.run(["cc", "-O2", "-ffp-contract=off", "-fPIC", "-shared", "-DTST_HOST", HOOK, f"-I{SRC}", "-o", str(tmp),
+        subprocess.run(["cc", "-O2", "-ffp-contract=off", "-fPIC", "-shared", "-DTST_HOST", f"-I{SRC}", "-o", str(tmp),
                         *map(str, srcs), "-lm"], check=True)
         tmp.replace(cache)
     return ctypes.CDLL(str(cache))

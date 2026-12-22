@@ -146,21 +146,37 @@ def _render(words, blocks, stretch=0.75, pitch=1.0, **page2):
     return out
 
 
-def test_text_at_no_spread_or_flux_and_beat_without_cuts_are_tone():
+def test_beat_without_cuts_is_tone():
     words, _h = _beats()
     tone = _render(words, 200)
     assert max(abs(x) for x in tone) > 0.1
-    assert _render(words, 200, xmode=TH.TEXT) == tone
     assert _render(words, 200, xmode=TH.BEAT, cut=0, dcay=127) == tone
 
 
-def test_text_spreads_and_fluxes_its_grains():
+def _db(y, ref):
+    return 10 * math.log10(sum((a - b) ** 2 for a, b in zip(y, ref)) / sum(x * x for x in ref) + 1e-12)
+
+
+def test_text_at_no_spread_or_flux_plays_the_sample_as_it_is_at_its_own_rate():
+    words, _h = _beats(48000)
+    y = _render(words, 400, stretch=1.0, xmode=TH.TEXT)
+    want = [((w & 0xFFFF) ^ 0x8000) - 0x8000 for w in words[:len(y)]]
+    assert max(abs(a - b / 32768.0) for a, b in zip(y, want)) < 1e-3
+
+
+def test_text_spreads_and_fluxes_its_grains_even_at_the_samples_own_tempo():
+    """2026-12-21, Eugene: TEXT on the keyframe engine barely changed a pad (and not at all at its own tempo): its
+    grains now run on their own clock"""
     words, _h = _beats()
-    tone = _render(words, 200, size=60)
-    for kw in (dict(sprd=127), dict(flux=127), dict(sprd=127, flux=127)):
-        text = _render(words, 200, size=60, xmode=TH.TEXT, **kw)
-        assert text != tone, kw
-        assert all(math.isfinite(x) for x in text) and 0.1 < max(abs(x) for x in text) < 1.5, kw
+    for st in (1.0, 0.75):
+        plain = _render(words, 300, stretch=st, xmode=TH.TEXT)
+        for kw in (dict(sprd=127), dict(sprd=40), dict(flux=127, sprd=10)):
+            y = _render(words, 300, stretch=st, xmode=TH.TEXT, **kw)
+            assert all(math.isfinite(x) for x in y) and 0.1 < max(abs(x) for x in y) < 1.5, kw
+            assert _db(y, plain) > -6.0, (st, kw)          # a different sound, not a nuance (the first grain is the same)
+        # SIZE: another grain, another sound (with spread)
+        assert _db(_render(words, 300, stretch=st, xmode=TH.TEXT, sprd=60, size=20),
+                   _render(words, 300, stretch=st, xmode=TH.TEXT, sprd=60, size=110)) > -6.0
 
 
 def test_beat_cuts_hits_and_grids_and_decays():
