@@ -53,7 +53,16 @@ def test_a_retrig_on_the_same_voice_freezes_the_ring_around_it(monkeypatch):
     assert [x["g0"] for x in xs[1:]] == [x["g1"] for x in xs[:-1]]           # the gain continuous, block to block
     assert all(x["pk"] > 0 for x in xs)
     F.show(head, rows)
-    assert F.read_frozen(None) == (head, rows, True)
+    assert F.read_frozen(None, now=True) == (head, rows, True)
+    # without --now, a stopped recording is an old one: it waits for notes, then reads the fresh one
+    plan = iter([(True, 52.0)] + [(False, 52.0)] * 7 + [(True, 52.0)] + [(False, 52.0)] * 10)
+
+    def tick(_s):
+        trig, note = next(plan)
+        d.block(0, w, note, trig, False, vel=100)
+    monkeypatch.setattr(F.time, "sleep", tick)
+    h2, r2, ok = F.read_frozen(None)
+    assert ok and h2["fz"] == 1 and all(x["nt"] == 52 for _, x in r2) and [x["fl"] & 1 for _, x in r2][5] == 1
     # frozen: later blocks change nothing; a trig starts again
     before = F.read_all(None)
     for b in range(3):

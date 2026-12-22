@@ -1,6 +1,7 @@
 """VA4 t52: read the pop readout from the unit (dnfw.va.program RG_* / PD_*), over USB MIDI, read-only.
 
-    python3 scripts/va4_popdiag.py            run it, then play a note and the same note again while it sounds
+    python3 scripts/va4_popdiag.py            run it, then play overlapping notes; stop at the first pop
+    python3 scripts/va4_popdiag.py --now      read the recording already there (the last overlap played)
 
 The DSP follows the VA4 voice that got the last trig and keeps its last 10 blocks (0.67 ms each) in a ring: each block,
 whether it played or rested, its trig and note-off, the note and velocity, the envelopes' stages, the gain at the
@@ -97,17 +98,27 @@ def show(head, rows) -> None:
     print("quiet: blocks the voice had been quiet (64+ = resting). gain: AMP x velocity; peak: the track, 1 = full.")
 
 
-def read_frozen(link, wait: float = 120.0, tries: int = 3):
+def read_frozen(link, wait: float = 300.0, tries: int = 3, now: bool = False):
     """wait for the ring to stop (a retrig on the followed voice), then read it; read again if the header moved while
     it was read (a note played meanwhile). -> (head, rows, ok)"""
     t0 = time.time()
+    if not now:                                  # a recording already stopped is an older one: wait for a fresh one
+        head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
+        if head["fz"] == 1:
+            print("Ready. Play your notes now; stop as soon as you hear a pop.", flush=True)
+            while head["fz"] == 1:
+                if time.time() - t0 > wait:
+                    return head, [], False
+                time.sleep(0.5)
+                head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
     said = False
     while True:
         head = {f: read_value(link, k) for k, f in enumerate(PD_HEAD)}
         if head["fz"] == 1:
             break
         if not said:
-            print("Waiting for the second note on the same voice (play the note again while it sounds)...", flush=True)
+            print("Recording. Keep playing (a note, then the same note again while it sounds) until you hear a pop...",
+                  flush=True)
             said = True
         if time.time() - t0 > wait:
             return head, [], False
@@ -137,11 +148,11 @@ def main() -> int:
         port = anymidi.Port(port_name)
     try:
         link = D.Link(port)
-        head, rows, ok = read_frozen(link)
+        head, rows, ok = read_frozen(link, now="--now" in sys.argv)
     finally:
         port.close()
     if not rows:
-        print("No second note on the same voice within 2 minutes; nothing to show.")
+        print("Nothing recorded within 5 minutes; nothing to show.")
         return 1
     print()
     show(head, rows)
