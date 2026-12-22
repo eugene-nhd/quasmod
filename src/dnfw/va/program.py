@@ -158,7 +158,7 @@ TEMPS = ("t", "k146", "sbase", "trig", "goff", "n", "flags", "lane0", "lane1", "
          "d", "a0", "a1", "a2", "b0", "b1", "b2", "j0", "j1", "g0", "g1", "v0", "m", "dm", "idm", "win",
          "drft", "lfc", "f", "res", "shp", "din", "dout", "sf", "nl", "nA", "nB", "ncf", "hold",
          "vib", "es", "ef", "ex", "ey", "ft",      # VA4: the vibrato (semitones), the envelopes' and filter 2's
-         "apv")                                   # 2026-12-21: AMP's level at the block's start
+         "apv")                                   # 2026-12-21: AMP's level at the block's start (t48: x velocity)
 WORDS = (TEMPS[:26] + ("magic",) + MISC + TEMPS[26:] + tuple(n + "1" for n in OSET + OTMP) + tuple(n + "2" for n in OSET + OTMP))
 W = {n: k for k, n in enumerate(WORDS)}
 OS_ = {n: k for k, n in enumerate(OSET + OTMP)}  # in a set
@@ -1346,8 +1346,7 @@ def amp_gain(p: Prog) -> None:
     """this block's gain on the way to the track (finish): from velocity x AMP's last level, a step a sample to velocity x
     its level now. Clobbers R4..R6"""
     ld(p, 4, "vel")
-    ld(p, 5, "apv")
-    p.fop(5, 5, "*", 4)
+    ld(p, 5, "apv")                              # (t48: already x the last block's velocity)
     st(p, "ag", 5)
     ld(p, 6, "av")
     p.fop(6, 6, "*", 4)
@@ -3259,7 +3258,9 @@ def _play(p: Prog, L: Layout) -> None:
     knob(p, 4, "DRFT")
     kmul(p, 4, 1.0 / 127.0)
     st(p, "drft", 4)
-    ld(p, 0, "av")                               # 2026-12-21: AMP's level as the last block left it
+    ld(p, 0, "av")                               # 2026-12-21: AMP's level as the last block left it; t48: x the
+    ld(p, 4, "vel")                              # velocity it had (read before a trig sets the new one: a retrig
+    p.fop(0, 0, "*", 4)                          # at another velocity no longer jumps the gain, Eugene's pops)
     st(p, "apv", 0)
     ld(p, 0, "trig")
     ld(p, 2, "goff")

@@ -213,6 +213,7 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
     nhold, ncount, nlp = 0.0, 0, 0.0
     fb_last = 0.0
     vg = 1.0                                   # the note's velocity level
+    v_prev = vg
     hp_r = _hp_coef(8.0)                       # AC coupling: pulse droop, extreme PW mutes
     dc_r = _hp_coef(10.0)
 
@@ -414,7 +415,8 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
         dnorm = 1.0 / (1.0 + 0.15 * (da - 1.0)) if drv > 0 else 1.0
         tb = math.tanh(dbias)
         a_now = aenv.advance(A["ATK"], A["DEC"], A["SUS"] / 127.0, A["REL"], X["AMP SHP"], 0.0)
-        gains.append((vg, a_prev, a_now))
+        gains.append((v_prev, vg, a_prev, a_now))   # t48: from the last block's level x ITS velocity (no jump at a
+        v_prev = vg                                 # retrig with another velocity)
         thn = dsp.tanh if port else math.tanh
         gi = g_prev
         base = b * NB
@@ -473,8 +475,11 @@ def render(p: dict | None, notes: list[Note], seconds: float, seed: int = 0,
 
     y = dsp.decimate2(out) if port else resample_poly(out, 1, OS)
     y = filter2(y, f2c, f2f)
-    for b, (g, a0, a1) in enumerate(gains):    # VA4: AMP and the velocity, after filter 2 (the A4's VCA is last)
-        y[BLOCK * b:BLOCK * (b + 1)] *= g * (a0 + (a1 - a0) / BLOCK * np.arange(1, BLOCK + 1))
+    for b, (gp, g, a0, a1) in enumerate(gains):    # VA4: AMP and the velocity, after filter 2 (the A4's VCA is last)
+        if gp == g:
+            y[BLOCK * b:BLOCK * (b + 1)] *= g * (a0 + (a1 - a0) / BLOCK * np.arange(1, BLOCK + 1))
+        else:                                  # t48: a new velocity: from the last block's gain to this one's
+            y[BLOCK * b:BLOCK * (b + 1)] *= gp * a0 + (g * a1 - gp * a0) / BLOCK * np.arange(1, BLOCK + 1)
     return y[: int(seconds * RATE)]
 
 

@@ -53,7 +53,11 @@ NEUTRAL = {70: 0, 76: 0, 77: 0x7F00, 80: 0, 82: 0, 95: 0, 96: 0, 98: 0}
 # (0x00FF -> 0, 0x7FFF -> 127, SUS held to 1). t44: the low byte is OUT >> 7 (half steps, 0..254); the DSP reads AMP_CARRY[name]'s
 # low byte / 2. Full 16-bit: not taken (whether stock's unpack reads 0x8000.. as unsigned is unchecked). MODE and RSET: AMP_FIXED
 AMP_CARRY = {"ATK": 81, "DEC": 83, "SUS": 84, "REL": 85}
-AMP_OPEN = {81: 0x00, 83: 0x7F, 84: 0x7F, 85: 0x7F}            # the high byte stock sees
+# t48 (Eugene: pops at a voice's start in 2-voice poly): ATK's high byte 8, not 0. Stock's gain sits at full once a note
+# has opened it (reset 0 keeps it at a retrigger), so this acts only where stock's gain starts from 0 (a slot's first
+# note; after stock fades a voice out, as at a steal): a 90-sample (1.9 ms) rise instead of a 1-sample step (table A
+# read in the SHARC runner, out/va4/pops/atable.py: index 8 = 1/0.0111 samples; 10 = 149, as findings/115 measured)
+AMP_OPEN = {81: 0x08, 83: 0x7F, 84: 0x7F, 85: 0x7F}            # the high byte stock sees
 AMP_FIXED = {91: 0x0100, 92: 0}                                 # MODE ADSR, RSET off
 AMP_FLOOR = 2.0 ** -16                                          # our AMP falling under it is 0 (-96 dB: PERC's quiet level)
 # the VA controls whose frame word's LOW byte carries a VA4 value (the DSP masks it off the control): the 10 lists, then

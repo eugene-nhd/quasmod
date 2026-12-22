@@ -90,8 +90,24 @@ def test_velocity_sets_each_notes_level_at_its_trig():
     got, _ = B.play(lambda b: v, notes, 40, vel=vel)
     k = P.f32(1.0 / 127.0)
     for i, (g, f) in enumerate(zip(got, full)):
-        if i >= P.BLOCK:
+        if i >= P.BLOCK and not 20 * P.BLOCK <= i < 21 * P.BLOCK:    # (t48: the trig's block ramps from 64 to 100)
             assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
+
+
+def test_a_retrig_at_another_velocity_does_not_jump_the_gain():
+    """t48 (Eugene's pops): the trig's block starts where the last block's gain ended (the old velocity x AMP's level),
+    then ramps to the new velocity's; up to t47 it started at the new velocity x the old level, a step"""
+    w = B.words(FRQ=90, RES=20)
+    amp = dict(ATK=0, DEC=64, SUS=127, REL=64)
+    for v0, v1 in ((127, 40), (40, 127), (64, 127)):
+        d, end = B.Dsp(), None
+        for b in range(42):
+            d.block(0, w, 48.0, b in (0, 40), False, {0: v0, 40: v1}.get(b, 0), None, None, None, amp)
+            ag, agd = d.state(0, "ag"), d.state(0, "agd")
+            if b == 40:
+                assert ag == pytest.approx(end, rel=1e-6)
+                assert ag + P.BLOCK * agd == pytest.approx(v1 / 127, rel=1e-5)
+            end = ag + P.BLOCK * agd
 
 
 # ---- VA4 (2026-12-20): our own ENVF and ENV2 (the A4's law and shapes), their routes, vibrato, filter 2 ----------------

@@ -9,7 +9,7 @@
  *     bit and sample-rate reduction, overdrive) never sees VA4's settings;
  *  3. (2026-12-21) stock's AMP envelope is left open: VA4's AMP is the DSP program's own (the A4's). ATK DEC SUS REL keep
  *     their value in half steps (OUT >> 7, 0..254 = 0..127: p-locks, slides and LFOs in it; t44) in their LOW byte, for our DSP, under a high
- *     byte stock reads as open (ATK 0, DEC SUS REL 127: layout.AMP_OPEN); MODE is ADSR and RSET off (AMP_FIXED).
+ *     byte stock reads as open (ATK 8, DEC SUS REL 127: layout.AMP_OPEN); MODE is ADSR and RSET off (AMP_FIXED).
  *  4. (t44) the tuning-fork LFO's fields, packed (fork() below), for the DSP program, which runs it.
  * OUT and SRC are rewritten every block by stock (the smoother), so nothing here outlives the block.
  */
