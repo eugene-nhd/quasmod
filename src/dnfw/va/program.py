@@ -71,7 +71,8 @@ VEL_OFFSET = 52                                  # header word 52 + 2t: the trig
 # 0 (no velocity sent) plays at full level.
 MAGIC = 0x5641_0007                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLUSH = 33_000                                   # t44 (Eugene 2026-12-21: raise the VA's reserve for the fork): 30,000 ->
+FLUSH = 35_100                                   # t49 (the pop readout's 6 blocks, one voice: finish +1,620
+                                                 # instructions x 1.25, out/va4/pdcost.py): 33,000 -> 35,100. t44 (Eugene 2026-12-21: raise the VA's reserve for the fork): 30,000 ->
                                                  # 33,000: the fork's pair pass +1,362 instructions a lane (out/va4/fork_cost.py,
                                                  # 18,533 -> 19,895), +~1,100 stalls (kernels.json: ladder_dr_fm +4, filter2_fm
                                                  # +18 a sample), both lanes forked ~32,300 with stalls [model estimate]
@@ -81,7 +82,7 @@ FLUSH = 33_000                                   # t44 (Eugene 2026-12-21: raise
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
                                                  # 16,928 at worst (mix_am, ladder_dr, drive, halfband) by instructions,
                                                  # 28,288 with the chip's stalls (B's: 15,072 / 25,152)
-FLOOR = 57_600                                   # a voice's own part (9,100 measured with everything on) and the flush
+FLOOR = 60_500                                   # (t49: (13,239 + 35,100) x 1.25) a voice's own part (9,100 measured with everything on) and the flush
                                                  # it may bring, a quarter over: the tests' bound on a voice's steps
                                                  # (t44: (12,291 + 33,000) x 1.25; was 49,000; t47: (13,020 + 33,000) x 1.25)
 # 2026-12-19 (vap8: the eighth heavy voice left out): the guard expected max(1.5 x its last block, FLOOR) of a voice, 49,000
@@ -92,7 +93,7 @@ FLOOR = 57_600                                   # a voice's own part (9,100 mea
 # 100s: 15,400 (was 11,400 on 8,933). No fork: 8,993.
 # t47: + filter 2's diagnostic and the cached filter number's write: worst 13,020 (out/va4/cost47.py), no fork 9,554 ->
 # 16,300 (Eugene's standing approval to raise the VA's reserve, x 1.25 kept)
-OWN_FLOOR = 16_300
+OWN_FLOOR = 16_600                               # t49: + the pop readout's 219 instructions x 1.25
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
@@ -1507,6 +1508,236 @@ def dg_float(p: Prog, field: str, f: int, scale: float, offset: float) -> None:
     kadd(p, f, offset)
     p.trunc(8, f)
     dg_put(p, field, 8)
+
+
+# t49 (2026-12-21): the pop readout (Eugene's va-pop.aif: a note's first block quiet, then full level from the next
+# block's first sample). The first VA4 voice that gets a trig is followed for PD_ROWS blocks; each block it plays, its
+# PD_FIELDS are written where the unit's SCAN command (scripts/va4_popdiag.py) can read them. A trig re-arms once a
+# capture is complete (or on the voice being followed). A value 0..124 is three base-5 digits, each a run of 5 words, all
+# 0 but one NaN at the digit (a scan of a run answers "1 non-finite word, the first at index d"). Costs a capture's 6
+# blocks only, for one voice, beyond two checks a block.
+PD_FIELDS = ("fl", "bk", "rq", "nt", "vl", "aa", "ad", "as", "ar", "ah", "sa", "f1", "f2", "st", "g0", "g1", "e1", "pk")
+PD_ROWS = 6
+PD_AT = 0x6100                                   # L2, from the VA's state (after DG_END)
+PD_SLOT, PD_N, PD_TMP = PD_AT, PD_AT + 4, PD_AT + 8   # the slot followed + 1 (0: none), rows written, this block's values
+PD_RUNS = PD_AT + 0x60
+PD_HEAD = ("sl", "n")                            # the header's values, before the rows
+PD_RUN = 15                                      # words a value: 3 digits x 5
+PD_END = PD_RUNS + 4 * PD_RUN * (len(PD_HEAD) + PD_ROWS * len(PD_FIELDS))
+assert PD_TMP + 4 * len(PD_FIELDS) <= PD_RUNS
+
+
+def pd_value_at(k: int) -> int:
+    """the L2 address of value K's run (K: the header's, then row r field i at 2 + r x fields + i)"""
+    from ..waverider import dsp
+    return dsp.VA_STATE_L2 + PD_RUNS + 4 * PD_RUN * k
+
+
+def pd_put(p: Prog) -> None:
+    """the value R8 (held to 0..124) into the run at R10. Clobbers R0, R8, R9, R11..R13, I1 (and I12: one subroutine)"""
+    def body():
+        p.iconst(12, 0)
+        p.iop(8, 8, "MAX", 12)
+        p.iconst(12, 124)
+        p.iop(8, 8, "MIN", 12)
+        for j in range(3):
+            p.iconst(13, 13108)                  # v // 5 = v x 13108 >> 16 for v <= 124
+            p.mul_ssi(9, 8, 13)
+            p.lsh(9, 9, -16)
+            p.iconst(12, 5)
+            p.mul_ssi(11, 9, 12)
+            p.iop(11, 8, "-", 11)                # the digit
+            p.iconst(12, 20 * j)
+            p.iop(0, 10, "+", 12)
+            p.seti(1, 0)
+            p.iconst(13, 0)
+            for _ in range(5):
+                p.stpost(1, 13)
+            p.lsh(11, 11, 2)
+            p.iop(0, 11, "+", 0)
+            p.seti(1, 0)
+            p.iconst(12, DG_NAN)
+            p.sti(0, 1, 12)
+            p.ipass(8, 9)
+    p.call("pdput", body)
+
+
+def pd_following(p: Prog, then) -> None:
+    """then(), if slot R9 is the one followed and its capture is not done. Clobbers R8, R11, R12"""
+    from ..waverider import dsp
+    p.iconst(12, 1)
+    p.iop(11, 9, "+", 12)
+    p.ld(8, dsp.VA_STATE_L2 + PD_SLOT)
+
+    def go():
+        p.ld(8, dsp.VA_STATE_L2 + PD_N)
+        p.iconst(12, PD_ROWS)
+        p.if_(8, "LT", 12, then, kind="i")
+    p.if_(8, "EQ", 11, go, kind="i")
+
+
+def pd_play(p: Prog, L: Layout) -> None:
+    """t49, in _play after the envelopes and the gain: arm on a trig; while followed, this block's values (all but the
+    peak, finish's) into PD_TMP. Clobbers R0..R15 but the state's index registers, F4..F6, I1"""
+    from ..waverider import dsp
+    from ..perc import guard as G
+    S = dsp.VA_STATE_L2
+    tmp = {f: S + PD_TMP + 4 * k for k, f in enumerate(PD_FIELDS)}
+    ld(p, 0, "trig")
+
+    def arm():
+        ld(p, 9, "t")
+        p.iconst(12, 1)
+        p.iop(9, 9, "+", 12)
+        p.iconst(2, 0)
+        p.ld(8, S + PD_N)
+        p.iconst(12, PD_ROWS)
+        p.if_(8, "GE", 12, lambda: p.iconst(2, 1), kind="i")
+        p.ld(8, S + PD_SLOT)
+        p.ifz(8, "EQ", lambda: p.iconst(2, 1))
+        p.if_(8, "EQ", 9, lambda: p.iconst(2, 1), kind="i")
+
+        def take():
+            p.st(S + PD_SLOT, 9)
+            p.iconst(0, 0)
+            p.st(S + PD_N, 0)
+        p.ifz(2, "NE", take)
+    p.ifz(0, "NE", arm)
+
+    def values():
+        # fl: 1 a trig this block (the frame's or an owed one), 2 a note-off, 4 the frame's own trig, 8 a note owed
+        p.iconst(2, 0)
+        ld(p, 0, "trig")
+        p.ifz(0, "NE", lambda: p.iconst(2, 1))
+        ld(p, 0, "goff")
+        p.iconst(12, 2)
+        p.ifz(0, "NE", lambda: p.iop(2, 2, "OR", 12))
+        ld(p, 9, "t")
+        for addr, bit in ((PP.TRIG_WORD, 4), (G.OWED, 8)):
+            p.iconst(1, 1)
+            PP._shift_by(p, 1, 9)
+            p.ld(0, addr)
+            p.lsh(0, 0, -16)
+            p.iop(0, 0, "AND", 1)
+            p.iconst(12, bit)
+            p.ifz(0, "NE", lambda: p.iop(2, 2, "OR", 12))
+        p.st(tmp["fl"], 2)
+        # bk: the block's number (the guard's entry clock / a block), mod 125: consecutive rows differ by 1
+        p.ld(0, G.MARK)
+        p.lsh(0, 0, -1)
+        p.iconst(12, 0)
+        p.float_(4, 0, 12)
+        kmul(p, 4, 2.0 / G.FRAME_CYCLES)
+        p.fconst(12, 1.0 / 125.0)
+        p.fop(5, 4, "*", 12)
+        p.trunc(8, 5)
+        p.iconst(12, 0)
+        p.float_(5, 8, 12)
+        kmul(p, 5, 125.0)
+        p.fop(4, 4, "-", 5)
+        p.trunc(8, 4)
+        p.st(tmp["bk"], 8)
+        # rq: the slot's quiet blocks (64 and more: it was resting)
+        ld(p, 9, "t")
+        p.lsh(12, 9, 2)
+        p.iconst(11, PP.MNM_SCRATCH + PP.RESTS_OFF)
+        p.iop(12, 11, "+", 12)
+        p.seti(1, 12)
+        p.ldi(8, 0, 1)
+        p.st(tmp["rq"], 8)
+        # nt vl: the header's note and velocity words, high bytes
+        for f, off in (("nt", NOTE_OFFSET), ("vl", VEL_OFFSET)):
+            ld(p, 9, "t")
+            p.iop(8, 9, "+", 9)
+            PP.half(p, 4, off, 8)
+            p.lsh(4, 4, -8)
+            p.st(tmp[f], 4)
+        # AMP's carriers: the value / 2 (whole steps), the half steps' bits in ah, ATK's high byte (stock's) in sa
+        p.iconst(2, 0)
+        for k, (f, name) in enumerate((("aa", "ATK"), ("ad", "DEC"), ("as", "SUS"), ("ar", "REL"))):
+            ld(p, 10, "k146")
+            PP.half(p, 4, 168 + 2 * X4.AMP_CARRY[name], 10)
+            if name == "ATK":
+                p.lsh(5, 4, -8)
+                p.st(tmp["sa"], 5)
+            p.iconst(12, 0xFF)
+            p.iop(4, 4, "AND", 12)
+            p.lsh(5, 4, -1)
+            p.st(tmp[f], 5)
+            p.iconst(12, 1)
+            p.iop(4, 4, "AND", 12)
+            p.lsh(4, 4, k)
+            p.iop(2, 2, "OR", 4)
+        p.st(tmp["ah"], 2)
+        # f1 f2: the ladder's FRQ and filter 2's FREQ frame words, high bytes
+        for f, slot in (("f1", VM.SLOTS["FRQ"][1]), ("f2", X4.F2_SLOTS["FREQ"])):
+            ld(p, 10, "k146")
+            PP.half(p, 4, 168 + 2 * slot, 10)
+            p.lsh(4, 4, -8)
+            p.st(tmp[f], 4)
+        # st: AMP's stage x 5 + ENVF's, after this block's step
+        ld(p, 8, "ast")
+        p.lsh(9, 8, 2)
+        p.iop(8, 8, "+", 9)
+        ld(p, 9, "stage")
+        p.iop(8, 8, "+", 9)
+        p.st(tmp["st"], 8)
+        # g0 g1: the gain at the block's start and end (AMP x velocity), e1 ENVF's level, all x 124
+        ld(p, 4, "apv")
+        ld(p, 5, "av")
+        ld(p, 6, "vel")
+        p.fop(5, 5, "*", 6)
+        ld(p, 6, "ev")
+        for f, r in (("g0", 4), ("g1", 5), ("e1", 6)):
+            kmul(p, r, 124.0)
+            kadd(p, r, 0.5)
+            p.trunc(8, r)
+            p.st(tmp[f], 8)
+    ld(p, 9, "t")
+    pd_following(p, values)
+
+
+def pd_finish(p: Prog, L: Layout, lane: int) -> None:
+    """t49, at finish's end: while LANE's slot is followed, its track's peak this block, then the row and the header
+    written, and one more row counted. Clobbers R0..R15, F0, F1, F5, I1, I4"""
+    from ..waverider import dsp
+    S = dsp.VA_STATE_L2
+    p.ld(9, L.scratch + 4 * W[f"lane{lane}"])
+
+    def row():
+        track_buffer(p, 4)
+        p.fconst(1, 0.0)
+
+        def peak():
+            p.ldpost(0, 4)
+            neg(p, 5, 0)
+            p.fop(1, 1, "MAX", 0)
+            p.fop(1, 1, "MAX", 5)
+        p.loop_r(15, BLOCK, peak)
+        kmul(p, 1, 300.0)
+        kadd(p, 1, 0.5)
+        p.trunc(8, 1)
+        p.st(S + PD_TMP + 4 * PD_FIELDS.index("pk"), 8)
+        p.ld(8, S + PD_N)
+        p.iconst(12, 4 * PD_RUN * len(PD_FIELDS))
+        p.mul_ssi(14, 8, 12)
+        p.iconst(12, pd_value_at(len(PD_HEAD)))
+        p.iop(14, 14, "+", 12)
+        for k in range(len(PD_FIELDS)):
+            p.iconst(12, 4 * PD_RUN * k)
+            p.iop(10, 14, "+", 12)
+            p.ld(8, S + PD_TMP + 4 * k)
+            pd_put(p)
+        p.ld(8, S + PD_N)
+        p.iconst(12, 1)
+        p.iop(8, 8, "+", 12)
+        p.st(S + PD_N, 8)
+        p.iconst(10, pd_value_at(1))
+        pd_put(p)
+        p.ld(8, S + PD_SLOT)
+        p.iconst(10, pd_value_at(0))
+        pd_put(p)
+    pd_following(p, row)
 
 
 def dg_count(p: Prog, field: str) -> None:
@@ -3274,6 +3505,7 @@ def _play(p: Prog, L: Layout) -> None:
     p.ifz(0, "NE", lambda: note_on(p), lambda: p.ifz(2, "NE", let_go))
     envelopes(p)
     amp_gain(p)
+    pd_play(p, L)                                # t49: the pop readout
     routes(p, L)
     fork_pre(p, L)                               # t44: the tuning fork's block-rate routes (before any knob is read)
     knob(p, 4, "DRFT")                           # (ENV2 may move it)
@@ -3389,6 +3621,7 @@ def finish(p: Prog, L: Layout, lane: int) -> None:
         zero_out(p)
     p.iconst(12, 0x49800000)
     p.if_(2, "GE", 12, again, kind="i")
+    pd_finish(p, L, lane)                        # t49: the pop readout
 
 
 def flush(p: Prog, L: Layout) -> None:
@@ -3417,7 +3650,7 @@ def layout() -> Layout:
     """where the build puts it (dnfw.waverider.dsp)"""
     from ..waverider import dsp
     end = dsp.VA_STATE_L2 + 16 * STRIDE
-    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= DG_AT and DG_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
+    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= DG_AT and DG_END <= PD_AT and PD_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
     return Layout(state=dsp.VA_STATE_L2, scratch=dsp.VA_SCRATCH_DM, cost=end, order_i=end + 0x40)
 
 
