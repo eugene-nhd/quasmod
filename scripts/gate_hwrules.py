@@ -70,6 +70,23 @@ def ranges() -> list[tuple[int, int, str]]:
     return out
 
 
+def snap(rs, img, hwrules):
+    """1.0-t13: a window round a patch of the stock's code starts at site - 48, often inside an instruction; decoded
+    from there, an address field reads as an instruction the DSP never runs (t8-t12 failed on one: a CJUMP's new
+    target, 0x1c9b8f, read from 0x1c9b86 inside a MODIFY as `DM(-0x600d6040, I5) = B1`). Move each such start up to
+    the next instruction of hwrules' own linear decode of the stock code areas (an instruction is 1-3 words). Our
+    own code's ranges start at their first instruction already, outside those areas: left as they are."""
+    import bisect
+    starts = sorted(i.sw for i in hwrules.code_insns(img))
+    out = []
+    for a, b, w in rs:
+        j = bisect.bisect_left(starts, a)
+        if j < len(starts) and 0 < starts[j] - a <= 2:
+            a = starts[j]
+        out.append((a, b, w))
+    return out
+
+
 def main(argv=None) -> int:
     argv = argv or sys.argv[1:]
     stock_syx, build_syx, skill = pathlib.Path(argv[0]), pathlib.Path(argv[1]), pathlib.Path(argv[2])
@@ -89,8 +106,8 @@ def main(argv=None) -> int:
         import dn2frame as D                                # noqa: E402  (the skill's)
         import hwrules                                      # noqa: E402
         img, base = D.image_from_sec7(build7), D.image_from_sec7(stock7)
-        rs = ranges()
-        bad = hwrules.new_violations(img, base, [(a, b) for a, b, _ in rs])
+        rs = snap(ranges(), img, hwrules)
+        bad =hwrules.new_violations(img, base, [(a, b) for a, b, _ in rs])
         n = sum(1 for a, b, _ in rs for i in img.linear(a, end=b, stop_invalid=False) if i.sw < b)
     if bad:
         print(f"FAIL: {len(bad)} hardware-rule violation(s) the stock does not have:")

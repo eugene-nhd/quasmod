@@ -63,37 +63,64 @@ def _plan_model(types, on, cost, va_cost, resting, notes, limit, order, stmask, 
     return mask, smpm, vam, reserve, va_need, over, demote, steal
 
 
+def _fixed_plan_cases():
+    """cases built to take each shedding path whatever the kinds table's numbers (va4, 2026-12-22: VA4's VA row left
+    the seeded cases without a released-first one): a shortfall of 1,000 cycles (both: ST_EXTRA + 1,000) over the
+    need the model gives with LIMIT 0"""
+    smp, rest = TYPES[0], 0
+    assert rest not in TYPES and rest != P.VA_TYPE
+    base = dict(on=[1] * 16, cost=[30000] * 16, va_cost=[10000] * 16, resting=[0] * 16,
+                order=[1, 0] + list(range(2, 16)), notes=0, struck=0, before=0, offs=0, stmask=0, fademask=0, filt=0)
+    rows = [("released_first", dict(types=[smp, smp] + [rest] * 14, before=1 << 1), False, 1000),
+            ("va", dict(types=[P.VA_TYPE, P.VA_TYPE] + [rest] * 14), True, 1000),
+            ("demote", dict(types=[smp] + [rest] * 15, stmask=1), False, 1000),
+            ("both", dict(types=[smp, smp] + [rest] * 14, stmask=1), False, G.ST_EXTRA + 1000)]
+    for name, over, va_steal, short in rows:
+        c = {**base, **over, "va_steal": va_steal}
+        need = _plan_model(c["types"], c["on"], c["cost"], c["va_cost"], c["resting"], c["notes"], 0, c["order"],
+                           c["stmask"], c["fademask"], 0, 2, va_steal, c["before"])[5]
+        yield name, {**c, "limit": need - short}
+
+
 def test_plan_costs_width_then_oldest():
     """stereo lane (2026-12-21, the guard for quasmod): plan() word for word its Python model, every voice's expected
     cost from the kinds table; short, the newest stereo notes give up their width first, then the oldest sample notes
-    are stolen (never one struck this block, nor one holding a slot)"""
+    are stolen, released ones first (never one struck this block, nor one holding a slot). 400 seeded random cases,
+    then fixed ones that take each path whatever the kinds table's numbers"""
     import random
     from dnfw.sampler import stereo as ST
     rng = random.Random(8)
     state, rests, trig, order_w, va_cw, off_w = 0x310000, 0x320000, 0x330000, 0x340000, 0x350000, 0x360000
     cases = list(range(24)) + [32767, 32768, 65535]
     shed = {"demote": 0, "steal": 0, "both": 0, "va": 0, "released_first": 0}
-    for n in range(400):
-        types = [rng.choice(cases) for _ in range(16)]
-        on = [rng.randrange(2) for _ in range(16)]
-        cost = [rng.randrange(40000) for _ in range(16)]
-        va_cost = [rng.randrange(20000) for _ in range(16)]
-        resting = [rng.randrange(3) for _ in range(16)]
-        order = rng.sample(range(16), 16)
-        notes, struck = rng.randrange(65536), rng.randrange(65536)
-        before, offs = rng.randrange(65536), rng.randrange(65536) & rng.randrange(65536)
+    fixed = {}
+
+    def random_cases():
+        for n in range(400):
+            c = dict(types=[rng.choice(cases) for _ in range(16)], on=[rng.randrange(2) for _ in range(16)],
+                     cost=[rng.randrange(40000) for _ in range(16)], va_cost=[rng.randrange(20000) for _ in range(16)],
+                     resting=[rng.randrange(3) for _ in range(16)], order=rng.sample(range(16), 16))
+            c["notes"], c["struck"] = rng.randrange(65536), rng.randrange(65536)
+            c["before"], c["offs"] = rng.randrange(65536), rng.randrange(65536) & rng.randrange(65536)
+            c["limit"] = rng.randrange(100_000, 500_001)
+            c["stmask"] = rng.randrange(65536) & rng.randrange(65536)
+            c["fademask"] = c["stmask"] & rng.randrange(65536) & rng.randrange(65536)
+            c["filt"], c["va_steal"] = rng.randrange(65536), bool(n & 1)
+            yield None, c
+
+    for name, c in [*random_cases(), *_fixed_plan_cases()]:
+        types, on, cost, va_cost, resting, order = (c[k] for k in ("types", "on", "cost", "va_cost", "resting", "order"))
+        notes, struck, before, offs, limit = (c[k] for k in ("notes", "struck", "before", "offs", "limit"))
+        stmask, fademask, va_steal = c["stmask"], c["fademask"], c["va_steal"]
         released = (before & ~notes | offs) & 0xFFFF
-        limit = rng.randrange(100_000, 500_001)
-        stmask = rng.randrange(65536) & rng.randrange(65536)
-        fademask = stmask & rng.randrange(65536) & rng.randrange(65536)
         faden = bin(fademask).count("1")
         mem = Mem()
         mem.put(trig, notes << 16)
         mem.put(G.TRIG_EFF, notes << 16)
         mem.put(G.STRUCK, struck)
         mem.put(G.RELEASED, before)
-        mem.put(off_w, rng.randrange(65536) << 16 | offs)                 # bits 16-31: the filter triggers
-        mem.put(G.LIMIT, limit)
+        mem.put(off_w, c["filt"] << 16 | offs)                 # bits 16-31: the filter triggers
+        mem.put(G.LIMIT, limit & 0xFFFFFFFF)
         mem.put(G.MARK0, 0x12345678)
         mem.put(ST.STMASK, stmask)
         mem.put(ST.FADEMASK, fademask)
@@ -105,7 +132,6 @@ def test_plan_costs_width_then_oldest():
             mem.put(rests + 4*v, resting[v])
             mem.put(order_w + 4*v, order[v])
         p = Prog("run", mem=mem)
-        va_steal = bool(n & 1)
         G.plan(p, TYPES, state, 128, 0, trig, lambda p, d, k: p.iconst(d, types[p.r[k] // 2]), order_w,
                P.VA_TYPE, va_cw, rests, 2, va_steal=va_steal, off_word=off_w)
         mask, smpm, vam, reserve, va_need, over, demote, steal = _plan_model(
@@ -117,20 +143,22 @@ def test_plan_costs_width_then_oldest():
         assert mem.get(G.RESERVE) == reserve
         assert mem.get(G.PLAN_VA) == va_need
         assert s32(mem.get(G.PLAN_OVER)) == over
-        assert mem.get(G.PLAN_DEMOTE) == demote, n
-        assert mem.get(G.PLAN_STEAL) == steal, n
+        assert mem.get(G.PLAN_DEMOTE) == demote, name
+        assert mem.get(G.PLAN_STEAL) == steal, name
         assert mem.get(G.STRUCK) == struck & ~notes
         assert mem.get(G.RELEASED) == released
-        assert mem.get(G.LIMIT) == limit
+        assert mem.get(G.LIMIT) == limit & 0xFFFFFFFF
         assert [mem.get(G.COST_SMP + 4*v) for v in range(16)] == cost
-        shed["demote"] += bool(demote)
-        shed["steal"] += bool(steal)
-        shed["both"] += bool(demote and steal)
-        shed["va"] += bool(steal & vam)
         old_steal = _plan_model(types, on, cost, va_cost, resting, notes, limit, order, stmask, fademask, faden, 2,
                                 va_steal)[7]
-        shed["released_first"] += steal != old_steal and bool(steal & released)
+        took = {"demote": bool(demote), "steal": bool(steal), "both": bool(demote and steal), "va": bool(steal & vam),
+                "released_first": steal != old_steal and bool(steal & released)}
+        for k, v in took.items():
+            shed[k] += v
+        if name is not None:
+            fixed[name] = took[name]
     assert all(shed.values()), shed                                       # every path taken
+    assert fixed == dict.fromkeys(("released_first", "va", "demote", "both"), True), fixed   # each by its own case
 
 
 def test_kinds_table_rows():
