@@ -62,3 +62,5 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
 - **2026-12-22** — 1.0-t14: a track leaving VA4 for another machine gets stock's defaults back in the FLTR, AMP,
   FX and LFO3 settings VA4 borrows (bit reduction, overdrive, hold, width, delays...); the sends stay, as on stock
   (ep/va4 ca0d723f).
+- **2026-12-23** — 1.0-t15: the synth is named VA4 in MACHINE SEL and on its SYN page titles (was VA);
+  saved sounds unchanged (ep/va4 a12bca8e).
