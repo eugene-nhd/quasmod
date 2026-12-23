@@ -1,9 +1,9 @@
 # quasmod
 
-**A firmware mod for the Elektron Digitone II (OS 1.11).** It adds the Digitakt II's sample machines, with the aim
-of making them feel as close to a Digitakt II as possible. That includes stereo samples, a better slice editor and
-recorder, fast +Drive loading, and a time-stretch machine. Next to Elektron's FM machines it adds **VA4**, a virtual
-analog synth modelled on the Analog Four.
+**A firmware mod for the Elektron Digitone II (OS 1.11).** It adds the Digitakt II's sample machines, made to work
+as close to a Digitakt II as possible: stereo samples, a slice editor and recorder that work like the Digitakt II's, and
+fast +Drive loading. On top of that it adds two machines the Digitakt II doesn't have: **TSTRETCH**, a time-stretch
+sample machine, and **VA4**, a virtual analog synth modelled on the Analog Four.
 
 **Status: test builds only (1.0-tN), not released.** There is no patcher or download yet. Don't flash a build
 you made yourself unless you have proved recovery works on your unit (`docs/SAFETY.md`).
@@ -15,7 +15,7 @@ No Elektron firmware is in this repository. A build is made from your own copy o
 ### Sample machines
 
 Seven sample machines sit beside Elektron's FM machines on any of the 16 tracks: **ONESHOT, WERP, STRETCH, REPITCH,
-GRID, SLICE** (from De-Pattern's and kittito's work, reworked here) and **TSTRETCH** (new, below). They play from the
+GRID, SLICE** (from De-Pattern's and kittito's work, reworked here) and **TSTRETCH** (an addition, below). They play from the
 Digitone II's sample pools and the +Drive.
 
 ### Stereo samples
@@ -46,7 +46,7 @@ table of measured figures, so a new machine adds one row.
 
 ### TSTRETCH: time-stretch
 
-A sample machine that plays a sample at the pattern's tempo without changing its pitch. Page 1 is like STRETCH's
+An addition: the Digitakt II has no machine like it. A sample machine that plays a sample at the pattern's tempo without changing its pitch. Page 1 is like STRETCH's
 (TUNE, PLAY, SIZE, SAMP / STRT, LEN, BARS, LEV). Page 2 picks the **MODE** and its settings:
 
 | Mode | For | How it works |
@@ -75,9 +75,8 @@ A synth machine (type 18) of our own design, tuned against Analog Four recording
 - **Envelopes:** Analog Four-style filter envelope and ENV2, with timing fitted to the Analog Four's.
 - **LFOs:** Analog Four-style, two destinations each, plus the **tuning fork**: an LFO locked to an oscillator's
   pitch, so it can modulate at audio rate.
-- **Up to 4 voices a track.**
-- **Pages of its own**, and the knob you just turned shows its value for a second.
-- **Presets:** on a VA4 track, hold [SYN] and press [LEFT] / [RIGHT].
+- The knob you just turned shows its value for a second.
+- **Sounds:** load Analog Four patches converted with the patch converter (below), as Digitone II sound files.
 - Fixes for pops when a note starts or ends. Notes start one DSP block (0.67 ms) after their trig: a known, accepted
   trade-off.
 
@@ -101,6 +100,8 @@ A computer-side tool that turns Analog Four sounds into VA4 sounds you can load 
 - For now the tool also needs our `synth-model` package, which is not in this repository yet.
 
 ### Slice editor
+
+Fixes that make the inherited slice editor work like the Digitakt II's:
 
 - Recordings zoom all the way in, with no zoom or pan glide.
 - The view follows START, END and LOOP, and the position bar follows the knob.
