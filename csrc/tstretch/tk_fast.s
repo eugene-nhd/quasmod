@@ -275,6 +275,14 @@ tk_zero.:
     RFRAME;
     NOP;
 .tk_zero.end:
+.GLOBAL tk_clock.;
+tk_clock.:
+    R0 = EMUCLK;
+    I12=DM (M7,I6);
+    JUMP (M14,I12) (DB);
+    RFRAME;
+    NOP;
+.tk_clock.end:
 .GLOBAL tk_onset.;
 tk_onset.:
     I7=MODIFY (I7,-12)(NW);
