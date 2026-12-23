@@ -3312,19 +3312,7 @@ def main() -> int:
             gs += ["wait:4", "press:16", "wait:4", "press:17", "wait:4", "tap:20", "wait:10", "release:17",
                    "wait:4", "release:16", "wait:30", "png:cleared"]
             gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
-            # [SYN] held, [RIGHT] through every factory sound and round to the first, then [LEFT] to the last (rec.c
-            # va_preset_step): each one's 40 words, its AMP envelope
-            from dnfw.va import presets as FSp            # noqa: PLC0415
-            amp_at = {62: 81, 64: 83, 65: 84, 66: 85}    # AMP ATK DEC SUS REL: record -> slot
-            flt_at = {45: 71, 46: 72, 47: 73, 48: 74}    # 2026-12-15: FLTR's envelope ATK DEC SUS REL: record -> slot
-            psets = [*range(1, len(FSp.PRESETS)), 0, len(FSp.PRESETS) - 1]
-            gs += ["press:2", "wait:30"]
-            for n, k in enumerate(psets):
-                gs += [f"tap:{15 if n < len(psets) - 1 else 13}", "wait:10", f"png:s{k}"]   # 2026-12-19: RIGHT, LEFT
-                gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
-                gs += [f"mem:{snd0 + 20 + 2 * amp_at[r]:#x}:2" for r in FSp.AMP_RECORDS]
-                gs += [f"mem:{snd0 + 20 + 2 * flt_at[r]:#x}:2" for r in FSp.FLT_RECORDS]
-            gs += ["release:2", "wait:40", "png:after"]
+            # (SYN + LEFT / RIGHT through the VA's factory sounds: removed 2026-12-22, Eugene; VA4 loads converted A4 sounds)
             # MACHINE SEL opened on the VA (FUNC + SYN: it keeps SYN's release): its UP moves in its list (the snapshot's has
             # no VA: the cursor is on its last row), and DOWN on
             # the page again, SYN let go, loads nothing
@@ -3373,13 +3361,8 @@ def main() -> int:
                     shorts = [cstr(x) for x in short_p]
                     longs = [cstr(x) for x in long_p]
                     masks = [c["d0"] for c in r["direct_calls"] if int(str(c["fn"]), 0) == lay["wr_lfo_mask"]]
-                    each = len(FSg.CONTROLS) + len(FSp.AMP_RECORDS) + len(FSp.FLT_RECORDS)
                     after_ms = [int(m[k], 16) for k in keys[-len(FSg.CONTROLS):]]
-                    tail = [int(m[k], 16) for k in keys[-(each * len(psets) + 2 * len(FSg.CONTROLS)):-len(FSg.CONTROLS)]]
-                    cleared = tail[:len(FSg.CONTROLS)]
-                    sounds = [tail[len(FSg.CONTROLS) + each * n:][:each] for n in range(len(psets))]
-                    meant = [[FSp.words(k)[c] for c in FSg.CONTROLS] + [x << 8 for x in FSp.PRESETS[k][2]]
-                             + [x << 8 for x in FSp.fltr(k)] for k in psets]
+                    cleared = [int(m[k], 16) for k in keys[-2 * len(FSg.CONTROLS):-len(FSg.CONTROLS)]]
                     facts = {
                         "MACHINE SEL's commit to the VA: track 1 is the VA": types[0] == FSg.TYPE,
                         "its 40 controls at their DEFAULTS": words == want,
@@ -3403,8 +3386,7 @@ def main() -> int:
                         "... the unused records left out": all(x == 0 for x in masks[len(named):]),
                         "TRK + CLEAR: every control back at its machine's defaults, not stock's": cleared == want,
                         "MACHINE SEL on the VA: UP moves in its list, and no sound is loaded there or after it":
-                        after_ms == meant[-1][:len(FSg.CONTROLS)] and not (shots["ms0"] == shots["ms1"]).all(),
-                        "SYN + DOWN / UP: every factory sound, 40 controls and the AMP's envelope": sounds == meant,
+                        after_ms == cleared and not (shots["ms0"] == shots["ms1"]).all(),
                         "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees"),
                     }
                     good = all(facts.values())
