@@ -73,7 +73,7 @@ DIAG = False                                     # t60 (optimisation 1, after Eu
                                                  # readouts (t45 fork DG_*, t47 filter 2, t49-t57 pop PD_*/SM_*) are left
                                                  # out of the program; True puts them back (their words stay reserved)
 NOTE_LATE = 1                                    # t58: the blocks a note (and its note-off) starts after its trig:
-                                                 # the DN2 may mute the trig block after VA4 runs (docs/registry O-22)
+                                                 # the DN2 may mute the trig block after VA4 runs (docs/registry O-25)
 MAGIC = 0x5641_0007                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
 FLUSH = 28_500                                   # t60: 35,100 -> 28,500. Optimisation 1 (DIAG off): the pop readout's
@@ -1448,7 +1448,7 @@ def routes(p: Prog, L: Layout) -> None:
 # audio-rate ones (PIT PIT1 PIT2 LEV1 LEV2 FRQ F2FRQ) a sample after them (fork_gen): its NB values into this lane's noise
 # place (the noise is played after the oscillators), then each destination's numbers from them. A voice without the fork
 # reads one word and goes on (the cheap path).
-FK_T_AT, FK_B_AT, FK_END = 0x2080, 0x2180, 0x2480   # L2, from the VA's state: the block's fork words; the factors
+FK_T_AT, FK_B_AT, FK_END = 0x2048, 0x2100, 0x2400   # L2, from the VA's state (quasmod 1.0-t10: packed under TSTRETCH's data at +0x2400): the block's fork words; the factors
 FKT = ("m", "j", "wav", "mode", "spd", "sph", "fad", "da", "db", "ia", "ib", "y0", "y1", "y2", "y3", "y4", "y5", "y6",
        "ma", "mb", "c1", "c2", "l1", "l2", "lb1", "lb2", "frq", "f2q", "base", "sgn", "lim", "w0", "rat", "inc", "dinc",
        "sa", "sr", "ss", "d", "a0", "a1", "a2", "b0", "b1", "b2", "gone")
@@ -1477,7 +1477,7 @@ DG_FIELDS = ("m", "j", "ia", "ib", "da", "db", "spd", "wav", "mode", "fad", "pre
              # then filter 2's inputs and coefficients (scripts/va4_f2diag.py reads them)
              "sr", "sc", "2t", "2f", "2k", "2d", "2e", "2m", "2g", "2q")
 DG_N = 128
-DG_AT = 0x2480                                   # L2, from the VA's state (after FK_END)
+DG_AT = 0x2400                                   # L2, from the VA's state (after FK_END; DIAG only)
 DG_OLD = DG_AT + 4 * DG_N * len(DG_FIELDS)       # each field's last index
 DG_END = DG_OLD + 4 * len(DG_FIELDS)
 DG_NAN = 0x7FC00000
@@ -3793,7 +3793,11 @@ def layout() -> Layout:
     """where the build puts it (dnfw.waverider.dsp)"""
     from ..waverider import dsp
     end = dsp.VA_STATE_L2 + 16 * STRIDE
-    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= DG_AT and DG_END <= PD_AT and SM_END <= dsp.VA_STATE_BYTES and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
+    assert end + 0x48 <= dsp.VA_STATE_L2 + FK_T_AT and FK_END <= DG_AT and DG_END <= PD_AT and dsp.VA_SCRATCH_DM + SCRATCH_BYTES <= dsp.REGION[1]
+    assert FK_END <= dsp.VA_STATE_BYTES
+    # quasmod 1.0-t10: TSTRETCH's data follows the VA's state at +0x2400, so the readouts' words (DG_*, PD_*, SM_*) have
+    # no room there: a DIAG build needs its own home for them first (va4 only, never merged).
+    assert not DIAG or SM_END <= dsp.VA_STATE_BYTES, "DIAG's readout words (to +%#x) need a home: TSTRETCH's data is at +%#x" % (SM_END, dsp.VA_STATE_BYTES)
     return Layout(state=dsp.VA_STATE_L2, scratch=dsp.VA_SCRATCH_DM, cost=end, order_i=end + 0x40)
 
 

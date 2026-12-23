@@ -1167,7 +1167,7 @@ int smp_src_travel(int track, int kind, int code, int delta, int pushed)
         src_gesture = -1;
         int id = smp_ids[SMP_IDX(kind)][code - 1];
         if (id == SMP_PLAY_ID || ((kind == SMP_KIND0 || kind == SMP_STRETCH_KIND ||
-             kind == SMP_REPITCH_KIND) &&
+             kind == SMP_REPITCH_KIND || kind == SMP_TSTRETCH_KIND) &&
             (id == SMP_STRT_ID || id == SMP_LEN_ID || id == SMP_LOOP_ID)))
             return delta;
         if (delta >= -2 && delta <= 2)
@@ -1593,7 +1593,7 @@ int smp_fb_unused_scan(u32 used[4])
         for (u32 t = 0; t < 16; t++) {
             const u8 *snd = k + 52u + 1163u * t;
             u8 ty = snd[0xDE];
-            if (ty < 8 || ty > 13)
+            if (ty < 8 || ty > 14)              /* ep/stretch: 14 TSTRETCH */
                 continue;
             u32 s = snd[20 + 2 * SAMP_FSLOT];   /* 0 OFF, k: slot k - 1 */
             if (s >= 1 && s <= 128)
@@ -2602,6 +2602,15 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         ids[i] = smp_ids[SMP_IDX(kind)][i];
     smp_transpose_prepare(c);
     int slot = value(view, SMP_SAMP_ID, 0);
+    int no_samp = 0;                            /* a page without SAMP: its D is not the sample list's */
+    if (wave && kind == SMP_TSTRETCH_KIND) {    /* ep/stretch: TSTRETCH's page 2 is page 1 with HITS on A (Eugene
+                                                   2026-12-20: the waveform page's raised, unlabelled top row ran
+                                                   into the header; HITS had no label) */
+        for (int i = 0; i < 8; i++)
+            ids[i] = smp_tst2_ids[i];
+        wave = 0;
+        no_samp = 1;                            /* (2026-12-21, Eugene's unit: turning SENS on D opened the pool) */
+    }
     if (!wave) {                                /* page 1: the widgets and their labels */
         for (int i = 0; i < 8; i++) {
             cell_i = i;
@@ -2609,7 +2618,10 @@ void smp_page_draw(void *view, void *c, int kind, int wave)
         }
         cell_i = -1;
         st_tag(c, slot);
-        sample_list(view, slot, kind);
+        if (!no_samp)
+            sample_list(view, slot, kind);
+        else if (smp_lst_open)
+            smp_list_close();
         st_message(c);
         return;
     }

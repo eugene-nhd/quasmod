@@ -47,3 +47,6 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   stereo notes first fold to mono (a short fade), then the oldest released notes are cut, then the oldest held
   ones; a cut sample voice ramps to silence in 32 samples, a cut VA voice is ended cleanly. The Machinedrum and
   Monomachine guard code, its scripts, gate steps and tests are gone.
+- **2026-12-22** — 1.0-t10: TSTRETCH, a time-stretch sample machine (type 14) on heavylight industries' keyframe
+  engine and transient detector (AGPL-3.0, `csrc/tstretch/`): BEAT, TONE, TEXT and MLDY modes, two SYN pages; it
+  replaces SMEAR (ep/stretch e4e41657). The build regenerates TSTRETCH's hand-written DSP files.

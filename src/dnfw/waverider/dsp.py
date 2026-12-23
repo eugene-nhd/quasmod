@@ -243,10 +243,10 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # Machinedrum's old state (where FASCIA's voices 0..7 were); the block's scratch in L1, P-I's (they are out) and on to
 # REGION's end (ping.asm's zeros)
 VA_L2_LOAD = SMP_L2_LOAD + SMP_L2_SPAN         # 0x200d2000
-VA_L2_SPAN = 0xC000                            # 48 KB, to 0x200de000 (t49 va4: the pop readout took the program past 40 KB; the 80 KB room is free to 0x200e6000)
+VA_L2_SPAN = 0xA000                            # 40 KB, to TSTRETCH's code at 0x200dc000 (quasmod 1.0-t10; va4 t49-t59 had 48 KB for its readouts, now out: DIAG)
 VA_SW = 0xB80000 + (VA_L2_LOAD - 0x20000000) // 2
 VA_STATE_L2 = 0x20098400                       # 16 x 512 bytes, then the guard's cost words and the loop's index
-VA_STATE_BYTES = 0x7B28                        # t44 (va4): + the tuning fork's words and factors (dnfw.va.program FK_*); t45: + its diagnostic (DG_*); t47: + filter 2's (10 fields; to 0x2009e4f8, under MD_STATE_L2); t49: + the pop readout (PD_*; to 0x2009ff28)
+VA_STATE_BYTES = 0x2400                        # to TSTRETCH's data (0x2009a800): 16 slots, the guard's words, then (va4 t44) the tuning fork's words and factors (dnfw.va.program FK_*, packed at 1.0-t10). The readouts' words (DG_*, PD_*, SM_*, to +0x72e0) need another home: DIAG builds only
 VA_SCRATCH_DM = PI_SCRATCH_DM                  # 0x2e6400: the P-I machines' (out in quasmod) and on to REGION's end
 assert VA_L2_LOAD + VA_L2_SPAN <= 0x200E6000
 MFX2E_L2_LOAD = 0x200E6000                   # (quasmod step 4: the effects are out; kept as it was, not emitted)
@@ -272,6 +272,34 @@ PB0_SW = L1_SW + 3
 # the sine (dnfw.md.core.TABLE_LAYOUT["mnm"]), from what the ColdFire sends at power-on
 
 DDR_FLOOR = 0x80600000                       # nothing of ours below this in DDR
+
+# ep/stretch: TSTRETCH (type 14; csrc/tstretch, heavylight's keyframe engine, AGPL-3.0; notes/STRETCH.md): its object
+# (scripts/build_tstretch.py, selcc) in three pieces, where quasmod (1.0-t7: the sample machines' 64 KB, the VA)
+# leaves room, all in L2 proven on units: the code from TST_SW (entered from smp.asm by tst_entry) in the free
+# 48 KB after the VA's span (0x200dc000..0x200e8000, where PERC's span ran v0.59..0.648); the detector's code
+# (tkeo.c) in the Monomachine effects' former room (mfx2.asm's, 0x200a9400..0x200b0000; SMEAR's until 2026-12-20,
+# Eugene: dropped); the data (the mailbox, 16 engines' state and buffers, the bridge's save area and stack) after
+# the VA's slots, below the Machinedrum's former state. In DDR (the Machinedrum's former tables' area): 16 keyframe
+# rings (8 KB each), the slots' transient cuts, the detector
+TST_L2_LOAD = 0x200DC000
+TST_CODE_SPAN = 0xC000                       # 48 KB, to LP0's span (0x200e8000)
+TST_SW = 0xB80000 + (TST_L2_LOAD - 0x20000000) // 2          # 0xbee000
+TST_DETC_L2 = 0x200A9400
+TST_DETC_SPAN = 0x200B0000 - TST_DETC_L2     # 27 KB, to stereo.asm's room (0x200b0400)
+TST_DATA_L2 = 0x2009A800                     # after VA_STATE_L2's 0x2080 bytes
+TST_DATA_SPAN = 0x200A0000 - TST_DATA_L2     # 22 KB, to the Machinedrum voices' former state
+assert VA_L2_LOAD + VA_L2_SPAN <= TST_L2_LOAD and TST_L2_LOAD + TST_CODE_SPAN <= LP0_L2_LOAD
+assert VA_STATE_L2 + VA_STATE_BYTES <= TST_DATA_L2
+TST_DDR = 0x82040000
+TST_RINGS_DDR = TST_DDR                      # 16 x 2048 words
+TST_CUTS_DDR = TST_DDR + 0x20000             # 128 slots x 272 B
+TST_DET_DDR = TST_DDR + 0x30000              # tk_state (8.3 KB)
+TST_DETEV_DDR = TST_DDR + 0x34000            # 2048 events x 12 B
+TST_DETSCR_DDR = TST_DDR + 0x3A000           # 2048 words
+TST_CVAL_DDR = TST_DDR + 0x3C000             # 128 slots x 272 B: the cuts' heights (2026-12-20, MODE's SENS)
+TST_TCUT_DDR = TST_DDR + 0x45000             # 16 tracks x 1 KB: each track's cuts in use (BEAT)
+TST_WS_DDR = TST_DDR + 0x49000               # 16 tracks x 1 KB: MLDY's WSOLA state (wsol.h ws_state)
+TST_DDR_END = TST_DDR + 0x4D000
 IDLE_DM = 0x2DEA00                           # idle_load.asm
 IDLE_SW = IDLE_DM // 2                       # 0x16f500
 IDLE_STATE_DM = 0x2DE100                     # its save area and counters (state block tail)
@@ -597,6 +625,13 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         if span - len(code) < 64:
             raise DspError(f"{name}.asm ({len(code)} bytes) leaves fewer than 64 bytes of its L2 span")
         out.append((what, at, code + bytes(span - len(code))))
+    tst = tst_object()                           # ep/stretch: TSTRETCH's code and data
+    out.append(("TSTRETCH's code (csrc/tstretch, selcc; ep/stretch)", TST_L2_LOAD,
+                tst["code"] + bytes(TST_CODE_SPAN - len(tst["code"]))))
+    out.append(("TSTRETCH's detector code (tkeo.c; ep/stretch)", TST_DETC_L2,
+                tst["det_code"] + bytes(TST_DETC_SPAN - len(tst["det_code"]))))
+    out.append(("TSTRETCH's data (the mailbox, the engines; ep/stretch)", TST_DATA_L2,
+                tst["data"] + bytes(TST_DATA_SPAN - len(tst["data"]))))
     out.append(("the VA synth's 16 slots, in L2 (zeros; ep/va)", VA_STATE_L2, bytes(VA_STATE_BYTES)))
     # v0.32: the voices' working state (zeros)
     # quasmod 1.0: no Machinedrum voices or DPRO tables; the scratch keeps the voice order the sample machines read
@@ -613,6 +648,19 @@ def l2_spans() -> list[tuple[str, int, bytes]]:
         out.append(("stereo.asm (the R pass), in L2", ST.CODE_L2, code + bytes(room - len(code))))
         out.append(("the R pass's channel histories and blocks, in L2 (zeros)", ST.DATA_L2, bytes(ST.DATA_BYTES)))
     return out
+
+
+def tst_object() -> dict:
+    """ep/stretch: TSTRETCH's object (csrc/tstretch/tst.json, scripts/build_tstretch.py): code (memory order), data,
+    symbols (name -> address)"""
+    spec = json.loads((pathlib.Path(__file__).resolve().parents[3] / "csrc" / "tstretch" / "tst.json").read_text())
+    if (int(spec["code_sw"], 16) != TST_SW or int(spec["data_load"], 16) != TST_DATA_L2
+            or int(spec.get("det_load", "0"), 16) != TST_DETC_L2):
+        raise DspError("csrc/tstretch/tst.json was built for other addresses: run scripts/build_tstretch.py")
+    return {"code": sharc_object.load_bytes(bytes.fromhex(spec["object_parcels_be"])),
+            "data": bytes.fromhex(spec["data"]),
+            "det_code": sharc_object.load_bytes(bytes.fromhex(spec["det_parcels_be"])),
+            "symbols": {k: int(v, 16) for k, v in spec["symbols"].items()}}
 
 
 def stereo_object() -> bytes:
@@ -697,6 +745,7 @@ def runtime_ddr() -> list[tuple[str, int, int]]:
     return [                                    # quasmod 1.0: no effects' rooms, no Machinedrum lines
         ("the sample pool (its directory, the samples of bank A, the recordings, the slice and table areas)",
          SMP_POOL_DDR, SMP_POOL_DDR + _SM.POOL_BYTES),
+        ("TSTRETCH's keyframe rings, transient cuts and detector (ep/stretch)", TST_DDR, TST_DDR_END),
     ]
 
 

@@ -119,6 +119,14 @@ here either: the Digitone II signing key is recomputed at run time from
 material inside the image you supply, and accepted only when it reproduces that
 image's own digest.
 
+## keyframer-lab (TSTRETCH's engine)
+
+<https://github.com/heavylight-industries/keyframer-lab> (commit aec959c6) — heavylight industries. GNU AGPL-3.0,
+the same licence as this project. Its keyframe time-stretch engine (`kf/kf.c`, `kf/kf.h`) and transient detector
+(`tkeo.c`, `tkeo.h`) are the TSTRETCH machine's sound: `csrc/tstretch/`, made from heavylight's files by
+`scripts/tst_mkpatch.py` (two changes: a stereo frame's mid, both channels out), with hand-written SHARC loops
+(`scripts/gen_tst_asm.py`) checked bit for bit against heavylight's C.
+
 **DNX**, the sibling project this one depends on for Digitone data formats,
 shares no code with it. It is referenced, not incorporated.
 

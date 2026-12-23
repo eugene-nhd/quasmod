@@ -95,4 +95,4 @@ memory limits. Keep release and hardware evidence separate. See
 Eugene accepted a 0.67 ms note-start delay on VA4 tracks as the fix for the note-start pops: a note starts one DSP
 block after its trig, the trig block fading the old sound to 0, so the DN2's own trigger fade or mute of that block
 takes nothing audible. A note after a sounding voice rises over 4 blocks. Document it and look further into the DN2's
-mute later (O-24).
+mute later (O-25).

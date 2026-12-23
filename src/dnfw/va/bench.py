@@ -143,7 +143,7 @@ def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bo
     OFF: the blocks with a note off (none: a note is held until the next one ends it). EXACT: the prototype's own saw
     curve (the exponential) instead of the program's q + b q (1 - q). Drift's numbers are 0. AMP (2026-12-21): the A4's
 envelope on the AMP page's values (open by default: PV.AMP0). LATE (t58): the blocks the program's sound comes after
-the prototype's (a note and its note-off start a block after their trig: the DN2's trigger mute, docs/registry O-22)"""
+the prototype's (a note and its note-off start a block after their trig: the DN2's trigger mute, docs/registry O-25)"""
     from ..va4.proto import dsp as VD, osc as VO, voice as VV
     import numpy as np
     tol = tolerances(t)
