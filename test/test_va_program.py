@@ -53,8 +53,18 @@ def panel(**knobs):
     return {**VM.DEFAULTS, "DRFT": 0, **{c: VM.CHOICES[c].index(x) if isinstance(x, str) else x for c, x in knobs.items()}}
 
 
-def apart(a, r):
-    a, r = np.array(a)[START:], r[START:]
+RETRIG = 5                                       # t58/t59: blocks from a later trig the program's own (the old sound faded
+                                                 # in the trig block, a sounding voice's rise held over 4), its own tests
+
+
+def apart(a, r, notes=(), start=START):
+    """the program's samples against the prototype's, in dB, from START; NOTES' later trigs' RETRIG blocks left out"""
+    keep = np.ones(len(r), bool)
+    for b in notes:
+        if b:
+            keep[b * P.BLOCK:(b + RETRIG) * P.BLOCK] = False
+    keep[:start] = False
+    a, r = np.array(a)[keep], np.asarray(r)[keep]
     return 10 * np.log10(np.mean((a - r) ** 2) / np.mean(r ** 2))
 
 
@@ -63,7 +73,7 @@ def test_the_program_sounds_as_the_prototype(name):
     knobs, notes, most = CASES[name]
     v = panel(**knobs)
     a, _steps = B.play(lambda b: v, notes, 50)
-    assert apart(a, B.prototype(lambda b: v, notes, 50, exact=False)) < most and max(map(abs, a)) < 2.0
+    assert apart(a, B.prototype(lambda b: v, notes, 50, exact=False), notes) < most and max(map(abs, a)) < 2.0
 
 
 @pytest.mark.parametrize("k", range(len(PS.PRESETS)), ids=PS.NAMES)
@@ -72,7 +82,7 @@ def test_each_factory_sound_is_the_prototypes(k):
     notes = {0: 43, 25: 48}
     fl = dict(zip(("ATK", "DEC", "SUS", "REL"), PS.fltr(k)))
     a, steps = B.play(lambda b: v, notes, 50, fl=fl)
-    db = apart(a, B.prototype(lambda b: v, notes, 50, exact=False, fl=fl))
+    db = apart(a, B.prototype(lambda b: v, notes, 50, exact=False, fl=fl), notes)
     top = 3.0 if k >= len(PS.PRESETS) - len(PS.A4) else 2.0     # an A4 port: its own levels, under the clip (3.0)
     assert db < (-30 if PS.NAMES[k] == "SELF OSC" else -45) and 0.02 < max(map(abs, a)) < top and steps < P.FLOOR
     assert all(VM.value(c, w) == x for (c, w), x in zip(PS.words(k).items(), PS.panel(k).values()))
@@ -90,8 +100,8 @@ def test_velocity_sets_each_notes_level_at_its_trig():
     got, _ = B.play(lambda b: v, notes, 40, vel=vel)
     k = P.f32(1.0 / 127.0)
     for i, (g, f) in enumerate(zip(got, full)):
-        if i >= P.BLOCK and not 20 * P.BLOCK <= i < 22 * P.BLOCK:    # (t48: the trig's block ramps from 64 to 100;
-            # t53: a sounding voice's rise held to GAIN_RISE a block, 0.50 -> 0.79 takes two)
+        if i >= 2 * P.BLOCK and not 20 * P.BLOCK <= i < (20 + RETRIG) * P.BLOCK:  # (t58: the note a block after its
+            # trig; the second's trig block fades the first to 0, then its rise is held to GAIN_RISE a block)
             assert g == P.f32(f * P.f32((64 if i < 20 * P.BLOCK else 100) * k))
 
 
@@ -102,10 +112,10 @@ def test_a_retrig_at_another_velocity_does_not_jump_the_gain():
     amp = dict(ATK=0, DEC=64, SUS=127, REL=64)
     for v0, v1 in ((127, 40), (40, 127), (64, 127)):
         d, end = B.Dsp(), None
-        for b in range(42):
-            d.block(0, w, 48.0, b in (0, 40), False, {0: v0, 40: v1}.get(b, 0), None, None, None, amp)
+        for b in range(43):                      # (the velocity word held from its trig, as the unit's table is)
+            d.block(0, w, 48.0, b in (0, 40), False, v0 if b < 40 else v1, None, None, None, amp)
             ag, agd = d.state(0, "ag"), d.state(0, "agd")
-            if b == 40:
+            if b == 40 + P.NOTE_LATE:            # (t58: the note a block after its trig, which faded the old one to 0)
                 assert ag == pytest.approx(end, rel=1e-6)
                 assert ag + P.BLOCK * agd == pytest.approx(min(v1 / 127, end + P.GAIN_RISE), rel=1e-5)   # t53
             end = ag + P.BLOCK * agd
@@ -119,8 +129,10 @@ def _env_run(fl, x, blocks, trigs=(0,), offs=(), word="ev", knobs=None):
     f = {**B.FL0, **fl}
     w = B.words(**(knobs or {}))
     got, want = [], []
-    for b in range(blocks):
-        d.block(0, w, 48.0, b in trigs, b in offs, fl=fl, x=x)
+    for b in range(-P.NOTE_LATE, blocks):        # (t58: the program's note a block after its trig; b the note's blocks)
+        d.block(0, w, 48.0, b + P.NOTE_LATE in trigs, b + P.NOTE_LATE in offs, fl=fl, x=x)
+        if b < 0:
+            continue
         got.append(d.state(0, word))
         if word == "ev":
             if b in trigs:
@@ -211,7 +223,7 @@ def test_va4s_envelopes_routes_and_vibrato_sound_as_the_prototype(name):
     notes = {0: 48, 200: 43}
     a, steps = B.play(lambda b: v, notes, 260, off={150}, fl=fl, x=x)
     r = B.prototype(lambda b: v, notes, 260, exact=False, off={150}, fl=fl, x=x)
-    assert apart(a, r) < -45 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
+    assert apart(a, r, notes) < -45 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
 
 
 # ---- 2026-12-21: VA4's AMP envelope (ours, the A4's: proto.env.A4Env with AMP_FLOOR; stock's amp left open) -----------
@@ -221,8 +233,11 @@ def _amp_run(amp, shp, blocks, trigs=(0,), offs=()):
     a = {**B.PV.AMP0, **amp}
     w = B.words()
     got, want, outs = [], [], []
-    for b in range(blocks):
-        outs.append(d.block(0, w, 48.0, b in trigs, b in offs, x={"AMP SHP": shp}, amp=amp))
+    for b in range(-P.NOTE_LATE, blocks):        # (t58: as _env_run)
+        o = d.block(0, w, 48.0, b + P.NOTE_LATE in trigs, b + P.NOTE_LATE in offs, x={"AMP SHP": shp}, amp=amp)
+        if b < 0:
+            continue
+        outs.append(o)
         got.append(d.state(0, "av"))
         if b in trigs:
             m.trig(shp)
@@ -287,7 +302,7 @@ def test_amp_sounds_as_the_prototype(name):
     x = {"AMP SHP": shp}
     a, steps = B.play(lambda b: v, notes, 300, off={150}, x=x, amp=amp)
     r = B.prototype(lambda b: v, notes, 300, exact=False, off={150}, x=x, amp=amp)
-    assert apart(a, r) < -45 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
+    assert apart(a, r, notes) < -45 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
 
 
 def test_a_voice_does_not_rest_while_amp_rises_and_rests_once_it_has_closed():
@@ -344,6 +359,7 @@ def test_a_retrig_on_a_sounding_voice_rises_at_most_gain_rise_a_block():
     amp = dict(ATK=0, DEC=64, SUS=0, REL=64)
     fresh = B.Dsp()
     fresh.block(0, w, 48.0, True, amp=amp)
+    fresh.block(0, w, 48.0, False, amp=amp)     # (t58: the note's first block, a block after its trig)
     assert fresh.state(0, "ge") == pytest.approx(fresh.state(0, "av"), rel=1e-6) and fresh.state(0, "av") > 0.9
     d = B.Dsp()
     b = 0
@@ -371,14 +387,14 @@ def test_a_voice_rests_as_soon_as_amp_has_ended():
     for b in range(400):
         out = d.block(0, w, 48.0, b == 0, b == 20, amp=amp)
         played.append((d.steps, d.state(0, "av"), max(map(abs, out))))
-    end = next(b for b, (_, av, _) in enumerate(played) if av == 0.0)
+    end = next(b for b, (_, av, _) in enumerate(played) if av == 0.0 and b >= P.NOTE_LATE)   # (t58: the note's)
     assert end > 20 and all(pk > 0 for _, _, pk in played[1:20])
     assert all(st < 2000 and pk == 0.0 for st, _, pk in played[end + 1:])          # resting: ~1,100 steps
-    assert all(st > 5000 for st, _, _ in played[:end])
+    assert all(st > 5000 for st, _, _ in played[P.NOTE_LATE:end])          # (t58: from the note's first block)
     slow = B.Dsp()                                                                # a slow attack starting at 0
     for b in range(5):
         slow.block(0, w, 48.0, b == 0, amp=dict(ATK=100, DEC=64, SUS=127, REL=8), x={"AMP SHP": 1})
-        assert slow.steps > 5000
+        assert slow.steps > 5000 or b < P.NOTE_LATE
 
 
 F2_CASES = [(t, fr, rs) for t in range(7) for fr, rs in ((40, 20), (85, 100))]
@@ -393,8 +409,7 @@ def test_filter2_each_type_sounds_as_the_prototype(typ, freq, reso):
     fl = dict(ATK=8, DEC=20, SUS=40, REL=20)
     a, _ = B.play(lambda b: v, notes, 80, fl=fl, f2=f2)
     r = B.prototype(lambda b: v, notes, 80, exact=False, fl=fl, f2=f2)
-    a, r = np.array(a)[1200:], r[1200:]
-    assert 10 * np.log10(np.mean((a - r) ** 2) / np.mean(r ** 2)) < -45
+    assert apart(a, r, notes, start=1200) < -45
 
 
 def _resp(c, f):
@@ -441,6 +456,8 @@ def test_vibrato_moves_both_oscillators_by_its_depth_at_its_rate():
     c1, c2 = [], []
     for b in range(400):
         d.block(0, w, 48.0, b == 0, x=x)
+        if b < P.NOTE_LATE:                      # (t58: the note's blocks)
+            continue
         c1.append(1200 * np.log2(d.state(0, "dt1") * P.FS / (440 * 2 ** (-21 / 12))))
         c2.append(1200 * np.log2(d.state(0, "dt2") * P.FS / (440 * 2 ** (-14 / 12))))
     c1, c2 = np.array(c1), np.array(c2)
@@ -499,7 +516,7 @@ def test_a_note_let_go_is_not_one_to_slide_from():
     tied, _ = B.play(lambda b: v, {0: 36, 20: 60}, 30)
     loose, _ = B.play(lambda b: v, {0: 36, 20: 60}, 30, off={10})
     r = B.prototype(lambda b: v, {0: 36, 20: 60}, 30, exact=False, off={10})
-    assert apart(loose, r) < -38 and apart(tied, r) > -10
+    assert apart(loose, r, {20: 0}) < -38 and apart(tied, r, {20: 0}) > -10
 
 
 def test_the_silent_waves_are_silent_but_for_the_ladders_noise():
@@ -514,7 +531,8 @@ def test_drift_moves_the_pitch_by_cents():
     at = []
     for b in range(200):
         d.block(0, w, 60, b == 0)
-        at.append(d.state(0, "dt1") * P.FS)
+        if b >= P.NOTE_LATE:                     # (t58: the note's blocks)
+            at.append(d.state(0, "dt1") * P.FS)
     cents = 1200 * np.log2(np.array(at) / (440 * 2 ** (-9 / 12)))
     assert 0.5 < np.ptp(cents) < 60 and abs(cents).max() < 60
 
@@ -535,8 +553,10 @@ def test_the_packed_loops_are_their_bodies_and_a_wrong_one_is_refused():
     good = P.kernels()                           # (each is held to its body as it loads)
     # 2026-12-14: the solved ladder (Eugene's B), 94 instructions before; its drive in a pass of its own.
     # 2026-12-15: tuned 7's feedback highpass and its saturation, the output's clip
-    assert good["ladder"]["length"] < 190 and good["ladder_dr"]["length"] < 190 and good["drive"]["length"] < 30
-    assert good["halfband"]["length"] < 36
+    # t60 (optimisation 3): held to their cycles (instructions + stalls, the chip's cost), not instructions alone
+    cyc = {n: q["length"] + q["stalls"] for n, q in good.items()}
+    assert cyc["ladder"] < 260 and cyc["ladder_dr"] < 260 and cyc["ladder_fm"] < 260 and cyc["ladder_dr_fm"] < 260
+    assert good["drive"]["length"] < 30 and cyc["halfband"] < 45 and cyc["mix_am"] < 55
     for name, f in P.BODIES.items():
         bad = copy.deepcopy(good[name])
         comp = next(c for c, _m in bad["code"] if len(c) == 1 and len(c[0][2]) == 2 and len(set(c[0][2])) == 2)
@@ -588,7 +608,7 @@ def test_the_tuning_fork_sounds_as_the_prototype(name):
     notes, f2 = {0: 48, 30: 55}, {"TYPE": 0, "FREQ": 80, "RESO": 40}
     a, steps = B.play(lambda b: v, notes, 50, fork=fk, f2=f2)
     r = B.prototype(lambda b: v, notes, 50, exact=False, fork=fk, f2=f2)
-    assert apart(a, r) < -35 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
+    assert apart(a, r, notes) < -35 and max(map(abs, a)) < 2.0 and steps < P.FLOOR
 
 
 def test_no_fork_is_the_program_as_before_bit_for_bit():

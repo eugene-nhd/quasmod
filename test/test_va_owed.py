@@ -54,20 +54,23 @@ def test_a_note_left_out_on_its_block_starts_on_the_next():
     assert d.mem.get(G.OWED) == 1 << (16 + T)
     assert d.mem.get(G.OWED_KEYS + 4 * T) == VM.TYPE
     _play(d)
+    assert d.mem.get(G.OWED) == 0                  # taken
+    _play(d)                                       # (t58: a note starts a block after its trig)
     assert d.state(T, "gate", raw=True) != 0       # the owed note was struck
-    assert d.mem.get(G.OWED) == 0
 
 
 def test_a_note_off_left_out_on_its_block_ends_the_note_on_the_next():
     d = B.Dsp()
     d.block(T, B.words(), 48.0, trig=True)
+    d.block(T, B.words(), 48.0, trig=False)        # (t58: a note and its note-off start a block after their trig)
     assert d.state(T, "gate", raw=True) != 0
     _skip(d, trig=False, off=True)
     assert d.mem.get(d.L.offs) == 1 << T
     assert d.mem.get(G.OWED) == 0                  # no note owed: only its end
     _play(d)
-    assert d.state(T, "gate", raw=True) == 0
     assert d.mem.get(d.L.offs) == 0                # taken
+    _play(d)
+    assert d.state(T, "gate", raw=True) == 0
 
 
 def test_an_owed_note_off_is_dropped_by_a_new_note():
@@ -99,7 +102,8 @@ def test_an_owed_note_on_a_voice_stolen_while_it_waited_clears_its_rest():
     _skip(d, trig=True, off=False)
     for off in (PP.RESTS_OFF, PP.STRIKES_OFF):
         d.mem.put(PP.MNM_SCRATCH + off + 4 * T, PP.MNM_QUIET_BLOCKS if off == PP.RESTS_OFF else PP.STEAL_STRIKES)
-    _play(d)
+    _play(d)                                       # the owed note's trig block
+    _play(d)                                       # (t58: the note starts a block after its trig, and clears the rest)
     assert d.state(T, "gate", raw=True) != 0
     assert d.mem.get(PP.MNM_SCRATCH + PP.RESTS_OFF + 4 * T) == 0
     assert d.mem.get(PP.MNM_SCRATCH + PP.STRIKES_OFF + 4 * T) == 0

@@ -1,5 +1,7 @@
 """VA4 t47: read filter 2's diagnostic from the unit (dnfw.va.program DG_FIELDS "sr".."2q"), over USB MIDI, read-only.
 
+    Needs a build with dnfw.va.program.DIAG = True: the readouts are left out of the program since t60.
+
     python3 scripts/va4_f2diag.py            hold a note on a VA4 sound, then run this
 
 Every VA4 voice's block writes what filter 2 read and computed (the last voice's shown): the stock filter number stock set

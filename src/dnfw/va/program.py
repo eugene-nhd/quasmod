@@ -69,9 +69,18 @@ VEL_OFFSET = 52                                  # header word 52 + 2t: the trig
 # 2026-12-15, Eugene: "let's figure out velocity". Each note's level is velocity / 127, latched at its trig and applied
 # to its 32 samples on the way to the track (w0ts's rule for their machines: VEL 100 is 2.1 dB under 127). A word of
 # 0 (no velocity sent) plays at full level.
+DIAG = False                                     # t60 (optimisation 1, after Eugene's "no pops" on t59): the unit
+                                                 # readouts (t45 fork DG_*, t47 filter 2, t49-t57 pop PD_*/SM_*) are left
+                                                 # out of the program; True puts them back (their words stay reserved)
+NOTE_LATE = 1                                    # t58: the blocks a note (and its note-off) starts after its trig:
+                                                 # the DN2 may mute the trig block after VA4 runs (docs/registry O-22)
 MAGIC = 0x5641_0007                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLUSH = 35_100                                   # t49 (the pop readout's 6 blocks, one voice: finish +1,620
+FLUSH = 28_500                                   # t60: 35,100 -> 28,500. Optimisation 1 (DIAG off): the pop readout's
+                                                 # 2,100 (t49's raise) out. Optimisation 3, the stall-aware packing, kernels.json): the worst pass
+                                                 # with stalls 32,512 -> 26,336 cycles (mix_am + ladder_dr_fm + drive + filter2_fm
+                                                 # x 64, halfband x 32); lowered by the smaller 4,600 the fork found, 35,100 -> 30,500.
+                                                 # t49 (the pop readout's 6 blocks, one voice: finish +1,620
                                                  # instructions x 1.25, out/va4/pdcost.py): 33,000 -> 35,100. t44 (Eugene 2026-12-21: raise the VA's reserve for the fork): 30,000 ->
                                                  # 33,000: the fork's pair pass +1,362 instructions a lane (out/va4/fork_cost.py,
                                                  # 18,533 -> 19,895), +~1,100 stalls (kernels.json: ladder_dr_fm +4, filter2_fm
@@ -82,7 +91,7 @@ FLUSH = 35_100                                   # t49 (the pop readout's 6 bloc
                                                  # 2026-12-15, tuned 7 (feedback highpass and saturation, the clip):
                                                  # 16,928 at worst (mix_am, ladder_dr, drive, halfband) by instructions,
                                                  # 28,288 with the chip's stalls (B's: 15,072 / 25,152)
-FLOOR = 60_500                                   # (t49: (13,239 + 35,100) x 1.25) a voice's own part (9,100 measured with everything on) and the flush
+FLOOR = 52_200                                   # (t60: (13,239 + 28,500) x 1.25; t49: (13,239 + 35,100) x 1.25) a voice's own part (9,100 measured with everything on) and the flush
                                                  # it may bring, a quarter over: the tests' bound on a voice's steps
                                                  # (t44: (12,291 + 33,000) x 1.25; was 49,000; t47: (13,020 + 33,000) x 1.25)
 # 2026-12-19 (vap8: the eighth heavy voice left out): the guard expected max(1.5 x its last block, FLOOR) of a voice, 49,000
@@ -93,7 +102,8 @@ FLOOR = 60_500                                   # (t49: (13,239 + 35,100) x 1.2
 # 100s: 15,400 (was 11,400 on 8,933). No fork: 8,993.
 # t47: + filter 2's diagnostic and the cached filter number's write: worst 13,020 (out/va4/cost47.py), no fork 9,554 ->
 # 16,300 (Eugene's standing approval to raise the VA's reserve, x 1.25 kept)
-OWN_FLOOR = 16_600                               # t49: + the pop readout's 219 instructions x 1.25
+OWN_FLOOR = 16_300                               # t60: the pop readout out (DIAG off), back to t47's. t49: + the pop
+                                                 # readout's 219 instructions x 1.25 (16,600)
 
 HIST = 46                                        # 96 kHz samples the halfband looks back
 # the prototype's halfband (vasynth.dsp.HB_TAPS): taps 0, 2 .. 22 (and their mirror), then the centre, 23
@@ -1977,14 +1987,14 @@ def _fork_on(p: Prog, L: Layout) -> None:
             p.sti(0, 1, 5)
         p.iconst(12, len(MODS))
         p.if_(8, "LT", 12, lambda: p.ifz(8, "GE", block), kind="i")
-    # t45: the diagnostic (DG_FIELDS): what was decoded, depths and audio-rate sums (x 32, 64 the middle)
-    for f in ("m", "j", "ia", "ib", "da", "db", "spd", "wav", "mode", "fad"):
-        fkld(p, 8, f)
-        dg_put(p, f, 8)
-    dg_count(p, "pre")
-    for f in ("ma", "mb", "frq", "f2q", "c1"):
-        fkld(p, 4, f)
-        dg_float(p, f, 4, 32.0, 64.0)
+    if DIAG:                                     # t45: the diagnostic (DG_FIELDS): what was decoded, depths and
+        for f in ("m", "j", "ia", "ib", "da", "db", "spd", "wav", "mode", "fad"):    # audio-rate sums (x 32, 64 the middle)
+            fkld(p, 8, f)
+            dg_put(p, f, 8)
+        dg_count(p, "pre")
+        for f in ("ma", "mb", "frq", "f2q", "c1"):
+            fkld(p, 4, f)
+            dg_float(p, f, 4, 32.0, 64.0)
 
 
 def fk_draw(p: Prog) -> None:
@@ -2215,13 +2225,14 @@ def _fork_gen(p: Prog, L: Layout) -> None:
         fkst(p, n, 0)
     fk_run(p, L)
     # t45: the diagnostic: the generator ran; its first value (x 32, 64 the middle); its increment (x 4096)
-    dg_count(p, "gen")
-    lane_at(p, 12, L.nz)
-    p.seti(1, 12)
-    p.ldi(4, 0, 1)
-    dg_float(p, "y", 4, 32.0, 64.0)
-    fkld(p, 4, "inc")
-    dg_float(p, "inc", 4, 4096.0, 0.0)
+    if DIAG:
+        dg_count(p, "gen")
+        lane_at(p, 12, L.nz)
+        p.seti(1, 12)
+        p.ldi(4, 0, 1)
+        dg_float(p, "y", 4, 32.0, 64.0)
+        fkld(p, 4, "inc")
+        dg_float(p, "inc", 4, 4096.0, 0.0)
 
     def lane_bit(flag):                          # flags |= FLAG << the lane
         ld(p, 8, "n")
@@ -2286,9 +2297,10 @@ def _fork_gen(p: Prog, L: Layout) -> None:
         fkld(p, 4, "c1")
         p.if_(4, "NE", 12, osc1)
     p.ifz(8, "EQ", pitch1)
-    ld(p, 8, "flags")                            # t45: the diagnostic: the pair pass's fork bits (flags >> 2)
-    p.lsh(8, 8, -2)
-    dg_put(p, "flags", 8)
+    if DIAG:
+        ld(p, 8, "flags")                        # t45: the diagnostic: the pair pass's fork bits (flags >> 2)
+        p.lsh(8, 8, -2)
+        dg_put(p, "flags", 8)
 
 
 def fork_osc(p: Prog, L: Layout, after: bool) -> None:
@@ -2439,16 +2451,17 @@ def filter2_controls(p: Prog) -> None:
     st(p, "ex", 0)
     # t47: filter 2's diagnostic (DG_FIELDS "2t".."2q"): type, FREQ, TRK, DEP as read; ENVF x 100; the F2FRQ route x 32
     # (64 = 0); g x 2000 (fc = atan(g) x RATE / pi); k x 32
-    ld(p, 8, "ft")
-    dg_put(p, "2t", 8)
-    for f, slot, whole in (("2f", F2_FREQ, False), ("2k", F2_TRK, True), ("2d", F2_DEP, False)):
-        fltr(p, 4, slot, whole=whole)
-        dg_float(p, f, 4, 1.0, 0.0)
-    for f, w, sc, off in (("2e", "ev", 100.0, 0.0), ("2m", f"mod{MOD_OF['F2FRQ']}", 32.0, 64.0), ("2g", "ey", 2000.0, 0.0),
-                          ("2q", "ex", 32.0, 0.0)):
-        ld(p, 4, w)
-        dg_float(p, f, 4, sc, off)
-    ld(p, 0, "ex")                               # (k again)
+    if DIAG:
+        ld(p, 8, "ft")
+        dg_put(p, "2t", 8)
+        for f, slot, whole in (("2f", F2_FREQ, False), ("2k", F2_TRK, True), ("2d", F2_DEP, False)):
+            fltr(p, 4, slot, whole=whole)
+            dg_float(p, f, 4, 1.0, 0.0)
+        for f, w, sc, off in (("2e", "ev", 100.0, 0.0), ("2m", f"mod{MOD_OF['F2FRQ']}", 32.0, 64.0),
+                              ("2g", "ey", 2000.0, 0.0), ("2q", "ex", 32.0, 0.0)):
+            ld(p, 4, w)
+            dg_float(p, f, 4, sc, off)
+        ld(p, 0, "ex")                           # (k again)
     # t44: g ramped from the last block's (qg), k, and fsel 0 for filter2_fm (every voice: a lane's words stay finite)
     stp(p, "fk", 0)
     ld(p, 0, "sbase")
@@ -3371,7 +3384,8 @@ def prep(p: Prog, L: Layout) -> None:
     p.st(L.scratch + 4 * W["sbase"], 12)
     PP.t146(p, 10, 9)
     p.st(L.scratch + 4 * W["k146"], 10)
-    stock_filter_diag(p, L)
+    if DIAG:
+        stock_filter_diag(p, L)
     stock_filter_off(p)
     p.iconst(1, 1)
     PP._shift_by(p, 1, 9)
@@ -3455,7 +3469,8 @@ def prep(p: Prog, L: Layout) -> None:
         p.sti(SW["gate"], 1, 0)
         settle(p)
         zero_out(p)
-        rg_rest(p)                               # t52: the pop readout
+        if DIAG:
+            rg_rest(p)                           # t52: the pop readout
     p.ifz(2, "NE", rest, lambda: _play(p, L))
 
 
@@ -3631,7 +3646,8 @@ def _play(p: Prog, L: Layout) -> None:
     p.ifz(0, "NE", lambda: note_on(p), lambda: p.ifz(2, "NE", let_go))
     envelopes(p)
     amp_gain(p)
-    rg_play(p)                                   # t49/t52: the pop readout
+    if DIAG:
+        rg_play(p)                               # t49/t52: the pop readout
     routes(p, L)
     fork_pre(p, L)                               # t44: the tuning fork's block-rate routes (before any knob is read)
     knob(p, 4, "DRFT")                           # (ENV2 may move it)
@@ -3747,7 +3763,8 @@ def finish(p: Prog, L: Layout, lane: int) -> None:
         zero_out(p)
     p.iconst(12, 0x49800000)
     p.if_(2, "GE", 12, again, kind="i")
-    rg_finish(p, L, lane)                        # t52: the pop readout
+    if DIAG:
+        rg_finish(p, L, lane)                    # t52: the pop readout
 
 
 def flush(p: Prog, L: Layout) -> None:

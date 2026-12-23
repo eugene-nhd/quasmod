@@ -1,5 +1,7 @@
 """VA4 t57: read the pop readout from the unit (dnfw.va.program PD_* / SM_*), over USB MIDI, read-only.
 
+    Needs a build with dnfw.va.program.DIAG = True: the readouts are left out of the program since t60.
+
     python3 scripts/va4_popdiag.py            run it, play a note; stop at the first pop
     python3 scripts/va4_popdiag.py --now      read the latest capture already there
 

@@ -1,5 +1,7 @@
 """VA4 t45: read the tuning fork's diagnostic from the unit (dnfw.va.program DG_*), over USB MIDI, read-only.
 
+    Needs a build with dnfw.va.program.DIAG = True: the readouts are left out of the program since t60.
+
     python scripts/va4_forkdiag.py            hold a note on a VA4 sound with FORK on, then run this
 
 While a VA4 voice's fork is on, the DSP program writes what it decoded and did into L2 (each field a run of 128 words,

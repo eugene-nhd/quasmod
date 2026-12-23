@@ -14,6 +14,13 @@ sys.path.insert(0, str(HERE / "tools"))
 pytest.importorskip("numpy")
 
 
+@pytest.fixture(autouse=True)
+def diag_on(monkeypatch):
+    """t60: the readouts are left out of the program (P.DIAG False); these tests put them back"""
+    from dnfw.va import program as P
+    monkeypatch.setattr(P, "DIAG", True)
+
+
 def test_popdiag_layout_is_the_programs():
     import va4_popdiag as F
     from dnfw.va import program as P
@@ -91,13 +98,17 @@ def test_another_voice_is_followed_and_a_rest_drops_its_capture():
 
 
 def test_the_readout_changes_no_sample():
-    """the readout writes only its own words: a voice's samples are the same as with it never armed"""
+    """the readout writes only its own words: a voice's samples are the same as with it never armed, and as with it
+    left out of the program (t60: P.DIAG False, the build's)"""
     from dnfw.va import bench as B, program as P
     from dnfw.waverider import dsp
     w = B.words()
-    a, b_ = B.Dsp(), B.Dsp()
+    a, b_, c = B.Dsp(), B.Dsp(), B.Dsp()
     b_.mem.put(dsp.VA_STATE_L2 + P.RG_SL, 6)      # following another slot (6): this one is never followed
     for k in range(10):
         x = a.block(0, w, 48.0, k == 1, vel=100)
         y = b_.block(0, w, 48.0, k == 1, vel=100)
-        assert x == y
+        P.DIAG = False
+        z = c.block(0, w, 48.0, k == 1, vel=100)
+        P.DIAG = True
+        assert x == y == z

@@ -138,11 +138,12 @@ def tolerances(t: int = 0) -> dict[str, float]:
 
 def prototype(panel, notes: dict[int, float], blocks: int, t: int = 0, exact: bool = True, off: dict[int, bool] | None = None,
               fl: dict[str, int] | None = None, x: dict[str, int] | None = None, f2: dict[str, int] | None = None,
-              amp: dict[str, int] | None = None, fork: dict | None = None):
+              amp: dict[str, int] | None = None, fork: dict | None = None, late: int = P.NOTE_LATE):
     """vasynth.voice.render itself, the DSP port's way. PANEL: block -> {control: prototype value}; NOTES: block -> note;
     OFF: the blocks with a note off (none: a note is held until the next one ends it). EXACT: the prototype's own saw
     curve (the exponential) instead of the program's q + b q (1 - q). Drift's numbers are 0. AMP (2026-12-21): the A4's
-envelope on the AMP page's values (open by default: PV.AMP0)"""
+envelope on the AMP page's values (open by default: PV.AMP0). LATE (t58): the blocks the program's sound comes after
+the prototype's (a note and its note-off start a block after their trig: the DN2's trigger mute, docs/registry O-22)"""
     from ..va4.proto import dsp as VD, osc as VO, voice as VV
     import numpy as np
     tol = tolerances(t)
@@ -185,9 +186,11 @@ envelope on the AMP page's values (open by default: PV.AMP0)"""
         VD.decimate2 = lambda x: np.convolve(x, VD.HB_TAPS)[:len(x)][::2]
         if not exact:
             VO.Osc._csaw = lambda o, q: 2.0 * (q + 0.5 * o.c * q * (1.0 - q)) - 1.0
-        return VV.render(first, ns, blocks * bdt, ramps=ramps, port=True, filt="zdf",   # Eugene, 2026-12-14: B
-                         fltr={**FL0, **(fl or {})}, x=x, f2=f2, amp=amp,
-                         fork={**FORK0, **fork} if fork else None)
+        r = VV.render(first, ns, blocks * bdt, ramps=ramps, port=True, filt="zdf",   # Eugene, 2026-12-14: B
+                      fltr={**FL0, **(fl or {})}, x=x, f2=f2, amp=amp,
+                      fork={**FORK0, **fork} if fork else None)
+        n = late * P.BLOCK
+        return np.concatenate([np.zeros(n), r[:len(r) - n]]) if n else r
     finally:
         VV.np.random.default_rng, VD.Lcg, VD.decimate2, VO.Osc._csaw = keep
 
