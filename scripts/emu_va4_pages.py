@@ -223,6 +223,9 @@ def main() -> int:
             tap(k)
         return ids(k)[index(k)] == pid
 
+    # 2026-12-22 (Eugene): a list knob moves a value every few detents (csrc/va4/ui.c VA4_LIST_DETENTS, VA4_LONG_DETENTS)
+    SHP_D, LIST_D = 4, 2
+
     def knob(k, pid, enc, slot, before, want, name, text=None, delta=1):
         """WANT a word, or None: stock's turn (the high byte up, the low byte kept)"""
         goto(k, pid)
@@ -255,28 +258,28 @@ def main() -> int:
         mdl = lng(view(k) + 108)
         return cstr(lng(mdl + 72)), struct.unpack(">i", bytes(m.read(mdl + 76, 4)))[0]
 
-    knob("FLTR", pg["ENV F"], 4, 70, 0x4005, 0x4006, "ENV F SHP (hidden): one shape", L.SHAPES[6])
+    knob("FLTR", pg["ENV F"], 4, 70, 0x4005, 0x4006, "ENV F SHP (hidden): one shape", L.SHAPES[6], delta=SHP_D)
     ov = overlay("FLTR")
     check("t46: ENV F SHP's turn: stock's title overlay shows its name and value", ov[0] == f"EnvF Shape={L.SHAPES[6]}"
           and ov[1] > 0, ov)
     panel.screen("overlay_envf_shp")
-    knob("FLTR", pg["ENV F"], 4, 70, 0x400B, 0x400B, "ENV F SHP at the last shape: stays")
+    knob("FLTR", pg["ENV F"], 4, 70, 0x400B, 0x400B, "ENV F SHP at the last shape: stays", delta=SHP_D)
     knob("FLTR", pg["ENV F"], 5, 76, 0x2010, 0x2011, "ENV F LEN (hidden): one count")
     knob("FLTR", pg["ENVF ROUTE"], 0, 77, 0x7F00 | L.NONE, 0x7F00 | D[1], "ENVF DST A (hidden): NONE -> the first",
-         L.DEST[D[1]])
-    knob("FLTR", pg["ENVF ROUTE"], 2, 80, 0x0800 | D[1], 0x0800 | D[2], "ENVF DST B (hidden): the next", L.DEST[D[2]])
-    knob("AMP", pg["ENV 2"], 4, 82, 0x4002, 0x4003, "ENV2 SHP (hidden)", L.SHAPES[3])
+         L.DEST[D[1]], delta=LIST_D)
+    knob("FLTR", pg["ENVF ROUTE"], 2, 80, 0x0800 | D[1], 0x0800 | D[2], "ENVF DST B (hidden): the next", L.DEST[D[2]], delta=LIST_D)
+    knob("AMP", pg["ENV 2"], 4, 82, 0x4002, 0x4003, "ENV2 SHP (hidden)", L.SHAPES[3], delta=SHP_D)
     knob("AMP", pg["ENV 2"], 5, 95, 0x2000, 0x2001, "ENV2 LEN (hidden)")
-    knob("AMP", pg["ENV2 ROUTE"], 2, 96, 0x0000 | L.NONE, 0x0000 | D[1], "ENV2 DST B (hidden)", L.DEST[D[1]])
-    knob("AMP", pg["AMP"], 4, 98, 0x4002, 0x4003, "AMP SHP (hidden, VIB FAD's word)", L.SHAPES[3])
-    knob("FLTR", pg["ENVF ROUTE"], 0, 77, 0x7F00 | L.NONE, 0x7F00 | D[1], "ENVF DST A under SUS 127 (the record's top)")
+    knob("AMP", pg["ENV2 ROUTE"], 2, 96, 0x0000 | L.NONE, 0x0000 | D[1], "ENV2 DST B (hidden)", L.DEST[D[1]], delta=LIST_D)
+    knob("AMP", pg["AMP"], 4, 98, 0x4002, 0x4003, "AMP SHP (hidden, VIB FAD's word)", L.SHAPES[3], delta=SHP_D)
+    knob("FLTR", pg["ENVF ROUTE"], 0, 77, 0x7F00 | L.NONE, 0x7F00 | D[1], "ENVF DST A under SUS 127 (the record's top)", delta=LIST_D)
     # t44: FORK (LFO1's MULT's low byte): OFF, LFO1 x1..x2k, LFO2 x1..x2k, one a click; LFO1's MULT kept
     knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0300, 0x0301, "FORK (hidden, LFO1 MULT's word): OFF -> 1x1",
-         L.FORK_NAMES[1])
+         L.FORK_NAMES[1], delta=LIST_D)
     ov = overlay("LFO")
     check("t46: FORK's turn: stock's title overlay", ov[0] == f"LFO Tuning Fork={L.FORK_NAMES[1]}" and ov[1] > 0, ov)
     panel.screen("overlay_fork")
-    knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0318, 0x0318, "FORK at 2x2K: stays")
+    knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0318, 0x0318, "FORK at 2x2K: stays", delta=LIST_D)
     check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 10, lng(sym["va4_pg_turns"]) - t0)
     # t46: each hidden knob's turn shows its name and value in stock's own title overlay (t45's box under it is gone)
     check("hidden knobs: stock's title overlay set at each turn", lng(sym["va4_titles"]) - tips0 >= 11,
@@ -324,7 +327,7 @@ def main() -> int:
     panel.hold(KEY["TRIG1"], 6_000_000)
     l0 = lng(sym["va4_pg_locks"])
     w0 = words()
-    turn(4, 1)
+    turn(4, SHP_D)
     lock = g(SAMP_LOCK_GET, 0, 44, 0) & 0xFFFF
     check("[TRIG 1] held: SHP p-locked on step 1, the high byte the sound's", lock == 0x4006, f"{lock:#06x}")
     check("... the sound unchanged", words() == w0)

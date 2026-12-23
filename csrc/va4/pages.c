@@ -357,6 +357,13 @@ int va4_knob(int code, int delta)
         return 0;
     if (!lo && !(va4_pg_host[x] && smp_picker_trig_down()))
         return 0;                               /* a whole record, or a high byte with no trig held: stock's */
+    extern int va4_list_turn(int key, int kind, int delta);
+    delta = va4_list_turn(x, kind, delta);      /* 2026-12-22: a list a few detents a value (ui.c) */
+    if (!delta) {
+        title(view, x);                         /* not yet: the value stays, its name shown */
+        smp_overlay_dirty = 1;
+        return 1;
+    }
     u32 t = UI_TRACK, rid = va4_pg_rid[x];
     volatile u16 *word = (volatile u16 *)(SOUND(t) + SOUND_VALUES + 2 * va4_pg_slot[x]);
     if (smp_picker_trig_down()) {               /* a trig held: its lock (none made where no step is held) */
