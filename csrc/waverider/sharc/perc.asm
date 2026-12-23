@@ -94,7 +94,7 @@ wr_pk_else_3.:
       R12 = 0x12;
       COMP(R2, R12);
       IF GE JUMP 0xbe00cd;                   // -> wr_pk_else_9.
-      R12 = 0xe;
+      R12 = 0xf;
       COMP(R2, R12);
       IF GE JUMP 0xbe00c6;                   // -> wr_pk_else_10.
       R4 = 0x0;
@@ -573,7 +573,7 @@ wr_pk_else_49.:
       R12 = 0x8;
       COMP(R2, R12);
       IF LT JUMP 0xbe0433;                   // -> wr_pk_else_50.
-      R12 = 0xd;
+      R12 = 0xe;
       COMP(R2, R12);
       IF GT JUMP 0xbe0433;                   // -> wr_pk_else_51.
       R14 = 0x1;

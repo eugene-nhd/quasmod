@@ -49,6 +49,10 @@ def ranges() -> list[tuple[int, int, str]]:
         out.append((dsp.MFX2Z_SITE_SW - 48, dsp.MFX2Z_SITE_SW + 48, "round the routing source-zero hook"))
     if "mfx2e" in obj:                   # 0.648-t18: MNM DLY's EQ and SRR
         out.append((dsp.MFX2E_SW, dsp.MFX2E_SW + len(obj["mfx2e"]) // 2, "mfx2e.asm"))
+    # ep/stretch: TSTRETCH's object (heavylight's engine compiled by selcc, its hand-written loops, the bridge)
+    out.append((dsp.TST_SW, dsp.TST_SW + len(dsp.tst_object()["code"]) // 2, "tstretch (csrc/tstretch)"))
+    _det = 0xB80000 + (dsp.TST_DETC_L2 - 0x20000000) // 2       # (2026-12-20) its detector's code, apart
+    out.append((_det, _det + len(dsp.tst_object()["det_code"]) // 2, "tstretch's detector (tkeo.c)"))
     out.append((dsp.VA_SW, dsp.VA_SW + len(obj["va"]) // 2, "va.asm"))          # ep/va: the VA synth
     if "lp0" in obj:                     # the fast link's receiver
         out.append((dsp.LP0_SW, dsp.LP0_SW + len(obj["lp0"]) // 2, "lp0.asm"))

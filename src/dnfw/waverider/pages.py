@@ -397,7 +397,7 @@ static inline const wr_mach_t *wr_mach_kind(int kind) { return kind == VA_KIND ?
 
 def smp_named(name: str) -> dict[int, tuple[str, str]]:
     """record -> (long, short) on a sample machine's track"""
-    out = {r: (lo, sh) for r, sh, lo in _smp.PAGES.get(name, _smp.PAGES["ONESHOT"]) if r}
+    out = {r: (lo, sh) for r, sh, lo in _smp.PAGES.get(name, _smp.PAGES["ONESHOT"]) + _smp.PAGES2.get(name, ()) if r}   # ep/stretch: TSTRETCH's page 2
     out.update({r: (UNUSED_LONG, UNUSED_SHORT) for r in range(238, 263) if r not in out})
     return out
 
@@ -519,6 +519,17 @@ def smp_c_header() -> str:
             f"#define SMP_SLICE_KIND {SMP_FIRST_KIND + _smp.NAMES.index('SLICE')}\n"
             f"#define SMP_STRETCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('STRETCH')}\n"
             f"#define SMP_REPITCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('REPITCH')}\n"
+            # ep/stretch: TSTRETCH (heavylight's keyframe stretch): its kind, its page 2's records, SIZE and HITS
+            f"#define SMP_TSTRETCH_KIND {SMP_FIRST_KIND + _smp.NAMES.index('TSTRETCH')}\n"
+            f"static const unsigned short smp_tst2_ids[8] = {{{', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['TSTRETCH'])}}};\n"
+            f"#define TST_SIZE_ID {_smp.TST_SIZE_REC}\n#define TST_MODE_ID {_smp.TST_MODE_REC}\n"
+            f"#define TST_CUT_ID {_smp.TST_CUT_REC}\n#define TST_DCAY_ID {_smp.TST_DCAY_REC}\n"
+            f"#define TST_SENS_ID {_smp.TST_SENS_REC}\n#define TST_FLUX_ID {_smp.TST_FLUX_REC}\n"
+            f"#define TST_SPRD_ID {_smp.TST_SPRD_REC}\n"
+            f"static const unsigned char tst_mode_th[3] = {{{', '.join(map(str, _smp.TST_MODE_Q[0]))}}};\n"
+            f"static const unsigned char tst_cut_th[4] = {{{', '.join(map(str, _smp.TST_CUT_Q[0]))}}};\n"
+            f"static const char tst_modes[4][5] = {{{', '.join(q + m + q for m in _smp.TST_MODES)}}};\n"
+            f"static const char tst_cuts[5][5] = {{{', '.join(q + m + q for m in _smp.TST_CUTS)}}};\n"
             f"#define SMP_BARS_ID {_smp.BARS_REC}\n#define SMP_SEG_ID {_smp.SEG_REC}\n"
             f"#define SMP_MODE_ID {_smp.MODE_REC}\n"
             f"#define SMP_ST_ID {_smp.ST_REC}\n#define SMP_ST_SLOT {_smp.ST_SLOT}\n#define SMP_ST_TOP {_smp.ST_TOP}\n"
@@ -538,12 +549,22 @@ def smp_c_header() -> str:
             f"static const unsigned char smp_seg_steps[7] = {{{', '.join(map(str, _smp.SEG_STEPS))}}};\n"
             f"static const char smp_play[4][5] = {{{', '.join(q + m + q for m in _smp.PLAY_MODES)}}};\n"
             f"static const unsigned char smp_grids[{len(_smp.GRIDS)}] = {{{', '.join(map(str, _smp.GRIDS))}}};\n"
-            + smp_widgets_header() + smp_quant_header() +
+            + smp_widgets_header() + smp_quant_header() + tst_defaults_header() +
             f"#define SMP_SOUNDS {len(smp_live.TEST_NAMES)}\n"
             f"static const char smp_sound[SMP_SOUNDS][6] = {{{snd}}};\n")
 
 
 SMP_FIRST_KIND = 4                 # is_wr's answer for type 8; 5..8 for 9..12
+
+
+def tst_defaults_header() -> str:
+    """ep/stretch: TSTRETCH's start on its own records, which rec.c writes when a track becomes TSTRETCH: SIZE
+    (TST_SIZE_DEFAULT: K 128) and page 2's (TST_DEFAULTS: BEAT, its hits; the records' own defaults are WaveTone's)"""
+    rows = [(_smp.TST_SIZE_REC, _knob_word(_smp.TST_SIZE_DEFAULT, *_smp.RECORDS[_smp.TST_SIZE_REC][2:0:-1]))]
+    rows += [(r, (x + _smp.RECORDS[r][1]) << 8) for r, x in _smp.TST_DEFAULTS.items()]   # (raw values: a choice's own)
+    return (f"#define TST_N {len(rows)}\n"
+            f"static const unsigned short tst_rid[TST_N] = {{{', '.join(str(r) for r, _w in rows)}}};\n"
+            f"static const unsigned short tst_default[TST_N] = {{{', '.join(str(w) for _r, w in rows)}}};\n")
 
 
 def _knob_word(x, top, lo):
@@ -686,6 +707,9 @@ def source(page_draw: int) -> str:
                               f"    .long {TAG}" for k, entries in enumerate(SMP_PAGES))
     smp_page_data += ("\nsmp_rec_descriptor:\n    .long smp_rec_title, smp_rec_subtitle\n"
                       f"    .long {', '.join(str(e) for e in SMP_REC_IDS)}\n    .long {TAG}")
+    _tst = _smp.NAMES.index("TSTRETCH")          # ep/stretch: TSTRETCH's page 2 (page 1 with HITS for TUNE)
+    smp_page_data += (f"\nsmp_tst2_descriptor:\n    .long smp_title_{_tst}, smp_subtitle_{_tst}\n"
+                      f"    .long {', '.join(str(r) for r, _sh, _lo in _smp.PAGES2['TSTRETCH'])}\n    .long {TAG}")
     va_page_data = "\n".join(f"    .long va_title_{k}, va_subtitle_{k}\n"
                               f"    .long {', '.join(str(_va.SLOTS[c][0] if c else 0) for c in page)}\n"
                               f"    .long {TAG}" for k, page in enumerate(_va.PAGES.values()))
@@ -732,8 +756,8 @@ wr_count:
 11: moveq   #2,%d1                         | d0 = kind - 1: 1, 2 and 9.. the Monomachine's
     cmp.l   %d1,%d0
     bls.s   4f
-    moveq   #8,%d1
-    cmp.l   %d1,%d0
+    moveq   #{SMP_FIRST_KIND - 2 + len(_smp.NAMES)},%d1   | ep/stretch: every sample machine (was 8: SLICE's kind 9 the last,
+    cmp.l   %d1,%d0                        | so TSTRETCH's 10 had one page, its page 2 unreachable)
     bls.s   5f
 4:  moveq   #1,%d0                         | a Monomachine machine: its one page
     rts
@@ -788,9 +812,9 @@ wr_page:
     moveq   #3,%d1
     cmp.l   %d1,%d0
     bcs.w   6b                             | (no other kind below 3: the stock empty page)
-    moveq   #9,%d1
+    moveq   #{SMP_FIRST_KIND - 1 + len(_smp.NAMES)},%d1
     cmp.l   %d1,%d0
-    bcs.w   4f                             | 3..8: a sample machine
+    bcs.w   4f                             | a sample machine (ep/stretch: and TSTRETCH)
     moveq   #{_fxm.FX_TYPE - NEW_TYPE},%d1 | FX has no A..H parameters but does own LEVEL
     cmp.l   %d1,%d0
     bne.w   6b                             | any kind added later: the stock empty page
@@ -807,6 +831,15 @@ wr_page:
 4:  subq.l  #2,%d0
 | a sample machine (d0 = its kind - 3): pages 0 and 1 its own (the DT2's SRC page 1 and
 | page 2, the same parameters), page 2 the recorder
+| ep/stretch: TSTRETCH's page 1 (the DT2's page 2) is its own: HITS on A
+    moveq   #{_smp.NAMES.index("TSTRETCH") + 1},%d1
+    cmp.l   %d1,%d0
+    bne.s   8f
+    move.l  %sp@(16),%d1
+    subq.l  #1,%d1
+    bne.s   8f
+    move.l  #smp_tst2_descriptor,%d0
+    bra.w   2f
 8:  move.l  %sp@(16),%d1
     subq.l  #2,%d1
     bcs.w   9f
