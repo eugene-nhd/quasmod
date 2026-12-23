@@ -56,6 +56,9 @@ def ranges() -> list[tuple[int, int, str]]:
     out.append((dsp.VA_SW, dsp.VA_SW + len(obj["va"]) // 2, "va.asm"))          # ep/va: the VA synth
     if "lp0" in obj:                     # the fast link's receiver
         out.append((dsp.LP0_SW, dsp.LP0_SW + len(obj["lp0"]) // 2, "lp0.asm"))
+    if "l1" in obj:                      # the second link's request task (drive lane; fx lane found it unlisted)
+        out.append((dsp.L1_SW, dsp.L1_SW + len(obj["l1"]) // 2, "l1.asm"))
+        out.append((dsp.PB0_SITE_SW - 48, dsp.PB0_SITE_SW + 48, "round the PB_00 pin callback's JUMP"))
     for name, sw in (("the entry JUMP", dsp.ENTRY_SW), ("the machine lookup's base", dsp.LOOKUP_SITE_SW),
                      ("the filter map's base", dsp.FMAP_SITE_SW),          # v0.632
                      ("the idle loop's back edge", dsp.IDLE_SITE_SW), ("the handler's call", dsp.CALL_SITE_SW),
@@ -107,8 +110,18 @@ def main(argv=None) -> int:
         import hwrules                                      # noqa: E402
         img, base = D.image_from_sec7(build7), D.image_from_sec7(stock7)
         rs = snap(ranges(), img, hwrules)
-        bad =hwrules.new_violations(img, base, [(a, b) for a, b, _ in rs])
+        # 1.0-t13: every stock instruction this build changes must lie in a window (the second link's PB_00 hook
+        # had none until now): a hook added without its window fails here instead of going unchecked
+        si = {i.sw: i.text for i in hwrules.code_insns(base)}
+        bi = {i.sw: i.text for i in hwrules.code_insns(img)}
+        loose = sorted(x for x in si.keys() | bi.keys()
+                       if si.get(x) != bi.get(x) and not any(a <= x < b for a, b, _ in rs))
+        bad = hwrules.new_violations(img, base, [(a, b) for a, b, _ in rs])
         n = sum(1 for a, b, _ in rs for i in img.linear(a, end=b, stop_invalid=False) if i.sw < b)
+    if loose:
+        print(f"FAIL: {len(loose)} changed stock instruction(s) outside every window (add the patch to ranges()): "
+              + " ".join(f"{x:#x}" for x in loose[:20]))
+        return 1
     if bad:
         print(f"FAIL: {len(bad)} hardware-rule violation(s) the stock does not have:")
         for r, a, b, t in bad[:40]:
