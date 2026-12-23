@@ -161,7 +161,12 @@ def test_every_new_type_has_our_pages():
     # name row ONESHOT's, no row of the sample tables (six again), no FLEX REC defines
     assert SM.RETIRED_TYPE == 17 and SM.RETIRED_AS == SM.TYPE_OF["ONESHOT"]
     assert 17 in CF.NEW_TYPES and 17 not in CF.LIST_NEW and 17 not in CF.MACHINE_NAMES
-    assert CF.ROW_OF[17] == 8 and all(CF.ROW_OF[t] == t for t in CF.MACHINE_NAMES)
-    assert "FLEX" not in SM.NAMES and "FLEX" not in SM.PAGES and 244 not in SM.RECORDS
+    assert CF.ROW_OF[17] == 8 and all(CF.ROW_OF[t] == t for t in CF.MACHINE_NAMES if t not in SM.RETIRED_TYPES)
+    # quasmod 1.0 step 3: the Machinedrum (5) is retired too. Its name stays (the chunk's long_name/short_name
+    # point at it), but its row is ONESHOT's, as LOAD makes it one
+    assert CF.ROW_OF[SM.RETIRED_MD] == SM.RETIRED_AS and SM.RETIRED_MD not in CF.LIST_NEW
+    assert "FLEX" not in SM.NAMES and "FLEX" not in SM.PAGES
+    # ep/stretch: FLEX's record 244 is TSTRETCH's CUT now (page 2; its only user)
+    assert SM.TST_CUT_REC == 244 and [n for d in (SM.PAGES, SM.PAGES2) for n, pg in d.items() if any(c[0] == 244 for c in pg)] == ["TSTRETCH"]
     h = P.c_header()
     assert "#define SMP_N 7" in h and "SMP_N0" not in h and "BOUNCE" not in h and "FX_MUTE" not in h   # ep/stretch: TSTRETCH the seventh
