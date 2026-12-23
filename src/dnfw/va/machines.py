@@ -26,7 +26,7 @@ from __future__ import annotations
 
 TYPE = 18                                 # FM+ Stat's, freed on ep/va (docs: notes/VA-ON-T18.md)
 KIND = TYPE - 4                           # is_wr's answer (dnfw.waverider.pages)
-LONG, SHORT = "VA", "VA"                  # MACHINE SEL's names
+LONG, SHORT = "VA4", "VA4"                # MACHINE SEL's names (Eugene 2026-12-23: officially VA4, list and pages)
 LISTED = True
 
 WAV1 = ("SAW", "TPUL", "PULS", "TRI", "FDB", "OFF")
