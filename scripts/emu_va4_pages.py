@@ -301,13 +301,18 @@ def main() -> int:
             check(f"{k} page {pid}: knob A..H -> records {want}", got == want, got)
         m.uc.mem_write(v + 0x90, struct.pack(">i", i0))
 
-    def put(rid, slot, before, value, want, name, fresh=True):
+    def put(rid, slot, before, value, want, name, fresh=True, clicks=1):
+        """CLICKS detents' setter writes (2026-12-22: a list moves a value every few: ui.c va4_list_turn)"""
         poke(slot, before)
-        m.uc.mem_write(sym["smp_knob_d"], struct.pack(">i", 1 if fresh else 0))
-        m.uc.mem_write(sym["smp_knob_at"], struct.pack(">I", lng(NOW)))
         w0 = words()
         owner = g(UI_OWNER)
-        g(SET_VALUE, g(PARAM_SET, owner, rid, 0), rid, value, 0, 0, 0, 1)
+        for n in range(clicks):
+            m.uc.mem_write(sym["smp_knob_d"], struct.pack(">i", 1 if fresh else 0))
+            m.uc.mem_write(sym["smp_knob_at"], struct.pack(">I", lng(NOW)))
+            g(SET_VALUE, g(PARAM_SET, owner, rid, 0), rid, value, 0, 0, 0, 1)
+            if n == clicks - 2:
+                check(f"{name}: not yet after {clicks - 1} of {clicks} detents", words()[slot] == before,
+                      f"got {words()[slot]:#06x}")
         w1 = words()
         others = [s for s in range(101) if s != slot and w0[s] != w1[s]]
         check(f"{name}: {before:#06x} -> {want:#06x}, nothing else", w1[slot] == want and not others,
@@ -316,8 +321,8 @@ def main() -> int:
     put(44, 70, 0x4005, 0x4100, 0x4105, "ENVF DEP A (high byte): the setter keeps SHP")
     put(53, 77, 0x4000 | D[3], 0x4100, 0x4100 | D[3], "ENV2 SUS (high byte): DST A kept")
     put(301, 95, 0x2003, 0x2100, 0x2103, "VIB SPD (high byte): ENV2 LEN kept")
-    put(97, 19, L.NONE << 8, (L.NONE + 1) << 8, D[1] << 8, "LFO1 DST B: one step")
-    put(38, 66, 0x0300, 0x0400, 0x0400, "F2 TYPE one click")
+    put(97, 19, L.NONE << 8, (L.NONE + 1) << 8, D[1] << 8, "LFO1 DST B: one step", clicks=LIST_D)
+    put(38, 66, 0x0300, 0x0400, 0x0400, "F2 TYPE one value", clicks=SHP_D)
     # --- p-locks: RECORD on, a trig on step 1, [TRIG 1] held ---------------------------------------------------------
     goto("FLTR", pg["ENV F"])
     poke(70, 0x4005)
