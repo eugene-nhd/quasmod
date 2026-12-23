@@ -684,6 +684,33 @@ void fsc_cleared(u32 track)
         fsc_write_defaults(M, track);
 }
 
+/* 2026-12-22 (Eugene): a track that leaves VA4 for another machine. Stock's commit keeps every word off the SYN pages
+ * (LFO 1..24, FLTR and AMP 65..85, FX 86..100: measured, out/va4/machchange), so the A4 settings VA4 keeps in stock's
+ * FLTR, AMP, FX and LFO3 records (ENV2, the vibrato, the shapes, filter 2) would reach the new machine as its WDTH,
+ * HOLD, BR, OVER, ... Each record VA4 writes beyond the VA's 40 (va4_def_rid) is put at stock's own default (the
+ * record table's, as TRK + CLEAR gives it), and FORK's byte under LFO1's MULT cleared. The sends and everything
+ * else stock keeps stay as it keeps them */
+#define REC_TABLE 0x401F7F94u                   /* stock's parameter records, 60 bytes each; +16: the default */
+#define FORK_MULT_RID 76u                       /* LFO1 MULT (FORK's host, slot 2) */
+static void va4_left(u32 track)
+{
+    extern int fsc_q_off;
+    u32 owner = UI_OWNER();
+    if (!owner)
+        return;
+    fsc_q_off = 1;
+    for (int j = 0; j < VA4_DEF_N; j++) {
+        u32 rid = va4_def_rid[j], ps = PARAM_SET(owner, rid, track);
+        if (ps)
+            SET_VALUE(ps, rid, *(volatile u32 *)(REC_TABLE + 60u * rid + 16u), track, 0, 0, 1);
+    }
+    volatile u16 *mult = (volatile u16 *)(KIT + 52u + 1163u * track + 20u + 2u * 2u);
+    u32 ps = *mult & 0xFF ? PARAM_SET(owner, FORK_MULT_RID, track) : 0;
+    if (ps)
+        SET_VALUE(ps, FORK_MULT_RID, *mult & 0xFF00u, track, 0, 0, 1);
+    fsc_q_off = 0;
+}
+
 /* v0.30: MACHINE SEL's commit (its call at 0x4005bba0): from one sample machine to another
  * the sample stays (the owner: switching between DT2 machines lost it; the commit resets the
  * sound to the new machine's defaults, SAMP to OFF). Anything else is stock's. */
@@ -761,6 +788,8 @@ u32 smp_machine_commit(u32 model, u32 track, u32 type, u32 a, u32 b)
     }
     /* v0.45: a machine with a wr_mach_t starts at its own DEFAULTS (ep/va: dnfw.va.machines), not at the
      * records' own (WaveTone's and FM Tone's, for other machines' controls) */
+    if (track < 16 && KIT && was == VA4_TYPE && (int)type != VA4_TYPE && SOUND_TYPE(track) == (int)type)
+        va4_left(track);
     const wr_mach_t *M = track < 16 ? wr_mach_type((int)type) : 0;
     if (M && KIT && SOUND_TYPE(track) == M->type && was != M->type)
         fsc_write_defaults(M, track);

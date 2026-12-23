@@ -59,3 +59,6 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
 - **2026-12-22** — 1.0-t13: VA4's list knobs (shapes, filter 2's types: 4 clicks a value; destinations, FORK: 2)
   need a few clicks to move, as stock's choice lists do; a trig held to play a note no longer swallows VA4's knobs
   (ep/va4 67f5964e). gate_hwrules' windows round stock patches start on an instruction (ep/stereo aeb1ee35).
+- **2026-12-22** — 1.0-t14: a track leaving VA4 for another machine gets stock's defaults back in the FLTR, AMP,
+  FX and LFO3 settings VA4 borrows (bit reduction, overdrive, hold, width, delays...); the sends stay, as on stock
+  (ep/va4 ca0d723f).
