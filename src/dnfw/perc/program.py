@@ -94,29 +94,6 @@ STEAL_STRIKES = 2
 # stretch (a gap in a loop, leading silence) never rests it. 0 for the Machinedrum's and the
 # Monomachine's slots: their count as before
 GATE_OFF = 0x3180
-# 0.648-t11 (owner, option A2): this block's floor for the slot being admitted, its machine's (guard.FLOOR_MNM; FLOOR
-# for PERC's own and any other), written in the slot loop before guard.around reads it. One word after GATE's 16
-FLOOR_OFF = 0x31C0
-# T17 round 2 (owner, 2026-12-10: "tries to reduce dropouts and like audio mutes ... optimized to be more accurate"): a
-# slot's settle words, SETTLE_STRIDE bytes a slot from SETTLE_OFF in the Monomachine scratch (L2, zeros at load; to
-# 0x3a08 of its 0x4000), a Monomachine voice's only: the frame's words its voice reads as it last played (SET_WORDS
-# from the word holding byte SET_FROM of its knobs, every knob and effect knob in bytes 218..263; the word holding its
-# type in the header, 148 + 2 t; its note cell), how many blocks it has played since one of them or a note last
-# changed (SET_RUN, at most SETTLE_AFTER; 0 after a block it played but rested in or was wiped in), the costs of its
-# last two played blocks (SET_PREV, SET_LAST: guard.around's own measure, never an eased cost word), this block's
-# count before it plays (SET_CAND), and the frame it last played in
-# (SET_STAMP, SETTLE_FRAMES's count then: a voice that did not play the frame before, left out, not ours or a
-# Machinedrum machine's, starts its count again). After the slots' words: SETTLE_FRAMES, the frames, one more at each
-# PERC entry; SETTLE_ME, 1 while the slot being played is a Monomachine voice (settle_check), 0 for a Machinedrum
-# voice (the slot loop), read by settle_played. guard.around then expects a settled voice (SETTLE_AFTER such blocks,
-# nothing changed since) to cost what it cost, not its machine's floor: see settle_check
-SETTLE_OFF, SETTLE_STRIDE = 0x3200, 128
-SET_FROM, SET_WORDS = 216, 13
-SET_TYPE, SET_NOTE, SET_RUN, SET_PREV, SET_CAND, SET_STAMP, SET_LAST = 13, 14, 15, 16, 17, 18, 19
-SETTLE_AFTER = 3
-SETTLE_FRAMES_OFF = SETTLE_OFF + 16 * SETTLE_STRIDE
-SETTLE_ME_OFF = SETTLE_FRAMES_OFF + 4
-assert FLOOR_OFF + 4 <= SETTLE_OFF and SETTLE_ME_OFF + 4 <= 0x4000 and 4 * (SET_LAST + 1) <= SETTLE_STRIDE
 # 0.648-t6: a Monomachine slot plays once the Digibank stand-in is whole (dnfw.mnm.dpro.ready: L.DG w = 32)
 MNM_BANK_DONE = 32
 MNM_QUIET_LEVEL = 2.0 ** -16                # -96 dB: an AMP envelope's tail and a filter's are under it
@@ -163,239 +140,6 @@ def raw_type(p: Prog, d: int) -> None:
     p.iop(10, 9, "+", 9)
     half(p, d, 148, 10)
 
-
-
-def mnm_floors() -> dict[int, int]:
-    """Per-machine guard floor. Only VO-6 needs a higher cap than the default."""
-    from . import guard as G
-    from ..mnm import machines as MMx
-    return {ty: G.FLOOR_MNM.get(name, G.FLOOR) for ty, name in zip(MMx.TYPES, MMx.NAMES)}
-
-
-def _machine_floor(p: Prog, L) -> None:
-    """0.648-t11 (A2): the floor of the machine slot t plays this block (R2, raw_type's) into the scratch's
-    FLOOR_OFF word: guard.FLOOR, or its Monomachine machine's (mnm_floors). Runs between raw_type, which
-    clobbered R0, R1, R10, R12, and _render_type, which sets R3 and R12 afresh: clobbers R10, R12 only.
-    0.648-t11 (owner: "Yes, margin + speedups"): the comparisons only for a type at or above the first with a
-    floor of its own: a native slot (types below the Monomachine's) pays 5 instructions, not 26. R10 and the word
-    are as before for every type; R12 (dead: _render_type loads it before it reads it) may differ."""
-    from . import guard as G
-    p.iconst(10, G.FLOOR)
-    own = [(ty, fl) for ty, fl in sorted(mnm_floors().items()) if fl != G.FLOOR]
-
-    def scan():
-        for ty, fl in own:
-            p.iconst(12, ty)
-            p.if_(2, "EQ", 12, lambda fl=fl: p.iconst(10, fl), kind="i")
-    if own:
-        p.iconst(12, own[0][0])
-        p.if_(2, "GE", 12, scan, kind="i")
-    p.st(L.md.mnm.scratch + FLOOR_OFF, 10)
-
-
-def _fm_running_floor(p: Prog, L) -> None:
-    """T19. A live FM+DYN with no pending assignment cannot run the
-    expensive slot reset or machine init. Keep the normal 53,400 startup
-    floor otherwise. The guard still takes the larger of this and 1.5x
-    the last measured cost. R9 is the slot. Preserve I2, R2 and R3.
-    """
-    from . import guard as G
-    from ..md import core as K
-    if "FM+DYN" not in _mnm_types.NAMES:       # quasmod 1.0: no FM+ (no Monomachine machines)
-        return
-    typ = _mnm_types.TYPES[_mnm_types.NAMES.index("FM+DYN")]
-    machine = MDV.N + MNM_TYPES[typ]
-    floor = L.md.mnm.scratch + FLOOR_OFF
-
-    def running():
-        p.lsh(12, 9, 7)
-        p.iconst(11, L.state)
-        p.iop(12, 11, "+", 12)
-        p.seti(1, 12)
-        p.lsh(12, 9, 10)
-        p.iconst(11, L.md.state)
-        p.iop(12, 11, "+", 12)
-        p.iconst(10, 1)
-        p.ldi(0, M.V["on"], 1)
-        p.seti(1, 12)
-        p.iconst(11, G.FM_DYN_RUNNING)
-        p.iop(0, 0, "-", 10)
-        p.iconst(10, machine)
-        p.iconst(12, machine)
-        for word, reg in (("mach", 10), ("want", 12)):
-            p.ldi(1, K.VW[word], 1)
-            p.iop(1, 1, "-", reg)
-            p.iop(0, 0, "OR", 1)
-        p.ldi(1, K.VW["chg"], 1)
-        p.iop(0, 0, "OR", 1)
-        p.ifz(0, "EQ", lambda: p.st(floor, 11))
-
-    def maybe():
-        # SET_TYPE was just updated in I2. Its packed pair includes the adjacent slot.
-        p.ldi(8, SET_TYPE, 2)
-        p.iconst(12, 1)
-        p.iop(1, 9, "AND", 12)
-        p.ifz(1, "NE", lambda: p.lsh(8, 8, -16))
-        p.iconst(12, 0xFFFF)
-        p.iop(8, 8, "AND", 12)
-        p.iconst(12, typ)
-        p.if_(8, "EQ", 12, running, kind="i")
-    p.ld(10, floor)
-    p.iconst(12, G.FLOOR_MNM["FM+DYN"])
-    p.if_(10, "EQ", 12, maybe, kind="i")
-
-
-def _settle_base(p: Prog, L) -> None:
-    """I2 = slot C['t']'s settle words; R9 = t. Clobbers R11, R12."""
-    p.ld(9, L.C["t"])
-    p.lsh(12, 9, 7)
-    p.iconst(11, L.md.mnm.scratch + SETTLE_OFF)
-    p.iop(12, 11, "+", 12)
-    p.seti(2, 12, "T17 r2: the slot's settle words")
-
-
-def settle_check(p: Prog, L) -> None:
-    """T17 round 2 (owner, 2026-12-10: fewer mutes, "more accurate"): before guard.around, this slot's floor word
-    (_machine_floor's: its machine's worst block x 1.5, measured at the defaults) becomes 1.5 x the cost of the block
-    before its last, if that is less, when the Monomachine voice has settled: it played (and rendered: not resting)
-    its last SETTLE_AFTER (3) blocks, and nothing it reads has changed since the first of them nor changes now: no
-    note, the same knobs, effect knobs, type and note cell (and it played the frame before this one: SET_STAMP,
-    SETTLE_FRAMES's count less one). Three, not two: a change can show in the voice's cost a block after the frame
-    shows it (VO-6, every knob swung to 127: 36k in the block its frame changed, 69k the next, 83k the one after), so
-    the two blocks whose costs are used both ran a block or more after the change. The guard expects max(1.5 x the
-    last block's cost, the floor word), so a settled voice is expected to cost 1.5 x the larger of its last two
-    blocks, capped for the older block by the current machine's floor. T19 keeps VO-6's 78-96k render in that
-    estimate even when the most recent block only advanced the resampler.
-    Why the two blocks' costs: a Monomachine voice renders its machine's 32 samples only in a block whose read
-    position has reached 35 (md.voice.block; 29.4 a block, the 44.1 to 48 kHz step), 11 blocks of 12; in the twelfth
-    it costs only its frame (3.7k), and two such blocks never come in a row (the position is 29.4 or more after any
-    block), so of two played blocks one rendered. A change shows in the first block that renders after it.
-    Any change, or a note, starts the count again: that block and the next two are held to the floor, as in T17.
-    The costs are settle_played's (SET_PREV, SET_LAST: what guard.around measured), never an eased cost word.
-    A slot not ACTIVE this block (guard.ACTIVE's bit clear: resting and not noted, its voice silent until a note)
-    skips the check: SETTLE_ME 0, so settle_played leaves its words alone, its floor its machine's; the note that
-    wakes it is a change, and its stamp is old. Each address register is set 5 or more instructions before it is
-    used (PRM table 4-38: no DAG stall). Sets SETTLE_ME (settle_played's: bit t, not 0, for a slot checked). Emit
-    only (the slot loop, for a Monomachine slot). Clobbers R0, R1, R8-R14, I1, I2."""
-    from . import guard as G
-    p.ld(9, L.C["t"])
-    p.iconst(1, 1)
-    _shift_by(p, 1, 9)                         # R1: bit t
-    p.ld(0, G.ACTIVE)
-    p.iop(0, 0, "AND", 1)                      # sounding or noted this block (the guard's ACTIVE)
-    p.st(L.md.mnm.scratch + SETTLE_ME_OFF, 0)  # settle_played counts it only if so (bit t, not 0)
-    p.ifz(0, "NE", lambda: _settle_check(p, L))
-
-
-def _settle_check(p: Prog, L) -> None:
-    """settle_check's for a slot ACTIVE this block. Clobbers R0, R1, R8-R14, I1, I2."""
-    _settle_base(p, L)                         # R9 = t, I2 = its settle words
-    p.lsh(12, 9, 2)
-    p.iconst(11, NOTE_CELLS)
-    p.iop(12, 11, "+", 12)
-    p.seti(1, 12, "T17 r2: the slot's note cell")
-    p.iconst(14, 0)                            # R14: the differences, ORed
-    p.iop(10, 9, "+", 9)                       # R10: the word holding its type
-    p.iconst(12, M.FRAME + 148)
-    p.iop(10, 12, "+", 10)
-    p.iconst(12, -4)
-    p.iop(10, 10, "AND", 12)
-    p.ldi(11, 0, 1)                            # R11: the note cell (kept for a change)
-    p.ldi(1, SET_NOTE, 2)
-    p.iop(0, 11, "-", 1)
-    p.iop(14, 14, "OR", 0)
-    p.seti(1, 10, "T17 r2: the word holding the slot's type")
-    t146(p, 10, 9)                             # R10: the first of its knobs' words
-    p.iconst(12, M.FRAME + SET_FROM)
-    p.iop(10, 12, "+", 10)
-    p.iconst(12, -4)
-    p.iop(10, 10, "AND", 12)
-    p.ldi(8, 0, 1)                             # R8: the type word (kept for a change)
-    p.ldi(1, SET_TYPE, 2)
-    p.iop(0, 8, "-", 1)
-    p.iop(14, 14, "OR", 0)
-    p.seti(1, 10, "T17 r2: the slot's knobs' words")
-    p.ld(0, TRIG_WORD)                         # a note
-    p.lsh(0, 0, -16)
-    p.iconst(1, 1)
-    _shift_by(p, 1, 9)
-    p.iop(0, 0, "AND", 1)
-    p.iop(14, 14, "OR", 0)
-    p.ld(0, L.md.mnm.scratch + SETTLE_FRAMES_OFF)   # played the frame before: the frames less its stamp, 1
-    p.ldi(1, SET_STAMP, 2)
-    p.iop(0, 0, "-", 1)
-    p.iconst(12, 1)
-    p.iop(0, 0, "-", 12)
-    p.iop(14, 14, "OR", 0)
-    for k in range(SET_WORDS):
-        p.ldi(0, k, 1)
-        p.ldi(1, k, 2)
-        p.iop(0, 0, "-", 1)
-        p.iop(14, 14, "OR", 0)
-
-    def changed():                             # kept afresh; the count from 0
-        for k in range(SET_WORDS):
-            p.ldi(0, k, 1)
-            p.sti(k, 2, 0)
-        p.sti(SET_TYPE, 2, 8)
-        p.sti(SET_NOTE, 2, 11)
-        p.iconst(0, 0)
-        p.sti(SET_CAND, 2, 0)
-
-    def same():
-        p.ldi(0, SET_RUN, 2)
-        p.sti(SET_CAND, 2, 0)
-    p.ifz(14, "NE", changed, same)
-
-    def settled():                             # the floor word: 1.5 x the block before the last, if less
-        p.ldi(8, SET_PREV, 2)
-        p.lsh(10, 8, -1)
-        p.iop(8, 8, "+", 10)
-        p.ld(10, L.md.mnm.scratch + FLOOR_OFF)  # its machine's floor (_machine_floor's)
-        p.iop(8, 8, "MIN", 10)
-        p.st(L.md.mnm.scratch + FLOOR_OFF, 8)
-    p.ldi(0, SET_CAND, 2)
-    p.iconst(12, SETTLE_AFTER)
-    p.if_(0, "GE", 12, settled, lambda: _fm_running_floor(p, L), kind="i")
-    p.iconst(0, 0)
-    p.sti(SET_RUN, 2, 0)                       # 0 unless it plays (settle_played)
-
-
-def settle_played(p: Prog, L) -> None:
-    """T17 round 2: guard.around's SETTLE hook for a PERC slot, after a played voice's cost is stored (R8 the cost);
-    a Monomachine voice's only, checked this block (SETTLE_ME not 0: a Machinedrum voice's words, and a slot's not
-    ACTIVE, are left alone): SET_RUN = its count + 1
-    (at most SETTLE_AFTER) if it rendered (C['mskip'] clear: not resting, not over the budget) and is still on (its
-    'on' word set: out_guard clears it when it wipes a voice that went non-finite, and the next block starts it
-    afresh), else 0; SET_STAMP = this frame (SETTLE_FRAMES); SET_PREV = SET_LAST, SET_LAST = R8. Each address
-    register is set 5 or more instructions before it is used. Clobbers R0, R1, R9, R11-R13, I2."""
-    p.ld(0, L.md.mnm.scratch + SETTLE_ME_OFF)
-    p.ifz(0, "NE", lambda: _settle_count(p, L))
-
-
-def _settle_count(p: Prog, L) -> None:
-    p.ld(12, L.C["sbase"])
-    p.seti(2, 12, "T17 r2: the voice's state")
-    p.ld(9, L.C["t"])
-    p.lsh(11, 9, 7)
-    p.iconst(12, L.md.mnm.scratch + SETTLE_OFF)
-    p.iop(11, 12, "+", 11)                     # R11: its settle words
-    p.ld(1, L.C["mskip"])
-    M.v(p, 13, "on")                           # R13: 0 if the output guard wiped it
-    p.seti(2, 11, "T17 r2: the slot's settle words")
-    p.ld(12, L.md.mnm.scratch + SETTLE_FRAMES_OFF)
-    p.iconst(9, 1)
-    p.iconst(11, SETTLE_AFTER)
-    p.ifz(1, "NE", lambda: p.iconst(13, 0))   # resting or over the budget: not counted, as a wiped voice
-    p.ldi(0, SET_CAND, 2)
-    p.iop(0, 9, "+", 0)
-    p.iop(0, 0, "MIN", 11)
-    p.ifz(13, "EQ", lambda: p.iconst(0, 0))
-    p.sti(SET_RUN, 2, 0)
-    p.sti(SET_STAMP, 2, 12)
-    p.ldi(0, SET_LAST, 2)
-    p.sti(SET_PREV, 2, 0)
-    p.sti(SET_LAST, 2, 8)
 
 
 def _render_type(p: Prog) -> None:
@@ -1125,7 +869,7 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
         p.e(f"DM({SAVE + 4 * k:#x}) = {r};")
     # quasmod 1.0 (Eugene, 2026-12-17: our own front door): no Machinedrum or Monomachine voice, so no table fill,
     # no Digibank build and no slot loop. What the sample machines rely on stays: the register save above, the
-    # voice ages they read, the load guard's entry and limit, the settle frame count, then the JUMP to smp.asm.
+    # voice ages they read, the load guard's entry and plan, then the JUMP to smp.asm.
     p.iconst(0, 0)
     p.st(L.C["mcost"], 0)                      # v0.26: no Monomachine voice rendered yet this block
     mnm_ages(p, L)                             # v0.29: the newest Monomachine voices first
@@ -1135,14 +879,13 @@ def program(L: M.Layout, rings_sw: int, prefix: str = "pk") -> str:
     from ..sampler import machines as SMx2
     from ..sampler.program import V as SV
     from ..waverider import dsp as DSPx
-    G.perc_limit(p, [SMx2.TYPE_OF[n] for n in SMx2.ENGINED], DSPx.SMP_STATE_DM, DSPx.SMP_STATE_STRIDE,
-                 SV["on"], G.TRIG_EFF, lambda p, d, k: half(p, d, 148, k),   # v0.49: the samples' time first (an owed note too)
-                 perc_types=(MACHINE_TYPE, *MNM_TYPES, VA_TYPE), rests=L.md.mnm.scratch + RESTS_OFF,   # v0.646: and which
-                 quiet_blocks=MNM_QUIET_BLOCKS)                                              # voices are playing
-    p.ld(0, L.md.mnm.scratch + SETTLE_FRAMES_OFF)   # T17 round 2: one frame more (the settle stamps' clock)
-    p.iconst(12, 1)
-    p.iop(0, 12, "+", 0)
-    p.st(L.md.mnm.scratch + SETTLE_FRAMES_OFF, 0)
+    from ..va import program as VAP
+    # stereo lane (2026-12-21, the guard for quasmod): every voice's expected cost (the kinds table), then, when it does
+    # not fit, stereo width shed first, then the oldest notes (notes/GUARD.md)
+    G.plan(p, [SMx2.TYPE_OF[n] for n in SMx2.ENGINED], DSPx.SMP_STATE_DM, DSPx.SMP_STATE_STRIDE,
+           SV["on"], G.TRIG_EFF, lambda p, d, k: half(p, d, 148, k), ORDER, VA_TYPE, VAP.layout().cost,
+           L.md.mnm.scratch + RESTS_OFF, MNM_QUIET_BLOCKS, va_steal=True,   # va's OK (2026-12-21): VA notes too
+           off_word=TRIG_WORD + 4)            # the frame's note-offs: released notes are cut first
     p.e(f"JUMP {rings_sw:#x};", "smp.asm's wr_smp, then PING (which restores)")
     p.emit_subs()
     CO.emit(p)                                 # 0.648-t17: the type checks above the FX machine's (perc/cold.py)

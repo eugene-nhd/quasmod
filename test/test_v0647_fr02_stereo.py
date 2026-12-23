@@ -84,10 +84,9 @@ def test_FR_02_memory_ranges_preserve_fx_routing_and_sample_bank_a():
         for other, other_lo, other_hi in regions[index + 1:]:
             assert hi <= other_lo or other_hi <= lo, (name, other)
     assert dsp.SMP_POOL_DDR == 0x84000000, "FR-02 must not move protected sample bank A"
-    # Every emitted instruction fits in at most three 16-bit parcels on SHARC+.
-    # Retain the same 64-byte reserve enforced on assembled bytes by dsp.py.
-    emitted = sum(line.startswith("      ") for line in ST.program().splitlines())
-    assert 6 * emitted + 64 <= ST.DATA_L2 - ST.CODE_L2
+    # The assembled R pass, with the 64-byte reserve dsp.py enforces. (1.0-t965: was 6 bytes x every emitted
+    # instruction, a bound that no longer fits: 7,002 instructions, 34,384 bytes assembled, room 41,152.)
+    assert len(dsp.stereo_object()) + 64 <= ST.DATA_L2 - ST.CODE_L2
     layout = SL.layout()
     assert layout.C["pvw"] > SM.REC_MON
     assert layout.C["segnext"] > SM.REC_MON

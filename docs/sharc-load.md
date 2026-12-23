@@ -244,7 +244,7 @@ A slot of ours that is silent is left out quietly.)
 **T17 round 2: a settled Monomachine voice is expected to cost what it costs** (owner,
 2026-12-10: "tries to reduce dropouts and like audio mutes ... optimized to be more accurate").
 Since 0.648-t11 a Monomachine voice was expected to cost at least its machine's floor
-(FLOOR_MNM: 1.5 x its worst block at the defaults, 53,300..60,000), every block. That worst
+(FLOOR_MNM: 1.5 x its worst block at the defaults, 53,300..60,000; removed with the Monomachine's machines in the guard for quasmod, 2026-12-21, as was the settled-voice estimate below), every block. That worst
 block is the one where a slot becomes the machine (its state set up, about 35,500); most voices
 cost 7,000..36,000 a block after it. So a voice already playing on a later track, near the
 limit, was left out when the voices before it in the frame started notes, twice, and stolen

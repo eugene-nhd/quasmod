@@ -39,3 +39,11 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
 - **2026-12-20** — 1.0-t7: owed notes for the VA (a VA voice the guard leaves out keeps its note and its note-off
   for the next block; an owed note clears its voice's rest and strike counts); VA presets as Digitone II sound
   files (.dn2pst, computer-side tool, no firmware change).
+- **2026-12-20** — 1.0-t8: the VA: the knob just turned shows its value for a second, oscillator tunes -60..+60,
+  FUNC + turn steps whole octaves as stock, LFO destinations for the A4 ports (ep/va 1b9186a0). Stereo phase 1 and
+  2: the right channel's stages run inside Elektron's own audio loops instead of wrapped around them (lighter
+  wrappers, hardware loops); R = L is bit-exact mono (ep/stereo bbf24b5e).
+- **2026-12-21** — 1.0-t9: the voice guard rewritten for quasmod (ep/stereo ba4578d6). When the DSP runs short,
+  stereo notes first fold to mono (a short fade), then the oldest released notes are cut, then the oldest held
+  ones; a cut sample voice ramps to silence in 32 samples, a cut VA voice is ended cleanly. The Machinedrum and
+  Monomachine guard code, its scripts, gate steps and tests are gone.

@@ -3,10 +3,11 @@
     python scripts/sharc_resolve_jumps.py SOURCE.asm LOAD_SW [--check]
 
 Our sources write every branch target as an absolute short-word address, with the
-target named in the comment after it, in one of two forms:
+target named in the comment after it, in one of three forms:
 
     IF NE JUMP 0x16ee14;              // -> wr_t5v_next.
     DM(I7, M7) = 0x16ee13;            // return address - 1: wr_t5v_next. - 1
+    I13 = 0x16ee14;                   // address: wr_t5v_next.
 
 This assembles SOURCE with selas (WSL), reads where each named label lands (LOAD_SW
 plus its byte offset / 2), rewrites the literals, and repeats until the layout is
@@ -27,6 +28,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 JUMP = re.compile(r"(JUMP\s+)(0x[0-9a-fA-F]+)(;\s*//\s*->\s*)([A-Za-z_][\w]*)\.")
 RET = re.compile(r"(=\s*)(0x[0-9a-fA-F]+)(;\s*//\s*return address - 1:\s*)([A-Za-z_][\w]*)\.\s*-\s*1")
+ADDR = re.compile(r"(=\s*)(0x[0-9a-fA-F]+)(;\s*//\s*address:\s*)([A-Za-z_][\w]*)\.")   # 1.0-t965: a label's own
 
 
 def labels(text: str) -> dict[str, int]:
@@ -63,6 +65,7 @@ def resolve(src: str, load_sw: int, work: pathlib.Path) -> tuple[str, bytes, lis
 
         new = JUMP.sub(lambda m: fix(m), src)
         new = RET.sub(lambda m: fix(m, 1), new)
+        new = ADDR.sub(lambda m: fix(m), new)
         if new == src:
             return src, be, offs
         src = new
