@@ -16,9 +16,10 @@ and default suit it (a DT2 default of "full" on a record whose default is its to
 from __future__ import annotations
 
 FIRST_TYPE = 8
-# types 8..13 (v0.19: SLICE)
-NAMES = ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE")
-SHORT = ("ONE", "WRP", "STRE", "RPI", "GRD", "SLC")
+# types 8..13 (v0.19: SLICE); ep/stretch: 14 TSTRETCH (heavylight's keyframe stretch, csrc/tstretch; notes/STRETCH.md;
+# SMEAR's type until 2026-12-20, Eugene: SMEAR dropped)
+NAMES = ("ONESHOT", "WERP", "STRETCH", "REPITCH", "GRID", "SLICE", "TSTRETCH")
+SHORT = ("ONE", "WRP", "STRE", "RPI", "GRD", "SLC", "TST")
 TYPE_OF = {n: FIRST_TYPE + k for k, n in enumerate(NAMES)}
 TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
 # v0.635 (owner, 2026-11-20: "ensure that no leftover and unused code is present in regards to
@@ -29,7 +30,8 @@ TYPES = tuple(TYPE_OF[n] for n in NAMES)  # in NAMES' order
 RETIRED_TYPE, RETIRED_AS = 17, TYPE_OF["ONESHOT"]
 # quasmod 1.0 (Eugene, 2026-12-17): the Monomachine machines are out too. Their old types (6, 7, 14..16, 18..20,
 # 22..26) load as a ONESHOT with no sample, as FLEX's does (hooks.S smp_load_type tests RETIRED_MASK)
-RETIRED_MNM = (6, 7, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26)   # ep/va: not 18, the VA's (dnfw.va.machines.TYPE)
+# ep/stretch: 14 is TSTRETCH's now; ep/va: not 18, the VA's (dnfw.va.machines.TYPE)
+RETIRED_MNM = (6, 7, 15, 16, 19, 20, 22, 23, 24, 25, 26)
 RETIRED_MD = 5                            # and the Machinedrum's (PERC's type): out of MACHINE SEL, loads as a ONESHOT
 RETIRED_FX = 21                         # quasmod 1.0: the FX machine (dnfw.mfx.fxmachine), with the effects and routing
 RETIRED_TYPES = (RETIRED_MD, RETIRED_TYPE, *RETIRED_MNM, RETIRED_FX)
@@ -50,7 +52,11 @@ RECORDS = {238: (25, 4, 120), 254: (41, 0, 127), 256: (43, 0, 255), 239: (26, 0,
            # the recorder (page 3, v0.15): ARM on TBL1 (0/1), DEST on MOD (0..3), THRES on
            # WAV2, SRC on DRIF, R.LEN on ATK, CHAN on TYPE (0..2), R.STRT on TBL2 -- all default 0
            247: (27, 0, 1), 248: (37, 0, 3), 243: (32, 0, 120), 252: (38, 0, 127), 253: (40, 0, 127),
-           259: (46, 0, 2), 251: (33, 0, 1)}
+           259: (46, 0, 2), 251: (33, 0, 1),
+           # ep/stretch: TSTRETCH's page 2 (MODE, 2026-12-20): MODE on OFS2, CUT on PD2 (0..100), DCAY on LEV2, SENS
+           # on MAST, FLUX on FINE (0..127); SPRD on LOOP's 257 (SRCH on RSET 249 until 2026-12-21: dropped, MLDY's search always WIDE). Never OFS1 (246: the stereo
+           # lane's STEREO/MONO)
+           250: (34, 0, 100), 244: (35, 0, 100), 245: (36, 0, 127), 261: (48, 0, 127), 262: (49, 0, 127)}
 
 # the eight controls each machine shows, in page order A..H: (record, short, long)
 PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty), D SAMP on top
@@ -73,10 +79,38 @@ PAGES = {        # v0.15: the DT2's own SRC layout -- A TUNE, B PLAY, C (empty),
     "SLICE": ((238, "TUNE", "Tune"), (254, "PLAY", "Play Mode"), (0, "-", "Unused"),
               (256, "SAMP", "Sample Slot"), (257, "SLCE", "Slice Select"), (260, "LEN", "Slice Length"),
               (0, "-", "Unused"), (241, "LEV", "Sample Level")),
+    # ep/stretch: TSTRETCH, STRETCH's page with SIZE (the leash: K = 2^(SIZE / 10), heavylight's) in C; HITS on page 2
+    "TSTRETCH": ((238, "TUNE", "Tune"), (254, "PLAY", "Play Mode"), (260, "SIZE", "Grain Size"),
+                 (256, "SAMP", "Sample Slot"), (239, "STRT", "Start"), (258, "LEN", "Length"),
+                 (240, "BARS", "Bars"), (241, "LEV", "Sample Level")),
 }
+# a sample machine with a page 2 of its own (else page 2 is page 1 again, over the waveform)
+PAGES2 = {# ep/stretch: TSTRETCH's page 2 is MODE's (2026-12-20, Eugene): the mode, then each mode's controls
+          # (BEAT: CUT DCAY SENS; TEXT: FLUX SPRD, SIZE the grain; TONE and MLDY: none of their own)
+          "TSTRETCH": ((250, "MODE", "Stretch Mode"), (244, "CUT", "Beat Cuts"), (245, "DCAY", "Beat Decay"),
+                       (261, "SENS", "Hit Sensitivity"), (262, "FLUX", "Grain Flux"), (257, "SPRD", "Grain Spread"),
+                       (0, "-", "Unused"), (0, "-", "Unused"))}
+# ep/stretch, TSTRETCH's records: SIZE on CFAD's (no other control of TSTRETCH's); page 2's on records no other
+# TSTRETCH control has and the DSP reads for no other machine on a TSTRETCH track (LOOP's 257: ONESHOT's loop point,
+# which TSTRETCH's engine never takes). HITS (2026-12-20, ts1..ts4) was on 250 alone, MODE's now; on 246 until
+# 2026-12-20 it was the stereo lane's STEREO/MONO (ST_REC), so HITS ON set the track MONO
+TST_SIZE_REC = 260
+TST_MODE_REC, TST_CUT_REC, TST_DCAY_REC, TST_SENS_REC = 250, 244, 245, 261
+TST_FLUX_REC, TST_SPRD_REC = 262, 257
+TST_SIZE_DEFAULT = 70                      # K 128 (60: 64, 80: 256)
+TST_MODES = ("BEAT", "TONE", "TEXT", "MLDY")
+TST_CUTS = ("OFF", "HITS", "1/16", "1/8", "1/4")
+# the choices on their records' 0..100: (zone starts, each choice's value)
+TST_MODE_Q = ((25, 50, 75), (0, 33, 67, 100))
+TST_CUT_Q = ((20, 40, 60, 80), (0, 25, 50, 75, 100))
+# a new TSTRETCH track's page 2 (raw values): BEAT, cut at the hits, every hit (SENS 127), no decay (DCAY 127), the
+# widest search
+TST_DEFAULTS = {TST_MODE_REC: 0, TST_CUT_REC: 25, TST_DCAY_REC: 127, TST_SENS_REC: 127, TST_FLUX_REC: 0,
+                TST_SPRD_REC: 0}
 # how page.c draws each control (v0.15, after the DT2's widgets)
 WIDGETS = {238: "bipolar", 254: "play", 260: "knob", 256: "samp", 239: "knob", 258: "knob",
-           257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars"}
+           257: "knob", 241: "fader", 242: "seg", 255: "play", 240: "bars",
+           250: "knob", 244: "knob", 245: "knob", 261: "knob", 262: "knob"}   # ep/stretch: TSTRETCH's page 2
 # what each control's value means here
 TUNE_REC, PLAY_REC, SAMP_REC, LEV_REC = 238, 254, 256, 241
 STRT_REC, LEN_REC, LOOP_REC = 239, 258, 257
@@ -255,9 +289,11 @@ QUANT = (
     # (machines, record, zone starts (raw), the value set for each choice (raw))
     (ALL, PLAY_REC, (32, 64, 96), (0, 32, 64, 127)),
     (("WERP",), MODE_REC, (32, 64, 96), (0, 32, 64, 127)),
-    (("WERP", "STRETCH", "REPITCH"), BARS_REC, BARS_STEPS[:3], (0, 25, 50, 75)),
+    (("WERP", "STRETCH", "REPITCH", "TSTRETCH"), BARS_REC, BARS_STEPS[:3], (0, 25, 50, 75)),
     (("WERP",), SEG_REC, tuple(4 + x for x in SEG_STEPS[:2]), (24, 64, 104)),
     (("GRID",), GRID_REC, (24, 48, 72, 96), (0, 24, 48, 72, 96)),
+    (("TSTRETCH",), TST_MODE_REC, *TST_MODE_Q),                  # ep/stretch: TSTRETCH's MODE and CUT
+    (("TSTRETCH",), TST_CUT_REC, *TST_CUT_Q),
     # (v0.15..v0.21 had the recorder's SRC here: v0.22's recorder is a screen of its own)
 )
 QUANT_STEP = (                                  # (machines, record, raw coarse a choice)

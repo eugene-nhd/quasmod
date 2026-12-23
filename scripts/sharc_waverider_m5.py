@@ -66,6 +66,7 @@ import sharc_waverider_render as m1                            # noqa: E402
 import sharc_waverider_voice as m2                             # noqa: E402
 from dnfw.image import bootstream, sharc_object                # noqa: E402
 from dnfw.waverider import dsp, testtable                       # noqa: E402
+from dnfw.tstretch import host as _tst_host                     # noqa: E402
 from dnfw.perc import live as PL                                # noqa: E402
 from dnfw.perc import machines as PM                            # noqa: E402
 from dnfw.perc import program as PP                             # noqa: E402
@@ -74,6 +75,37 @@ from dnfw.sampler import machines as SM                         # noqa: E402
 from dnfw.sampler import program as SP                          # noqa: E402
 from dnfw.sampler import stereo as ST                           # noqa: E402
 from dnfw.va import program as VAP                              # noqa: E402
+
+
+_DET_LAST = [None]
+
+
+def _det_moved(ty) -> list[int]:
+    """a TSTRETCH voice's block in which the host's hit scan moved: its progress (tk_state's i, count), compared with
+    the DSP's (2026-12-22: ts8's stale tk_fast.s scanned on garbage, every buffer still matching); [] otherwise (a
+    block it did not move in: the DSP's detector memory then holds an earlier run's)"""
+    if ty != SM.TYPE_OF.get("TSTRETCH"):
+        return []
+    now = _tst_host.det_progress()
+    moved = now != _DET_LAST[0]
+    _DET_LAST[0] = now
+    return now if moved and now[0] > 0 else []      # (a reset's 0: no scan yet)
+
+
+_TST_OUT: list[int] = []
+
+
+def _tst_outs(ty, t) -> list[int]:
+    """a TSTRETCH track's engine blocks (tst_out[t], both passes: L 32 then R 32 each), the addresses to compare
+    (2026-12-22: the R half reaches the runner's buffers only through a stereo slot, which its cases never get; the
+    hand-written ws_loop_a's stereo path is checked here)"""
+    if ty != SM.TYPE_OF.get("TSTRETCH"):
+        return []
+    if not _TST_OUT:
+        from dnfw.waverider import dsp as _d      # noqa: PLC0415
+        _TST_OUT.append(_d.tst_object()["symbols"]["tst_out"])
+    base = _TST_OUT[0] + 512 * t
+    return [base + 4 * k for k in range(128)]
 
 
 def s32w(x: int) -> int:
@@ -225,7 +257,7 @@ def load_frames(a) -> list[bytes] | None:
 SKIP_MIX = False
 MIX_FROM, MIX_TO = 0x1C3054, 0x1C3105
 FAST_STEPS = {"voice", "chords", "garbage", "wipe", "slicestatic", "smp", "stock", "mfx", "shft", "gran",
-              "mnm", "frame"}
+              "mnm", "frame", "tstretch", "tstscan"}
 
 
 def _fast(step: str) -> None:
@@ -241,8 +273,15 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
     them at PERC's entry, PERC's output and state against the model's (dnfw.perc.program
     run on the DSP's memory at that entry); loop entries."""
     state = init
+    # ep/stretch, TSTRETCH: the model's engine (dnfw.tstretch.host, heavylight's C built for the host) starts again
+    # whenever the DSP's has played nothing yet (tst.c's tst_ready all 0: a power-on's), so the two run in step
+    _tready = dsp.tst_object()["symbols"]["tst_ready"]
+    _st0 = getattr(init, "state", init)
+    if not any(m2.word(_st0, _tready + 4 * t) for t in range(16)):
+        from dnfw.tstretch import host as _TH
+        _TH.reset()
     out = {"machine": [], "amp_in": [], "amp_out": [], "buffers": [], "buffer_bits": [], "t5_inputs": [],
-           "perc": [], "smp": [], "loop_entries": 0, "smp_entries": 0, "setup": []}
+           "perc": [], "smp": [], "loop_entries": 0, "smp_entries": 0, "setup": [], "block_instructions": []}
     instr = wall = 0
     for b in range(blocks):
         tap = {}
@@ -329,11 +368,13 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                         p, mem = SP.run_voice(SMP_L, lambda a, st=st: m2.word(st, a) or 0, t, ty)
                         rsl = -1
                     buf = m2.word(st, PP.BUFFERS + 4 * t) or 0
-                    model[t] = {"type": ty, "out": [mem.get(buf + 4 * k) for k in range(BLOCK)],
+                    dm = _det_moved(ty)
+                    model[t] = {"type": ty, "det": bool(dm), "out": [mem.get(buf + 4 * k) for k in range(BLOCK)],
                                 "state": [mem.get(SMP_L.state + SP.STATE_STRIDE * t + 4 * k)
                                           for k in range(SP.STATE_STRIDE // 4)]
-                                + ([mem.get(ST.RBLK + 4 * BLOCK * rsl + 4 * k) for k in range(BLOCK)] if rsl >= 0 else []),
-                                "rsl": rsl, "steps": p.steps}
+                                + ([mem.get(ST.RBLK + 4 * BLOCK * rsl + 4 * k) for k in range(BLOCK)] if rsl >= 0 else [])
+                                + dm + [mem.get(a) for a in _tst_outs(ty, t)],
+                                "rsl": rsl, "steps": p.steps, "tsto": _tst_outs(ty, t)}
                 elif SM.STEREO:
                     p = Prog("run", mem=stereo_mem)
                     p.iconst(9, t)
@@ -349,7 +390,11 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                   "state": [m2.word(r.state, SMP_L.state + SP.STATE_STRIDE * t + 4 * k) or 0
                                             for k in range(SP.STATE_STRIDE // 4)]
                                   + ([m2.word(r.state, ST.RBLK + 4 * BLOCK * m["rsl"] + 4 * k) or 0 for k in range(BLOCK)]
-                                     if m["rsl"] >= 0 else [])}
+                                     if m["rsl"] >= 0 else [])
+                                  + ([s32w(m2.word(r.state, dsp.TST_DET_DDR + 12) or 0),      # tk_state's i, count
+                                      s32w(m2.word(r.state, dsp.TST_DET_DDR + 80) or 0)]
+                                     if m.get("det") else [])
+                                  + [m2.word(r.state, a) or 0 for a in m.get("tsto", [])]}
                               for t, m in tap.get("smp_model", {}).items()}
 
         def at_va(r):
@@ -405,7 +450,7 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
             f.skips[MIX_FROM] = MIX_TO          # and the limiter, for steps that read none of them
         r = m4.unpack_call(state, frames(b))
         t0 = time.perf_counter()
-        res = fx.run(r, 8_000_000, f)
+        res = fx.run(r, int(os.environ.get("M5_BLOCK_LIMIT", "8000000")), f)
         wall += time.perf_counter() - t0
         if not (res[0] == "halt" and res[1].pc_sw == m4.UNPACK_RETURN):
             halt = f"{res[1].reason} at {res[1].pc_sw:#x}" if res[0] == "halt" else f"{res[0]} at {res[1]:#x}"
@@ -425,6 +470,16 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                                 "out": [V.bits_f32(x) for x in got.get(t, {}).get("out", [])],
                                 "model_steps": model[t]["steps"]} for t in model})
         model, got = tap.get("smp_model", {}), tap.get("smp_dsp", {})
+        if os.environ.get("TST_DIFF") and len(out["smp"]) < int(os.environ["TST_DIFF"]):   # (narrowing a mismatch)
+            for t in model:
+                for nm in ("out", "state"):
+                    a_, b_ = model[t][nm], got.get(t, {}).get(nm, [])
+                    bad = [(k, hex(x), hex(y)) for k, (x, y) in enumerate(zip(a_, b_)) if x != y]
+                    if bad:
+                        print(f"      diff block {len(out['smp'])} t{t} {nm} ({len(a_)}): {len(bad)} {bad[:8]}", flush=True)
+                    if bad and nm == "state" and os.environ.get("TST_DIFF_FULL"):
+                        f_ = lambda x: round(struct.unpack("<f", struct.pack("<I", x or 0))[0], 5)    # noqa: E731
+                        print("      model", [f_(x) for x in a_[-128:]], "\n      dsp  ", [f_(x) for x in b_[-128:]], flush=True)
         out["smp"].append({t: {"type": model[t]["type"],
                                "out_mismatches": sum(1 for x, y in zip(model[t]["out"], got.get(t, {}).get("out", [])) if x != y)
                                + (0 if t in got else BLOCK),
@@ -441,6 +496,7 @@ def run_blocks(init, frames, blocks: int, extra_hooks=None):
                            for i, (x, y) in enumerate(zip(model[t][k], got[t][k])) if x != y][:10], "out": [V.bits_f32(x) for x in got[t]["out"]] if t in got else [],
                  "model_steps": model[t]["steps"]} for t in model})
         instr += res[2]
+        out["block_instructions"].append(res[2])   # (ep/stretch 2026-12-21: a block's own, its spikes)
         state = r
     return {**out, "ok": True, "blocks": blocks, "instructions": instr, "wall_s": round(wall, 1),
             "state": state}
@@ -627,7 +683,7 @@ def main(argv=None):
     p.add_argument("--frame-be", help="a frame as the ColdFire holds it at 0x80005e60 (16-bit BE)")
     p.add_argument("--frames", help="a glob of per-block frames (DSP order), sorted")
     p.add_argument("--no-selmap", action="store_true", help="skip selmap (no WSL)")
-    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,stereo,owed,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mfx2,mnm,frame")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
+    p.add_argument("--steps", default="decode,map,voice,guard,stress,chords,garbage,wipe,smp,stereo,owed,link,rec,mainrec,recwhole,pvmix,tdm,stock,mfx,mfx2,mnm,frame,tstretch")   # v0.27: shft, gran removed; v0.45: ping removed   # voice: PERC
     p.add_argument("--tag", default="", help="names this run's frame WAVs and report: m5_frame_TAG_*.wav, m5_report_TAG.json")
     a = p.parse_args(argv)
     if a.seconds < 2:
@@ -819,6 +875,18 @@ def main(argv=None):
             del sst
             gc.collect()
 
+        if "tstretch" in steps:
+            _fast("tstretch")
+            print("\nstep 3u: TSTRETCH (ep/stretch; heavylight's keyframe stretch)")
+            results["3u_tstretch"] = step_tstretch(warm(), sound, machines)
+            show(results["3u_tstretch"])
+            gc.collect()
+        if "tstscan" in steps:                  # (not in the gate: ~25 minutes; run when the scan changes)
+            _fast("tstscan")
+            print("\nstep tstscan: TSTRETCH's hit scan over a 2.3 s sample, block by block")
+            results["3v_tstscan"] = step_tstretch_scan(warm(), sound, machines)
+            show(results["3v_tstscan"])
+            gc.collect()
         if "va" in steps:                       # a quick look, not in the gate (its smp step has the check)
             print("\nstep va: the VA synth")
             rv = run_va(warm(), sound, machines, 18)
@@ -2668,6 +2736,188 @@ def smp_words(values: dict | None = None) -> dict:
         slot, lo, top = SM.RECORDS[rec]
         out[slot] = (min(top, max(0, x)) + lo) << 8
     return out
+
+
+def _route_identity(r):
+    """voice v plays track v, as the unit's allocator leaves a fresh kit (TRK_ROUTE left at zero puts every voice on
+    track 0)"""
+    for v in range(0, 16, 2):
+        m2.poke(r.state, SM.TRK_ROUTE + 2 * v, v | (v + 1) << 16)
+
+
+# -- ep/stretch: TSTRETCH (type 14, heavylight's keyframe stretch: csrc/tstretch, notes/STRETCH.md) -------------------
+def tst_frame(sound, machines, tracks: dict, trig=(), tempo=140) -> bytes:
+    """TRACKS = {t: {record: coarse}}: TSTRETCH on each; TRIG the tracks triggered"""
+    TST = SM.TYPE_OF["TSTRETCH"]
+    f = base_frame(sound, machines, t0=TST if 0 in tracks else 0,
+                   overrides=smp_words(tracks[0]) if 0 in tracks else None, trigger=False)
+    for t, words in tracks.items():
+        if t:
+            f.header(FR.MACHINE, t, TST)
+        f.header(FR.NOTE, t, 0x3C00)
+        for slot, w in smp_words(words).items():
+            f.param(t, slot, w)
+    for t in trig:
+        f.trigger(t, masks=(34,))
+    f.put(SP.TEMPO_OFFSET, tempo * 120)
+    return f.to_bytes()
+
+
+def step_tstretch(init, sound, machines) -> dict:
+    """ep/stretch: TSTRETCH's voices (smp.asm's render_tstretch and the engine's object, csrc/tstretch) against
+    dnfw.sampler.program run on the DSP's memory at its entry, with the engine's C built for the host
+    (dnfw.tstretch.host): every voice's buffer and state, every block, bit for bit. BEAT looping over a bar at 140 BPM
+    (SIZE 70, K 128) in each MODE (2026-12-20): TONE; BEAT cut at its hits (the transient detector runs beside it), on
+    a 1/16 grid with DCAY; TEXT with SPRD and FLUX; MLDY (WSOLA, wsol.c) and MLDY reversed once. KICK reversed and
+    played once, KICK as a stereo sample (the R run reuses the L run's block), a retrigger, three tracks at once in
+    three modes, an empty slot. Page 2 at a new track's start (rec.c's: machines.TST_DEFAULTS) but where a case sets
+    it"""
+    from dnfw.sampler import live as _SL           # noqa: PLC0415
+    td = dict(SM.TST_DEFAULTS)
+    mode = lambda k: {SM.TST_MODE_REC: SM.TST_MODE_Q[1][k]}                 # noqa: E731
+    beat = td | {SM.SAMP_REC: 4, SM.BARS_REC: 13, SM.PLAY_REC: 80, SM.TST_SIZE_REC: 70}
+    kick = td | {SM.SAMP_REC: 1, SM.BARS_REC: 0, SM.TST_SIZE_REC: 80}
+    kpcm = [max(-32767, min(32767, round(x * 32767))) for x in _SL.test_samples()[0]]
+    st_at = dsp.SMP_POOL_DDR + 0x100000
+    st_words = [(l_ & 0xFFFF) | ((-(l_ // 2)) & 0xFFFF) << 16 for l_ in kpcm]
+    rate_w = struct.unpack("<I", struct.pack("<f", _SL.test_rates()[0]))[0]
+
+    def stereo_slot1(r, done=[]):                  # KICK's slot (SAMP 1, entry 0) as a stereo sample, R = -L/2
+        _route_identity(r)
+        if not done:
+            for k, w in enumerate(st_words):
+                m2.poke(r.state, st_at + 4 * k, w)
+            done.append(1)
+        for k, w in enumerate((st_at, len(kpcm), rate_w, SM.FMT_I16S)):
+            m2.poke(r.state, dsp.SMP_POOL_DDR + 8 + 4 * k, w)
+    n = 48
+    cases = {
+        "TONE, a forward loop over a bar at 140 BPM": ({0: beat | mode(1)}, {0: (1,)}, _route_identity, True),
+        "BEAT, cut at its hits": ({0: beat}, {0: (1,)}, _route_identity, True),
+        "BEAT, a 1/16 grid, DCAY 40": ({0: beat | {SM.TST_CUT_REC: SM.TST_CUT_Q[1][2], SM.TST_DCAY_REC: 40}},
+                                       {0: (1,)}, _route_identity, True),
+        "TEXT, SPRD 127, FLUX 100, SIZE 60": ({0: beat | mode(2) | {SM.TST_SPRD_REC: 127, SM.TST_FLUX_REC: 100,
+                                                                     SM.TST_SIZE_REC: 60}}, {0: (1,)},
+                                              _route_identity, True),
+        "MLDY": ({0: beat | mode(3)}, {0: (1,)}, _route_identity, True),
+        "MLDY, KICK reversed, played once": ({0: kick | mode(3) | {SM.PLAY_REC: 0}},
+                                                     {0: (1,)}, _route_identity, True),
+        "KICK reversed, played once": ({0: kick | {SM.PLAY_REC: 0, SM.TST_SIZE_REC: 60}}, {0: (1,)},
+                                       _route_identity, True),
+        "KICK as a stereo sample": ({0: kick}, {0: (1,)}, stereo_slot1, True),
+        "a retrigger": ({0: beat}, {0: (1, 20)}, _route_identity, True),
+        "three tracks": ({0: beat, 1: kick | mode(3) | {SM.TUNE_REC: 67}, 2: beat | mode(2) | {SM.TST_SIZE_REC: 90,
+                                                                                         SM.TST_SPRD_REC: 64}},
+                         {0: (1,), 1: (3,), 2: (5,)}, _route_identity, True),
+        "an empty slot": ({0: beat | {SM.SAMP_REC: 0}}, {0: (1,)}, _route_identity, False),
+    }
+    res, checks = {}, {}
+    only = os.environ.get("TSTRETCH_ONLY")             # (narrowing: the cases whose name holds this)
+    for name, case in cases.items():
+        if only and only not in name:
+            continue
+        tracks, trigs, hook, need = case[:4]
+        nb = case[4] if len(case) > 4 else n
+        rr = run_blocks(init, lambda b, tracks=tracks, trigs=trigs: tst_frame(
+            sound, machines, tracks, trig=tuple(t for t, bs in trigs.items() if b in bs)), nb,
+            extra_hooks={m3.DISPATCH: hook})
+        nv, om, sm_ = smp_exact(rr) if rr["ok"] else (0, -1, -1)
+        peak = max((V.peak(smp_series(rr, t)) for t in tracks), default=0.0) if rr["ok"] else 0.0
+        rpeak = V.peak(smp_rseries(rr, 0)) if rr["ok"] else 0.0
+        fin = rr["ok"] and all(math.isfinite(x) and abs(x) <= 4.0 for blk in rr["smp"] for v in blk.values()
+                               for x in v["out"])
+        c = {"ok": rr["ok"], "voice_blocks": nv, "out_mismatches": om, "state_mismatches": sm_, "peak": peak,
+             "r_peak": rpeak, "finite": fin, "halt": rr.get("halt"),
+             "instructions_per_block": rr.get("instructions", 0) // nb,
+             "most_in_a_block": max(rr.get("block_instructions") or [0]),
+             "dearest_blocks": sorted(enumerate(rr.get("block_instructions") or []), key=lambda x: -x[1])[:6]}
+        ok = bool(rr["ok"] and nv >= nb - 2 and om == 0 and sm_ == 0 and fin and ((peak > 0.01) == need))
+        if name == "KICK as a stereo sample":
+            ok = ok and rpeak > 0.01 and smp_rseries(rr, 0) != smp_series(rr, 0)
+        res[name] = c
+        print(f"    tstretch {name}: {c}", flush=True)
+        checks[f"{name}: bit-exact (buffers, states), finite, {'sounding' if need else 'silent'}"
+               + (" (R its own)" if name == "KICK as a stereo sample" else "")] = ok
+    return {"ok": all(checks.values()), "checks": checks, "numbers": res}
+
+
+def step_tstretch_scan(init, sound, machines) -> dict:
+    """ep/stretch (2026-12-21, Eugene's unit: a new sample on BEAT/HITS played 0.5 s, then 0.25 s, then whole; the
+    tstretch step's samples are short, their scan ~56 blocks): a 2.3 s beat in slot 1 (stereo, 48 kHz), BEAT, CUT HITS,
+    its hit scan run to its end, every block's instructions. Bit-exact as the tstretch step; and no block dearer than
+    MAX_BLOCK_RATIO x the run's median (a spike: the scan's events tidied or its grid made in one block)"""
+    import random as _r                             # noqa: PLC0415
+    rnd = _r.Random(11)
+    nf = int(48000 * float(os.environ.get("TSTSCAN_SECONDS", "2.3")))
+    at = dsp.SMP_POOL_DDR + 0x100000
+    words = []
+    for i in range(nf):
+        k = i % 6000
+        a = (0.9 if (i // 6000) % 4 == 0 else 0.3 + 0.4 * ((i // 6000) % 3 == 1)) * math.exp(-k / 500.0)
+        x = a * (rnd.random() * 2 - 1) + 0.05 * math.sin(2 * math.pi * 110 * i / 48000)
+        v_ = max(-32768, min(32767, int(x * 30000)))
+        words.append((v_ & 0xFFFF) | (v_ & 0xFFFF) << 16)
+    rate_w = struct.unpack("<I", struct.pack("<f", float(os.environ.get("TSTSCAN_RATE", "1.0"))))[0]   # (the pool's rate: a ratio to 48 kHz)
+    fmt = SM.FMT_I16S
+    if os.environ.get("TSTSCAN_WAV"):              # (a real file, 16-bit stereo: its last TSTSCAN_SECONDS)
+        import wave as _wave                        # noqa: PLC0415
+        with _wave.open(os.environ["TSTSCAN_WAV"]) as w_:
+            assert w_.getnchannels() == 2 and w_.getsampwidth() == 2, "16-bit stereo only"
+            fr_ = w_.getframerate()
+            raw = w_.readframes(w_.getnframes())
+        allw = list(struct.unpack(f"<{len(raw) // 4}I", raw))
+        nf = min(len(allw), int(fr_ * float(os.environ.get("TSTSCAN_SECONDS", "2.3"))))
+        words = allw[len(allw) - nf:]
+        rate_w = struct.unpack("<I", struct.pack("<f", fr_ / 48000.0))[0]
+    if os.environ.get("TSTSCAN_KICK"):              # (narrowing a fault: the tstretch step's KICK instead)
+        from dnfw.sampler import live as _SL        # noqa: PLC0415
+        kp = [max(-32767, min(32767, round(x * 32767))) for x in _SL.test_samples()[0]]
+        words = [(v_ & 0xFFFF) | ((-(v_ // 2)) & 0xFFFF) << 16 for v_ in kp]
+        nf = len(words)
+    if os.environ.get("TSTSCAN_MONO"):              # int16 frames, two a word
+        mono = [w_ & 0xFFFF for w_ in words]
+        mono += [0] * (len(mono) & 1)
+        words = [mono[i] | mono[i + 1] << 16 for i in range(0, len(mono), 2)]
+        fmt = SM.FMT_I16
+
+    def slot1(r, done=[]):
+        _route_identity(r)
+        if not done:
+            for k, w in enumerate(words):
+                m2.poke(r.state, at + 4 * k, w)
+            done.append(1)
+        for k, w in enumerate((at, nf, rate_w, fmt)):
+            m2.poke(r.state, dsp.SMP_POOL_DDR + 8 + 4 * k, w)
+    # (the scan: 2.3 s at 256 frames a block, ~430 blocks. Not 6 s: the runner's snapshot stops at its block 459,
+    #  an empty track's too: "return target 0x1 differs" in stock code, 2026-12-21)
+    n = int(os.environ.get("TSTSCAN_BLOCKS", "455"))
+    tracks = {0: dict(SM.TST_DEFAULTS) | {SM.SAMP_REC: 1, SM.BARS_REC: 0, SM.TST_SIZE_REC: int(os.environ.get("TSTSCAN_SIZE", "70"))}}
+    if os.environ.get("TSTSCAN_SAMP"):              # (a control: another slot, 0 none)
+        tracks[0][SM.SAMP_REC] = int(os.environ["TSTSCAN_SAMP"])
+    if os.environ.get("TSTSCAN_MODE"):              # (narrowing: MODE's raw value; CUT's)
+        tracks[0][SM.TST_MODE_REC] = int(os.environ["TSTSCAN_MODE"])
+    if os.environ.get("TSTSCAN_CUT"):
+        tracks[0][SM.TST_CUT_REC] = int(os.environ["TSTSCAN_CUT"])
+    if os.environ.get("TSTSCAN_DCAY"):
+        tracks[0][SM.TST_DCAY_REC] = int(os.environ["TSTSCAN_DCAY"])
+    if os.environ.get("TSTSCAN_PLAY", "80") != "-":
+        tracks[0][SM.PLAY_REC] = int(os.environ.get("TSTSCAN_PLAY", "80"))
+    rr = run_blocks(init, lambda b: tst_frame(sound, machines, tracks, trig=(0,) if b == 1 else ()), n,
+                    extra_hooks={m3.DISPATCH: slot1})
+    nv, om, sm_ = smp_exact(rr) if rr["ok"] else (0, -1, -1)
+    bi = rr.get("block_instructions") or [0]
+    med = sorted(bi)[len(bi) // 2]
+    dear = sorted(enumerate(bi), key=lambda x: -x[1])[:10]
+    c = {"ok": rr["ok"], "voice_blocks": nv, "out_mismatches": om, "state_mismatches": sm_, "median": med,
+         "most_in_a_block": max(bi), "dearest_blocks": dear, "halt": rr.get("halt"),
+         "halt_block": None if rr["ok"] else rr.get("blocks")}
+    print(f"    tstscan: {c}", flush=True)
+    checks = {"the 2.3 s scan: bit-exact (buffers, states)": bool(rr["ok"] and nv >= n - 2 and om == 0 and sm_ == 0),
+              f"no block dearer than {MAX_BLOCK_RATIO} x the median": max(bi) <= MAX_BLOCK_RATIO * med}
+    return {"ok": all(checks.values()), "checks": checks, "numbers": c}
+
+
+MAX_BLOCK_RATIO = 1.5
 
 
 def smp_series(run, t) -> list[float]:

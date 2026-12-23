@@ -40,17 +40,27 @@ DST2 = ("PIT", "PIT1", "PIT2", "DET1", "LEV1", "PW1", "PWM1", "S&H", "NCOL", "NL
         "DET2", "LEV2", "PW2", "PWM2", "SNC", "DRFT", "FRQ", "RES", "OVR", "DEP")
 
 # page -> its eight places, knobs A..H (None: an empty place; 2026-12-18: the ENV2 page, A4's places)
+# VA4 t46 (Eugene 2026-12-21): SYN in the order OSC1, OSC2, NOISE (its page also holds OSC1/OSC2's PWM speeds and the
+# keytrack: titled NOISE/PWS), OSC1+2. Pages only: CONTROLS (below) keeps its order, every index table with it
 PAGES = {
     "OSC1": ("TUN1", "FIN1", "DET1", "LEV1", "WAV1", "SUB1", "PW1", "PWM1"),
-    "NOISE": ("NSH", "NCOL", "NFAD", "NLEV", "SPD1", "SPD2", "KTRK", None),
     "OSC2": ("TUN2", "FIN2", "DET2", "LEV2", "WAV2", "SUB2", "PW2", "PWM2"),
+    "NOISE/PWS": ("NSH", "NCOL", "NFAD", "NLEV", "SPD1", "SPD2", "KTRK", None),
     "OSC1+2": ("AM1", "SMD", "SNC", "BND", "AM2", "TRG", "SLI", "DRFT"),
     "FILTER": ("FRQ", "RES", "OVR", "FTRK", "DEP", None, None, None),
     "ENV2": ("ATK2", "DEC2", None, None, None, None, "DST2", "DEP2"),
 }
-CONTROLS = tuple(c for page in PAGES.values() for c in page if c)     # page order, 40
+# the 40 controls in the prototype's order (synth-model params.py; was PAGES' order before t46): presets, the machine's
+# record list and the pages' control indices are in this order
+CONTROLS = ("TUN1", "FIN1", "DET1", "LEV1", "WAV1", "SUB1", "PW1", "PWM1",
+            "NSH", "NCOL", "NFAD", "NLEV", "SPD1", "SPD2", "KTRK",
+            "TUN2", "FIN2", "DET2", "LEV2", "WAV2", "SUB2", "PW2", "PWM2",
+            "AM1", "SMD", "SNC", "BND", "AM2", "TRG", "SLI", "DRFT",
+            "FRQ", "RES", "OVR", "FTRK", "DEP",
+            "ATK2", "DEC2", "DST2", "DEP2")
+assert sorted(CONTROLS) == sorted(c for page in PAGES.values() for c in page if c) and len(CONTROLS) == 40
 PAGE_TITLES = tuple(PAGES)
-PAGE_SUBTITLES = tuple(f"{LONG} {t.capitalize()}" for t in PAGES)
+PAGE_SUBTITLES = tuple({"NOISE/PWS": f"{LONG} Noise/PWS"}.get(t, f"{LONG} {t.capitalize()}") for t in PAGES)
 
 CHOICES = {"WAV1": WAV1, "WAV2": WAV2, "SUB1": SUB, "SUB2": SUB, "SMD": SMD, "KTRK": KTRK, "DST2": DST2,
            "AM1": ONOFF, "AM2": ONOFF, "TRG": ONOFF}
@@ -100,6 +110,7 @@ LABELS = {"TUN1": "TUN", "FIN1": "FIN", "DET1": "DET", "LEV1": "LEV", "WAV1": "W
           "PW1": "PW", "PWM1": "PWM", "TUN2": "TUN", "FIN2": "FIN", "DET2": "DET", "LEV2": "LEV",
           "WAV2": "WAV", "SUB2": "SUB", "PW2": "PW", "PWM2": "PWM", "NSH": "S&H", "NCOL": "COL",
           "NFAD": "FAD", "NLEV": "LEV", "FTRK": "TRK",
+          "SPD1": "PWS1", "SPD2": "PWS2",       # VA4 t45 (Eugene: SPD1/SPD2 on NOISE read as unrelated): OSC1/OSC2's PWM speed
           "ATK2": "ATK", "DEC2": "DEC", "DST2": "DST", "DEP2": "DEP"}
 LONG_NAMES = {
     "TUN1": "OSC1 Coarse Tune", "FIN1": "OSC1 Fine Tune", "DET1": "OSC1 Linear Detune", "LEV1": "OSC1 Level",

@@ -32,7 +32,7 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   Digitone II's own intro plays.
 - **2026-12-19** — 1.0-t5: the VA synth (ep/va, merged onto quasmod by the va lane): the VA ladder filter on the
   Digitone II's FLTR envelope, ENV2 on its tables, the guard reserving the VA voice cost, presets stepped with
-  SYN + LEFT/RIGHT. Type 18 is the VA's again (no longer retired with the Monomachine types).
+  SYN + LEFT/RIGHT (removed in 1.0-t12). Type 18 is the VA's again (no longer retired with the Monomachine types).
 - **2026-12-19** — 1.0-t6: stereo lane's sample reader speed-ups (ep/stereo b758b980, registry F-78): the frames'
   cache off, stereo CLAIM_COST 6,000, a retriggered note takes its track's older note's slot when none is free,
   the R reserve back to 12,000.
@@ -43,3 +43,16 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   FUNC + turn steps whole octaves as stock, LFO destinations for the A4 ports (ep/va 1b9186a0). Stereo phase 1 and
   2: the right channel's stages run inside Elektron's own audio loops instead of wrapped around them (lighter
   wrappers, hardware loops); R = L is bit-exact mono (ep/stereo bbf24b5e).
+- **2026-12-21** — 1.0-t9: the voice guard rewritten for quasmod (ep/stereo ba4578d6). When the DSP runs short,
+  stereo notes first fold to mono (a short fade), then the oldest released notes are cut, then the oldest held
+  ones; a cut sample voice ramps to silence in 32 samples, a cut VA voice is ended cleanly. The Machinedrum and
+  Monomachine guard code, its scripts, gate steps and tests are gone.
+- **2026-12-22** — 1.0-t10: TSTRETCH, a time-stretch sample machine (type 14) on heavylight industries' keyframe
+  engine and transient detector (AGPL-3.0, `csrc/tstretch/`): BEAT, TONE, TEXT and MLDY modes, two SYN pages; it
+  replaces SMEAR (ep/stretch e4e41657). The build regenerates TSTRETCH's hand-written DSP files.
+- **2026-12-22** — 1.0-t11: VA4 replaces the plain VA (type 18; Eugene, 2026-12-22): an A4-style filter 2 (LP2 LP1
+  BP HP1 HP2 BS PK), A4 envelopes, A4-style LFOs with two destinations each and the tuning-fork LFO, up to 4 voices a
+  track, its own pages and value popup; fixes for pops at note start and end; the readouts compiled out
+  (ep/va4 280b25cc). Notes start one block (0.67 ms) after their trig (O-25, accepted).
+- **2026-12-22** — 1.0-t12: the old plain-VA preset stepping (SYN + LEFT/RIGHT) removed: on a VA4 track it
+  overwrote VA4's settings (ep/va4 b60e21f9). VA4's sounds are converted A4 patches, loaded as sound files.

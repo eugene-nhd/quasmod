@@ -49,6 +49,8 @@ post-fix), or replaces the step outright:
       differs"). Met in the amp stage sw 0xb80345 at 0xb803ee once a note is
       on. The predicate is evaluated here and, when taken, the loop and PC
       stacks are popped once, as `_apply_loop_abort` does for 9a.
+      (ep/stretch 2026-12-20: only with a runner that still lacks it; the newer sharc_core pops them itself, and both
+      together popped twice: emulator_aborts_8a.)
   G11 FEXT (SE) (ShiftImm opcode 0x12, Types 6b/6a) sign-extends the shifted
       source without masking it to the field first: `_signed(src >> pos, len)`
       returns every bit above the field unchanged, so `fext r7 by 0:16 (se)`
@@ -127,6 +129,13 @@ def _g13() -> None:
     global G13_APPLIED
     if G13_APPLIED or os.environ.get("DNFW_G13") == "0":
         return
+    try:                                        # (ep/stretch, 2026-12-20) a runner that has upstream's correction
+        from sharc_core import encoding as _enc  # noqa: PLC0415   itself (TYPE4B_ACCESS_WIDTHS) needs no G13: applying
+        if getattr(_enc, "TYPE4B_ACCESS_WIDTHS", {}).get((1, 1, 1)) == "normal-word":   # it twice breaks the boot
+            G13_APPLIED = True                  # (the widths are right: SNAP_TAG's "_g13" holds as it is)
+            return
+    except ImportError:
+        pass
     from sharc_core import forms as _forms  # noqa: PLC0415
     import sharc_core.memory as _mem  # noqa: PLC0415
     import sharc_core.forms_move as _fmv  # noqa: PLC0415
@@ -150,6 +159,25 @@ def _g13() -> None:
         if getattr(mod, "_access_modifier_scale", None) is orig_scale:
             mod._access_modifier_scale = scale
     G13_APPLIED = True
+
+
+_ABORTS_8A = None
+
+
+def emulator_aborts_8a() -> bool:
+    """G10 is the runner's own only while it is missing: digikit's newer sharc_core (forms_flow._type_25a_direct)
+    passes Type 8a's (LA) bit to the transfer itself, which then pops the loop and PC stacks. G10's pop on top of
+    that popped the PC stack twice: the next return halted ("return target differs from recorded return", the amp
+    stage sw 0xb80345's JUMP (LA) at 0xb803ee once a sample note is on; ep/stretch 2026-12-20)."""
+    global _ABORTS_8A
+    if _ABORTS_8A is None:
+        import inspect  # noqa: PLC0415
+        try:
+            from sharc_core import forms_flow as _ff  # noqa: PLC0415
+            _ABORTS_8A = "loop_abort=loop_abort" in inspect.getsource(_ff._type_25a_direct)
+        except (ImportError, AttributeError, OSError):
+            _ABORTS_8A = False
+    return _ABORTS_8A
 
 
 def F(f, name):
@@ -331,7 +359,7 @@ class Fixups:
                 # and PEy's status stale; stock's chain hits it at 0x1c948f and 0x1c94a1. A
                 # conditional one keeps G6's path. G11's FEXT mask still runs after, on Rn and Sn)
                 return ("replace", lambda r: self.two_pass(r, insn))
-        if t in LOOP_ABORT_FORMS:
+        if t in LOOP_ABORT_FORMS and not emulator_aborts_8a():
             return self.loop_abort(insn, s, pc) if F(f, "a") else None
         if t in ("4b", "3b"):
             return self.long_word(t, f, s, pc)

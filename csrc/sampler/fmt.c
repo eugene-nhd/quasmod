@@ -398,8 +398,14 @@ static int func_kind(u8 *s, int slot, u32 id)
  * value about to be written (coarse << 8 | fine), ID its record -> the value to write */
 int smp_quant(u8 *s, int slot, int value, u32 id)
 {
-    int fk = func_kind(s, slot, id);
     int old0 = *(volatile u16 *)(s + SOUND_VALUES + 2 * slot);
+    if ((signed char)s[SOUND_TYPE] == VA4_TYPE && !fsc_q_off) {     /* VA4 (csrc/va4/ui.c): its borrowed records */
+        extern int va4_quant(u8 *, int, int, int);
+        int w = va4_quant(s, slot, old0, value);
+        if (w >= 0)
+            return w;
+    }
+    int fk = func_kind(s, slot, id);
     if (fk == F_NONE)
         return travel(s, old0, id, smp_knob_d);
     if (fk == F_OCT) {                          /* RIFT v0.3: a tune by octaves, kept in the machine's range */
@@ -606,6 +612,50 @@ static void f_slen(int v, char *buf)            /* GRID's LEN: how many slices, 
     put_num(buf, (coarse(v, SMP_SLEN_ID) >> 1) + 1);
 }
 
+/* ep/stretch, TSTRETCH's page 2 (MODE, 2026-12-20): MODE and CUT's choices (their raw 0..100 in zones, as
+ * machines.TST_MODE_Q / TST_CUT_Q), DCAY a number (OFF at its top), the rest numbers */
+static int tst_zone(int raw, const unsigned char *th, int n)
+{
+    int k = 0;
+    while (k < n && raw >= th[k])
+        k++;
+    return k;
+}
+
+static void f_tmode(int v, char *buf)
+{
+    put(buf, tst_modes[tst_zone((v >> 8) & 0xFF, tst_mode_th, 3)], 5);
+}
+
+static void f_tcut(int v, char *buf)
+{
+    put(buf, tst_cuts[tst_zone((v >> 8) & 0xFF, tst_cut_th, 4)], 5);
+}
+
+static void f_tdcay(int v, char *buf)
+{
+    int k = coarse(v, TST_DCAY_ID);
+    if (k >= 127)
+        put(buf, "OFF", 4);
+    else
+        put_num(buf, k);
+}
+
+static void f_tnum(int v, char *buf)
+{
+    put_num(buf, (v >> 8) & 0xFF);
+}
+
+/* ep/stretch, TSTRETCH's SIZE: the leash K the engine plays (dnfw.sampler.program render_tstretch, tst.c
+ * tst_size_k: 2^(SIZE / 10) samples, at most TST_RING - 512 = 1536): 60 64, 70 128, 80 256 */
+static void f_tsize(int v, char *buf)
+{
+    static const u16 frac[10] = {1000, 1072, 1149, 1231, 1320, 1414, 1516, 1625, 1741, 1866};
+    int k = coarse(v, TST_SIZE_ID);
+    int x = (int)(((u32)frac[k % 10] << (k / 10)) + 500u) / 1000;
+    put_num(buf, x > 1536 || k / 10 > 11 ? 1536 : x < 1 ? 1 : x);
+}
+
 /* v0.47: the Monomachine's TUNE as a signed knob, -64..+63 (0 in tune, 32 a semitone),
  * not stock's percentage of the record it sits on */
 static void f_mtune(int v, char *buf)
@@ -666,6 +716,12 @@ static void (*const fmt_fns[])(int, char *) = {f_play, f_mode, f_bars, f_seg, f_
                                                f_slce, f_slen, f_mtune};   /* (v0.22: the recorder's are a screen's now) */
 #define NFMT (int)(sizeof fmt_ids / sizeof fmt_ids[0])
 static void *stock_fmt[NFMT] __attribute__((section(".data")));
+/* ep/stretch: TSTRETCH's records' stock formatters (WaveTone's own), put back off TSTRETCH */
+#define TST_NF 7
+static const u16 tst_fmt_ids[TST_NF] = {TST_SIZE_ID, TST_MODE_ID, TST_CUT_ID, TST_DCAY_ID, TST_SENS_ID, TST_FLUX_ID,
+                                        TST_SPRD_ID};
+static void (*const tst_fmt_fns[TST_NF])(int, char *) = {f_tsize, f_tmode, f_tcut, f_tdcay, f_tnum, f_tnum, f_tnum};
+static void *tst_stock_fmt[TST_NF] __attribute__((section(".data")));
 static int fmt_saved __attribute__((section(".data"))) = 0;
 
 void smp_fine(int kind);
@@ -677,6 +733,8 @@ void smp_formats(int kind)
     if (!fmt_saved) {
         for (int k = 0; k < NFMT; k++)
             stock_fmt[k] = RECORD_FMT(fmt_ids[k]);
+        for (int k = 0; k < TST_NF; k++)
+            tst_stock_fmt[k] = RECORD_FMT(tst_fmt_ids[k]);
         for (int j = 0; j < VA_N; j++)         /* v0.45: the VA's, before anything is swapped */
             va_stock_fmt[j] = RECORD_FMT(va_rid[j]);
         fmt_saved = 1;
@@ -698,7 +756,14 @@ void smp_formats(int kind)
             f = (void *)fmt_fns[k];
         RECORD_FMT(fmt_ids[k]) = f;
     }
+    for (int k = 0; k < TST_NF; k++)
+        RECORD_FMT(tst_fmt_ids[k]) = tst_stock_fmt[k];
     smp_fine(kind);
+    if (kind == SMP_TSTRETCH_KIND)              /* ep/stretch: TSTRETCH's SIZE (its K) and page 2's */
+        for (int k = 0; k < TST_NF; k++)
+            RECORD_FMT(tst_fmt_ids[k]) = (void *)tst_fmt_fns[k];
+    extern void va4_formats(int on);
+    va4_formats(kind == VA_KIND);               /* VA4 (csrc/va4/ui.c): its borrowed records' names */
     if (kind == VA_KIND)                       /* v0.45: the VA's, last */
         for (int j = 0; j < VA_N; j++)
             RECORD_FMT(va_rid[j]) = (void *)va_fns[j];
@@ -729,7 +794,7 @@ int smp_fine_mask(int kind)
 {
     if (kind == SMP_KIND0)
         return 7;                               /* ONESHOT: STRT, LEN, LOOP */
-    if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND)
+    if (kind == SMP_STRETCH_KIND || kind == SMP_REPITCH_KIND || kind == SMP_TSTRETCH_KIND)   /* (ep/stretch: TSTRETCH) */
         return 3;                               /* STRT, LEN */
     return 0;
 }

@@ -412,7 +412,7 @@ def test_the_va_hands_on_to_ping_and_writes_only_saved_registers():
             else:
                 spans.append((on, k))
                 on = None
-    assert on is None and len(spans) == 7                    # save, mix (2), ladder (2), halfband, restore
+    assert on is None and len(spans) == 9                    # save, mix (2), ladder (2), drive, halfband, filter 2 (VA4), restore
     for a, b in spans:
         jumps = [ln for ln in lines[a:b] if re.search(r"JUMP|CALL|RTS", ln)]
         assert len(jumps) <= 1 and all(ln.startswith("IF NE JUMP") for ln in jumps)

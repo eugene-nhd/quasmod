@@ -1,4 +1,5 @@
-"""The VA's factory sounds: [SYN] held and [UP] / [DOWN] on a VA track step through them (rec.c va_preset_step).
+"""The VA's factory sounds, for the sound files (dnfw.va.sound_file, va_dn2pst.py) and VA4's converter. (Until 2026-12-22
+[SYN] held and [LEFT] / [RIGHT] stepped through them on the unit: removed, Eugene, since VA4 loads converted A4 sounds.)
 
 Each is the prototype's audition patch of that name (synth-model, vasynth.audition) where there is one, as a difference
 from the machine's DEFAULTS, then the AMP page's ATK DEC SUS REL (stock's scale) and VOICE SETUP's VOICES (0: DYN, shared; Eugene 2026-12-14: four tracks at 4 reserved all 16, stock tracks had none). The stock FLTR
@@ -143,25 +144,3 @@ def fltr(k: int) -> tuple[int, int, int, int]:
 def words(k: int) -> dict[str, int]:
     return {c: VM.word_of(c, v) for c, v in panel(k).items()}
 
-
-def c_header() -> str:
-    """wr_gen.h: a preset's bytes are its 40 words' high bytes in page order, AMP's ATK DEC SUS REL, FLTR's, EXTRA's,
-    VOICES"""
-    rows = []
-    for k, (name, _knobs, amp, voices) in enumerate(PRESETS):
-        w = words(k)
-        assert len(name) <= 13 and all(not x & 0xFF and 0 <= x <= 0x7F00 for x in w.values()) and 0 <= voices <= 16
-        rows.append("{" + ", ".join(str(x) for x in (*(w[c] >> 8 for c in VM.CONTROLS), *amp, *fltr(k), *extra(k),
-                                                      voices)) + "}")
-    q = chr(34)
-    return "\n".join([
-        "/* the VA's factory sounds (dnfw.va.presets) */",
-        f"#define VA_PRESETS {len(PRESETS)}", f"#define VA_AMPS {len(AMP_RECORDS)}",
-        f"#define VA_AMP_MODE_ID {AMP_MODE[0]}", f"#define VA_AMP_MODE {AMP_MODE[1]}",
-        f"static const unsigned char va_amp_rid[VA_AMPS] = {{{', '.join(map(str, AMP_RECORDS))}}};",
-        f"#define VA_FLTS {len(FLT_RECORDS)}",
-        f"static const unsigned char va_flt_rid[VA_FLTS] = {{{', '.join(map(str, FLT_RECORDS))}}};",
-        f"#define VA_EXTRAS {len(EXTRA_RECORDS)}",
-        f"static const unsigned char va_extra_rid[VA_EXTRAS] = {{{', '.join(map(str, EXTRA_RECORDS))}}};",
-        f"static const unsigned char va_preset[VA_PRESETS][VA_N + VA_AMPS + VA_FLTS + VA_EXTRAS + 1] = {{{', '.join(rows)}}};",
-        f"static const char *const va_preset_name[VA_PRESETS] = {{{', '.join(q + n + q for n in NAMES)}}};", ""])

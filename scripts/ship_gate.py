@@ -194,6 +194,7 @@ TESTS = ["test/test_safety.py", "test/test_mods_list.py", "test/test_mods_platfo
          "test/test_mfx.py", "test/test_mfx_coldfire.py",   # v0.632: the Monomachine effects in the filter slot
          "test/test_shft_live.py", "test/test_mnm.py",
          "test/test_gran_live.py", "test/test_perc_live.py", "test/test_sampler.py",
+         "test/test_tstretch.py",                           # ep/stretch: TSTRETCH (heavylight's keyframe stretch)
          "test/test_sources.py", "test/test_md_ui.py", "test/test_patcher.py",
          "test/test_sampler_relatch.py", "test/test_pools.py",
          "test/test_gate_cache_foreign.py",                 # v0.48: the cache's cross-worktree guard and its control
@@ -369,7 +370,9 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("stfmt", "stereo format 2 (ColdFire)"),
        ("question", "stock questions and held keys (ColdFire)"),
        ("mnmdefaults", "Monomachine start values (ColdFire)"),
-       ("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)"),
+       ("va", "the VA synth: MACHINE SEL, its SYN pages, p-locks, LFO names, TRK + CLEAR (ColdFire)"),
+       # va4 lane (owner, 2026-12-20: "things that should get their own control or page should")
+       ("va4pages", "VA4's FLTR, AMP and LFO pages: lists, labels, each knob's byte, p-locks (ColdFire)"),
        ("alloc", "GRID allocate slice locks (ColdFire)"),
        ("multisel", "multi-select delete (ColdFire)"),
        ("unused", "SELECT UNUSED (ColdFire)"),
@@ -379,6 +382,7 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("slice", "SLICE menus and SLICES keys (ColdFire)"),
        ("slicekeys", "SLICE and GRID keyboard at SLCE NOTE: the first key plays slice 1 (ColdFire)"),   # 0.648-t17
        ("samplist", "sample list, browser, playhead (ColdFire)"),
+       ("tstretch", "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)"),   # ep/stretch
        ("grid-gestures", "PAGE looping and trig parameter locks through the panel (ColdFire)"),
        ("grid-dsp", "GRID slice selection, playback boundaries and sample output (SHARC)"),
        ("slice-length-dsp", "SLICE length and note wrapping through rendered sample output (SHARC)"),
@@ -2013,6 +2017,78 @@ def main() -> int:
                               "its SAMPLE ACTION menu deletes; modulation on SAMP steps through the loaded slots" if good else why)
             later("samplist", "sample list, browser, playhead (ColdFire)", "sample list, browser, playhead (ColdFire)", [sl_cmd, ph_cmd, sorted(EMU_ENV.items())], sl_body)
 
+        # ep/stretch: TSTRETCH (type 14): MACHINE SEL's commit gives it its own start (rec.c tst_default: SIZE, HITS
+        # OFF), its page 1 and its own page 2 are drawn (each its own), its records named and offered to the LFOs
+        # (SMEAR's step's form, SMEAR dropped 2026-12-20)
+        if "smp_machine_commit" in lay and "wr_lfo_mask" in lay:
+            from dnfw.sampler import machines as SMs    # noqa: PLC0415
+            from dnfw.waverider import pages as PGs     # noqa: PLC0415
+            kit = 0x4210C08C
+            snd0 = kit + 52
+            ty_ = snd0 + 0xDE
+            recs = 0x401F7F94
+            cm = lay["smp_machine_commit"]
+            smr = SMs.TYPE_OF["TSTRETCH"]
+            rows = [ln for ln in PGs.tst_defaults_header().splitlines() if "tst_" in ln]
+            rids = [int(x) for x in rows[0].split("{")[1].split("}")[0].split(",")]
+            dws = [int(x) for x in rows[1].split("{")[1].split("}")[0].split(",")]
+            ss = ["wait:300", f"wait:3,poke:{ty_:#x}:08",   # (wait:300: quasmod 1.0's start, FACTORY PROJECT >> +DRIVE, ends first) f"poke:{snd0 + 20 + 2 * 43:#x}:0500", "wait:4", "tap:2", "wait:6",
+                  "func-src", "wait:20", "down", "wait:4", "yes", "wait:20",
+                  f"call:{cm:#x}:arg1@{cm:#x}:0:{smr}:arg4@{cm:#x}:arg5@{cm:#x}", "wait:10", "types"]
+            ss += [f"mem:{snd0 + 20 + 2 * SMs.RECORDS[r][0]:#x}:2" for r in rids]
+            ss += ["no", "wait:10", "png:p0", "tap:2:0.3", "wait:20", "png:p1"]
+            named = [r for r, _s, _l in SMs.PAGES["TSTRETCH"] + SMs.PAGES2["TSTRETCH"] if r]
+            ss += [f"mem:{recs + 60 * r + 0x30:#x}:4" for r in named]
+            ss += [f"call:{lay['wr_lfo_mask']:#x}:{r}" for r in named]
+            # (2026-12-21, Eugene's unit on ts5: D on page 2, SENS, opened the sample list as page 1's SAMP does): D
+            # turned on page 2 opens nothing; on page 1 again, the same turn opens the list (the turn reaches it)
+            lo_ = f"mem:{lay['smp_lst_open']:#x}:4"
+            ss += ["spin:3:2", "wait:10", lo_, "png:p2", "tap:2:0.3", "wait:20", "spin:3:1", "wait:10", lo_, "png:p3"]
+            tjs, tsf = work / "tstretch.json", work / "tstretch.steps"
+            tsf.write_text(",".join(ss))
+            ts_cmd = [a.venv, "-u", "scripts/emu_waverider_menu.py", "--root", ROOT, "--build", bdir,
+                      "--snapshot", snap, "--args-at", hex(cm), "--steps", f"@{tsf}", "--png-dir", work / "tstretch",
+                      "--json", tjs]
+
+            def ts_body(tdir):
+                rc, out = run("tstretch", ts_cmd, logs, env=EMU_ENV, trace=tdir)
+                why, good = out[-800:], False
+                if rc == 0 and tjs.exists():
+                    r = json.loads(tjs.read_text())
+                    m = r["memory"]
+                    keys = [k for k in m if not k.startswith("types")]
+                    words = [int(m[k], 16) for k in keys[:len(rids)]]
+                    ptrs = [int(m[k], 16) for k in keys[len(rids):len(rids) + len(named)]]
+                    lst = [int(m[k], 16) for k in keys[len(rids) + len(named):]]
+                    blobs = list(platform.runtime(sec3))
+
+                    def cstr(ptr):
+                        for va, blob in blobs:
+                            if va <= ptr < va + len(blob):
+                                end = blob.index(b"\0", ptr - va)
+                                return blob[ptr - va:end].decode("ascii", "replace")
+                        return f"<{ptr:#x}>"
+                    shorts = [cstr(x) for x in ptrs]
+                    want_s = [sh for r_, sh, _l in SMs.PAGES["TSTRETCH"] + SMs.PAGES2["TSTRETCH"] if r_]
+                    masks = [c["d0"] for c in r["direct_calls"] if int(str(c["fn"]), 0) == lay["wr_lfo_mask"]]
+                    shots = {k: pathlib.Path(v).read_bytes() for k, v in r["screens"].items()}
+                    types = m.get("types@0") or [None]
+                    facts = {f"MACHINE SEL's commit: track 1 is TSTRETCH (type {smr})": types[0] == smr,
+                             "SIZE and HITS at TSTRETCH's own start (tst_default)": words == dws,
+                             "page 1 and page 2 drawn, each its own": shots.get("p0") != shots.get("p1"),
+                             "its records named for TSTRETCH": shorts == want_s,
+                             "every one an LFO destination": len(masks) == len(named) and all(x != 0 for x in masks),
+                             "D on page 2 (SENS) opens no sample list; on page 1 (SAMP) it does": lst[:1] == [0]
+                             and len(lst) == 2 and lst[1] != 0,
+                             "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees")}
+                    good = all(facts.values())
+                    why = (json.dumps({k: v for k, v in facts.items() if not v}) + f" words={[hex(w) for w in words]} "
+                           f"want={[hex(w) for w in dws]} shorts={shorts} masks={masks} types={types[:2]} lst={lst}")[:1500]
+                return good, ("TSTRETCH: MACHINE SEL gives it its own start; its two pages drawn; its records "
+                              "named and offered to the LFOs; D on page 2 opens no sample list" if good else why)
+            later("tstretch", "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)",
+                  "TSTRETCH: MACHINE SEL, its start, its two pages, LFO names (ColdFire)", [ts_cmd, sorted(EMU_ENV.items())], ts_body)
+
             # 6i1b. v0.637 (the owner's v0.636 ask: holding a trig in the DIGIPRO menu and assigning a
             # sample to it, "my rotating encoder D is supposed to show a submenu similar to the sample
             # selection"): on a sample track, [TRIG 1] held and D (SAMP) turned opens the sample list
@@ -3203,7 +3279,8 @@ def main() -> int:
                   "func-src", "wait:20", "down", "wait:4", "yes", "wait:20",
                   f"call:{cm:#x}:arg1@{cm:#x}:0:{FSg.TYPE}:arg4@{cm:#x}:arg5@{cm:#x}", "wait:10", "types"]
             gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
-            npg = len(FSg.PAGES)
+            from dnfw.va4 import layout as VA4g          # noqa: PLC0415
+            npg = VA4g.SYN_PAGES                         # va4: the VA's FILTER and ENV2 pages are on FLTR and AMP
             gs += ["no", "wait:10", "png:p0"]
             for pg in range(1, npg):
                 gs += ["tap:2:0.3", "wait:10", f"png:p{pg}"]   # (a short press: the page; a longer one shows values)
@@ -3235,19 +3312,7 @@ def main() -> int:
             gs += ["wait:4", "press:16", "wait:4", "press:17", "wait:4", "tap:20", "wait:10", "release:17",
                    "wait:4", "release:16", "wait:30", "png:cleared"]
             gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
-            # [SYN] held, [RIGHT] through every factory sound and round to the first, then [LEFT] to the last (rec.c
-            # va_preset_step): each one's 40 words, its AMP envelope
-            from dnfw.va import presets as FSp            # noqa: PLC0415
-            amp_at = {62: 81, 64: 83, 65: 84, 66: 85}    # AMP ATK DEC SUS REL: record -> slot
-            flt_at = {45: 71, 46: 72, 47: 73, 48: 74}    # 2026-12-15: FLTR's envelope ATK DEC SUS REL: record -> slot
-            psets = [*range(1, len(FSp.PRESETS)), 0, len(FSp.PRESETS) - 1]
-            gs += ["press:2", "wait:30"]
-            for n, k in enumerate(psets):
-                gs += [f"tap:{15 if n < len(psets) - 1 else 13}", "wait:10", f"png:s{k}"]   # 2026-12-19: RIGHT, LEFT
-                gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
-                gs += [f"mem:{snd0 + 20 + 2 * amp_at[r]:#x}:2" for r in FSp.AMP_RECORDS]
-                gs += [f"mem:{snd0 + 20 + 2 * flt_at[r]:#x}:2" for r in FSp.FLT_RECORDS]
-            gs += ["release:2", "wait:40", "png:after"]
+            # (SYN + LEFT / RIGHT through the VA's factory sounds: removed 2026-12-22, Eugene; VA4 loads converted A4 sounds)
             # MACHINE SEL opened on the VA (FUNC + SYN: it keeps SYN's release): its UP moves in its list (the snapshot's has
             # no VA: the cursor is on its last row), and DOWN on
             # the page again, SYN let go, loads nothing
@@ -3296,13 +3361,8 @@ def main() -> int:
                     shorts = [cstr(x) for x in short_p]
                     longs = [cstr(x) for x in long_p]
                     masks = [c["d0"] for c in r["direct_calls"] if int(str(c["fn"]), 0) == lay["wr_lfo_mask"]]
-                    each = len(FSg.CONTROLS) + len(FSp.AMP_RECORDS) + len(FSp.FLT_RECORDS)
                     after_ms = [int(m[k], 16) for k in keys[-len(FSg.CONTROLS):]]
-                    tail = [int(m[k], 16) for k in keys[-(each * len(psets) + 2 * len(FSg.CONTROLS)):-len(FSg.CONTROLS)]]
-                    cleared = tail[:len(FSg.CONTROLS)]
-                    sounds = [tail[len(FSg.CONTROLS) + each * n:][:each] for n in range(len(psets))]
-                    meant = [[FSp.words(k)[c] for c in FSg.CONTROLS] + [x << 8 for x in FSp.PRESETS[k][2]]
-                             + [x << 8 for x in FSp.fltr(k)] for k in psets]
+                    cleared = [int(m[k], 16) for k in keys[-2 * len(FSg.CONTROLS):-len(FSg.CONTROLS)]]
                     facts = {
                         "MACHINE SEL's commit to the VA: track 1 is the VA": types[0] == FSg.TYPE,
                         "its 40 controls at their DEFAULTS": words == want,
@@ -3326,8 +3386,7 @@ def main() -> int:
                         "... the unused records left out": all(x == 0 for x in masks[len(named):]),
                         "TRK + CLEAR: every control back at its machine's defaults, not stock's": cleared == want,
                         "MACHINE SEL on the VA: UP moves in its list, and no sound is loaded there or after it":
-                        after_ms == meant[-1][:len(FSg.CONTROLS)] and not (shots["ms0"] == shots["ms1"]).all(),
-                        "SYN + DOWN / UP: every factory sound, 40 controls and the AMP's envelope": sounds == meant,
+                        after_ms == cleared and not (shots["ms0"] == shots["ms1"]).all(),
                         "no fault reported, no stack freed": not r.get("fault_reports") and not r.get("stack_frees"),
                     }
                     good = all(facts.values())
@@ -3337,8 +3396,8 @@ def main() -> int:
                               f"list is not driven here); its {npg} pages drawn, each its own; p-locked LEV1 and FIN1 lit as "
                               "stock lights a lock, nothing else; SYN held shows values; its 40 records named and offered "
                               "to the LFOs (but SLI, BND, the filter's TRK); TRK + CLEAR brings its defaults back" if good else why)
-            later("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)",
-                  "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)", [g_cmd, sorted(EMU_ENV.items())], g_body)
+            later("va", "the VA synth: MACHINE SEL, its SYN pages, p-locks, LFO names, TRK + CLEAR (ColdFire)",
+                  "the VA synth: MACHINE SEL, its SYN pages, p-locks, LFO names, TRK + CLEAR (ColdFire)", [g_cmd, sorted(EMU_ENV.items())], g_body)
 
         # 6p. v0.33: our overlays let go when the page under them goes (docs/freeze-hunt.md).
         # The sample list opened on track 1 (a SAMP turn), then TRK + [TRIG 2] to track 2, a
@@ -4346,6 +4405,24 @@ def main() -> int:
                     and report.get("main_sha256") == main_hash), out[-1200:]
 
         later("sttoggle", sttoggle_name, sttoggle_name, [sttoggle_cmd, [sha], sorted(ui_env.items())], sttoggle_body)
+
+        # va4 lane (2026-12-20): VA4's own pages on FLTR, AMP and LFO (csrc/va4/pages.c, scripts/emu_va4_pages.py):
+        # each key's page list on a VA4 track and stock's back on FM Tone, the pages' labels, every knob's byte, a
+        # hidden byte's p-lock with a trig held
+        va4p_name = "VA4's FLTR, AMP and LFO pages: lists, labels, each knob's byte, p-locks (ColdFire)"
+        va4p_json = work / "va4pages" / "va4pages.json"
+        va4p_cmd = [ui_python, "-u", "scripts/emu_va4_pages.py", "--build", a.build, "--snapshot", snap,
+                    "--json", va4p_json, "--stock-sections", os.environ["DT2_SECTIONS"]]
+
+        def va4p_body(tdir):
+            va4p_json.parent.mkdir(parents=True, exist_ok=True)
+            rc, out = run("VA4 pages", va4p_cmd, logs, env=ui_env, trace=tdir)
+            if rc or not va4p_json.is_file():
+                return False, out[-1200:]
+            rows = json.loads(va4p_json.read_text())
+            return len(rows) >= 60 and all(r["ok"] for r in rows), out[-1200:]
+
+        later("va4pages", va4p_name, va4p_name, [va4p_cmd, [sha], sorted(ui_env.items())], va4p_body)
 
         t8_encoder_dir = work / "t8-encoders"
         t8_encoder_cmd = [ui_python, "-u", "scripts/emu_t8_encoders.py",

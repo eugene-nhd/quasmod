@@ -94,7 +94,7 @@ wr_pk_else_3.:
       R12 = 0x12;
       COMP(R2, R12);
       IF GE JUMP 0xbe00cd;                   // -> wr_pk_else_9.
-      R12 = 0xe;
+      R12 = 0xf;
       COMP(R2, R12);
       IF GE JUMP 0xbe00c6;                   // -> wr_pk_else_10.
       R4 = 0x0;
@@ -573,7 +573,7 @@ wr_pk_else_49.:
       R12 = 0x8;
       COMP(R2, R12);
       IF LT JUMP 0xbe0433;                   // -> wr_pk_else_50.
-      R12 = 0xd;
+      R12 = 0xe;
       COMP(R2, R12);
       IF GT JUMP 0xbe0433;                   // -> wr_pk_else_51.
       R14 = 0x1;
@@ -620,7 +620,7 @@ wr_pk_else_54.:
       R13 = DM(0, I4);                  // its last cost
       R12 = LSHIFT R13 BY -1;
       R13 = R13 + R12;
-      R12 = 0x2c88;
+      R12 = 0x3fac;
       R13 = MAX(R13, R12);
       R8 = DM(0x2e2b18);
       R8 = R8 + R13;
@@ -677,7 +677,7 @@ wr_pk_else_55.:
       R12 = 0x1;
       R8 = R8 + R12;
       R8 = LSHIFT R8 BY -1;
-      R12 = 0x7530;
+      R12 = 0x6f54;
       R8 = R8 * R12 (SSI);
       R9 = DM(0x2e2b18);
       R9 = R9 + R8;
@@ -818,9 +818,9 @@ wr_pk_else_66.:
       R13 = DM(0, I4);                  // its last cost
       R12 = LSHIFT R13 BY -1;
       R13 = R13 + R12;
-      R12 = 0x2c88;
+      R12 = 0x3fac;
       R13 = MAX(R13, R12);
-      R12 = 0x3a98;
+      R12 = 0x37aa;
       R13 = R13 + R12;
       R8 = DM(0x2e2b2c);
       R8 = R8 - R13;
@@ -905,9 +905,9 @@ wr_pk_else_73.:
       R13 = DM(0, I4);                  // its last cost
       R12 = LSHIFT R13 BY -1;
       R13 = R13 + R12;
-      R12 = 0x2c88;
+      R12 = 0x3fac;
       R13 = MAX(R13, R12);
-      R12 = 0x3a98;
+      R12 = 0x37aa;
       R13 = R13 + R12;
       R8 = DM(0x2e2b2c);
       R8 = R8 - R13;

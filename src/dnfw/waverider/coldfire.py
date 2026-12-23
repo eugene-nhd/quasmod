@@ -60,6 +60,7 @@ LONG_NAME, SHORT_NAME = "Machinedrum", "MD"     # v0.11: PERC in Waverider's pla
 MACHINE_NAMES = {5: (LONG_NAME, SHORT_NAME),
                  8: ("Oneshot", "ONE"), 9: ("Werp", "WRP"), 10: ("Stretch", "STR"),
                  11: ("Repitch", "RPT"), 12: ("Grid", "GRD"), 13: ("Slice", "SLC"),
+                 14: ("TStretch", "TST"),           # ep/stretch: heavylight's keyframe stretch (csrc/tstretch)
                  **{t: _mnm.LIST_NAMES[n] for t, n in zip(_mnm.TYPES, _mnm.NAMES)},   # v0.26
                  _va.TYPE: (_va.LONG, _va.SHORT),             # ep/va: the VA synth
                  }                                  # quasmod 1.0: no FX machine (v0.640..0.648: type 21)
@@ -81,7 +82,7 @@ LIST_STOCK_VA = 0x401DDD58             # {0, 2, 1, 3, 4}, five longs
 LIST_STOCK = (0, 2, 1, 3, 4)
 # PERC, RESONATOR, CZ after Swarmer; then the Digitakt II's sample machines in its own
 # order (v0.15: all five; v0.13 offered ONESHOT and GRID); then MIDI
-LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 11, 13, 12, 4)   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
+LIST_NEW = (0, 2, 1, 3, *_mnm.TYPES, *((_va.TYPE,) if _va.LISTED else ()), 8, 9, 10, 14, 11, 13, 12, 4)   # ep/stretch: TSTRETCH after STRETCH   # quasmod 1.0: no Machinedrum (5)   # v0.19: SLICE before GRID,
 #   the DT2's order; v0.640: FX after the Monomachine's (the M logo, the same section); v0.645 (owner,
 #   2026-11-27: "Give FX its own category above Machinedrum ... Swarmer -> spacer -> FX -> spacer ->
 #   Machinedrum -> SID, then continue with the existing order"): FX after Swarmer, a section of its own
@@ -185,8 +186,8 @@ def _long(v: int) -> bytes:
 
 SAMPLE_GROUP = 3                        # our synth machines: PERC (5), the Monomachine's (6, 7, 14..)
 FX_GROUP = 5                            # v0.645: the FX machine, a section of its own
-SAMPLER_GROUP = 4                       # the sample machines (8..13), a section of their own
-SAMPLER_FIRST, SAMPLER_LAST = 8, 13
+SAMPLER_GROUP = 4                       # the sample machines (8..13; ep/stretch: and TSTRETCH, 14), a section of their own
+SAMPLER_FIRST, SAMPLER_LAST = 8, 14     # ep/stretch: 14 TSTRETCH
 TYPES_LAST = NEW_TYPES[-1]              # every type 5..TYPES_LAST is a WaveTone clone
 
 # MACHINE SEL (and the second list at 0x40059cdc) inserts a divider row -- an
@@ -521,6 +522,14 @@ QUANT_SITE = 0x40037BE6                  # the setter's write: movea.l %d0,%a0 ;
 QUANT_STOCK = bytes.fromhex("204031832a14")
 CLEAR_SITE, CLEAR_STOCK = 0x40071F1E, "4fef001c4a00"   # RIFT v0.4: TRK + CLEAR, after 0x4004d5f0 re-inits the sound
 MUTE_SITE, MUTE_STOCK = 0x400275B0, "4eb940134490"   # v0.52: the frame ISR, after its voice loop: jsr 0x40134490 (a copy)
+VA4_FRAME_SITE, VA4_FRAME_STOCK = 0x400274BA, "47f980005e60"
+VA4_LFO_SITE, VA4_LFO_STOCK = 0x400272D4, "4eb940137726"   # t44: the ISR's call of stock's LFO routine
+VA4_DESC_SITE = 0x400C2474                    # VA4's pages: the page id -> descriptor accessor
+VA4_AMP_ID_SITE = 0x4006E452                  # the AMP view's page id (14 AHD / 15 ADSR by MODE)
+VA4_AMP_COL_SITE = 0x4006E19E                 # the AMP view's column method (class 0x401e1f10, method 47)
+VA4_VTABLE_EDITS = ((0x401E20B4, 4, 0x4006EF2A, "va4_fltr_draw"), (0x401E1F10, 4, 0x4006DFB6, "va4_amp_draw"),
+                    (0x40205614, 4, 0x4010E0B4, "va4_lfo_draw"), (0x40205614, 47, 0x4010DAFC, "va4_lfo_column"),
+                    (0x401E1038, 4, 0x40065A0C, "va4_fx_draw"))   # VA4: the frame builder's first instruction, lea 0x80005e60,%a3
 TDM_SITE = 0x40026098                    # the SSI ISR, its transmit fill done: move.l %fp,%d2 ; addi.l #-72,%d2 (v0.16)
 TDM_STOCK = bytes.fromhex("240e0682ffffffb8")
 # DIRECT JUMP (csrc/jump, docs/jump.md): the PTN view's single cue, the sequencer tick ISR's
@@ -618,7 +627,8 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     from .. import slides as SL
     from .. import modversion                   # v0.39: the mod's version (VERSION), shown at the browser's top
     from . import tunings as TU                 # v0.61: the factory tunings
-    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header()
+    from ..va4 import layout as VA4L          # VA4: the frame hook's table
+    cimage, csyms, cbss = compile_c(pages.c_header() + SL.c_header(stock) + TU.c_header() + VA4L.c_header() + VA4L.ui_c_header() + VA4L.pages_c_header()
                                     + modversion.c_define(),
                                      base=pages.C_LOAD)
     if cbss:
@@ -1032,6 +1042,33 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
     edit(SL.SMOOTH_SITE, bytes.fromhex("4eb9") + _long(csyms["sl_smooth"]),
          "slides: the frame's smoother through sl_smooth (stock's, then every slide one frame on)",
          bytes.fromhex(SL.SMOOTH_STOCK))
+    # VA4 (csrc/va4, notes/VA4.md BATCH 1): just before the frame is built, a VA4 voice's settings go into its own
+    # words' low bytes and the borrowed words get neutral values (stock's DSP never sees VA4's)
+    _need(content, VA4_FRAME_SITE - 6, bytes.fromhex("33c280005e60"), "the ISR stores the frame's first word just before")
+    _need(content, VA4_FRAME_SITE + 6, bytes.fromhex("4282284b2a4a"), "... and the builder goes on: clrl %d2 ; movea %a3,%a4 ; movea %a2,%a5")
+    edit(VA4_FRAME_SITE, bytes.fromhex("4eb9") + _long(csyms["va4_frame_stub"]),
+         "VA4: the frame builder's lea, after va4_frame (VA4's settings carried, the borrowed words neutral)",
+         bytes.fromhex(VA4_FRAME_STOCK))
+    # t44: a VA4 voice's tuning-fork LFO is the DSP program's: just before stock's LFO routine, its A route is kept from
+    # stock (lfob.c va4_lfo_pre: OUT's DEST over 100, which the routine skips)
+    _need(content, VA4_LFO_SITE - 2, bytes.fromhex("2f0a"), "the ISR pushes the LFO routine's first argument (the mirror)")
+    _need(content, VA4_LFO_SITE + 6, bytes.fromhex("4fef001c"), "... and takes its seven arguments off after it")
+    edit(VA4_LFO_SITE, bytes.fromhex("4eb9") + _long(csyms["va4_lfo_stub"]),
+         "VA4 t44: the LFO routine's call through va4_lfo_stub (a tuning-fork LFO's A route kept from stock)",
+         bytes.fromhex(VA4_LFO_STOCK))
+    # VA4's pages on FLTR, AMP and LFO (csrc/va4/pages.c, dnfw.va4.layout PAGES): the page-id accessor answers ids 37..
+    # from our descriptors; AMP's page-id and column methods know ours; the three views' draw methods (and LFO's column
+    # method: its SPH special case is record 101, LFO2 DST B on a VA4 sound) are ours for an id of ours, stock's else
+    edit(VA4_DESC_SITE, bytes.fromhex("4ef9") + _long(csyms["va4_desc_stub"]),
+         "VA4: page descriptors 37.. (moveq #36,%d1 ; move.l 4(%sp),%d0 -> jmp va4_desc_stub)", bytes.fromhex("7224202f0004"))
+    _need(content, VA4_DESC_SITE + 6, bytes.fromhex("b280"), "... then cmp.l %d0,%d1 (the stub returns to it)")
+    edit(VA4_AMP_ID_SITE, bytes.fromhex("4ef9") + _long(csyms["va4_amp_id"]),
+         "VA4: the AMP view's page id (MODE's 14/15, or a page of ours)", bytes.fromhex("4e56fffc486e"))
+    edit(VA4_AMP_COL_SITE, bytes.fromhex("4ef9") + _long(csyms["va4_amp_column"]),
+         "VA4: the AMP view's column method (that page's descriptor's)", bytes.fromhex("4e56fffc486e"))
+    for vt, slot, stock_fn, ours in VA4_VTABLE_EDITS:
+        edit(vt + 4 * slot, _long(csyms[ours]), f"VA4: class {vt:#010x} method {slot} -> {ours} (stock's {stock_fn:#010x} "
+             "for stock's pages)", _long(stock_fn))
     edit(SL.BUILD_SITE, bytes.fromhex("4ef9") + _long(csyms["sl_build"]),
          "slides: the lock-list builder through sl_build (stock's, then the step's SLD/SLEN)",
          bytes.fromhex(SL.BUILD_STOCK))
@@ -1107,7 +1144,9 @@ def compose(stock: bytes, assemble, compile_c) -> dict:
                  "trim_n", "trim_s", "trim_e", "nm_cur", "nm_text", "slc_state", "slc_vpeak", "slc_page_seen", "slc_seen_draw", "slc_letgo", "slc_open_track",
                  "smp_panel_due", "smp_panel_next", "smp_d_owner", "smp_list_draw",
                  "smp_analyse", "smp_analysis", "smp_onsets", "smp_slice_grid", "smp_slices_set", "smp_slices_get",
-                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "smp_st_msg_at", "smp_st_msg_mono", "smp_st_tags", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_stream_recording", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_knob_seq", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
+                 "slc_nfr", "slc_sl", "slc_ns", "slc_cur", "slc_grid_n", "smp_pos", "smp_pos_at", "smp_periods", "smp_dir_ok", "smp_meta_ok", "smp_lst_open", "smp_fb_open", "smp_fb_folder", "smp_fb_cur", "smp_fb_count", "smp_fb_mark_count", "smp_fb_mark_unused", "smp_fb_marked", "smp_fb_menu", "smp_mod_apply", "smp_quant", "smp_samp_turned", "smp_overlay_dirty", "smp_st_msg_at", "smp_st_msg_mono", "smp_st_tags", "rec_pv_on", "smp_func_held", "smp_question_up", "sn_opens", "sn_results", "sn_up", "smp_machine_commit", "smp_voices_set", "smp_rx", "smp_fb_store", "smp_lib_refresh", "smp_lib_pending", "smp_lp_queued", "smp_lib_state", "smp_lib_writes", "smp_lib_load", "smp_lib_slot_of", "smp_lib_preview", "smp_lib_preview_stop", "smp_fb_rowtext", "smp_mq_off", "smp_fb_mcur", "smp_fb_auto_preview", "smp_fb_quick", "smp_fb_bank_view", "smp_lp_done", "smp_lp_full", "smp_rec_store_named", "smp_name_set", "smp_formats", "smp_rs_done", "smp_rs_last", "smp_trim", "smp_stream_recording", "wr_lfo_mask", "smp_l_order", "smp_walk_total", "smp_held_lo", "smp_held_hi", "smp_knob_d", "smp_knob_at", "smp_knob_seq", "smp_dsp_load", "smp_load_peak", "smp_load_seen", "smp_load_at", "wr_screen_obj", "rec_state", "rec_heard", "slc_kb_c", "slc_alloc_n", "smp_tables", "smp_pv_state", "trim_zoom", "trim_head_x", "rec_rlen", "rec_link", "rec_room", "as_done", "rec_saved_slot", "rec_rstrt", "rec_thres", "rec_src", "rec_chan", "smp_rec_place", "smp_slot_empty", "smp_pl_dirp", "rec_combo", "rec_overlay", "rec_peak", "rec_mon", "rec_sent_chan", "smp_set_samp", "slc_view0", "slc_vis0", "slc_visn", "slc_glides", "slc_repeats", "slc_fv_n", "slc_fv_lo", "slc_fv_hi", "slc_fv_stereo", "slc_mid_reads", "slc_mid_views", "slc_mid_info", "slc_mid_data", "slc_fine_views", "slc_live_sends", "slc_grid_jumps", "slc_follows", "slc_snaps", "smp_fine_reads", "smp_frames_read", "tn_retune", "tn_poll", "tn_pop", "tn_draw", "tn_kb_draw", "tn_kb_up", "tn_visible", "tn_set", "tn_offset", "tn_publish", "tn_cur", "tn_root", "tn_mask", "tn_ui", "tn_user", "tn_snap", "tn_sel", "tn_frames", "tn_writes", "tn_reads", "tn_bad", "tn_owner", "tn_opens", "tn_note", "tn_from",
+                 "va4_frame_stub", "va4_frames", "va4_lfob", "va4_lfob_moves", "va4_lfo_stub", "va4_lfo_pre", "va4_fork_neuts",   # VA4 (csrc/va4; scripts/emu_va4_panel.py)
+                 "va4_pg_on", "va4_pg_turns", "va4_pg_locks", "va4_titles", "va4_desc_stub",   # VA4's pages (emu_va4_pages.py)
                  "jmp_on", "jmp_armed", "jmp_pending", "jmp_count", "jmp_last", "jmp_loaded", "jmp_dirty",
                  "jmp_reads", "jmp_writes", "jmp_to", "jmp_from", "jmp_key", "jmp_poll", "jmp_forced",
                  # v0.38: per-project pools

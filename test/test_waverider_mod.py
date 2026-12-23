@@ -178,7 +178,7 @@ def test_the_group_function_gives_the_sample_machines_their_own_section(applied)
     code = bytes.fromhex(chunk["code"])[fn - chunk["load"]:]
     got = {t: _run_group(code, t) for t in (-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 16, 20, 21, 22, 100)}
     assert got == {-1: 0, 0: 1, 1: 1, 2: 1, 3: 1, 4: 2, 5: 3, 6: 3, 7: 3, 8: 4, 9: 4, 12: 4,
-                   13: 4, 14: 3, 16: 3, 20: 3, 21: 5, 22: 3, 100: 3}   # v0.19: 13 SLICE; v0.26: 14.. ours (3)
+                   13: 4, 14: 4, 16: 3, 20: 3, 21: 5, 22: 3, 100: 3}   # v0.19: 13 SLICE; v0.26: 14.. ours (3); ep/stretch: 14 TSTRETCH (4)
 
 
 def test_the_machine_list_puts_fx_between_swarmer_and_machinedrum():

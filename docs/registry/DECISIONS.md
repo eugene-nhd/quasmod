@@ -89,3 +89,10 @@ the established DN2 TDM link with both checksums. No speculative wiring or clock
 changes. The gate runs in parallel only for isolated jobs within its worker and
 memory limits. Keep release and hardware evidence separate. See
 [the T29 changes](../CHANGELOG-0.648-t29.md).
+
+## D-47 · va4 t58/t59, 2026-12-22
+
+Eugene accepted a 0.67 ms note-start delay on VA4 tracks as the fix for the note-start pops: a note starts one DSP
+block after its trig, the trig block fading the old sound to 0, so the DN2's own trigger fade or mute of that block
+takes nothing audible. A note after a sounding voice rises over 4 blocks. Document it and look further into the DN2's
+mute later (O-25).
