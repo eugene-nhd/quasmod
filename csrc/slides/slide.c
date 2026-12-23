@@ -775,6 +775,14 @@ int smp_held_sample_step(u32 track, int base, int delta, int opening)
     return first;
 }
 
+/* VA4 (csrc/va4/pages.c, 2026-12-22): a step of TRACK is held for its locks (GRID RECORDING, a trig held). A trig
+ * held to play a note (no GRID RECORDING) is not: the knob turns the sound, as on stock's pages */
+int sl_held_any(u32 track)
+{
+    struct held h;
+    return held(&h) && h.track == track;
+}
+
 /* VA4 (csrc/va4/pages.c): a knob on a VA4 word holding two values, turned DELTA counts with trigs held: each held
  * step's lock of record RID (its word: the step's lock, or BASE, the sound's, where it has none) gets its low byte
  * (LO) or its high one turned (va4_step, a value of KIND), the other byte as the step has it. -> 1: a held step was

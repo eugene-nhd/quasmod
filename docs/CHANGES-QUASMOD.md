@@ -56,3 +56,6 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   (ep/va4 280b25cc). Notes start one block (0.67 ms) after their trig (O-25, accepted).
 - **2026-12-22** — 1.0-t12: the old plain-VA preset stepping (SYN + LEFT/RIGHT) removed: on a VA4 track it
   overwrote VA4's settings (ep/va4 b60e21f9). VA4's sounds are converted A4 patches, loaded as sound files.
+- **2026-12-22** — 1.0-t13: VA4's list knobs (shapes, filter 2's types: 4 clicks a value; destinations, FORK: 2)
+  need a few clicks to move, as stock's choice lists do; a trig held to play a note no longer swallows VA4's knobs
+  (ep/va4 67f5964e). gate_hwrules' windows round stock patches start on an instruction (ep/stereo aeb1ee35).

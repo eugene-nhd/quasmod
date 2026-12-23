@@ -152,6 +152,7 @@ static int mnm_quant(int mi, int slot, int old, int value)
  * rounded (0..127 records: the value), the choice (knob x n) >> 7, the model's choice(); a
  * choice is written as the middle of its knob range; a jump lands in the choice it reaches. */
 #define FSC_DETENTS 4
+#define FSC_LONG_DETENTS 2                      /* 2026-12-22: a list longer than 8 (va4/ui.c VA4_LONG_DETENTS) */
 
 static int fsc_j(const wr_mach_t *M, int slot)                      /* the control on SLOT, or -1 */
 {
@@ -219,7 +220,8 @@ static int fsc_quant(const wr_mach_t *M, int slot, int old, int value)
         static int f_acc __attribute__((section(".data"))) = 0;
         static u32 f_at __attribute__((section(".data"))) = 0;
         static int f_slot __attribute__((section(".data"))) = -1;
-        int need = fq_click || n > 8 ? 1 : FSC_DETENTS;   /* FUNC, or a long list (ep/va: ENV2's DST, 22): one a click */
+        int need = fq_click ? 1 : n > 8 ? FSC_LONG_DETENTS : FSC_DETENTS;   /* FUNC: one a click; a long list (ep/va:
+                                                   ENV2's DST, 22) two (2026-12-22, Eugene: one a click was too quick) */
         u32 now = *(volatile u32 *)0x4058E8D4u;
         int dir = d > 0 ? 1 : -1;
         if (now - f_at > 3000u || (f_acc > 0) != (dir > 0) || f_slot != slot)   /* 2 s */

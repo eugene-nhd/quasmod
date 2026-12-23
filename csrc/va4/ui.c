@@ -65,10 +65,38 @@ static int step(int kind, int v, int dir)
 /* a hidden byte V of KIND turned DELTA counts (pages.c, slide.c): a list one item a click, a number by the counts */
 int va4_step(int kind, int v, int delta)
 {
-    if (kind == VA4_K_SHAPE || kind == VA4_K_DEST || kind == VA4_K_F2TYPE || kind == VA4_K_FORK)
-        return step(kind, v, delta);
+    if (kind == VA4_K_SHAPE || kind == VA4_K_DEST || kind == VA4_K_F2TYPE || kind == VA4_K_FORK) {
+        for (int i = delta < 0 ? -delta : delta; i > 0; i--)    /* DELTA values (va4_list_turn's count) */
+            v = step(kind, v, delta);
+        return v;
+    }
     v += delta;
     return v < 0 ? 0 : v > 127 ? 127 : v;
+}
+
+/* 2026-12-22 (Eugene: "put some distance between each value"): a list's turn counted in detents, a few a value, as
+ * the VA's own choices (fmt.c FSC_DETENTS) and the sample machines' (CHOICE_DETENTS) since v0.26. A pause, a turn
+ * back or another knob (KEY) starts the count again; a fast turn's item carries several detents and counts them all.
+ * -> the values to move (0: not yet); a number (not a list) moves by DELTA as before */
+#define VA4_LIST_DETENTS 4                      /* up to 12 values: the shapes, filter 2's types */
+#define VA4_LONG_DETENTS 2                      /* longer lists: the destinations, the tuning fork */
+static int lt_acc D = 0;
+static int lt_key D = -1;
+static u32 lt_at D = 0;
+int va4_list_turn(int key, int kind, int delta)
+{
+    if (kind != VA4_K_SHAPE && kind != VA4_K_DEST && kind != VA4_K_F2TYPE && kind != VA4_K_FORK)
+        return delta;
+    int need = kind == VA4_K_SHAPE || kind == VA4_K_F2TYPE ? VA4_LIST_DETENTS : VA4_LONG_DETENTS;
+    u32 now = NOW;
+    if (lt_key != key || now - lt_at > 3000u || (lt_acc > 0 && delta < 0) || (lt_acc < 0 && delta > 0))
+        lt_acc = 0;
+    lt_key = key;
+    lt_at = now;
+    lt_acc += delta;
+    int n = lt_acc / need;                      /* (toward 0: the remainder kept) */
+    lt_acc -= n * need;
+    return n;
 }
 
 /* a jump (a MIDI CC, a far knob move): a list's nearest value to where the 0..127 value lands */
@@ -103,7 +131,17 @@ int va4_quant(u8 *s, int slot, int old0, int value)
         int d = nh - oh;
         if (!d)
             return old0;
-        int h = fresh && d >= -8 && d <= 8 ? step(hk, oh, d > 0 ? 1 : -1) : land(hk, nh);
+        int h;
+        if (fresh && d >= -8 && d <= 8) {       /* a knob's turn: a few detents a value (va4_list_turn) */
+            extern int va4_list_turn(int key, int kind, int delta);
+            int n = va4_list_turn(0x100 + slot, hk, smp_knob_d);
+            if (!n)
+                return old0;
+            h = oh;
+            for (int i = n < 0 ? -n : n; i > 0; i--)
+                h = step(hk, h, n);
+        } else
+            h = land(hk, nh);
         return (h << 8) | ol;
     }
     if (lk == VA4_K_NONE)
