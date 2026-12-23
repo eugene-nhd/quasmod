@@ -59,7 +59,6 @@ from ..mnm import machines as _mnm_types
 from ..sampler import machines as _smp
 from ..mfx import fxmachine as _fxm             # noqa: E402
 from ..va import machines as _va         # ep/va: the VA synth, type 18 (kind 14)
-from ..va import presets as _va_presets
 from ..va4 import layout as _va4l       # VA4: its SYN pages (the rest on FLTR, AMP, LFO: csrc/va4/pages.c)
 TYPES_LAST = max(13, *_mnm_types.TYPES, _fxm.FX_TYPE, _va.TYPE)   # dnfw.waverider.coldfire.TYPES_LAST: 5.. are ours (v0.20: 13,
                                   # SLICE, had been left out here: its track got WaveTone's pages;
@@ -494,7 +493,7 @@ def c_header() -> str:
             f"#define WR_KINDS {len(kinds)}\n#define WR_FX_KIND {_fxm.FX_TYPE - 4}\n"
             f"static const char *const wr_named_long[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 0) for m in kinds)}}};\n"
             f"static const char *const wr_named_short[WR_KINDS][WR_NAMED] = {{{', '.join(row(m, 1) for m in kinds)}}};\n"
-            + perc_c_header() + smp_c_header() + mnm_c_header() + _va.c_header() + _va_presets.c_header() + MACH_C
+            + perc_c_header() + smp_c_header() + mnm_c_header() + _va.c_header() + MACH_C
             + f"#define WR_NAMED_LO {min(order)}\n#define WR_NAMED_HI {max(order)}\n")
 
 
