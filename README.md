@@ -75,7 +75,6 @@ A synth machine (type 18) of our own design, tuned against Analog Four recording
 - **Envelopes:** Analog Four-style filter envelope and ENV2, with timing fitted to the Analog Four's.
 - **LFOs:** Analog Four-style, two destinations each, plus the **tuning fork**: an LFO locked to an oscillator's
   pitch, so it can modulate at audio rate.
-- The knob you just turned shows its value for a second.
 - **Sounds:** load Analog Four patches converted with the patch converter (below), as Digitone II sound files.
 - Fixes for pops when a note starts or ends. Notes start one DSP block (0.67 ms) after their trig: a known, accepted
   trade-off.
@@ -99,36 +98,6 @@ A computer-side tool that turns Analog Four sounds into VA4 sounds you can load 
 - No Elektron sounds are included, and none should be committed: convert your own.
 - For now the tool also needs our `synth-model` package, which is not in this repository yet.
 
-### Slice editor
-
-Fixes that make the inherited slice editor work like the Digitakt II's:
-
-- Recordings zoom all the way in, with no zoom or pan glide.
-- The view follows START, END and LOOP, and the position bar follows the knob.
-- The Digitakt II's vertical zoom and playhead.
-- Slice edits are heard at once, while you turn.
-- The SLICES trig mode, as on the Digitakt II (kittito's, from our write-up).
-
-### +Drive loading
-
-- Samples load from the +Drive over the fast link, in a task of their own, the way the Digitakt II does it, with
-  checked chunks.
-- Previews start at once; the active track's sample loads first.
-- Recordings are copied to the +Drive while they record, and saved over a second link.
-
-### Recorder
-
-- The live waveform is scaled as on the Digitakt II.
-- TRIM shows bars and a waveform, using the slice editor's code.
-- Previews are 6 dB lower.
-
-### Removed from kittito's tree
-
-The Monomachine and Machinedrum machines, the Monomachine effects and routing, and the FX machine, to make room for
-the above. The boot screen is Elektron's own.
-
-The full dated list of changes is in [`docs/CHANGES-QUASMOD.md`](docs/CHANGES-QUASMOD.md).
-
 ## Credits
 
 quasmod is the fourth in a line of forks, each AGPL-3.0:
@@ -140,7 +109,6 @@ quasmod is the fourth in a line of forks, each AGPL-3.0:
 3. **[DN2MK2-MNMFX](https://github.com/marky1389/mnm-fx-and-routing-fork)** by kittito: the Monomachine and
    Machinedrum work (removed here), his rework of the sample machines, and the SLICES trig mode (t27), built
    from our write-up of it. His README, with De-Pattern's: [`docs/README-kittito-t29.md`](docs/README-kittito-t29.md).
-4. **quasmod** by Eugene Park, with Claude: everything in [`docs/CHANGES-QUASMOD.md`](docs/CHANGES-QUASMOD.md).
 
 TSTRETCH's keyframe engine and transient detector are heavylight industries'
 ([keyframer-lab](https://github.com/heavylight-industries/keyframer-lab), AGPL-3.0).
