@@ -50,3 +50,7 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
 - **2026-12-22** — 1.0-t10: TSTRETCH, a time-stretch sample machine (type 14) on heavylight industries' keyframe
   engine and transient detector (AGPL-3.0, `csrc/tstretch/`): BEAT, TONE, TEXT and MLDY modes, two SYN pages; it
   replaces SMEAR (ep/stretch e4e41657). The build regenerates TSTRETCH's hand-written DSP files.
+- **2026-12-22** — 1.0-t11: VA4 replaces the plain VA (type 18; Eugene, 2026-12-22): an A4-style filter 2 (LP2 LP1
+  BP HP1 HP2 BS PK), A4 envelopes, A4-style LFOs with two destinations each and the tuning-fork LFO, up to 4 voices a
+  track, its own pages and value popup; fixes for pops at note start and end; the readouts compiled out
+  (ep/va4 280b25cc). Notes start one block (0.67 ms) after their trig (O-25, accepted).

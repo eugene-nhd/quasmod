@@ -775,6 +775,34 @@ int smp_held_sample_step(u32 track, int base, int delta, int opening)
     return first;
 }
 
+/* VA4 (csrc/va4/pages.c): a knob on a VA4 word holding two values, turned DELTA counts with trigs held: each held
+ * step's lock of record RID (its word: the step's lock, or BASE, the sound's, where it has none) gets its low byte
+ * (LO) or its high one turned (va4_step, a value of KIND), the other byte as the step has it. -> 1: a held step was
+ * written; 0: no step held (nothing written) */
+int sl_held_words(u32 track, u32 rid, u32 base, int lo, int kind, int delta)
+{
+    extern int va4_step(int kind, int v, int delta);
+    struct held h;
+    if (!held(&h) || h.track != track)
+        return 0;
+    u8 *keys = HELD_OBJ + 600;
+    int any = 0;
+    for (u32 step = h.first; step < h.len; ++step) {
+        if (!(BIT_TEST(keys, step) & 0xFF))
+            continue;
+        u16 raw = (u16)SAMP_LOCK_GET(0, rid, step);
+        u32 w = raw == 0xFFFFu ? base & 0xFFFFu : raw;
+        u32 n = lo ? (w & 0xFF00u) | (u32)va4_step(kind, (int)(w & 0xFF), delta)
+                   : (u32)va4_step(kind, (int)(w >> 8), delta) << 8 | (w & 0xFFu);
+        if (n != raw)
+            SAMP_LOCK_SET(0, rid, n, step);
+        any = 1;
+    }
+    if (any)
+        SAMP_GRID_HOLD(HELD_OBJ, 1);
+    return any;
+}
+
 /* Set only while the main UI loop dispatches an A..H knob event. A timer
  * or the last knob timestamp cannot identify the origin of a sound write. */
 static const u8 *panel_turn D = 0;

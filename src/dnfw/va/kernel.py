@@ -148,8 +148,9 @@ def _depths(body: Body, lat: int) -> list[int]:
     return d
 
 
-def pack(body: Body, rng: random.Random, pins: dict[str, int], regs: list[int], best: int, lat: int = 1):
-    """one try: -> [(compute ops, move op or None)], {value: register}; None past BEST instructions"""
+def pack(body: Body, rng: random.Random, pins: dict[str, int], regs: list[int], best: int, lat: int = 1, sp: float = 0):
+    """one try: -> [(compute ops, move op or None)], {value: register}; None past BEST instructions. SP (2026-12-22,
+    va4 optimisation 3): how far an operation reading the last instruction's result (a stall on the chip) moves back"""
     ops = body.ops
     users: dict[int, list[int]] = {}
     for o in ops:
@@ -194,7 +195,9 @@ def pack(body: Body, rng: random.Random, pins: dict[str, int], regs: list[int], 
         if c + max(depth[o.k] for o in todo) // max(lat, 1) >= best + (0 if lat == 1 else 8):
             return None
         ready = [o for o in todo if all(done.get(a, 99999) < c for a in o.a) and all(done.get(a, 99999) < c for a in o.after)]
-        ready.sort(key=lambda o: -(depth[o.k] + noise[o.k]) + weight * o.k)
+        prev = set(out[-1][0]) if out and sp else ()
+        ready.sort(key=lambda o: -(depth[o.k] + noise[o.k]) + weight * o.k
+                   + (sp * (o.op not in ("ld", "st") and any(a in prev for a in o.a)) if sp else 0))
         comp = [o for o in ready if o.op not in ("ld", "st") and (o.op != "iadd" or reg[order[o.k][0]] >= 8)]
         moves = [o for o in ready if o.op in ("ld", "st")]
         pick: list[Op] = []
@@ -288,7 +291,11 @@ def search(body: Body, regs, tries: int, seed: int, pin_choices=None, lat: int =
         for c in body.consts:
             ok = [r for r in pool if r not in pins.values() and r in (pin_choices or {}).get(c, regs)]
             pins[c] = ok[0]
-        got = pack(body, rng, pins, list(regs), n if best is None or cycles else best[0] + 1, lat)
+        if cycles:                                # a try's stall penalty; it stops past the best one's cycles
+            sp = rng.choice((0, 2, 5, 10, 1000))
+            got = pack(body, rng, pins, list(regs), best[1][0] if best else 10 ** 6, lat, sp)
+        else:
+            got = pack(body, rng, pins, list(regs), n if best is None else best[0] + 1, lat)
         if got:
             code, reg, order = got
             key = ((len(code) + stalls(body, code), len(code)) if cycles else (len(code), stalls(body, code)))

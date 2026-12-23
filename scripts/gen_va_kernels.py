@@ -3,7 +3,7 @@
     python scripts/gen_va_kernels.py [--tries 4000] [--jobs 8] [--only NAME]
 
 Off line: run it when a body changes (dnfw.va.program.kernels checks the committed packing against its body each time
-it is used, so a stale one stops the build). A shorter packing replaces the committed one; a longer never does.
+it is used, so a stale one stops the build). A cheaper packing (instructions + stalls) replaces the committed one; a dearer never does.
 """
 from __future__ import annotations
 
@@ -32,7 +32,8 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--only")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--cycles", action="store_true", help="rank by instructions + stalls (the chip's cost)")
+    ap.add_argument("--length", dest="cycles", action="store_false",
+                    help="rank by instructions alone (the default since 2026-12-22: instructions + stalls, the chip's cost)")
     a = ap.parse_args(argv)
     have = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
     for name, f in P.BODIES.items():

@@ -656,6 +656,47 @@ void smp_knob_page(void *view, void *c, const unsigned short *ids, const char *c
  * cells at the DT2's centres, each its label under it. A continuous control is the knob; a choice its
  * option's name in a box. A p-locked control's cell is inverted as stock lights it (cell(), above),
  * and with SYN held each label is the value, as the header's formatter writes it (fmt.c). */
+/* one cell of the VA's (page.c's VA pages; VA4's, csrc/va4/pages.c): control J at place I (A..H), LABEL under it */
+void fsc_cell(void *view, void *c, int i, int j, const char *label)
+{
+    const wr_mach_t *M = &wr_mach_va;
+    if (j < 0 || j >= M->n)
+        return;
+    u32 id = M->rid[j];
+    int x = CELL_X(i & 3), y = i < 4 ? TOP_Y : BOT_Y;
+    int top, v = value(view, id, &top), n = M->choices[j], o = 0;
+    if (n) {                                    /* a choice: its name in a box, as the DT2's */
+        int k = top == 127 ? v : (v * 254 + top) / (2 * top), cx = x + 12;
+        o = (k * n) >> 7;
+        if (o > n - 1)
+            o = n - 1;
+        box(c, cx - 11, y + 3, cx + 11, y + 13, 0);
+        LABEL(c, cx, y + 6, "%.4s", M->choice_box[M->choice_at[j] + o]);
+    } else {
+        if (top != M->top[j]) {                 /* a part of its record's range (the VA's tunes) */
+            v += (RECORD(id)[2] >> 8) - M->lo[j];
+            top = M->top[j];
+            v = v < 0 ? 0 : v > top ? top : v;
+        }
+        w_knob_at(c, x, y, v, top, 0);
+    }
+    /* ep/va (2026-12-20, Eugene: "the knobs do not show values when i move the encoder"): as the sample pages
+     * (v0.48), the knob just turned shows its value for a second, not only with SYN held */
+    if (shows(i) && n)                          /* a choice: its short name (the header has it whole) */
+        LABEL(c, x + 12, y - 7, "%.4s", M->choice_box[M->choice_at[j] + o]);
+    else if (shows(i)) {                        /* the value (O14) */
+        char vb[32];
+        u8 flag;
+        vb[0] = 0;
+        ((void (*)(int, char *))RECORD_FMT(id))(GET_VALUE(view, id, &flag), vb);
+        vb[6] = 0;
+        LABEL(c, x + 12, y - 7, "%s", vb);
+    } else
+        LABEL(c, x + 12, y - 7, "%.5s", label);
+    if (locked(view, id))
+        invert(c, x - 1, y - 8, x + 24, y + 19);
+}
+
 void fsc_page_draw(void *view, void *c, int page, int kind)
 {
     const wr_mach_t *M = wr_mach_kind(kind);
@@ -667,40 +708,29 @@ void fsc_page_draw(void *view, void *c, int page, int kind)
             continue;
         if (j >= M->n)
             break;
-        u32 id = M->rid[j];
-        int x = CELL_X(i & 3), y = i < 4 ? TOP_Y : BOT_Y;
-        int top, v = value(view, id, &top), n = M->choices[j], o = 0;
-        if (n) {                                /* a choice: its name in a box, as the DT2's */
-            int k = top == 127 ? v : (v * 254 + top) / (2 * top), cx = x + 12;
-            o = (k * n) >> 7;
-            if (o > n - 1)
-                o = n - 1;
-            box(c, cx - 11, y + 3, cx + 11, y + 13, 0);
-            LABEL(c, cx, y + 6, "%.4s", M->choice_box[M->choice_at[j] + o]);
-        } else {
-            if (top != M->top[j]) {             /* a part of its record's range (the VA's tunes) */
-                v += (RECORD(id)[2] >> 8) - M->lo[j];
-                top = M->top[j];
-                v = v < 0 ? 0 : v > top ? top : v;
-            }
-            w_knob_at(c, x, y, v, top, 0);
-        }
-        /* ep/va (2026-12-20, Eugene: "the knobs do not show values when i move the encoder"): as the sample pages
-         * (v0.48), the knob just turned shows its value for a second, not only with SYN held */
-        if (shows(i) && n)                      /* a choice: its short name (the header has it whole) */
-            LABEL(c, x + 12, y - 7, "%.4s", M->choice_box[M->choice_at[j] + o]);
-        else if (shows(i)) {                    /* the value (O14) */
-            char vb[32];
-            u8 flag;
-            vb[0] = 0;
-            ((void (*)(int, char *))RECORD_FMT(id))(GET_VALUE(view, id, &flag), vb);
-            vb[6] = 0;
-            LABEL(c, x + 12, y - 7, "%s", vb);
-        } else
-            LABEL(c, x + 12, y - 7, "%.5s", NAME_SHORT(id));
-        if (locked(view, id))
-            invert(c, x - 1, y - 8, x + 24, y + 19);
+        fsc_cell(view, c, i, j, NAME_SHORT(M->rid[j]));
     }
+}
+
+/* VA4 (csrc/va4/pages.c): a cell of its own pages at place I: a knob at V of 0..TOP, or (TEXT) TEXT in a box; LABEL
+ * under it, or VALUE for a second after its knob turned (or with SYN held); inverted when LOCKD (a p-lock) */
+void smp_va4_cell(void *c, int i, int v, int top, const char *text, const char *label, const char *value_text,
+                  int lockd)
+{
+    int x = CELL_X(i & 3), y = i < 4 ? TOP_Y : BOT_Y, cx = x + 12;
+    if (text) {
+        box(c, cx - 12, y + 3, cx + 12, y + 13, 0);
+        LABEL(c, cx, y + 6, "%.5s", text);
+    } else
+        w_knob_at(c, x, y, v, top, 0);
+    LABEL(c, cx, y - 7, "%.6s", shows(i) ? value_text : label);
+    if (lockd)
+        invert(c, x - 1, y - 8, x + 24, y + 19);
+}
+
+int smp_va4_value(void *view, u32 id, int *top)
+{
+    return value(view, id, top);
 }
 
 /* the waveform strip: the slot's sound, peak per column, from X0 across SRC_WAVE_COLUMNS at

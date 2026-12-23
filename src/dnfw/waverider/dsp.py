@@ -243,10 +243,10 @@ MFX2Z_SW = 0xB80000 + (MFX2Z_L2_LOAD - 0x20000000) // 2       # 0xbd8000
 # Machinedrum's old state (where FASCIA's voices 0..7 were); the block's scratch in L1, P-I's (they are out) and on to
 # REGION's end (ping.asm's zeros)
 VA_L2_LOAD = SMP_L2_LOAD + SMP_L2_SPAN         # 0x200d2000
-VA_L2_SPAN = 0xA000                            # 40 KB, to 0x200dc000
+VA_L2_SPAN = 0xA000                            # 40 KB, to TSTRETCH's code at 0x200dc000 (quasmod 1.0-t10; va4 t49-t59 had 48 KB for its readouts, now out: DIAG)
 VA_SW = 0xB80000 + (VA_L2_LOAD - 0x20000000) // 2
 VA_STATE_L2 = 0x20098400                       # 16 x 512 bytes, then the guard's cost words and the loop's index
-VA_STATE_BYTES = 0x2080
+VA_STATE_BYTES = 0x2400                        # to TSTRETCH's data (0x2009a800): 16 slots, the guard's words, then (va4 t44) the tuning fork's words and factors (dnfw.va.program FK_*, packed at 1.0-t10). The readouts' words (DG_*, PD_*, SM_*, to +0x72e0) need another home: DIAG builds only
 VA_SCRATCH_DM = PI_SCRATCH_DM                  # 0x2e6400: the P-I machines' (out in quasmod) and on to REGION's end
 assert VA_L2_LOAD + VA_L2_SPAN <= 0x200E6000
 MFX2E_L2_LOAD = 0x200E6000                   # (quasmod step 4: the effects are out; kept as it was, not emitted)

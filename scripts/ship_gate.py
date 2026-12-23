@@ -370,7 +370,9 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("stfmt", "stereo format 2 (ColdFire)"),
        ("question", "stock questions and held keys (ColdFire)"),
        ("mnmdefaults", "Monomachine start values (ColdFire)"),
-       ("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)"),
+       ("va", "the VA synth: MACHINE SEL, its SYN pages, p-locks, LFO names, TRK + CLEAR (ColdFire)"),
+       # va4 lane (owner, 2026-12-20: "things that should get their own control or page should")
+       ("va4pages", "VA4's FLTR, AMP and LFO pages: lists, labels, each knob's byte, p-locks (ColdFire)"),
        ("alloc", "GRID allocate slice locks (ColdFire)"),
        ("multisel", "multi-select delete (ColdFire)"),
        ("unused", "SELECT UNUSED (ColdFire)"),
@@ -3277,7 +3279,8 @@ def main() -> int:
                   "func-src", "wait:20", "down", "wait:4", "yes", "wait:20",
                   f"call:{cm:#x}:arg1@{cm:#x}:0:{FSg.TYPE}:arg4@{cm:#x}:arg5@{cm:#x}", "wait:10", "types"]
             gs += [f"mem:{snd0 + 20 + 2 * FSg.SLOTS[c][1]:#x}:2" for c in FSg.CONTROLS]
-            npg = len(FSg.PAGES)
+            from dnfw.va4 import layout as VA4g          # noqa: PLC0415
+            npg = VA4g.SYN_PAGES                         # va4: the VA's FILTER and ENV2 pages are on FLTR and AMP
             gs += ["no", "wait:10", "png:p0"]
             for pg in range(1, npg):
                 gs += ["tap:2:0.3", "wait:10", f"png:p{pg}"]   # (a short press: the page; a longer one shows values)
@@ -3411,8 +3414,8 @@ def main() -> int:
                               f"list is not driven here); its {npg} pages drawn, each its own; p-locked LEV1 and FIN1 lit as "
                               "stock lights a lock, nothing else; SYN held shows values; its 40 records named and offered "
                               "to the LFOs (but SLI, BND, the filter's TRK); TRK + CLEAR brings its defaults back" if good else why)
-            later("va", "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)",
-                  "the VA synth: MACHINE SEL, 6 pages, p-locks, LFO names, TRK + CLEAR (ColdFire)", [g_cmd, sorted(EMU_ENV.items())], g_body)
+            later("va", "the VA synth: MACHINE SEL, its SYN pages, p-locks, LFO names, TRK + CLEAR (ColdFire)",
+                  "the VA synth: MACHINE SEL, its SYN pages, p-locks, LFO names, TRK + CLEAR (ColdFire)", [g_cmd, sorted(EMU_ENV.items())], g_body)
 
         # 6p. v0.33: our overlays let go when the page under them goes (docs/freeze-hunt.md).
         # The sample list opened on track 1 (a SAMP turn), then TRK + [TRIG 2] to track 2, a
@@ -4420,6 +4423,24 @@ def main() -> int:
                     and report.get("main_sha256") == main_hash), out[-1200:]
 
         later("sttoggle", sttoggle_name, sttoggle_name, [sttoggle_cmd, [sha], sorted(ui_env.items())], sttoggle_body)
+
+        # va4 lane (2026-12-20): VA4's own pages on FLTR, AMP and LFO (csrc/va4/pages.c, scripts/emu_va4_pages.py):
+        # each key's page list on a VA4 track and stock's back on FM Tone, the pages' labels, every knob's byte, a
+        # hidden byte's p-lock with a trig held
+        va4p_name = "VA4's FLTR, AMP and LFO pages: lists, labels, each knob's byte, p-locks (ColdFire)"
+        va4p_json = work / "va4pages" / "va4pages.json"
+        va4p_cmd = [ui_python, "-u", "scripts/emu_va4_pages.py", "--build", a.build, "--snapshot", snap,
+                    "--json", va4p_json, "--stock-sections", os.environ["DT2_SECTIONS"]]
+
+        def va4p_body(tdir):
+            va4p_json.parent.mkdir(parents=True, exist_ok=True)
+            rc, out = run("VA4 pages", va4p_cmd, logs, env=ui_env, trace=tdir)
+            if rc or not va4p_json.is_file():
+                return False, out[-1200:]
+            rows = json.loads(va4p_json.read_text())
+            return len(rows) >= 60 and all(r["ok"] for r in rows), out[-1200:]
+
+        later("va4pages", va4p_name, va4p_name, [va4p_cmd, [sha], sorted(ui_env.items())], va4p_body)
 
         t8_encoder_dir = work / "t8-encoders"
         t8_encoder_cmd = [ui_python, "-u", "scripts/emu_t8_encoders.py",
