@@ -9,8 +9,8 @@ t11 was built from (DN2mod_v0.648-t11_dev, sha256 00b1b102...), copied below ver
   held to T10a's inject by test_t10_inject_identity): max((w >> 23) AND 0xFF) as (max(w AND 0x7FFFFFFF)) >> 23.
   Every memory word after whole frames with REVERB, CHORUS, MNM FILT, MNM DLY and F+D v2 tracks and words
   at every exponent, zeros of both signs, denormals, infinities and NaNs; the scans' results alone too.
-- PERC's floor (dnfw.perc.program._machine_floor): the comparisons skipped below the first type with a floor
-  of its own. The word and every register but R12 (dead) for every type.
+- (PERC's floor, dnfw.perc.program._machine_floor, held here until the guard for quasmod (stereo lane, 2026-12-21)
+  removed it with the Monomachine's floors.)
 - The Monomachine delay machine (dnfw.mfx2.mnmchain: MNM DLY, F+D, F+D v2, DTIM) is not touched: its source is
   v0.648's (GitHub), byte for byte."""
 from __future__ import annotations
@@ -173,20 +173,6 @@ def _guard_t11(p: Prog, L: Layout, reset: bool) -> None:
         p.st(X["nblown"], 8)
         p.iconst(2, 0, "the cleared output's largest exponent")
     p.if_(2, "GE", 12, blown, kind="i")
-
-
-def _machine_floor_t11(p: Prog, L) -> None:
-    """0.648-t11 (A2): the floor of the machine slot t plays this block (R2, raw_type's) into the scratch's
-    FLOOR_OFF word: guard.FLOOR, or its Monomachine machine's (mnm_floors). Runs between raw_type, which
-    clobbered R0, R1, R10, R12, and _render_type, which sets R3 and R12 afresh: clobbers R10, R12 only."""
-    from dnfw.perc import guard as G
-    mnm_floors, FLOOR_OFF = PP.mnm_floors, PP.FLOOR_OFF
-    p.iconst(10, G.FLOOR)
-    for ty, fl in sorted(mnm_floors().items()):
-        if fl != G.FLOOR:
-            p.iconst(12, ty)
-            p.if_(2, "EQ", 12, lambda fl=fl: p.iconst(10, fl), kind="i")
-    p.st(L.md.mnm.scratch + FLOOR_OFF, 10)
 
 
 # ---- the tests ------------------------------------------------------------------------------------------
@@ -366,38 +352,6 @@ def test_whole_frames_with_every_kind_of_word_word_for_word_t11(seed, monkeypatc
     # (the routed sources' wild words stop at the inject's INJ_LIMIT; the effect tracks' own reach their carriers)
     assert blown > 0, "no block blew the guard: the wild words did not reach a carrier"
     assert ran >= 16 * 3, f"the effects ran {ran} times in 16 blocks"
-
-
-# PERC's floor ---------------------------------------------------------------------------------------------
-
-def test_machine_floor_word_for_word_t11():
-    from types import SimpleNamespace
-    L = SimpleNamespace(md=SimpleNamespace(mnm=SimpleNamespace(scratch=PP.MNM_SCRATCH)))
-    word = PP.MNM_SCRATCH + PP.FLOOR_OFF
-    rng = random.Random(7)
-    types = list(range(-4, 300)) + [0x7FFF, 0x8000, 0xFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF]
-    for typ in types:
-        regs = [rng.getrandbits(32) for _ in range(16)]
-        out = []
-        for fn in (PP._machine_floor, _machine_floor_t11):
-            mem = Mem()
-            mem.put(word, 0xDEAD)
-            p = Prog("run", mem=mem)
-            for r in range(16):
-                p.r[r] = regs[r]
-            p.iconst(2, typ & 0xFFFFFFFF)
-            fn(p, L)
-            out.append((dict(mem.w), [p.r[r] for r in range(16) if r != 12]))
-        assert out[0] == out[1], typ
-
-
-def test_the_render_type_that_follows_loads_R12_before_it_reads_it():
-    # R12 is the one register the faster floor may leave otherwise: _render_type's first R12 use is a load
-    import inspect
-    src = inspect.getsource(PP._render_type)
-    body = src.split('"""')[2]
-    first = next(ln.strip() for ln in body.splitlines() if "12" in ln)
-    assert first.startswith("p.iconst(12,"), first
 
 
 # the delay machine: untouched ----------------------------------------------------------------------------

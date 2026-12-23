@@ -2198,13 +2198,15 @@ def program(L: Layout, next_sw: int, prefix: str = "va") -> str:
     p.iconst(12, TYPE)
     p.e("COMP(R2, R12);")
     p.jump("NE", other)
-    G.around(p, L.t, L.cost, PP.BUFFERS, lambda: prep(p, L), rests=PP.MNM_SCRATCH + PP.RESTS_OFF,
-             rest_blocks=PP.MNM_QUIET_BLOCKS, strikes=PP.MNM_SCRATCH + PP.STRIKES_OFF, steal_at=PP.STEAL_STRIKES,
-             limit=G.LIMIT, floor=OWN_FLOOR, extra=FLUSH,
-             trig=G.TRIG_EFF, owed=True, owed_key=lambda: PP.owed_key(p), skipped=lambda: owe_off(p, L))
+    K = G.kinds()["VA"]                    # the guard's kinds table: OWN_FLOOR, FLUSH (your numbers, your module)
+    G.around(p, L.t, L.cost, PP.BUFFERS, lambda: prep(p, L),
+             limit=G.LIMIT, floor=K.floor, extra=K.pair_extra,
+             trig=G.TRIG_EFF, owed=True, owed_key=lambda: PP.owed_key(p), skipped=lambda: owe_off(p, L),
+             steal_stop=lambda: off(p, L))  # the plan stole it (guard for quasmod): ended, not rendered, not owed
     # 2026-12-20 (Eugene: the VA's dropped notes): a VA voice left out on its note's block owes the note (quasmod's
-    # owed notes, as the sample voices), and its note-off (OFFS), so neither is lost   # 2026-12-19: LIMIT, not LIMIT_PERC: the VA runs after the
-                                                                # sample voices (smp.asm's tail), whose RESERVE is spent by then
+    # owed notes, as the sample voices), and its note-off (OFFS), so neither is lost   # 2026-12-19: LIMIT, the whole
+                                                                # limit: the guard's plan counts the sample voices first,
+                                                                # then the VA (stereo lane, 2026-12-21)
                                                                 # (Eugene: 3 VAs, 2 ONESHOTs, an FM: VA dropouts; emulator: 4 left
                                                                 # out at load 0.78)
     p.ld(8, L.n)

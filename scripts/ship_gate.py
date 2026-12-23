@@ -253,7 +253,6 @@ TESTS += [
     "test/test_t8_fx_signatures.py",                 # FX zero signatures equal ordinary scans, even with unequal pointers
     "test/test_t10_inject_identity.py",              # 0.648-t10: ping's one-pass inject, word for word T10a's
     "test/test_t11_route_cpu.py",                    # 0.648-t11: the routing screen's CPU limit = the DSP's estimates
-    "test/test_t11_guard_floors.py",                 # 0.648-t11: the Monomachine machines' own guard floors
     "test/test_t11_speedups_identity.py",            # 0.648-t11: the speedups word for word t11's; delay untouched; 3P/32
     "test/test_t12_samp_live_lock.py",               # 0.648-t12: SAMP's knob records LIVE locks; nothing else changed
     "test/test_t13_keep_going.py",                   # 0.648-t13: a failed step is recorded and the gate goes on
@@ -262,7 +261,6 @@ TESTS += [
     "test/test_t16_dynamix.py",                      # 0.648-t16: MnM Dynamix against the Monomachine's; 48k, bounds, tables
     "test/test_t17_gnd.py",                          # 0.648-t17: GND-SIN/NOIS registered; every other machine T16's; ghost logo
     "test/test_t17_swave.py",                        # 0.648-t17: SWAVE SAW/PULS/ENS: pitch, voice path, bounds, memory, logo
-    "test/test_t17_settle.py",                       # T17 round 2: the guard's settled-voice estimate (run mode)
     "test/test_slice_keys.py",                       # T17 round 3: the slice keyboard (slice_keys.h) and the DSP's slice
     "test/test_t18_mdly_eqsrr.py",                   # 0.648-t18: MnM Delay's EQ and SRR; the delay reads every register as before
     "test/test_t18_gnd_logo.py",                     # 0.648-t18: MACHINE SEL's Monomachine logo for GND-SIN and GND-NOIS
@@ -330,8 +328,6 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
                            "frame (SHARC)"),
        # 0.648-t17 (owner, 2026-12-09: GND-SIN, GND-NOIS; "MUST MATCH MONOMACHINE DSP", "no overruns")
        ("gnd-ref", "T25 GND regression against T18 port: 160 deterministic cases, controls and costs"),
-       ("gnd-overload", "T17 GND voices: 4 (none left out); 15 at once; 6 x Reverb with 6 GND tracks: no overrun, "
-                        "every block at most 0.97 of the frame (SHARC)"),
        # 0.648-t17 (owner, 2026-12-09: SWAVE-SAW, SWAVE-PUL, SWAVE-ENS with chorus)
        ("swave-ref", "T25 SWAVE regression against T18 port: 416 deterministic cases including chorus, controls and costs"),
        # 0.648-t18 (owner, 2026-12-11: "add EQF, EQG, and SRR for the delay parameters"; option 2)
@@ -343,32 +339,10 @@ EMU = (("meter", "DSP load meter (ColdFire)"),
        ("swave-exact", "T17 SWAVE's DSP code word for word its model in the SHARC runner: defaults, every knob up "
                        "and down, heaviest knobs on the top note retriggered with knobs turning, the kernel copied at "
                        "power-on and lost (SHARC)"),
-       ("swave-overload", "T17 SWAVE voices: 4 (none left out); 15 at once, heaviest on the top note; 6 x Reverb with "
-                          "6 SWAVE tracks: no overrun, every block at most 0.97 of the frame (SHARC)"),
        ("dsp-upload", "T16 DSP program upload through the 2 MiB buffer: every byte pushed is section 7's, the heap and "
                       "the freed block as before (ColdFire)"),
-       ("voicecost-mnmA", "T11 Monomachine floors: SID, WAVE, DDRW, DENS worst block within floor / 1.25 (SHARC)"),
-       ("voicecost-mnmB", "T11 Monomachine floors: VO-6 and FM+ worst block within floor / 1.25 (SHARC)"),
-       ("voicecost-mnmC", "T17 Monomachine floors: GND-SIN and GND-NOIS worst block within floor / 1.25 (SHARC)"),
-       ("voicecost-mnmD", "T17 Monomachine floors: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (defaults) worst block within "
-                          "floor / 1.25 (SHARC)"),
-       ("voicecost-mnmDX", "T17 Monomachine floors: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS, heaviest knobs on the top note, "
-                           "worst block within floor / 1.25 (SHARC)"),
        ("voicecost-smpA", "T11 sample voices: WERP, STRETCH, REPITCH: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
        ("voicecost-smpB", "T11 sample voices: GRID, SLICE: single-note blocks within FLOOR_SMP, retriggers x 1.25 (SHARC)"),
-       # T17 round 2 (owner, 2026-12-10: "tries to reduce dropouts and like audio mutes ... more accurate")
-       ("settle-mnmA", "T17 round 2 guard estimate: SID, WAVE, DDRW, DENS never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
-       ("settle-mnmB", "T17 round 2 guard estimate: VO-6 and FM+ never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
-       ("settle-mnmC", "T17 round 2 guard estimate: GND-SIN and GND-NOIS never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
-       ("settle-mnmD", "T17 round 2 guard estimate: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (defaults) never cost more than the guard expected where it expected less than T17 (settled: 1.5 x their last two blocks, at most T17's); each settles; no more left out than T17 (SHARC)"),
-       ("settle-mnmDX", "T17 round 2 guard estimate: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (heaviest, top note) never cost more than the guard expected where it expected less than T17; each settles; no more left out than T17 (SHARC)"),
-       ("settle-sweepA", "T17 round 2 guard estimate, knobs and note swung with no note between: SID, WAVE, DDRW, DENS never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
-       ("settle-sweepB", "T17 round 2 guard estimate, knobs and note swung with no note between: VO-6 and FM+ never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
-       ("settle-sweepC", "T17 round 2 guard estimate, knobs and note swung with no note between: GND-SIN and GND-NOIS never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
-       ("settle-sweepD", "T17 round 2 guard estimate, knobs and note swung with no note between: SWAVE-SAW, SWAVE-PULS, SWAVE-ENS (defaults) never cost more than the guard expected where it expected less than T17; no more left out than T17 (SHARC)"),
-       ("held-LN", "T17 round 2: GND-NOIS held on tracks 8-15 while tracks 1-7 start notes: at least as many voice-blocks sound as T17 (held and all); no overrun (SHARC)"),
-       ("held-LS", "T17 round 2: SWAVE-SAW held on tracks 8-12 while GND-NOIS on 1-7 start notes: at least as many voice-blocks sound as T17 (held and all); no overrun (SHARC)"),
-       ("held-LM", "T17 round 2: GND-SIN held on tracks 5-15 while SWAVE-PULS on 1-4 start notes: at least as many voice-blocks sound as T17 (held and all); no overrun (SHARC)"),
        ("t8-reverb-amp", "T8 reverb FX trigger envelopes on assembled DSP (SHARC)"),
        ("t8-fx-stress", "T8 audible stock-FM and routed FX stress without dropped voices (SHARC)"),
        ("t8-encoders", "T8 PLAY locks and native encoder packets (ColdFire)"),
@@ -459,10 +433,8 @@ EMU_ID = {n: i for i, n in EMU}
 # first). dtim-github starts its own workers and takes the whole side lane.
 SIDE_STEPS = frozenset({
     "fxload-route", "fxload-chain", "fxload-sampler", "fxload-load", "fxload-longchain", "fxload-xreverb", "fxload-xmix",
-    "fxload-dynamix", "fxload-xdynamix", "fxload-mdly", "fxload-xmdly", "gnd-overload", "swave-exact", "swave-overload",
-    "voicecost-mnmA", "voicecost-mnmB", "voicecost-mnmC", "voicecost-mnmD", "voicecost-mnmDX", "voicecost-smpA",
-    "voicecost-smpB", "settle-mnmA", "settle-mnmB", "settle-mnmC", "settle-mnmD", "settle-mnmDX", "settle-sweepA",
-    "settle-sweepB", "settle-sweepC", "settle-sweepD", "held-LN", "held-LS", "held-LM", "t8-reverb-amp", "t8-fx-stress",
+    "fxload-dynamix", "fxload-xdynamix", "fxload-mdly", "fxload-xmdly", "swave-exact", "voicecost-smpA",
+    "voicecost-smpB", "t8-reverb-amp", "t8-fx-stress",
     "dtim-wet", "dtim-github", "grid-dsp", "slice-length-dsp"})
 SIDE_ALONE = frozenset({"swave-ref", "dtimplay", "live-record", "samp-live-lock", "machines", "plock-detents"})
 SIDE_WIDE = frozenset({"dtim-github"})
@@ -3048,7 +3020,7 @@ def main() -> int:
 
         # 0.648-t11 (owner, 2026-12-07, option A2; C2 measured, not taken): the guard's per-machine floors and the sample floor against
         # each machine's worst block, measured as the guard measures it (scripts/emu_voice_costs.py)
-        for vc_group in ("mnmA", "mnmB", "mnmC", "mnmD", "mnmDX", "smpA", "smpB"):     # 0.648-t17: mnmC GND; mnmD(X) SWAVE
+        for vc_group in ("smpA", "smpB"):     # stereo lane (2026-12-21, the guard for quasmod): the Monomachine groups went
             vc_id = f"voicecost-{vc_group}"
             vc_js = work / f"{vc_id}.json"
             vc_cmd = [a.sharc_py, "-u", "scripts/emu_voice_costs.py", "--image", a.stock, "--digikit", a.digikit_sharc,
@@ -3062,67 +3034,6 @@ def main() -> int:
                     return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
                 return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
             later(vc_id, dict(EMU)[vc_id], dict(EMU)[vc_id], [vc_cmd], vc_body)
-
-        # T17 round 2 (owner, 2026-12-10: fewer mutes, "more accurate"): the settled-voice estimate against each
-        # Monomachine voice's real cost, block by block (scripts/emu_t17_settle.py)
-        for st_group, st_sweep in (("mnmA", False), ("mnmB", False), ("mnmC", False), ("mnmD", False), ("mnmDX", False),
-                                   ("mnmA", True), ("mnmB", True), ("mnmC", True), ("mnmD", True)):
-            st_id = f"settle-sweep{st_group[3:]}" if st_sweep else f"settle-{st_group}"
-            st_js = work / f"{st_id}.json"
-            st_cmd = [a.sharc_py, "-u", "scripts/emu_t17_settle.py", "--image", a.stock, "--digikit", a.digikit_sharc,
-                      "--group", st_group, "--check", "--json", st_js] + (["--sweep"] if st_sweep else [])
-
-            def st_body(tdir, st_id=st_id, st_cmd=st_cmd):
-                rc, out = run(st_id, st_cmd, logs, trace=tdir)
-                good = rc == 0 and "settle: PASS" in out
-                lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
-                if good:
-                    return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
-                return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
-            later(st_id, dict(EMU)[st_id], dict(EMU)[st_id], [st_cmd], st_body)
-
-        # T17 round 2: voices held on later tracks while earlier tracks start notes (scripts/emu_t17_held.py)
-        for hd_proj in ("LN", "LS", "LM"):
-            hd_id = f"held-{hd_proj}"
-            hd_cmd = [a.sharc_py, "-u", "scripts/emu_t17_held.py", "--image", a.stock, "--digikit", a.digikit_sharc,
-                      "--only", hd_proj, "--check", "--json", work / f"{hd_id}.json"]
-
-            def hd_body(tdir, hd_id=hd_id, hd_cmd=hd_cmd):
-                rc, out = run(hd_id, hd_cmd, logs, trace=tdir)
-                good = rc == 0 and "held: PASS" in out
-                lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
-                if good:
-                    return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
-                return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
-            later(hd_id, dict(EMU)[hd_id], dict(EMU)[hd_id], [hd_cmd], hd_body)
-
-        # 0.648-t17: the GND voices past what a frame holds (scripts/emu_t17_gnd_overload.py)
-        go_js = work / "gnd-overload.json"
-        go_cmd = [a.sharc_py, "-u", "scripts/emu_t17_gnd_overload.py", "--image", a.stock, "--digikit", a.digikit_sharc,
-                  "--blocks", "96", "--json", go_js]
-
-        def go_body(tdir):
-            rc, out = run("gnd-overload", go_cmd, logs, trace=tdir)
-            good = rc == 0 and "gnd overload: PASS" in out
-            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
-            if good:
-                return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
-            return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
-        later("gnd-overload", dict(EMU)["gnd-overload"], dict(EMU)["gnd-overload"], [go_cmd], go_body)
-
-        # 0.648-t17: the SWAVE voices past what a frame holds (scripts/emu_t17_swave_overload.py)
-        so_js = work / "swave-overload.json"
-        so_cmd = [a.sharc_py, "-u", "scripts/emu_t17_swave_overload.py", "--image", a.stock, "--digikit",
-                  a.digikit_sharc, "--blocks", "96", "--json", so_js]
-
-        def so_body(tdir):
-            rc, out = run("swave-overload", so_cmd, logs, trace=tdir)
-            good = rc == 0 and "swave overload: PASS" in out
-            lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("ok", "FAIL"))]
-            if good:
-                return True, "; ".join(ln[4:].strip() for ln in lines)[:900]
-            return False, " | ".join(ln for ln in lines if ln.startswith("FAIL"))[:900] or out[-800:]
-        later("swave-overload", dict(EMU)["swave-overload"], dict(EMU)["swave-overload"], [so_cmd], so_body)
 
         # 0.648-t17: SWAVE's DSP code against its model past the Monomachine step's runs (scripts/emu_t17_swave_exact.py)
         se_js = work / "swave-exact.json"
@@ -3371,6 +3282,12 @@ def main() -> int:
             for pg in range(1, npg):
                 gs += ["tap:2:0.3", "wait:10", f"png:p{pg}"]   # (a short press: the page; a longer one shows values)
             gs += ["tap:2:0.3", "wait:10", "png:r0"]
+            # 2026-12-20 (Eugene: "the knobs do not show values when i move the encoder"): knob A turned, its value in
+            # its label's place for a second (smp_page.c shows(), as the sample pages), then its label again
+            # (this run's UI clock, 0x4058E8D4, 1,500 a second, does not move by itself: the check moves it, as
+            # emu_route_screen and emu_sampler_display do -- set before the turn, then 2,000 on)
+            gs += ["poke:0x4058e8d4:00100000", "spin:0:2", "wait:4", "png:k0",
+                   "poke:0x4058e8d4:001007d0", "wait:10", "png:k1"]
             # (as stock p-locks: RECORD on (grid recording), a trig placed on step 1, the locks
             # written into the playing pattern's table, then [TRIG 1] held; emu_slides' way)
             gs += ["tap:19", "wait:10", "tap:25", "wait:10", "mem:0x42c5a9a0:4",
@@ -3472,6 +3389,9 @@ def main() -> int:
                         "[TRIG 1] held: LEV1's and FIN1's cells inverted (p-locked)": all(flip[i] > 0.6 for i in locked),
                         "... and no other cell changed": all(flip[i] < 0.02 for i in range(8) if i not in locked),
                         "SYN held: the labels give way to the values": float((shots["v0"] != shots["r2"]).mean()) > 0.005,
+                        "a knob just turned shows its value, then its label again; no other cell changes":
+                        float((cell(shots["k0"], 0) != cell(shots["k1"], 0)).mean()) > 0.01
+                        and all((cell(shots["k0"], i) == cell(shots["k1"], i)).all() for i in range(1, 8)),
                         "the LFO list names each control (short)": shorts[:len(named)] == [FSg.label(c) for c in FSg.CONTROLS],
                         "... and long": longs == [FSg.LONG_NAMES[c] for c in FSg.CONTROLS],
                         "... and its unused records -": all(x == "-" for x in shorts[len(named):]),

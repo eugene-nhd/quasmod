@@ -1,18 +1,16 @@
 """0.648-t11 (owner, 2026-12-07, option A2; C2 measured and not taken): each voice's worst block cost, as the frame guard itself records it
-(guard.COST_PERC / COST_SMP), on emu_fx_load's timed clock, and the guard's floors held against it.
+(guard.COST_SMP, the VA's cost words), on emu_fx_load's timed clock, and the guard's kinds table (guard.kinds()) held against it.
 
-    python scripts/emu_voice_costs.py --image ../Digitone_II_OS1.11.syx --group mnmA|mnmB|mnmC|mnmD|mnmDX|smpA|smpB [--check] [--json OUT]
+    python scripts/emu_voice_costs.py --image ../Digitone_II_OS1.11.syx --group smpA|smpB|mix3|va4|... [--check] [--json OUT]
 
-Every Monomachine machine (groups mnmA, mnmB: four voices each; 0.648-t17, mnmC: GND-SIN and GND-NOIS; mnmD: SWAVE-SAW,
-SWAVE-PULS, SWAVE-ENS at their defaults; mnmDX: the three at their heaviest knobs on the DN2's top note, 127 and its
-finest fine tune, TUNE 127: every oscillator and sub heard, the most steps a block) and every sample machine (smpA: three, smpB: two,
-each with the passage's ONESHOT on track 0) plays on its own track and voice, a note every NOTE blocks, so note-on blocks are
-measured as well as the steady ones. A voice's cost word holds what its last played block cost (the guard measures
-it around the render, EMUCLK on the cost clock). --check: guard.FLOOR_MNM's floor of each Monomachine machine is at
-least 1.25 x its worst block (they were set at 1.5 x). A sample voice: its note's first block and its steady blocks
-within guard.FLOOR_SMP, and a retrigger's block (a note while it sounds: its cost word holds half, the settle hook's)
-within FLOOR_SMP x 1.25, what t10 held it to. No voice may be left out. (Five or six sample voices retriggered in one
-block outgrow the frame next to the stock's tail and one is left out for that block, as in t10: groups of up to four.)
+Every sample machine (smpA: three, smpB: two, each with the passage's ONESHOT on track 0) plays on its own track and voice,
+a note every NOTE blocks, so note-on blocks are measured as well as the steady ones. A voice's cost word holds what its last
+played block cost (the guard measures it around the render, EMUCLK on the cost clock). --check: a sample voice: its note's
+first block and its steady blocks within its kind's floor (guard.kinds()["SMP"]), and a retrigger's block (a note while it
+sounds: its cost word holds half, the settle hook's) within that floor x 1.25, what t10 held it to; a VA voice within its
+row's floor / 1.25. No voice may be left out. (Five or six sample voices retriggered in one block outgrow the frame next to
+the stock's tail and one is left out for that block, as in t10: groups of up to four.) Stereo lane (2026-12-21, the guard
+for quasmod): the Monomachine groups (mnmA..mnmDX) went with the Monomachine's machines and their floors.
 """
 from __future__ import annotations
 
@@ -26,31 +24,12 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "src")]
 
 import emu_fx_load as E                              # noqa: E402
-from dnfw.mnm import machines as MMx                 # noqa: E402
-from dnfw.perc import program as PP                  # noqa: E402
 from dnfw.va import bench as VAB, machines as VAM, program as VAP      # noqa: E402  (ep/va)
 
 R, FR, SM, G, dsp, m2 = E.R, E.FR, E.SM, E.G, E.dsp, E.m2
 NOTE = 8
 SMP_NAMES = ("WERP", "STRETCH", "REPITCH", "GRID", "SLICE")
-# 0.648-t17, mnmDX: each SWAVE machine's heaviest knobs (every oscillator and sub heard, the widest detune, TUNE 127)
-# and the DN2's top note (127 and fine 255/256)
-HEAVY = {"SWAVE-SAW": (127, 127, 127, 0, 127, 127, 127, 127), "SWAVE-PULS": (127, 127, 127, 127, 64, 127, 0, 127),
-         "SWAVE-ENS": (127, 127, 127, 64, 64, 127, 127, 127)}
-TOP_NOTE = 0x7FFF
-
-
 def group_tracks(group: str) -> dict:
-    if group == "mnmA":
-        return {4 + i: ("mnm", k) for i, k in enumerate(range(0, 4))}
-    if group == "mnmB":
-        return {4 + i: ("mnm", k) for i, k in enumerate(range(4, 8))}       # VO-6, FM+ (0.648-t17: to 8, as before GND)
-    if group == "mnmC":                                                     # 0.648-t17: GND-SIN, GND-NOIS
-        return {4 + i: ("mnm", k) for i, k in enumerate(range(8, 10))}
-    if group == "mnmD":                                                     # 0.648-t17: SWAVE SAW, PULS, ENS
-        return {4 + i: ("mnm", k) for i, k in enumerate(range(10, 13))}
-    if group == "mnmDX":                                                    # 0.648-t17: the same, heaviest, top note
-        return {4 + i: ("mnmx", k) for i, k in enumerate(range(10, 13))}
     if group == "mix3":                                                     # ep/va, Eugene 2026-12-19: 3 VAs, a
         return {1: ("va", "va"), 2: ("va", "va"), 3: ("va", "va"), 4: ("smp", "ONESHOT"),   # second ONESHOT (track 0
                 5: ("stock", 0)}                                            # holds one), an FM Tone
@@ -93,12 +72,6 @@ def install(tracks: dict, rec: list) -> None:
                     f.header(FR.NOTE, t, (36 + 5 * t) << 8)
                     for c, w in ws.items():
                         f.param(t, VAM.SLOTS[c][1], w)
-                elif kind in ("mnm", "mnmx"):
-                    f.header(FR.MACHINE, t, MMx.TYPES[k])
-                    for slot, w in R.mnm_words(k, HEAVY[MMx.NAMES[k]] if kind == "mnmx" else None).items():
-                        f.param(t, slot, w)
-                    if kind == "mnmx":
-                        f.header(FR.NOTE, t, TOP_NOTE)
                 elif kind == "stock":
                     f.header(FR.MACHINE, t, k)
                     f.header(FR.NOTE, t, (48 + 3 * t) << 8)
@@ -154,33 +127,28 @@ def main(argv=None) -> int:
     timed = rec[a.blocks:2 * a.blocks]                  # emu_fx_load runs the clock still, then timed
     res = {"group": a.group, "note_every": NOTE, "blocks": a.blocks, "voices": {}}
     for t, (kind, k) in sorted(tracks.items()) + [(0, ("smp", "ONESHOT"))]:
-        key = "va" if kind == "va" else "perc" if kind in ("mnm", "mnmx") else "smp"
-        name = MMx.NAMES[k] if kind in ("mnm", "mnmx") else f"{k} {t}" if kind == "va" else k
+        key = "va" if kind == "va" else "smp"
+        name = f"{k} {t}" if kind == "va" else k
         seq = [row[key][t] for row in timed]
-        res["voices"][name] = {"slot": t, "kind": "mnm" if kind == "mnmx" else kind, "worst": max(seq),
+        res["voices"][name] = {"slot": t, "kind": kind, "worst": max(seq),
                                "per_block": seq}
     res["voices_left_out"] = timed[-1]["skips"] - timed[0]["skips"]
-    floors = PP.mnm_floors()
+    K = G.kinds()
     facts = {}
     for name, v in res["voices"].items():
-        if v["kind"] == "mnm":
-            fl = floors[MMx.TYPES[MMx.NAMES.index(name)]]
-            if name == "VO-6":
-                # Preserve the original default-patch ceiling independently of
-                # the new admission reserve for the full-control sweep.
-                facts["VO-6: default patch still within the T17 budget"] = 0 < v["worst"] * 5 <= 60_000 * 4
-            facts[f"{name}: worst block {v['worst']} x 1.25 within its floor {fl}"] = v["worst"] * 5 <= fl * 4 and v["worst"] > 0
-        elif v["kind"] == "va":
-            facts[f"{name}: worst block {v['worst']}, x 1.25, within its own floor {VAP.OWN_FLOOR} (the guard adds a pair's {VAP.FLUSH})"] = (
-                v["worst"] > 0 and v["worst"] * 5 <= VAP.OWN_FLOOR * 4)
+        if v["kind"] == "va":
+            fl, pair = K["VA"].floor, K["VA"].pair_extra
+            facts[f"{name}: worst block {v['worst']}, x 1.25, within its kind's floor {fl} (the guard adds a pair's {pair})"] = (
+                v["worst"] > 0 and v["worst"] * 5 <= fl * 4)
         else:
             seq = v["per_block"]
             retrig = [b for b in range(len(seq)) if b % NOTE == 1 and b > 1]
             single = max(c for b, c in enumerate(seq) if b not in retrig)
             twice = 2 * max(seq[b] for b in retrig)
             v["worst_single"], v["worst_retrigger"] = single, twice
-            facts[f"{name}: worst single-note block {single} within FLOOR_SMP {G.FLOOR_SMP}"] = 0 < single <= G.FLOOR_SMP
-            facts[f"{name}: worst retrigger block {twice} within FLOOR_SMP x 1.25"] = 0 < twice * 4 <= G.FLOOR_SMP * 5
+            fl = K["SMP"].floor
+            facts[f"{name}: worst single-note block {single} within its kind's floor {fl}"] = 0 < single <= fl
+            facts[f"{name}: worst retrigger block {twice} within that floor x 1.25"] = 0 < twice * 4 <= fl * 5
     facts[f"no voice left out ({res['voices_left_out']})"] = res["voices_left_out"] == 0
     res["checks"] = facts
     a.json.write_text(json.dumps(res, indent=1))

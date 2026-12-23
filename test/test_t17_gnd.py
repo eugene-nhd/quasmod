@@ -89,21 +89,11 @@ def test_gnd_is_types_22_and_23_after_everything_t16_had():
     assert "STON" in pages.MNM_UNPORTED and pages.MNM_LONG["ST"] and pages.MNM_LONG["RED"]
 
 
-def test_their_cost_and_floor():
-    """the model's cost (test_perc_live holds it to the steps) and the guard's floor: FLOOR (60,000), over 1.5 x the
-    worst block the emulator measured (scripts/emu_voice_costs.py --group mnmC, 2026-12-10: 35,475 and 35,481), as
-    VO-6's: a floor under FLOOR would put two comparisons in every slot's floor chain (guard.FLOOR_MNM)"""
-    from dnfw.perc import guard as G
+def test_their_cost():
+    """the model's cost (test_perc_live holds it to the steps). Stereo lane (2026-12-21, the guard for quasmod): the
+    guard's Monomachine floors (FLOOR_MNM) went with the Monomachine's machines"""
     from dnfw.perc import program as PP
     assert PP.MNM_COST["GND-SIN"] == 20_000 and PP.MNM_COST["GND-NOIS"] == 28_000
-    assert G.FLOOR_MNM["GND-SIN"] == G.FLOOR_MNM["GND-NOIS"] == G.FLOOR
-    floors = PP.mnm_floors()
-    assert floors[22] == floors[23] == G.FLOOR == 60_000
-    for worst in (35_475, 35_481):
-        assert worst * 3 // 2 <= G.FLOOR and worst * 5 <= G.FLOOR * 4
-    # T16's floors except the VO-6 admission reserve at full settings (T19).
-    assert {t: v for t, v in floors.items() if t < 22} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 144000,
-                                                            18: 53400, 19: 53400, 20: 53400}
 
 
 def test_every_other_machine_emits_t16s_code():

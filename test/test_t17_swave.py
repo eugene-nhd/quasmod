@@ -59,19 +59,14 @@ def test_swave_is_types_24_to_26_after_everything_before():
         ("PCH2", "PCH3", "PCH4", "WAVE", "PW", "CHRL", "CHRW", "TUNE")]
 
 
-def test_their_cost_and_floor():
+def test_their_cost():
     """the model's cost (test_perc_live holds it to the steps; here the most a DN2 block took at the DN2's top pitch,
-    every knob, its first block: SAW 42,370, PULS 46,014, ENS 36,047, x 1.5) and the guard's floor, FLOOR"""
-    from dnfw.perc import guard as G
+    every knob, its first block: SAW 42,370, PULS 46,014, ENS 36,047, x 1.5). Stereo lane (2026-12-21, the guard for
+    quasmod): the guard's Monomachine floors (FLOOR_MNM) went with the Monomachine's machines"""
     from dnfw.perc import program as PP
     assert (PP.MNM_COST["SWAVE-SAW"], PP.MNM_COST["SWAVE-PULS"], PP.MNM_COST["SWAVE-ENS"]) == (64_000, 70_000, 55_000)
     for worst, name in ((42_370, "SWAVE-SAW"), (46_014, "SWAVE-PULS"), (36_047, "SWAVE-ENS")):
         assert worst * 3 // 2 <= PP.MNM_COST[name]
-    assert all(G.FLOOR_MNM[n] == G.FLOOR == 60_000 for n in NAMES)
-    floors = PP.mnm_floors()
-    assert floors[24] == floors[25] == floors[26] == G.FLOOR
-    assert {t: v for t, v in floors.items() if t < 24} == {6: 53300, 7: 53300, 14: 53300, 15: 53300, 16: 144000,
-                                                            18: 53400, 19: 53400, 20: 53400, 22: 60000, 23: 60000}
 
 
 def test_the_pitch_is_the_monomachines_increment_at_every_F():

@@ -403,8 +403,14 @@ int smp_quant(u8 *s, int slot, int value, u32 id)
     if (fk == F_NONE)
         return travel(s, old0, id, smp_knob_d);
     if (fk == F_OCT) {                          /* RIFT v0.3: a tune by octaves, kept in the machine's range */
+        /* ep/va (2026-12-20, Eugene: "the normal behavior is to jump to the next closest octave"): as stock, to the
+         * next octave line, not +-12 (5 -> 12 / 0, 12 -> 24 / 0); the tune's middle is 64, so t = semitones + 64 + 60
+         * counts from a line (-60) and never goes negative */
         const wr_mach_t *M = wr_mach_type((signed char)s[SOUND_TYPE]);
-        return fsc_quant(M, slot, old0, old0 + (smp_knob_d > 0 ? 12 << 8 : -(12 << 8)));
+        int t = (old0 >> 8) - 64 + 60;
+        t = t < 0 ? 0 : t;
+        t = smp_knob_d > 0 ? (t / 12 + 1) * 12 : ((t + 11) / 12 - 1) * 12;
+        return fsc_quant(M, slot, old0, (t - 60 + 64) << 8);
     }
     if (fk == F_TUNE)
         return mnm_tune_step(old0, smp_knob_d > 0 ? 1 : -1);
