@@ -57,7 +57,7 @@ def test_a_note_s_first_64_samples_are_read_back(monkeypatch):
     want = [out[40][-1]] + out[41] + out[42]                              # t58: the note starts a block after its trig
     got = x["samples"]
     assert [round(v * F.SM_SCALE) + F.SM_MID for v in got] == [_q(v) for v in want]
-    assert max(abs(v) for v in want) > 0.01                                  # a sounding note, not zeros
+    assert max(abs(v) for v in want) > 0.005                                  # a sounding note, not zeros
     F.show(head, x)
     assert F.wait_and_read(None, now=True) == (head, x, True)
     plan = iter([True] + [False] * 40)

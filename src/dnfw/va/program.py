@@ -135,7 +135,7 @@ OTMP = ("p0", "dt0", "ddt", "ndt", "idt", "kind", "pw", "sync", "mut", "sub", "n
         "fkp")                                   # t44: where the fork's increments for it are (0: none)
 MISC = ("g", "ev", "stage", "ea", "elt", "note", "cur", "gl", "gate", "bend", "of1", "of2", "nft", "nh", "nc", "nlp", "rs",
         "w1s", "w1f", "w2s", "w2f", "wfc", "vel", "e2v", "e2st",   # 2026-12-18: ENV2's value, its stage (1 rise, 2 fall)
-        "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd", "ge", "pt", "po")
+        "e2a", "e2lt", "vph", "q1", "q2", "q3", "av", "ast", "aa", "ag", "agd", "ge", "pq", "sr")
 # VA4: ENVF is ev (its level), stage (0 idle, 1 attack, 2 decay / sustain, 3 release), ea (a full attack's progress), elt
 # (LEN's progress); ENV2 e2v e2st e2a e2lt the same; vph the vibrato's phase; q1..q3 filter 2's a1..a3 at the block's end;
 # 2026-12-21: the AMP envelope av ast aa (no LEN), and the block's gain on the way to the track: ag at its start (velocity
@@ -1364,13 +1364,24 @@ def amp_gain(p: Prog) -> None:
         p.fconst(8, GAIN_RISE)
         p.fop(7, 5, "+", 8)
         p.if_(6, "GT", 7, lambda: p.fpass(6, 7))
-    p.if_(5, "GT", 8, sounding)
+    # t59 (va-pop7.aif: a note played into the last note's tail clicked): the note after t58's fade-out block starts from
+    # 0, but on a voice that was sounding (its filter open, unlike a rested voice's), so it rises as a retrig does
+    p.if_(5, "GT", 8, sounding, lambda: (ld(p, 7, "sr"), p.if_(7, "GT", 8, sounding)))
     ld(p, 7, "ntr")                              # t58: a trig this block: the old sound fades to 0, the note starts next
     p.ifz(7, "NE", lambda: p.fconst(6, 0.0))
     st(p, "ge", 6)
     p.fop(6, 6, "-", 5)
     kmul(p, 6, 1.0 / BLOCK)
     st(p, "agd", 6)
+    p.fconst(8, 0.0)
+    st(p, "sr", 8)
+
+    def mark():                                  # t59: the fade-out block of a sounding voice: the next block's rise is held
+        p.fconst(8, 1.0)
+        p.fconst(7, 0.0)
+        p.if_(5, "GT", 7, lambda: st(p, "sr", 8))
+    ld(p, 7, "ntr")
+    p.ifz(7, "NE", mark)
 
 
 def a4dest(p: Prog) -> None:
@@ -3382,13 +3393,16 @@ def prep(p: Prog, L: Layout) -> None:
     # under a condition; t56's clearing of it in prep came too early), which took a VA4 note's first block away and let
     # the next come in at full level. So the trig block fades the voice's old sound to 0 (amp_gain, "ntr"), and the note
     # and its note-off (delayed with it, so their order holds) start the block after, from 0
-    ld(p, 12, "sbase")
+    ld(p, 12, "sbase")                           # "pq": the last block's trig bit, its note-off bit << 16
     p.seti(1, 12)
-    p.ldi(4, SW["pt"], 1)
-    p.ldi(5, SW["po"], 1)
-    p.sti(SW["pt"], 1, 0)
+    p.ldi(4, SW["pq"], 1)
+    p.lsh(5, 4, -16)
+    p.iconst(12, 0xFFFF)
+    p.iop(4, 4, "AND", 12)
     ld(p, 6, "goff")
-    p.sti(SW["po"], 1, 6)
+    p.lsh(6, 6, 16)
+    p.iop(6, 6, "OR", 0)
+    p.sti(SW["pq"], 1, 6)
     p.st(L.scratch + 4 * W["ntr"], 0)
     p.st(L.scratch + 4 * W["trig"], 4)
     p.st(L.scratch + 4 * W["goff"], 5)
@@ -3446,7 +3460,7 @@ def prep(p: Prog, L: Layout) -> None:
 
 
 SETTLED = ("s0", "s1", "s2", "s3", "fb", "dx", "dy", "hs") + KM + F2K + (
-    "av", "ast", "ev", "stage", "e2v", "e2st", "g", "q1", "q2", "q3", "ag", "agd", "ge")
+    "av", "ast", "ev", "stage", "e2v", "e2st", "g", "q1", "q2", "q3", "ag", "agd", "ge", "sr")
 
 
 def settle(p: Prog) -> None:
