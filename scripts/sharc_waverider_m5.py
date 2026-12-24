@@ -2943,6 +2943,9 @@ PAN_BLOCKS = 0x254A60     # the stock pan stage independently traced at 0x1c9aea
 HIGH_VOICES = (9, 15)
 
 
+REL_OFF, REL_BLOCKS, REL_HI = 6, 24, 9
+
+
 def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
     """stereo (docs/stereo-assessment.md, stages 2b-4), end to end through stock's chain: KICK
     as an int16 mono sample, as a stereo sample with R = L, with R silent, and with R = -L/2,
@@ -2975,7 +2978,7 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                 w[i] = max(0, min(0x7F00, base[i] + d)) & 0xFF00
         return {**w, **smp_words({SM.TUNE_REC: 60 + 3 * (b % 5)})}
 
-    def fb_of(cf, trig=(1,), busy=0, pans=None, quiet_from=None):
+    def fb_of(cf, trig=(1,), busy=0, pans=None, quiet_from=None, held=None, amp=None):
         # BUSY = V > 0 (v0.76-t3, NiKo on t2: stereo goes mono, and the sampler can fall silent,
         # when a stereo note lands on voices 9..16): the frame's records are per voice (the
         # ColdFire allocates voices), so the note is put on record V: ONESHOT there with the moving
@@ -2986,6 +2989,25 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             return f
 
         def fb(b):
+            if held is not None:
+                # 1.0-t16 (Eugene, t14/t15: a held stereo note's R rang on after its release): HELD = (on, off), a held
+                # note as a key or a trig with a length plays it: the note-on masks alone (frame +34, +38) at block ON,
+                # the gate-off ones (+36, +40) at block OFF; AMP (indices 81..85) fixed; on record BUSY if given
+                words = {**(amp or {}), **smp_words({SM.TUNE_REC: 60})}
+                if busy:
+                    f = base_frame(sound, machines, t0=4, others={busy: ONE})
+                    f.sound(busy, sound)
+                    for slot, w in {**machines.get(1, {}), TUN1: TUN1_ZERO, **words}.items():
+                        f.param(busy, slot, w)
+                    f.header(FR.NOTE, busy, 0x3C00)
+                else:
+                    f = base_frame(sound, machines, t0=ONE, overrides=words)
+                if b == held[0]:
+                    f.trigger(busy, masks=(34, 38))
+                if b == held[1]:
+                    f.trigger(busy, masks=(36, 40))
+                f.header(FR.FILTER, busy, FR.FILTER_TO_DSP[cf])
+                return panned(f).to_bytes()
             if not busy:
                 # QUIET_FROM: the volume (frame index 90) at 0 from that block on, the voice silent after its AMP
                 fq = {90: 0} if quiet_from is not None and b >= quiet_from else {}
@@ -3003,8 +3025,9 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             return panned(f).to_bytes()
         return fb
 
-    def run(words, fmt, cf=0, trig=(1,), frames=None, busy=0, pans=None, quiet_from=None):
-        fb = fb_of(cf, trig, busy, pans, quiet_from)
+    def run(words, fmt, cf=0, trig=(1,), frames=None, busy=0, pans=None, quiet_from=None, held=None, amp=None,
+            nblocks=None):
+        fb = fb_of(cf, trig, busy, pans, quiet_from, held, amp)
         nfr = len(kpcm) if frames is None else frames
         tb, mix = [], []
         done = []
@@ -3053,7 +3076,7 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
                                       vblk.append([[m2.word(r.state, (m2.word(r.state, PAN_BLOCKS + 4 * v) or 0) + 4 * i) or 0
                                                     for i in range(BLOCK)] for v in range(16)])),
                  ST.SUM_POST_SITE + 3: after_sum}
-        r = run_blocks(init, fb, blocks, extra_hooks=hooks)
+        r = run_blocks(init, fb, nblocks or blocks, extra_hooks=hooks)
         r["sbuf"], r["ptrs"], r["anys"], r["vtrack"] = sbuf, ptrs, anys, vtrack
         r["trace"] = trace
         r["vblk"] = vblk
@@ -3143,6 +3166,16 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             # the moving parameters track 0 rings on long after the 64 frames (mono's the same, p4/short.py, 40
             # blocks): the volume goes to 0 at block 4, so the voice falls silent and the release is seen
             "short": run(st(kpcm[:64], kpcm[:64]), SM.FMT_I16S, frames=64, quiet_from=4)}
+    # 1.0-t16 (Eugene on t14/t15: a held stereo note's R played on after its release, ONESHOT and TSTRETCH; mono
+    # stopped): a 220 Hz tone held from block 1 and released at block REL_OFF, AMP's release short, R = L, on frame
+    # record 0 and on record REL_HI (a high voice, its amp bytes not at a word boundary; record 5 sounds nowhere in the runner). Base: R from the release on
+    # kept full level (R's amp read voice 15's byte, then missed the release byte; R's gate never closed)
+    rel_tone = [round(12000 * math.sin(2 * math.pi * 220 * k / 48000)) for k in range(48000)]
+    rel_amp = {81: 0, 82: 0x7F00, 83: 0x4000, 84: 0x7F00, 85: 0x0400}
+    for nm, bz in (("", 0), ("_hi", REL_HI)):
+        runs[f"rel_mono{nm}"] = run(mono(rel_tone), SM.FMT_I16, held=(1, REL_OFF), amp=rel_amp, nblocks=REL_BLOCKS, busy=bz)
+        runs[f"rel_same{nm}"] = run(st(rel_tone, rel_tone), SM.FMT_I16S, held=(1, REL_OFF), amp=rel_amp,
+                                    nblocks=REL_BLOCKS, busy=bz)
     # v0.76-t3 (NiKo on t2: stereo goes mono on voices 9-16, and another track can fall silent):
     # the note on a high voice. The runner's frame records are per voice (the ColdFire allocates
     # voices), so the ONESHOT is put on record V. t1/t2's hooks took the voice's block from a table
@@ -3235,7 +3268,25 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
     # voice falls silent (its post-chain output 0, ST.TAIL clear, block 6) track 0 holds a constant ~0.043 (p4/short4.py)
     short_snd = [max(abs(struct.unpack("<f", struct.pack("<I", w))[0]) for w in blk[0:64]) > 0.05
                  for blk in runs["short"]["tb"]]
+    def rel_ok(nm):
+        m_, s_ = runs[f"rel_mono{nm}"], runs[f"rel_same{nm}"]
+        v = REL_HI if nm else 0
+        if not (m_["ok"] and s_["ok"]) or not (len(m_["tb"]) == len(s_["tb"]) == len(m_["vblk"]) == REL_BLOCKS):
+            return False
+        # the note while held: the sampler's output for the voice (the amp, where R went wrong, comes after it)
+        held = V.peak([x for blk in m_["smp"][1:REL_OFF] if v in blk for x in blk[v]["out"]])
+        pairs = list(zip(m_["sbuf"], s_["sbuf"], m_["vblk"], s_["vblk"], m_["tb"], s_["tb"]))
+        first = next((b_ for b_, (a, b, c, d, e, f) in enumerate(pairs) if a != b or c != d or e != f), None)
+        n.setdefault("rel_detail", {})[nm or "_0"] = {"voice": v, "held_level": round(held, 4), "first_block_differing": first}
+        return (first is None and held > 0.05 and smp_series(s_, v) == smp_series(m_, v)
+                and smp_rseries(s_, v) == smp_series(m_, v))
+    n["rel_ok"] = {nm or "_0": rel_ok(nm) for nm in ("", "_hi")}
     checks = {
+        "1.0-t16: a held stereo note (R = L) released at block " + str(REL_OFF) + ", on record 0 and on record "
+        + str(REL_HI) + ": every track buffer, stereo buffer and voice block "
+        "bit for bit the mono run's, every block, and its L and R each the mono sample (the sampler's output for the "
+        "voice > 0.05 while held)":
+            ok and all(n["rel_ok"].values()),
         "v0.76-t5 (De-Pattern's, ported): a stereo note on frame records 0, 4, 8 and 12, its PAN hard left and "
         "hard right, every other voice at centre: every voice's stereo buffer R side is the mono R sample's on "
         "that voice and pan, bit for bit, and the note sounds on the side it is panned to":
@@ -3269,7 +3320,8 @@ def step_stereo(init, sound, machines, blocks: int = 8) -> dict:
             and runs["same_rt"]["tb"] == runs["mono_rt"]["tb"] and runs["mono_rt"]["sbuf"] != m["sbuf"]
             and all(x[:32] == y[:32] for x, y in zip(runs["half_rt"]["sbuf"], runs["mono_rt"]["sbuf"])),
         "stereo: the stereo buffers' table is stock's after every block of every run":
-            ok and all(pt == canon for r in runs.values() for pt in r["ptrs"]) and all(len(r["ptrs"]) == blocks for r in runs.values()),
+            ok and all(pt == canon for r in runs.values() for pt in r["ptrs"])
+            and all(len(r["ptrs"]) == (REL_BLOCKS if k.startswith("rel_") else blocks) for k, r in runs.items()),
         "stereo: every run returns every block, every sample track bit-exact to the model (R's block included)":
             ok and all(v[0] > 0 and v[1] == 0 and v[2] == 0 for v in exact.values()),
         "stereo: R = L renders L and R each bit for bit the mono sample, which sounds (peak > 0.05)":

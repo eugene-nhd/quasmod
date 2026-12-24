@@ -64,3 +64,5 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   (ep/va4 ca0d723f).
 - **2026-12-23** — 1.0-t15: the synth is named VA4 in MACHINE SEL and on its SYN page titles (was VA);
   saved sounds unchanged (ep/va4 a12bca8e).
+- **2026-12-24** — 1.0-t16: a stereo sample's right channel stops at the note's release (it got no note-off,
+  and its amp read the wrong byte) (ep/stereo d521654a).

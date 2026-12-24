@@ -59,7 +59,12 @@ if sum(TABLE_BYTES) > RSLOT:
 # by the value it changes, 6 filter types, parameters moving (p4/o22g.py): 2: 0x0 0x8; 3, 4: 0x0; 5: 0x4..0x14, 0x1c,
 # 0x24 (sw 0x1c913c..0x1c914f, the envelope's words before stage 0's call). Without them R's stage 0 read the words of
 # the block its slot was claimed in: R's envelope drifted from L's while the parameters moved.
-BODY_WORDS = {2: (0x0, 0x4, 0x8), 3: (0x0, 0x4), 4: (0x0, 0x4), 5: (0x4, 0x8, 0xC, 0x10, 0x14, 0x1C, 0x24), 6: (0x28,)}
+# 1.0-t16 (Eugene, t14/t15: a held stereo note's R rang on after its release): table 5's 0x28 and 0x2c, the note-on
+# and note-off flags. The note-on's are set by stage 1's call (R's too), the note-off's by 0xb80880 at 0x1c91af only (no
+# R call: a hook there shares a branch window with the JUMP at 0x1c91ad, hwrules BRANCH-WIN); stage 0 reads and clears
+# both (0xb80896, 0xb809e8). The trace's notes ended in the block they started, so R's never differed then (p4/rel5.py)
+BODY_WORDS = {2: (0x0, 0x4, 0x8), 3: (0x0, 0x4), 4: (0x0, 0x4), 5: (0x4, 0x8, 0xC, 0x10, 0x14, 0x1C, 0x24, 0x28, 0x2C),
+              6: (0x28,)}
 # (call site sw, the routine, its table): every body call whose R4 is a voice's column (traced at the
 # callee's entry, all six filter types and a type change). Not here: 0xb82440 (R4 outside the region),
 # the machine renders, and 0xb81526 at 0x1c9c08 (the comb mix writes a buffer of its own; below)
@@ -1372,7 +1377,7 @@ HOOKS = [("wr_st_smid", MID_SITE, "010f804f0000"), ("wr_st_spre", SUM_PRE_SITE, 
 # 0. A flag word with any higher bit set (a read we haven't seen) sends the slot to MONO for the block (R = L).
 # R's order is Elektron's: 5 (then the +4 dB loop, whose hook scales R), 9 6 8 7, the filters (wrapped), the amp.
 FLAG8, FLAG9, FLAG7 = 0x1380C, 0x1381C, 0x1382C      # from I9 (the body's state base): 0x254aa4.. at I9 0x241298
-AMPB = 0x1390C                                       # the amp's bytes: r2 at + v, r1 at + v + 0xf
+AMPB = 0x1390C                                       # the amp's bytes: r2 at + v, r1 at + v + 0x10 (the body: (BW) post-modify, then +15)
 LANE_HOOKS = [  # (label, site, the displaced instruction, its parcels, the stages: (stage site, flag or None))
     ("wr_st_h5", 0x1C946B, "R0 = 0x3fcade01;", "000fca3f01de", [(0x1C9459, None)]),
     ("wr_st_hm", 0x1C9549, "MODIFY(I5, 0x11288);", "051601008812",
@@ -1431,19 +1436,26 @@ def _at_slot(a: _Asm, base: int, reg: str = "R5") -> None:
 
 
 def _lane_flag(a: _Asm, off: int, bad: str, skip: str | None) -> None:
-    """R1 = the low byte of the voice's flag word at I9 + OFF + voice (R14) (the body reads it (BW)): any higher bit
-    -> BAD (a read we haven't seen); the byte not 0 -> SKIP (the body's scan leaves the voice out). Clobbers R0, R1,
-    R13, I0."""
+    """R1 = the voice's byte at I9 + OFF + voice (R14), as the body reads it with (BW): the 4-aligned word that holds
+    it, shifted down by 8 x (the address's low 2 bits), its low 8 bits (little-endian bytes: the runner's words and
+    the body's byte reads agree). 1.0-t16: this read the 32-bit word at the byte's own address, not a multiple of 4
+    for most voices; its bits 8..31 were the next voices' bytes and sent the slot to MONO (BAD) when one was set (a
+    note-off's amp byte: the release was lost on R). BAD is kept for the callers' shape, no longer taken. The byte
+    not 0 -> SKIP (the body's scan leaves the voice out). Clobbers R0, R1, R13, I0."""
     a.e("R13 = I9;")
     a.e(f"R0 = {off:#x};")
     a.e("R13 = R13 + R0;")
-    a.e("R13 = R13 + R14;")
-    a.e("I0 = R13;")
+    a.e("R13 = R13 + R14;", "the byte's address")
+    a.e("R0 = 3;")
+    a.e("R1 = R13 AND R0;", "its place in the word")
+    a.e("R0 = R13 - R1;", "the word's address (a multiple of 4)")
+    a.e("I0 = R0;")
     a.e("R0 = DM(0, I0);")
-    a.e("R1 = 0xFF;")
-    a.e("R1 = R0 AND R1;")
-    a.e("COMP(R0, R1);")
-    a.jump("NE", bad)
+    a.e("R13 = -8;")
+    a.e("R1 = R1 * R13 (SSI);", "-8 x its place: the shift down")
+    a.e("R1 = LSHIFT R0 BY R1;", "the byte at the bottom")
+    a.e("R0 = 0xFF;")
+    a.e("R1 = R1 AND R0;")
     if skip:
         a.e("R1 = PASS R1;")
         a.jump("NE", skip)
@@ -1551,8 +1563,8 @@ def _lane_hooks(a: _Asm) -> None:
             if flag is not None:
                 _lane_flag(a, flag, f"{name}_bad", skip)
             if amp:
-                _lane_flag(a, AMPB + 0xF, f"{name}_bad", None)
-                a.e("R15 = R1;", "r1: its byte at + 0xf")
+                _lane_flag(a, AMPB + 0x10, f"{name}_bad", None)
+                a.e("R15 = R1;", "r1: its byte at + 0x10 (1.0-t16; was + 0xf: voice v - 1's r2)")
                 _lane_flag(a, AMPB, f"{name}_bad", None)
                 a.e("R2 = R1;", "r2: its byte")
                 a.e("R1 = R15;")
