@@ -102,6 +102,17 @@ extern float   tk_t_rise, tk_t_rel_floor;
                                        a walk as one frame of its budget, so a block holds about one long walk. The
                                        events are the same (the work only moves between blocks) */
 #endif
+#ifndef TK_CLOCK_BUDGET
+#define TK_CLOCK_BUDGET 25000       /* ep/stretch (2026-12-23, Eugene's amen on 1.0-t14: the guard struck the voice again
+                                       in the scan, 26 % of the frame spare): the DSP's cycles tk_run may spend in a
+                                       call (its clock, EMUCLK, between TK_CLOCK_CHUNK-frame steps). The emulator
+                                       counts instructions, not the unit's memory waits, so the frame budget alone
+                                       (TST_HITS_FRAMES, TK_WALK_SHIFT) under-reads the unit. The events are the same:
+                                       the work only moves between blocks. (DSP build only: the host's has no clock) */
+#endif
+#ifndef TK_CLOCK_CHUNK
+#define TK_CLOCK_CHUNK  32          /* frames between two reads of the clock */
+#endif
 #ifndef TK_REL_FLOOR
 #define TK_REL_FLOOR    0.001f      /* a peak lower than this share of the sample's highest is no event (the
                                        grids' and the live count's candidates): the noise between hits (the

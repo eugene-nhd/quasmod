@@ -6,7 +6,7 @@ derivative turned from < 0 to >= 0: tk_peak, tk_tail), 2 the pending hump fallen
 commits it). heavylight's keyframer-lab names this function (tkeo.c: "kf/sharc/tk.asm's tk_fast") but does not
 publish it; this one is ours, written to the interface tkeo.c declares (tk_fastio).
 
-Also here: tk_zero (tk_init's and kf_init's clears, by words) and tk_onset (tk_peak's two onset walks, through
+Also here: tk_zero (tk_init's and kf_init's clears, by words), tk_clock (EMUCLK, tk_run's time budget) and tk_onset (tk_peak's two onset walks, through
 a tk_onio: tst_mkpatch.py puts both calls in under KF_ASM).
 
 Input shapes (tst.c's two, the only ones it makes): mono, pcm_l == pcm_r, int16 frames (pcm_r is not read); stereo,
@@ -277,6 +277,15 @@ def gen() -> str:
     e("RFRAME")
     e("NOP")
     lab(".tk_zero.end")
+    # tk_clock(): R0 = the DSP's cycle clock (ep/stretch 2026-12-23: tk_run's TK_CLOCK_BUDGET). Leaf: R0 only
+    out.append(".GLOBAL tk_clock.;")
+    lab("tk_clock.")
+    e("R0 = EMUCLK")
+    e("I12=DM (M7,I6)")
+    e("JUMP (M14,I12) (DB)")
+    e("RFRAME")
+    e("NOP")
+    lab(".tk_clock.end")
     # tk_onset(o): tk_peak's onset walks (tkeo.c), R4 o (tk_onio, word offsets O_*). Back from k while k < kmax: ek the
     # envelope k back; ek < lo: lo, klo = ek, k; stop at ek <= lim or ek > lo valley; k++. Then k = klo and forward
     # while k > li + 1 and the envelope k - 1 back <= rise (lo + (val - lo) frac): k--. Out: o.k, o.lo
