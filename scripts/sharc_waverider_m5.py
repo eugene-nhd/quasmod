@@ -2927,9 +2927,12 @@ def step_tstretch_scan(init, sound, machines) -> dict:
 
         def slot1_prog(r, _s=slot1):
             _s(r)
+            mbx = dsp.tst_object()["symbols"]["tst_mb"]
             prog.append((s32w(m2.word(r.state, dsp.TST_DET_DDR + 12) or 0),
                          s32w(m2.word(r.state, dsp.TST_DET_DDR + 8) or 0),
-                         s32w(m2.word(r.state, dsp.TST_DET_DDR + 80) or 0)))
+                         s32w(m2.word(r.state, dsp.TST_DET_DDR + 80) or 0),
+                         s32w(m2.word(r.state, mbx + 4 * 24) or 0),      # (2026-12-24: room, the plan's slack)
+                         s32w(m2.word(r.state, mbx + 4 * 25) or 0)))     # (scan's cycles: 0, the guard's settle took them)
         hooks[m3.DISPATCH] = slot1_prog
     rr = run_blocks(init, lambda b: tst_frame(sound, machines, tracks, trig=(0,) if b == 1 else ()), n,
                     extra_hooks=hooks)
@@ -2942,12 +2945,14 @@ def step_tstretch_scan(init, sound, machines) -> dict:
         cap = (budget // step + 1) * chunk
         c = {"ok": rr["ok"], "halt": rr.get("halt"), "clock_step": step, "frames_cap": cap,
              "most_frames_a_block": max(moves or [0]), "scan_blocks": len(moves), "last": prog[-1] if prog else None,
-             "median_moves": sorted(moves)[len(moves) // 2] if moves else 0}
+             "median_moves": sorted(moves)[len(moves) // 2] if moves else 0,
+             "rooms": sorted({x[3] for x in prog})[:3], "scan_left": max((x[4] for x in prog), default=0)}
         print(f"    tstscan (clock fed): {c}", flush=True)
         done = bool(prog) and prog[-1][0] >= prog[-1][1] > 0
         checks = {f"the clock fed {step} a read: no block scans more than {cap} frames": bool(rr["ok"] and moves)
                   and max(moves) <= cap,
-                  "... and the scan still ends (i = n), its events counted": done}
+                  "... and the scan still ends (i = n), its events counted": done,
+                  "... the guard's settle took every scan's cycles (tst_mb.scan 0 at each block's dispatch)": c["scan_left"] == 0}
         return {"ok": all(checks.values()), "checks": checks, "numbers": c}
     nv, om, sm_ = smp_exact(rr) if rr["ok"] else (0, -1, -1)
     bi = rr.get("block_instructions") or [0]
@@ -2956,7 +2961,7 @@ def step_tstretch_scan(init, sound, machines) -> dict:
     c = {"ok": rr["ok"], "voice_blocks": nv, "out_mismatches": om, "state_mismatches": sm_, "median": med,
          "det_end": [s32w(m2.word(rr["state"].state, dsp.TST_DET_DDR + o) or 0) for o in (12, 8, 80)]
          if rr.get("state") else None,
-         "most_in_a_block": max(bi), "dearest_blocks": dear, "halt": rr.get("halt"),
+         "most_in_a_block": max(bi), "dearest_blocks": dear, "first_blocks": bi[:48], "halt": rr.get("halt"),
          "halt_block": None if rr["ok"] else rr.get("blocks")}
     print(f"    tstscan: {c}", flush=True)
     checks = {"the 2.3 s scan: bit-exact (buffers, states)": bool(rr["ok"] and nv >= n - 2 and om == 0 and sm_ == 0),

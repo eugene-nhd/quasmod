@@ -110,6 +110,9 @@ extern float   tk_t_rise, tk_t_rel_floor;
                                        (TST_HITS_FRAMES, TK_WALK_SHIFT) under-reads the unit. The events are the same:
                                        the work only moves between blocks. (DSP build only: the host's has no clock) */
 #endif
+uint32_t tk_clock(void);           /* the DSP's cycle clock (EMUCLK; tk_fast.s's leaf; KF_ASM builds only) */
+extern uint32_t tk_clock_budget;   /* ep/stretch (2026-12-24): tk_run's cycles this call (KF_ASM), its caller's, at most
+                                      TK_CLOCK_BUDGET */
 #ifndef TK_CLOCK_CHUNK
 #define TK_CLOCK_CHUNK  32          /* frames between two reads of the clock */
 #endif

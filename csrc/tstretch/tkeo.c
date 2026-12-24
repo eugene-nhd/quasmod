@@ -288,6 +288,7 @@ typedef struct {
 } tk_fastio;
 int32_t tk_fast(tk_state *s, int32_t frames, tk_fastio *io);
 uint32_t tk_clock(void);   /* ep/stretch (2026-12-23): tk_fast.s's, the DSP's cycle clock (EMUCLK) */
+uint32_t tk_clock_budget;  /* ep/stretch (2026-12-24): set by the caller before each tk_run */
 #ifdef KF_LAYOUT_CHECK   /* (build_dsp.sh's clang pass) tk.asm reads tk_state and tk_fastio at fixed words */
 typedef char tk_fast_layout[(__builtin_offsetof(tk_state, n) == 8 && __builtin_offsetof(tk_state, i) == 12 &&
                              __builtin_offsetof(tk_state, h1) == 20 && __builtin_offsetof(tk_state, s1) == 36 &&
@@ -316,7 +317,7 @@ int32_t tk_run(tk_state *s, int32_t frames)
         io.mask = TK_MASK;
         const uint32_t t0 = tk_clock();
         while (left > 0 && s->i < s->n) {
-            if (left < frames && tk_clock() - t0 > (uint32_t)TK_CLOCK_BUDGET) break;   /* (at least one step a call) */
+            if (left < frames && tk_clock() - t0 > tk_clock_budget) break;   /* (at least one step a call) */
             left -= tk_fast(s, left < TK_CLOCK_CHUNK ? left : TK_CLOCK_CHUNK, &io);
             if (io.ev != 0) {   /* an event's frame: its tail, then on */
                 tk_hit hit;

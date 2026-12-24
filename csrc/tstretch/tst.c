@@ -194,7 +194,7 @@ static void tst_hits_vals(const tst_cuts *d, tst_cval *cv)
 
 /* the slot's cuts for the voice's note (its pcm and frames): ready, or the detector on it (started when it is free;
    one detection at a time, run once a block) */
-static void tst_hits_step(const kf_voice *v, int32_t slot, int32_t blk)
+static void tst_hits_step(const kf_voice *v, int32_t slot, int32_t blk, int32_t room)
 {
     if (!cache_ok) tst_cache_clear();
     tst_cuts *c = &CACHE[slot];
@@ -221,6 +221,14 @@ static void tst_hits_step(const kf_voice *v, int32_t slot, int32_t blk)
         return;
     }
     if (det_blk == blk) return;             /* (it ran this block already, for another voice) */
+#ifdef KF_ASM
+    /* ep/stretch (2026-12-24, Eugene's t17: still struck while scanning, 117,577 cycles a block on the unit): the scan
+       takes only the frame's slack (the guard's plan's), at most TK_CLOCK_BUDGET; none left, it waits a block */
+    if (room < TST_SCAN_MIN_ROOM) return;
+    tk_clock_budget = room < TK_CLOCK_BUDGET ? (uint32_t)room : (uint32_t)TK_CLOCK_BUDGET;
+#else
+    (void)room;
+#endif
     det_blk = blk;
     if (det_phase) {                        /* the cuts' heights, a block after the cuts (the detector's last block
                                                is its dearest) */
@@ -471,7 +479,6 @@ void tst_block(void)
         v->tn = 0;
         v->tp = 0;
         if (pass == 1 && xm == TST_BEAT && m->cut != TST_CUT_OFF) {
-            if (m->cut == TST_CUT_HITS && tslot[t] >= 0) tst_hits_step(v, tslot[t], m->blk);
             tst_tcut_make(t, v, m, s, e);
             if (TCUT[t].n > 0) {
                 v->tp = TCUT[t].c;
@@ -493,6 +500,17 @@ void tst_block(void)
             p.max_fade = 0;
             p.gain = 1.0f / 32768.0f;
             kf_render(v, &p, o, 32);
+            /* ep/stretch (2026-12-24): the hit scan after the block's render, in the time left (its cuts from the next
+               block on); its cycles go to m->scan, which smp.asm's guard leaves out of the voice's cost */
+            if (pass == 1 && xm == TST_BEAT && m->cut == TST_CUT_HITS && tslot[t] >= 0) {
+#ifdef KF_ASM
+                const uint32_t c0 = tk_clock();
+                tst_hits_step(v, tslot[t], m->blk, m->room);
+                m->scan += (int32_t)(tk_clock() - c0);
+#else
+                tst_hits_step(v, tslot[t], m->blk, m->room);
+#endif
+            }
             /* a play-once note: its end within the next two blocks (the reference 64 samples on reaches the edge,
                or reached it), as the DT2's end_fade: smp.asm fades this block and ends the voice */
             if (v->once) {

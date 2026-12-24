@@ -73,3 +73,6 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   convert once when first seen; the guard's VA FLUSH 28,500 -> 30,800 for stock's FX (ep/va4 bd9001fa).
 - **2026-12-24** — 1.0-t19: `dn2diag guard` also shows DEMOTES (stereo notes folded to mono), STEALS and the
   VA plan (the readout has 9 windows); tests for SWAVE and GND, which quasmod doesn't have, removed (ep/stereo 6a3f99f8).
+- **2026-12-24** — 1.0-t20: TSTRETCH's hit scan runs after the voice's render, in the guard's spare time, and the
+  guard no longer counts it as the voice's cost (the struck notes, so the blips, on t17); dn2diag guard shows each
+  voice's highest cost (ep/stretch ad1c1b44).
