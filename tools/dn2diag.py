@@ -189,6 +189,7 @@ def say_guard(link: Link, seconds: float) -> None:
     if missing:
         print(f"  (windows never heard: {missing}: their words are left out above)")
     lo, seen = {}, {"ACTIVE": 0, "STMASK": 0, "FBMASK": 0, "STRUCK": 0}
+    hi = {}                                   # ep/stretch (2026-12-24): each sample voice's highest cost word seen
     end = time.time() + seconds
     last = first
     while time.time() < end:
@@ -201,6 +202,10 @@ def say_guard(link: Link, seconds: float) -> None:
         for k in seen:
             a = getattr(ST if k in ("STMASK", "FBMASK") else G, k)
             seen[k] |= last.get(a, 0) & 0xFFFF
+        for t in range(16):
+            x = _s32(last.get(G.COST_SMP + 4 * t, 0))
+            if x > hi.get(t, 0):
+                hi[t] = x
     print(f"over {seconds:g} s:")
     for k, what in (("SKIPS", "notes left out for time"), ("LATE_BLOCKS", "blocks that ran past their period"),
                     ("MFX_SKIPS", "effect passes left dry")):
@@ -230,6 +235,8 @@ def say_guard(link: Link, seconds: float) -> None:
     if ST.ROOM in last:
         r = last[ST.ROOM] - (1 << 32) if last[ST.ROOM] & 0x80000000 else last[ST.ROOM]
         print(f"  the last stereo check's room: {r:,} cycles ({'short: played mono' if r < 0 else 'enough: played stereo'})")
+    print(f"  each sample voice's highest cost seen (cycles a block, sampled 4 times a second): "
+          f"{ {t + 1: f'{x:,}' for t, x in sorted(hi.items())} or 'none'}")
     ages = {t + 1: last.get(G.OWED_AGES + 4 * t, 0) for t in range(16) if last.get(G.OWED_AGES + 4 * t, 0)}
     print(f"  late notes: each voice's last one, the blocks it waited: {ages or 'none since power-on'} (at most "
           f"{G.OWED_LIFE}; a note that would wait longer is dropped)")

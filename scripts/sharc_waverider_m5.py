@@ -2956,7 +2956,7 @@ def step_tstretch_scan(init, sound, machines) -> dict:
     c = {"ok": rr["ok"], "voice_blocks": nv, "out_mismatches": om, "state_mismatches": sm_, "median": med,
          "det_end": [s32w(m2.word(rr["state"].state, dsp.TST_DET_DDR + o) or 0) for o in (12, 8, 80)]
          if rr.get("state") else None,
-         "most_in_a_block": max(bi), "dearest_blocks": dear, "halt": rr.get("halt"),
+         "most_in_a_block": max(bi), "dearest_blocks": dear, "first_blocks": bi[:48], "halt": rr.get("halt"),
          "halt_block": None if rr["ok"] else rr.get("blocks")}
     print(f"    tstscan: {c}", flush=True)
     checks = {"the 2.3 s scan: bit-exact (buffers, states)": bool(rr["ok"] and nv >= n - 2 and om == 0 and sm_ == 0),
