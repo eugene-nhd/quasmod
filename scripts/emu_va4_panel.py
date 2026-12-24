@@ -12,7 +12,9 @@ words their neutral values, stock's AMP open with the AMP page's values in its w
 another type is untouched. t44: the tuning fork: with LFO1's MULT's low byte 2 (LFO1 a fork, x2) the hook packs the fork's
 fields into its seven frame bytes (layout.FORK_BYTES; as bench.Dsp writes them for the DSP model), and va4_lfo_pre (run before
 stock's LFO routine) puts DEST 0xFF in the fork LFO's OUT word (stock's LFO then moves nothing) and gives it back when the
-fork is off; LFO2 and another type's voice keep theirs.
+fork is off; LFO2 and another type's voice keep theirs. 2026-12-24 (layout 2, VA4's FX page stock's): a voice without the
+marker is read as layout 1 (its six from FX BR SRR OVER, those neutral), one with it from LFO3's low bytes (BR SRR OVER
+stock's); the UI loop (va4_poll) moves a layout-1 sound in the kit to layout 2 once; LFO3's writes keep the six and the marker.
 
 Usage: emu_va4_panel.py --build BUILD.syx [--snapshot SNAP] [--json OUT]. PASS/FAIL on the last line."""
 
@@ -62,7 +64,8 @@ def main() -> int:
     m.flush()
     code = json.load(open(HERE.parent / "src/dnfw/mods/waverider_code.json"))
     sym = code["layout"] if "layout" in code else code
-    need = ("smp_func_held", "smp_knob_d", "smp_knob_at", "va4_frame_stub", "smp_machine_commit", "va4_lfo_pre")
+    need = ("smp_func_held", "smp_knob_d", "smp_knob_at", "va4_frame_stub", "smp_machine_commit", "va4_lfo_pre",
+            "va4_poll", "va4_relayouts")
     syms = {k: sym[k] for k in need if k in sym}
     if len(syms) != len(need):
         print(f"FAIL: symbols missing from waverider_code.json: {[k for k in need if k not in syms]}")
@@ -116,13 +119,39 @@ def main() -> int:
     poke(77, 0x7E00 | L.NONE); func(True, 1); put(53, 0x7F00)
     check("FUNC + turn ENV2 SUS: DST A kept", word(77), 0x7F00 | L.NONE)
     # filter 2's type (slot 66, record 38): 0..6, one a click
-    poke(66, 0x0300); func(False, 1); put(38, 0x0400)
-    check("F2 TYPE one click right: 3 -> 4", word(66), 0x0400)
+    poke(66, 0x0300); func(False, 4); put(38, 0x0400)              # (2026-12-22: a list's value 4 detents; ui.c)
+    check("F2 TYPE one value right (4 detents): 3 -> 4", word(66), 0x0400)
     func(False, 1); m.uc.mem_write(syms["smp_knob_at"], struct.pack(">I", 0)); put(38, 0x7F00)
     check("F2 TYPE a jump to the top: 6", word(66), 0x0600)
     # LFO1 DST B (slot 19, record 97): the list on the knob's byte
-    poke(19, L.NONE << 8); func(False, 1); put(97, (L.NONE + 1) << 8)
-    check("LFO1 DST B one click right: NONE -> the first", word(19), D[1] << 8)
+    poke(19, L.NONE << 8); func(False, 2); put(97, (L.NONE + 1) << 8)   # (a destination: 2 detents a value)
+    check("LFO1 DST B one value right (2 detents): NONE -> the first", word(19), D[1] << 8)
+    # 2026-12-24 (layout 2): LFO3's words hold the six that were in BR SRR OVER, and the marker: a write keeps them
+    poke(17, 0x4020); func(False); put(95, 0x5000)
+    check("LFO1 DEP B turned: VIB SPD (its low byte) kept", word(17), 0x5020)
+    poke(23, 0x0000 | L.MARK); func(False); put(102, 0x0200)
+    check("LFO3 MODE written (a MIDI CC): the marker kept", word(23), 0x0200 | L.MARK)
+    poke(21, 0x0003); func(False); put(99, 0x0400)
+    check("LFO3 WAVE written: AMP SHP kept", word(21), 0x0403)
+    # a layout-1 sound (saved by t15 or before) in the kit: the UI loop moves it to layout 2, once
+    old = {95: 0x2003, 96: 0x1460, 98: 0x4005}           # VIB SPD 32 / ENV2 LEN 3, VIB DEP 20 / DST B NONE, VIB FAD 64 / SHP 5
+    lfo3 = {17: 0x4000, 18: 0x1700, 19: 0x6000, 21: 0x0200, 22: 0x6000, 23: 0x0100, 24: 0x4000}
+    for s_, w_ in {**old, **lfo3}.items():
+        poke(s_, w_)
+    n0 = m.long(syms["va4_relayouts"])
+    g(syms["va4_poll"])
+    check("layout 1 -> 2: one sound moved", m.long(syms["va4_relayouts"]) - n0, 1)
+    for nm, (fs, half) in L.OLD.items():
+        x = L.BY_NAME[nm]
+        want = (lfo3[x.slot] & 0xFF00) | ((old[fs] >> 8) if half == "hi" else old[fs] & 0xFF)
+        check(f"layout 1 -> 2: {nm} from slot {fs}'s {half} byte to slot {x.slot}'s low byte", word(x.slot), want)
+    check("layout 1 -> 2: the marker, LFO3 MODE kept", word(L.MARK_SLOT), (lfo3[23] & 0xFF00) | L.MARK)
+    for s_, rid in L.OLD_RECORDS.items():
+        check(f"layout 1 -> 2: slot {s_} (record {rid}) at stock's default", word(s_), m.long(0x401F7F94 + 60 * rid + 16))
+    poke(95, 0x3000)
+    g(syms["va4_poll"])
+    check("layout 2: seen again, nothing moved (BR left as set)", word(95) | (m.long(syms["va4_relayouts"]) - n0) << 16,
+          0x3000 | 1 << 16)
     # a stock machine: as stock (FM Tone, type 0)
     g(syms["smp_machine_commit"], g(UI_OWNER) + 0xF4, 0, 0, 1, 1)
     panel.settle(5_000_000)
@@ -156,13 +185,28 @@ def main() -> int:
             w = (w & ~(0xFF << sh)) | b << sh
         return w
 
+    # SRC's slot 23 is 0x4017: no marker, a layout-1 voice (2026-12-24): the six from BR SRR OVER, those three neutral
     for x in L.DSP_SIDE:
         c = VM.SLOTS[L.CARRIER_OF[x.name]][1]
-        want_lo = (0x10 + x.slot) if x.half == "hi" else (x.slot & 0xFF)
-        check(f"frame: {x.name} in {L.CARRIER_OF[x.name]}'s low byte", rd(OUT, 0, c), ((0x10 + c) << 8) | want_lo)
+        hs, half = L.OLD.get(x.name, (x.slot, x.half))
+        want_lo = (0x10 + hs) if half == "hi" else (hs & 0xFF)
+        check(f"frame, layout 1: {x.name} in {L.CARRIER_OF[x.name]}'s low byte", rd(OUT, 0, c), ((0x10 + c) << 8) | want_lo)
+    for s in L.OLD_BORROWED:
+        check(f"frame, layout 1: slot {s} (FX) neutral", rd(OUT, 0, s), 0)
     for s in L.BORROWED:
         check(f"frame: slot {s} neutral" + (" (the fork's bytes in it)" if s in fw else ""), rd(OUT, 0, s),
               forked(s, L.NEUTRAL[s]))
+    # the marker in SRC: layout 2, the six from LFO3's low bytes (SRC), BR SRR OVER stock's (OUT as stock left it)
+    m.uc.mem_write(cell(SRC, 0, L.MARK_SLOT), struct.pack(">H", 0x4000 | L.MARK))
+    for s in range(101):
+        m.uc.mem_write(cell(OUT, 0, s), struct.pack(">H", ((0x10 + s) << 8) | 0xEE))
+    g(syms["va4_frame_stub"])
+    for x in L.DSP_SIDE:
+        c = VM.SLOTS[L.CARRIER_OF[x.name]][1]
+        want_lo = (0x10 + x.slot) if x.half == "hi" else (x.slot & 0xFF)
+        check(f"frame, layout 2: {x.name} in {L.CARRIER_OF[x.name]}'s low byte", rd(OUT, 0, c), ((0x10 + c) << 8) | want_lo)
+    for s in L.OLD_BORROWED + (97, 99):
+        check(f"frame, layout 2: slot {s} (FX) stock's", rd(OUT, 0, s), ((0x10 + s) << 8) | 0xEE)
     for s, hi in L.AMP_OPEN.items():             # 2026-12-21: stock's amp open, the AMP page's value in the low byte
         check(f"frame: AMP slot {s} open, its value below", rd(OUT, 0, s), (hi << 8) | min((((0x10 + s) << 8) | 0xEE) >> 7, 254))   # t44: half steps
     for s, w in L.AMP_FIXED.items():

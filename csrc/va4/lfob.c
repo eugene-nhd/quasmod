@@ -86,7 +86,8 @@ void va4_lfob(void)
             u32 s = va4_lfob_slot[(SRC[IDX(v, va4_lfob_dst[j])] >> 8) & 0x7Fu];
             if (!s)
                 continue;
-            int d = ((int)(s16)OUT[IDX(v, va4_lfob_dep[j])] - 0x4000) * 2;
+            /* 2026-12-24 (layout 2): DEP B's knob byte only; its low byte holds another VA4 setting (VIB SPD, ENV2 DST B) */
+            int d = ((int)(s16)(OUT[IDX(v, va4_lfob_dep[j])] & 0xFF00u) - 0x4000) * 2;
             int c = (int)(s16)OUT[IDX(v, s)] + frac(d, LFO_OUT(v, j));
             if (c < 0)
                 c = 0;

@@ -76,7 +76,12 @@ NOTE_LATE = 1                                    # t58: the blocks a note (and i
                                                  # the DN2 may mute the trig block after VA4 runs (docs/registry O-25)
 MAGIC = 0x5641_0007                              # a slot whose state is ours
 OUT = 1.0                                        # the voice's level on its track (the prototype's)
-FLUSH = 28_500                                   # t60: 35,100 -> 28,500. Optimisation 1 (DIAG off): the pop readout's
+FLUSH = 30_800                                   # 2026-12-24 (VA4's FX page stock's: BR, SRR and OVER on a VA4 voice):
+                                                 # + both voices' stock FX at its worst, 898 instructions a voice-block
+                                                 # (BR, SRR, OVER and both late routes; SHARC runner, out/va4/fxon_sharc.py)
+                                                 # x 1.25 x 2 = 2,245: 28,500 -> 30,800 (per pair, as the flush; Eugene's
+                                                 # standing approval to raise the VA's reserve, x 1.25 kept)
+                                                 # t60: 35,100 -> 28,500. Optimisation 1 (DIAG off): the pop readout's
                                                  # 2,100 (t49's raise) out. Optimisation 3, the stall-aware packing, kernels.json): the worst pass
                                                  # with stalls 32,512 -> 26,336 cycles (mix_am + ladder_dr_fm + drive + filter2_fm
                                                  # x 64, halfband x 32); lowered by the smaller 4,600 the fork found, 35,100 -> 30,500.

@@ -17,6 +17,8 @@ from __future__ import annotations
 import pathlib
 import zipfile
 
+from . import layout as X4L
+
 A4_WAV = ("SAW", "TPUL", "PULS", "TRI", "INL", "INR", "FDB", "OFF")   # osc2's 6 is NEI (noise) on the A4
 SUB = ("OFF", "1OCT", "2OCT", "2PUL", "5TH")
 # the A4's sync modes in its order, as our names: its 1 slaves OSC2 to OSC1, as our "2>1" (2026-12-19: the packs' tunes
@@ -259,11 +261,13 @@ def port(raw: bytes) -> dict:
 # ---- VA4 (2026-12-20): the A4 settings VA lacks, in the approved layout (notes/VA4.md, LAYOUT) ----------------------
 # Destinations are stored as the A4's own routing numbers (A4_NAMES; NONE = 0x60): VA4 takes the A4's list, so the
 # converter copies them. Depths: the A4's -128..127.99 halved to the DN2's bipolar 0..127 (64 = 0), as port() does.
-# Each entry: DN2 record id -> (top byte, bottom byte); LFO3's records only use their top byte.
+# Each entry: DN2 slot -> (top byte, bottom byte), both a setting's name (or None; MARK: layout 2's marker).
+# 2026-12-24 (layout 2, dnfw.va4.layout EXTRAS): the vibrato, ENV2 LEN / DST B and AMP SHP in LFO3's low bytes (were
+# FX BR, SRR and OVER's words, layout 1), LFO3 MODE's low byte the marker; a None top byte is 0
 LAYOUT = {70: ("ENVF DEP A", "ENVF SHP"), 76: ("ENVF DEP B", "ENVF LEN"), 77: ("ENV2 SUS", "ENVF DST A"),
-          80: ("ENV2 REL", "ENVF DST B"), 82: ("ENV2 DEP B", "ENV2 SHP"), 95: ("VIB SPD", "ENV2 LEN"),
-          96: ("VIB DEP", "ENV2 DST B"), 98: ("VIB FAD", "AMP SHP"),
-          17: ("LFO1 DEP B", None), 24: ("LFO2 DEP B", None), 19: ("LFO1 DST B", None), 22: ("LFO2 DST B", None)}
+          80: ("ENV2 REL", "ENVF DST B"), 82: ("ENV2 DEP B", "ENV2 SHP"),
+          17: ("LFO1 DEP B", "VIB SPD"), 18: (None, "VIB DEP"), 19: ("LFO1 DST B", "VIB FAD"), 21: (None, "AMP SHP"),
+          22: ("LFO2 DST B", "ENV2 LEN"), 23: (None, "MARK"), 24: ("LFO2 DEP B", "ENV2 DST B")}
 # (2026-12-20: LFO1 DST B on LFO3's FADE (19), not its DEST (20): stock translates a DEST's value on save and load, so
 # an A4 routing number there would be lost; LFO3's DEST stays 0, none, so stock's LFO3 moves nothing)
 
@@ -287,13 +291,14 @@ def values(raw: bytes) -> dict:
         "VIB SPD": b(116) & 0x7F, "VIB DEP": b(118) & 0x7F, "VIB FAD": b(113) & 0x7F,
         "LFO1 DST B": b(246) & 0x7F, "LFO1 DEP B": _bip(s.depth(255)),
         "LFO2 DST B": b(251) & 0x7F, "LFO2 DEP B": _bip(s.depth(260)),
+        "MARK": X4L.MARK,                        # layout 2's marker (LAYOUT: slot 23's bottom byte)
     }
 
 
 def words(raw: bytes) -> dict:
     """record id -> the 16-bit word VA4 stores there (top byte << 8 | bottom byte; bottom 0 where unused)"""
     v = values(raw)
-    return {rid: v[hi] << 8 | (v[lo] if lo else 0) for rid, (hi, lo) in LAYOUT.items()}
+    return {rid: (v[hi] if hi else 0) << 8 | (v[lo] if lo else 0) for rid, (hi, lo) in LAYOUT.items()}
 
 
 # ---- VA4's port: the VA's port() with the parts VA4 does the A4's way --------------------------------------------

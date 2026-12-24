@@ -75,7 +75,7 @@ wr_va_gkept_9.:
       R9 = R9 + R10;
       R10 = 0x3fac;
       R9 = MAX(R9, R10);
-      R10 = 0x6f54;
+      R10 = 0x7850;
       R9 = R9 + R10;
       R8 = R8 + R9;
       R10 = DM(0x2de000);

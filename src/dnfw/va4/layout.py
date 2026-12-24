@@ -34,18 +34,35 @@ EXTRAS = (
     X("ENV2 SUS", 77, "hi", "knob", 64, "dsp"), X("ENVF DST A", 77, "lo", "dest", NONE, "dsp"),
     X("ENV2 REL", 80, "hi", "knob", 8, "dsp"), X("ENVF DST B", 80, "lo", "dest", NONE, "dsp"),
     X("ENV2 DEP B", 82, "hi", "bip", 64, "dsp"), X("ENV2 SHP", 82, "lo", "shape", 2, "dsp"),
-    X("VIB SPD", 95, "hi", "knob", 32, "dsp"), X("ENV2 LEN", 95, "lo", "knob", 0, "dsp"),
-    X("VIB DEP", 96, "hi", "knob", 0, "dsp"), X("ENV2 DST B", 96, "lo", "dest", NONE, "dsp"),
-    X("VIB FAD", 98, "hi", "bip", 64, "dsp"), X("AMP SHP", 98, "lo", "shape", 2, "dsp"),
+    # 2026-12-24 (Eugene: VA4's FX page as the FM machines', BR OVER SRR SR.RT and OD.RT stock's; layout 2): the six
+    # settings that were in FX BR, SRR and OVER's words (layout 1, below) are in LFO3's low bytes. VIB DEP and AMP SHP
+    # under LFO3's MULT and WAVE, which no VA4 page shows, so no p-lock (an old pattern's LFO B lock among them) holds
+    # them; the others under the LFO B settings' words (17 19 22 24), whose locks keep them as the step has them
+    X("VIB SPD", 17, "lo", "knob", 32, "dsp"), X("ENV2 LEN", 22, "lo", "knob", 0, "dsp"),
+    X("VIB DEP", 18, "lo", "knob", 0, "dsp"), X("ENV2 DST B", 24, "lo", "dest", NONE, "dsp"),
+    X("VIB FAD", 19, "lo", "bip", 64, "dsp"), X("AMP SHP", 21, "lo", "shape", 2, "dsp"),
     X("LFO1 DEP B", 17, "hi", "bip", 64, "cf"), X("LFO1 DST B", 19, "hi", "dest", NONE, "cf"),
     X("LFO2 DST B", 22, "hi", "dest", NONE, "cf"), X("LFO2 DEP B", 24, "hi", "bip", 64, "cf"),
     X("FORK", 2, "lo", "fork", 0, "cf"),         # t44: the tuning fork (FORK_* below), under LFO1's MULT
 )
 BY_NAME = {x.name: x for x in EXTRAS}
-BORROWED = (70, 76, 77, 80, 82, 95, 96, 98)      # frame-side hosts, in the frame (stock reads them: NEUTRAL)
-LFO3 = tuple(range(17, 25))                      # LFO3's records on a VA4 sound: 17 19 22 24 hold VA4's, DEST (20) stays 0
+BORROWED = (70, 76, 77, 80, 82)                  # frame-side hosts, in the frame (stock reads them: NEUTRAL)
+LFO3 = tuple(range(17, 25))                      # LFO3's records on a VA4 sound: VA4's (both bytes), DEST (20) stays 0
 # what stock's DSP must see in each borrowed frame word on a VA4 voice (the feature off)
-NEUTRAL = {70: 0, 76: 0, 77: 0x7F00, 80: 0, 82: 0, 95: 0, 96: 0, 98: 0}
+NEUTRAL = {70: 0, 76: 0, 77: 0x7F00, 80: 0, 82: 0}
+# ---- layout 2 (2026-12-24): the marker, and layout 1's sounds -------------------------------------------------------
+# A VA4 sound is layout 2 when LFO3 MODE's low byte (slot 23: stock reads MODE by its high byte only, 0x40137726; no VA4
+# page shows it, so no p-lock holds it) is MARK. Layout 1 (2026-12-20..12-23; every sound saved by t15 and before, the
+# approved 001-013 among them) kept the six in FX BR, SRR and OVER (OLD). frame.c reads a layout-1 voice from there, its
+# BR, SRR and OVER neutral (0) as before; the UI loop (pages.c va4_relayout) moves a layout-1 sound in the kit to
+# layout 2 when it sees it: the six bytes to their places, BR SRR OVER at stock's defaults, then the marker
+MARK_SLOT, MARK = 23, 0x5A
+OLD = {"VIB SPD": (95, "hi"), "ENV2 LEN": (95, "lo"), "VIB DEP": (96, "hi"), "ENV2 DST B": (96, "lo"),
+       "VIB FAD": (98, "hi"), "AMP SHP": (98, "lo")}
+OLD_BORROWED = (95, 96, 98)                      # layout 1's hosts: neutral (0) on a layout-1 voice
+OLD_RECORDS = {95: 301, 96: 302, 98: 304}        # their records (FX BR, SRR, OVER)
+assert all(BY_NAME[n].half == "lo" and BY_NAME[n].slot in LFO3 for n in OLD)
+assert MARK_SLOT in LFO3 and all(x.slot != MARK_SLOT for x in EXTRAS)
 # 2026-12-21: VA4's AMP envelope is ours (the DSP program, the A4's law and shapes). On a VA4 voice the hook leaves stock's
 # amp open (digikit-next findings/115: an index is trunc(127 x word / 32512), SUS min(word / 32512, 1); index 127 never
 # falls; mode 0x0100 ADSR; reset 0 keeps the gain at a retrigger): ATK's high byte 0, DEC SUS REL's 0x7F, and the real
@@ -185,6 +202,19 @@ def c_header() -> str:
         f"static const unsigned char va4_carrier[VA4_CARRIED] = {{{rows(VM.SLOTS[CARRIER_OF[x.name]][1] for x in side)}}};",
         f"static const unsigned char va4_borrowed[VA4_BORROWED] = {{{rows(BORROWED)}}};",
         f"static const unsigned short va4_neutral[VA4_BORROWED] = {{{rows(NEUTRAL[s] for s in BORROWED)}}};",
+        "/* layout 2 (2026-12-24): its marker; layout 1's hosts (a voice without the marker), its BR SRR OVER neutral */",
+        f"#define VA4_MARK_SLOT {MARK_SLOT}", f"#define VA4_MARK {MARK}", f"#define VA4_MARK_RID {RECORD[MARK_SLOT]}",
+        f"static const unsigned char va4_host1[VA4_CARRIED] = {{{rows(OLD.get(x.name, (x.slot, x.half))[0] for x in side)}}};",
+        f"static const unsigned char va4_hi1[VA4_CARRIED] = {{{rows(int(OLD.get(x.name, (x.slot, x.half))[1] == 'hi') for x in side)}}};",
+        f"#define VA4_OLD_N {len(OLD_BORROWED)}",
+        f"static const unsigned char va4_old_slot[VA4_OLD_N] = {{{rows(OLD_BORROWED)}}};",
+        f"static const unsigned short va4_old_rid[VA4_OLD_N] = {{{rows(OLD_RECORDS[s] for s in OLD_BORROWED)}}};",
+        "/* the move to layout 2 (pages.c va4_relayout): each of the six, its slot now (its low byte), and layout 1's */",
+        f"#define VA4_MOVED {len(OLD)}",
+        f"static const unsigned char va4_mv_slot[VA4_MOVED] = {{{rows(BY_NAME[n].slot for n in OLD)}}};",
+        f"static const unsigned short va4_mv_rid[VA4_MOVED] = {{{rows(RECORD[BY_NAME[n].slot] for n in OLD)}}};",
+        f"static const unsigned char va4_mv_from[VA4_MOVED] = {{{rows(OLD[n][0] for n in OLD)}}};",
+        f"static const unsigned char va4_mv_hi[VA4_MOVED] = {{{rows(int(OLD[n][1] == 'hi') for n in OLD)}}};",
         f"#define VA4_AMP_N {len(AMP_OPEN)}",
         f"static const unsigned char va4_amp_slot[VA4_AMP_N] = {{{rows(AMP_OPEN)}}};",
         f"static const unsigned char va4_amp_open[VA4_AMP_N] = {{{rows(AMP_OPEN.values())}}};",
@@ -196,16 +226,16 @@ def c_header() -> str:
 
 # ---- the panel (csrc/va4/ui.c): which stock record shows each borrowed slot, and VA4's names for it ----------------
 # slot -> its record on a VA4 sound (the FLTR page's Multimode, AMP, FX, LFO3; dump_param_sets, 1.11)
-RECORD = {66: 38, 70: 44, 76: 52, 77: 53, 80: 61, 82: 63, 95: 301, 96: 302, 98: 304, 17: 95, 19: 97, 22: 101, 24: 103,
+RECORD = {66: 38, 70: 44, 76: 52, 77: 53, 80: 61, 82: 63, 17: 95, 18: 96, 19: 97, 21: 99, 22: 101, 23: 102, 24: 103,
           2: 76}
-KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "fork", "stock")   # "stock": the knob keeps stock's own display
+# "stock": the knob keeps stock's own display; "mark": layout 2's marker (kept as a hidden byte is)
+KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "fork", "stock", "mark")
 # record -> (short label, long name) on a VA4 track: the knob's value (its word's high byte; the hidden low byte has
 # its own knob on VA4's pages, PAGES below). Long: 18 at most
 NAMES = {38: ("F2TYP", "Filter2 Type"),
          44: ("DEP.A", "EnvF Depth A"), 52: ("DEP.B", "EnvF Depth B"),
          53: ("E2SUS", "Env2 Sustain"), 61: ("E2REL", "Env2 Release"),
-         63: ("E2DPB", "Env2 Depth B"), 301: ("V.SPD", "Vibrato Speed"),
-         302: ("V.DEP", "Vibrato Depth"), 304: ("V.FAD", "Vibrato Fade"),
+         63: ("E2DPB", "Env2 Depth B"),
          95: ("1DP.B", "LFO1 Depth B"), 97: ("1DS.B", "LFO1 Dest B"), 101: ("2DS.B", "LFO2 Dest B"),
          103: ("2DP.B", "LFO2 Depth B")}     # (76, LFO1's MULT: stock's own name; its low byte is FORK)
 
@@ -215,9 +245,9 @@ def ui_rows() -> list[tuple[int, int, str, str]]:
     by_slot = {}
     for x in EXTRAS:
         by_slot.setdefault(x.slot, {})[x.half] = x.kind
+    by_slot[MARK_SLOT] = {"lo": "mark"}
     rows = [(RECORD[66], 66, "f2type", "none")]
-    rows += [(RECORD[s], s, k.get("hi", "stock" if s == FORK_SLOT else "none"), k.get("lo", "none"))
-             for s, k in sorted(by_slot.items())]
+    rows += [(RECORD[s], s, k.get("hi", "stock"), k.get("lo", "none")) for s, k in sorted(by_slot.items())]
     return rows
 
 
@@ -229,7 +259,8 @@ def ui_c_header() -> str:
     return "\n".join([
         "/* VA4's panel (dnfw.va4.layout ui_rows) */",
         f"#define VA4_UI_N {len(rows)}",
-        "enum { VA4_K_NONE, VA4_K_KNOB, VA4_K_BIP, VA4_K_SHAPE, VA4_K_DEST, VA4_K_F2TYPE, VA4_K_FORK, VA4_K_STOCK };",
+        "enum { VA4_K_NONE, VA4_K_KNOB, VA4_K_BIP, VA4_K_SHAPE, VA4_K_DEST, VA4_K_F2TYPE, VA4_K_FORK, VA4_K_STOCK, "
+        "VA4_K_MARK };",
         f"static const unsigned short va4_ui_rid[VA4_UI_N] = {{{', '.join(str(r[0]) for r in rows)}}};",
         f"static const unsigned char va4_ui_slot[VA4_UI_N] = {{{', '.join(str(r[1]) for r in rows)}}};",
         f"static const unsigned char va4_ui_hi[VA4_UI_N] = {{{', '.join(str(KINDS.index(r[2])) for r in rows)}}};",
@@ -255,7 +286,8 @@ def default_words() -> dict[int, int]:
             continue
         r = RECORD[x.slot]
         w[r] = w.get(r, 0) | (x.default << 8 if x.half == "hi" else x.default)
-    return {**F2_DEFAULT, **w, 98: 0}          # LFO3's DEST: none (its SPD and DEP hold VA4's LFO B settings)
+    w[RECORD[MARK_SLOT]] = w.get(RECORD[MARK_SLOT], 0) | MARK     # layout 2's marker
+    return {**F2_DEFAULT, **w, 98: 0}          # LFO3's DEST: none (its records hold VA4's settings)
 
 
 def defaults_c_header() -> str:
@@ -270,14 +302,14 @@ def defaults_c_header() -> str:
 # Every A4 setting on a knob of its own, named: the same job on the same knob on similar pages, every page titled. The
 # keys' page lists are swapped while the active track is VA4 (stock's otherwise); a page id above stock's 36 is ours
 # (0x400c2474, the id -> descriptor accessor, answers for them). SYN keeps the VA's first SYN_PAGES pages (t46: OSC1,
-# OSC2, NOISE/PWS, OSC1+2): its FILTER and ENV2 controls moved here. FX stays stock's.
+# OSC2, NOISE/PWS, OSC1+2): its FILTER and ENV2 controls moved here. FX is stock's (2026-12-24: its page too).
 SYN_PAGES = 4
 PAGE_FIRST = 37
 PAGE_TAG = 10                                   # the ninth column (the track level), as every stock sound page's
 # a cell: (label, what): ("va", VA control) one of the VA's 40, drawn as the VA draws it; ("x", EXTRAS name) a VA4
 # setting (its half of its host's word); ("rec", record, kind) a stock record on a VA4 sound (filter 2, the FLTR
 # envelope's ATK..REL)
-_F = ("FLTR", "AMP", "LFO", "FX")
+_F = ("FLTR", "AMP", "LFO")
 PAGES = (
     (37, "FLTR", "FILTERS", "VA4 Filters", (
         # t45 (Eugene 2026-12-21): the envelope depths beside the cutoffs; the keytracks (set once) on ENV F
@@ -301,25 +333,21 @@ PAGES = (
         ("1DSTB", ("x", "LFO1 DST B")), ("1DEPB", ("x", "LFO1 DEP B")), ("2DSTB", ("x", "LFO2 DST B")),
         ("2DEPB", ("x", "LFO2 DEP B")), ("V.SPD", ("x", "VIB SPD")), ("V.DEP", ("x", "VIB DEP")),
         ("V.FAD", ("x", "VIB FAD")), ("FORK", ("x", "FORK")))),
-    # 2026-12-21 (owner-approved: every control named, no stock knob whose storage VA4 borrows): AMP's first page and
-    # FX's page are VA4's own. AMP: the amp envelope (stock's ATK DEC SUS REL records) and its A4 shape, PAN, VOL;
-    # stock's HOLD (ENV2 DEP B's host), MODE and RSET are gone. FX: the sends; BR SRR OVER (VIB SPD/DEP/FAD and
-    # ENV2 LEN/DST B, AMP SHP's hosts) are gone, and so are SR.RT and OD.RT (they route SRR and the overdrive, both off
-    # on a VA4 voice: frame.c's NEUTRAL)
+    # 2026-12-21 (owner-approved: every control named, no stock knob whose storage VA4 borrows): AMP's first page is
+    # VA4's own: the amp envelope (stock's ATK DEC SUS REL records) and its A4 shape, PAN, VOL; stock's HOLD (ENV2 DEP
+    # B's host), MODE and RSET are gone. 2026-12-24 (Eugene: "replicate how FX works on the FM machines"): FX is stock's
+    # page 16 again (BR OVER SRR SR.RT DEL REV CHR OD.RT LEV), VA4's page 44 (the sends alone) gone: the six that were
+    # in BR, SRR and OVER's words are in LFO3's low bytes (EXTRAS, layout 2)
     (43, "AMP", "AMP", "VA4 Amp", (
         ("ATK", ("rec", 62, "knob")), ("DEC", ("rec", 64, "knob")), ("SUS", ("rec", 65, "knob")),
         ("REL", ("rec", 66, "knob")), ("SHP", ("x", "AMP SHP")), None, ("PAN", ("rec", 71, "bip")),
         ("VOL", ("rec", 72, "knob")))),
-    (44, "FX", "FX", "VA4 FX", (
-        None, None, None, None, ("DEL", ("rec", 68, "knob")), ("REV", ("rec", 69, "knob")),
-        ("CHR", ("rec", 67, "knob")), None)),
 )
 # each key's pages on a VA4 track (stock ids where a stock page stays: AMP's 14, LFO1 4, LFO2 5)
-KEY_PAGES = {"FLTR": (37, 38, 39), "AMP": (43, 40, 41), "LFO": (4, 5, 42), "FX": (44,)}
+KEY_PAGES = {"FLTR": (37, 38, 39), "AMP": (43, 40, 41), "LFO": (4, 5, 42)}       # (FX: stock's, 16)
 # the keys' views: their place in the main view (*0x44647980) and their class (vtable), 1.11
-KEY_VIEWS = {"FLTR": (0x114, 0x401E20B4), "AMP": (0x11C, 0x401E1F10), "LFO": (0x12C, 0x40205614),
-             "FX": (0x124, 0x401E1038)}
-KEY_STOCK = {"FLTR": (12, 13), "AMP": (14,), "LFO": (4, 5, 6), "FX": (16,)}
+KEY_VIEWS = {"FLTR": (0x114, 0x401E20B4), "AMP": (0x11C, 0x401E1F10), "LFO": (0x12C, 0x40205614)}
+KEY_STOCK = {"FLTR": (12, 13), "AMP": (14,), "LFO": (4, 5, 6)}
 HOSTS = tuple(sorted({x.slot for x in EXTRAS if any(y.slot == x.slot and y.half == "lo" for y in EXTRAS)}))
 CELL_KINDS = ("none", "knob", "bip", "shape", "dest", "f2type", "fork", "va")   # (1..6 are ui.c's VA4_K_*)
 
@@ -342,7 +370,8 @@ def cell_of(what) -> tuple[int, int, int, str, int]:
 # stock's knobs) with these names (<= 19 chars); a word's high byte turned there (a trig held) uses its record's name
 TIPS = {"ENVF SHP": "EnvF Shape", "ENVF LEN": "EnvF Gate Length", "ENVF DST A": "EnvF Destination A",
         "ENVF DST B": "EnvF Destination B", "ENV2 SHP": "Env2 Shape", "ENV2 LEN": "Env2 Gate Length",
-        "ENV2 DST B": "Env2 Destination B", "AMP SHP": "Amp Shape", "FORK": "LFO Tuning Fork"}
+        "ENV2 DST B": "Env2 Destination B", "AMP SHP": "Amp Shape", "FORK": "LFO Tuning Fork",
+        "VIB SPD": "Vibrato Speed", "VIB DEP": "Vibrato Depth", "VIB FAD": "Vibrato Fade"}   # (2026-12-24: hidden now)
 
 
 def pages_c_header() -> str:
