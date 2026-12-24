@@ -142,7 +142,11 @@ def guard_names() -> dict[int, str]:
     for k, v in vars(G).items():
         if k.isupper() and isinstance(v, int) and lo <= v < hi and v % 4 == 0:
             names.setdefault(v, k)
-    for base, k in ((G.COST_PERC, "COST_PERC"), (G.COST_SMP, "COST_SMP"), (G.OWED_AGES, "OWED_AGES")):
+    for k, v in vars(G).items():              # window 7 (2026-12-24): the plan's words
+        if k.isupper() and isinstance(v, int) and G.OWED_L1 <= v < G.OWED_L1 + 0x40 and v % 4 == 0:
+            names.setdefault(v, k)
+    for base, k in ((G.COST_PERC, "COST_PERC"), (G.COST_SMP, "COST_SMP"), (G.OWED_AGES, "OWED_AGES"),
+                    (G.OWED_KEYS, "OWED_KEYS")):
         for t in range(16):
             names[base + 4 * t] = f"{k}[{t + 1}]"
     for k in ("BUDGET", "NEWRES", "STMASK", "FBMASK", "CLAIMS", "REFUSED", "STOFF", "ROOM", "REFWHY"):
@@ -204,6 +208,11 @@ def say_guard(link: Link, seconds: float) -> None:
     print(f"over {seconds:g} s:")
     for k, what in (("SKIPS", "notes left out for time"), ("LATE_BLOCKS", "blocks that ran past their period"),
                     ("MFX_SKIPS", "effect passes left dry")):
+        a = getattr(G, k)
+        if a in first and a in last:
+            print(f"  {what}: {(last[a] - first[a]) & 0xFFFFFFFF:,}")
+    for k, what in (("DEMOTES", "stereo notes the guard narrowed to mono (short of time)"),
+                    ("STEALS", "notes the guard stole (short of time, oldest first)")):
         a = getattr(G, k)
         if a in first and a in last:
             print(f"  {what}: {(last[a] - first[a]) & 0xFFFFFFFF:,}")

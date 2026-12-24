@@ -349,11 +349,13 @@ LINK_WORDS = ("u", "v", "w", "sum", "bad", "good", "lseq", "nbad", "sbusy", "spo
 # stereo lane (2026-12-19, Eugene: take De-Pattern's v0.97 readout): the idle packet's units 25..57 carry a window of
 # GUARD_WIN_WORDS words: unit 25 the window w, then each word low half, high half. Windows 0..4: the guard's 80 words
 # (dnfw.perc.guard GUARD .. GUARD + 0x140, as his); window 5: the owed notes' ages (guard.OWED_AGES); window 6: the stereo
-# budget's words (stereo.STATUS_WIN: BUDGET, NEWRES, STMASK, FBMASK, CLAIMS, REFUSED, ...); sampler.live.guard_win_base.
+# budget's words (stereo.STATUS_WIN: BUDGET, NEWRES, STMASK, FBMASK, CLAIMS, REFUSED, ...); window 7 (2026-12-24, notes/GUARD.md
+# step 5): the plan's words (guard.OWED_L1: PLAN_DEMOTE, PLAN_STEAL, PLAN_VA, DEMOTES, STEALS, RELEASED, ...); window 8: the
+# machine each owed note waited on (guard.OWED_KEYS); sampler.stereo.guard_win_base.
 # An odd count (t956 on the unit: the ColdFire, hearing every other idle packet, only ever heard windows 1, 3 and 5 of
 # six). The ColdFire keeps the latest of each (link.c smp_gwin) for SysEx 37 GUARDW, read only (tools/dn2diag.py guard).
 GUARD_WIN_WORDS = 16
-GUARD_WINS = 7
+GUARD_WINS = 9                               # odd: see above
 GUARD_WIN_UNIT = 25
 VERIFY_CHUNK = 1024                          # words a block VERIFY adds up
 
