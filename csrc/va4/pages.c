@@ -1,6 +1,6 @@
-/* VA4's own pages on the FLTR, AMP, LFO and FX keys (owner's design 2026-12-20; the table: dnfw.va4.layout PAGES, as
+/* VA4's own pages on the FLTR, AMP and LFO keys (owner's design 2026-12-20; the table: dnfw.va4.layout PAGES, as
  * wr_gen.h's VA4_PG lines). Every A4 setting on a knob of its own, named; no FUNC + turn. (2026-12-21: AMP's first page
- * and the FX page are ours too, so no stock knob shows a word VA4 borrows; FX: the main view's +0x124.)
+ * is ours too, so no stock knob shows a word VA4 borrows. 2026-12-24: the FX page is stock's again, layout 2.)
  *
  * Stock's page keys each show a view (FLTR, AMP, LFO: the main view's +0x114, +0x11c, +0x12c) whose pages are a list of
  * page ids (the view's std::vector<int> at +0x7c, its current page's index at +0x90); a page id is a 44-byte
@@ -46,7 +46,6 @@ typedef unsigned char u8;
 #define FLTR_DRAW 0x4006EF2Au
 #define AMP_DRAW 0x4006DFB6u
 #define LFO_DRAW 0x4010E0B4u
-#define FX_DRAW 0x40065A0Cu
 #define LFO_COLUMN 0x4010DAFCu
 #define BASE_COLUMN 0x40063F24u
 
@@ -177,17 +176,76 @@ static void sync(int on)
     }
 }
 
-/* every UI loop (page.c wr_poll): VA4's lists while the active track is VA4 */
+/* ---- layout 2 (2026-12-24; dnfw.va4.layout MARK, OLD) ------------------------------------------------------------
+ * A VA4 sound in the kit without layout 2's marker (LFO3 MODE's low byte) was saved by t15 or before: its six settings
+ * in FX BR, SRR and OVER's words. Moved here, in the UI loop, when it is first seen: each to its low byte in LFO3's
+ * words, BR SRR OVER to stock's defaults, the marker last. Until the marker the frame hook reads it as layout 1 (BR SRR
+ * OVER neutral), so a voice playing it hears nothing move but, for the block or two between the writes, the six read
+ * from BR SRR OVER's new value (0) */
+#define REC_DEFAULT(id) (*(volatile u32 *)(0x401F7F94u + 60u * (id) + 16u))
+u32 va4_relayouts D = 0;                        /* sounds moved to layout 2 (the emulator checks) */
+
+/* TRACK's word of record RID (slot SLOT) set to N exactly (va4_quant's forced write: the setter clamps its value) */
+static void put_word(u32 owner, u32 t, u32 rid, int slot, u32 n)
+{
+    volatile u16 *word = (volatile u16 *)(SOUND(t) + SOUND_VALUES + 2 * slot);
+    u32 w = *word;
+    u32 ps = PARAM_SET(owner, rid, t);
+    if (!ps || n == w)
+        return;
+    extern int va4_force_slot, va4_force_word;
+    const int *r = (const int *)(0x401F7F94u + 60u * rid);
+    u32 lo_v = (u32)r[2] & 0xFF00u, hi_v = (u32)r[3] & 0xFF00u;
+    va4_force_slot = slot;
+    va4_force_word = (int)n;
+    SET_VALUE(ps, rid, (w & 0xFF00u) == lo_v ? hi_v : lo_v, t, 0, 0, 0);
+    va4_force_slot = -1;
+}
+
+static void relayout(u32 owner, u32 t)
+{
+    u8 *s = SOUND(t);
+    volatile u16 *w = (volatile u16 *)(s + SOUND_VALUES);
+    for (int k = 0; k < VA4_MOVED; k++) {
+        u32 from = w[va4_mv_from[k]];
+        u32 b = va4_mv_hi[k] ? (from >> 8) & 0xFFu : from & 0xFFu;
+        put_word(owner, t, va4_mv_rid[k], va4_mv_slot[k], (w[va4_mv_slot[k]] & 0xFF00u) | b);
+    }
+    for (int k = 0; k < VA4_OLD_N; k++)
+        put_word(owner, t, va4_old_rid[k], va4_old_slot[k], REC_DEFAULT(va4_old_rid[k]));
+    put_word(owner, t, VA4_MARK_RID, VA4_MARK_SLOT, (w[VA4_MARK_SLOT] & 0xFF00u) | VA4_MARK);
+    if ((w[VA4_MARK_SLOT] & 0xFFu) == VA4_MARK)
+        va4_relayouts++;
+}
+
+static void va4_relayout(void)
+{
+    if (!KIT)
+        return;
+    u32 owner = 0;
+    for (u32 t = 0; t < 16; t++) {
+        u8 *s = SOUND(t);
+        if ((signed char)s[SOUND_TYPE] != VA4_TYPE)
+            continue;
+        if ((((volatile u16 *)(s + SOUND_VALUES))[VA4_MARK_SLOT] & 0xFFu) == VA4_MARK)
+            continue;
+        if (!owner && !(owner = UI_OWNER()))
+            return;
+        relayout(owner, t);
+    }
+}
+
+/* every UI loop (page.c wr_poll): VA4's lists while the active track is VA4; a layout-1 sound moved to layout 2 */
 void va4_poll(void)
 {
     int on = va4_track();
     sync(on);
     va4_pg_on = (u32)on;
-
+    va4_relayout();
 }
 
 /* ---- the descriptors: 0x400c2474's hook (hooks.S va4_desc_stub) ----------------------------------------------- */
-_Static_assert(VA4_PG_FIRST == 37 && VA4_PG_N == 8, "hooks.S va4_desc_stub's range");
+_Static_assert(VA4_PG_FIRST == 37 && VA4_PG_N == 7, "hooks.S va4_desc_stub's range");
 u32 va4_desc_of(u32 id)
 {
     return (u32)&va4_desc[id - VA4_PG_FIRST];
@@ -258,15 +316,6 @@ void va4_lfo_draw(void *view, void *c)
         page_draw(view, c, id);
     else
         ((void (*)(void *, void *))LFO_DRAW)(view, c);
-}
-
-void va4_fx_draw(void *view, void *c)
-{
-    int id = view_id((u32)view);
-    if (ours(id))
-        page_draw(view, c, id);
-    else
-        ((void (*)(void *, void *))FX_DRAW)(view, c);
 }
 
 /* the LFO view's column method: LFO3's SPH column (record 101: LFO2 DST B on a VA4 sound) is stock's special case */

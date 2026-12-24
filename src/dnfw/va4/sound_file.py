@@ -4,7 +4,8 @@ The VA's 40 controls, the FLTR (ENVF) and AMP envelopes, filter 2, the sends and
 their A routes) as the va lane's writer puts them (dnfw.va.sound_file, dnfw.va.presets); then VA4's own settings in the
 approved layout (dnfw.va4.a4.LAYOUT, notes/VA4.md): a borrowed setting's knob value in the stored word's LOW byte, its
 hidden value in the HIGH byte (the "fine" byte, which stock's save, load and copies keep). Every borrowed word is
-written whole, so nothing of the template's is left in them. LFO3's DEST stays 0 (none).
+written whole, so nothing of the template's is left in them. LFO3's DEST stays 0 (none). 2026-12-24: layout 2 (the six
+that were in FX BR, SRR and OVER in LFO3's low bytes, its marker; BR, SRR, OVER 0).
 """
 from __future__ import annotations
 
@@ -70,8 +71,10 @@ def sound(msg: bytes, template: bytes, name: str | None = None) -> tuple[bytes, 
     for k in range(2):                           # t44: a second tuning fork (one a voice) moves nothing, B route neither
         if 24 <= msg_byte(msg, (221, 223)[k]) <= 35 and k != fj:
             vals[f"LFO{k + 1} DST B"] = X4.NONE
-    for slot, (hi, lo) in A4.LAYOUT.items():
-        _put(raw, slot, vals[hi], vals[lo] if lo else 0)
+    for slot, (hi, lo) in A4.LAYOUT.items():     # (2026-12-24: layout 2, the marker under LFO3's MODE)
+        _put(raw, slot, vals[hi] if hi else 0, vals[lo] if lo else 0)
+    for slot in X4.OLD_BORROWED:                 # FX BR, SRR, OVER: stock's, off (the A4 has none; layout 1's hosts)
+        _put(raw, slot, 0)
     # t44: the tuning fork: FORK (LFO1's MULT's low byte), 1..12 LFO1 x1..x2k, 13..24 LFO2. Its LFO's own fields are
     # its A route's (above; without one, the LFO's defaults with SPD WAV SPH MODE FADE the A4's, DEST none)
     if fj >= 0:

@@ -34,7 +34,7 @@ va4_desc_stub:
         move.l  4(%sp), %d0
         cmpi.l  #37, %d0                        | VA4_PG_FIRST (pages.c asserts it)
         blt.s   1f
-        cmpi.l  #45, %d0                        | VA4_PG_FIRST + VA4_PG_N
+        cmpi.l  #44, %d0                        | VA4_PG_FIRST + VA4_PG_N (2026-12-24: 37..43, FX's 44 gone)
         bge.s   1f
         move.l  %d0, -(%sp)
         jsr     va4_desc_of

@@ -111,9 +111,11 @@ def test_header_names_and_tables():
     hdr = P.c_header()
     assert f"#define WR_KINDS {P.TYPES_LAST - 4}" in hdr and f"#define VA_KIND {V.KIND}" in hdr
     assert "#define VA_PAGES 6" in hdr and "#define VA_N 40" in hdr
-    # VA4 (this firmware's VA) names the stock records it borrows too: Multimode TYPE (38) .. FX OVER (304)
+    # VA4 (this firmware's VA) names the stock records it borrows too: Multimode TYPE (38) .. the VA's own (to 262);
+    # 2026-12-24: FX BR SRR OVER (301 302 304) keep stock's names, VA4's FX page being stock's
     from dnfw.va4 import layout as L4
-    assert "#define WR_NAMED_LO 38" in hdr and "#define WR_NAMED_HI 304" in hdr
+    assert "#define WR_NAMED_LO 38" in hdr and f"#define WR_NAMED_HI {max(P.va_named())}" in hdr
+    assert not {301, 302, 304} & set(P.va_named())
     named = P.va_named()
     assert named == {**{V.SLOTS[c][0]: (V.LONG_NAMES[c], V.label(c)) for c in V.CONTROLS},
                      **{r: (lo, sh) for r, (sh, lo) in L4.NAMES.items()}}
