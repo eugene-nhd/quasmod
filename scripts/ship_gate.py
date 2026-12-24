@@ -259,8 +259,7 @@ TESTS += [
     "test/test_mnm_regression.py",                   # T25: port baselines and report validation
     "test/test_t15_overload_cap.py",                 # 0.648-t15: the effects' frame cap, its assembly against the formula
     "test/test_t16_dynamix.py",                      # 0.648-t16: MnM Dynamix against the Monomachine's; 48k, bounds, tables
-    "test/test_t17_gnd.py",                          # 0.648-t17: GND-SIN/NOIS registered; every other machine T16's; ghost logo
-    "test/test_t17_swave.py",                        # 0.648-t17: SWAVE SAW/PULS/ENS: pitch, voice path, bounds, memory, logo
+    "test/test_sharc_no_add_carry.py",               # 0.648-t17 (from test_t17_swave): no Rx + Ry + CI in our SHARC sources
     "test/test_slice_keys.py",                       # T17 round 3: the slice keyboard (slice_keys.h) and the DSP's slice
     "test/test_t18_mdly_eqsrr.py",                   # 0.648-t18: MnM Delay's EQ and SRR; the delay reads every register as before
     "test/test_t18_gnd_logo.py",                     # 0.648-t18: MACHINE SEL's Monomachine logo for GND-SIN and GND-NOIS

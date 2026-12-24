@@ -4712,7 +4712,8 @@ def step_tdm(init, sound, machines, blocks) -> dict:
     seq = [w for _b, w, _ws, _m in gw]
     diff = sorted({(w, k) for _b, w, ws, m in gw for k in range(SM.GUARD_WIN_WORDS) if ws[k] != m[k]})
     checks["stereo lane (De-Pattern's v0.97): the idle packets carry the guard's words, the windows in turn "
-           "0..6 (5: the owed notes' ages, 6: the stereo budget's words), each word as the DSP holds it after the sample machines"] = (
+           "0..8 (5: the owed notes' ages, 6: the stereo budget's words, 7: the plan's words, 8: the owed notes' "
+           "machines), each word as the DSP holds it after the sample machines"] = (
         ok and len(gw) >= SM.GUARD_WINS and all(b == (a + 1) % SM.GUARD_WINS for a, b in zip(seq, seq[1:]))
         and set(seq) == set(range(SM.GUARD_WINS)) and not diff)
     return {"ok": all(checks.values()), "checks": checks,
