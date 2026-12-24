@@ -2231,7 +2231,8 @@ def render_stretch(p: Prog, L: Layout) -> None:
 # track, called through its mailbox (csrc/tstretch/tst.h tst_mbox: these word offsets); its object's addresses from
 # csrc/tstretch/tst.json (dnfw.waverider.dsp.tst_object)
 TST_MB = dict(op=0, t=1, pcm=2, n=3, s=4, e=5, pos=6, mode=7, stretch=8, pitch=9, size=10, slot=11, blk=12,
-              out=13, ended=14, head=15, xmode=16, cut=17, dcay=18, sens=19, flux=20, sprd=21, srch=22, bars=23)
+              out=13, ended=14, head=15, xmode=16, cut=17, dcay=18, sens=19, flux=20, sprd=21, srch=22, bars=23,
+              room=24, scan=25)
 TST_TRIG, TST_REUSE, TST_KILL = 1, 2, 4
 TST_ONCE = 1
 BLOCKS_DM = 0x2DE118                      # block_count.asm's count of blocks (the detector runs once a block)
@@ -2322,6 +2323,12 @@ def render_tstretch(p: Prog, L: Layout) -> None:
         p.st(mb("slot"), 0)                   # (the glue reads it at a note only: start()'s)
         p.ld(0, BLOCKS_DM)
         p.st(mb("blk"), 0)
+        # ep/stretch (2026-12-24): the hit scan's time, the guard's plan's slack this block (-PLAN_OVER)
+        from ..perc import guard as _G
+        p.ld(0, _G.PLAN_OVER)
+        p.iconst(12, 0)
+        p.iop(0, 12, "-", 0)
+        p.st(mb("room"), 0)
         # the rates: T (clamped as STRETCH's) and the pitch, both signed by PLAY's direction
         p.ld(0, C["sr"])
         p.fconst(12, T_MIN)
@@ -3879,6 +3886,15 @@ def program(L: Layout, next_sw: int, prefix: str = "sm") -> str:
         # measured cost as the slot's: x 1.5 of both notes expected a single note to cost about
         # three times its own (T9's gate: 53,704 expected, 17,457 spent), and left it out. A block
         # with one note keeps its measured cost exactly as before.
+        # ep/stretch (2026-12-24, Eugene's t17 blips): TSTRETCH's hit scan runs in the frame's slack, once a sample, and
+        # is not the voice's: its cycles (tst_mb's scan, 0 for any other voice) come off the cost first, then zeroed
+        scan = _tst_syms()["tst_mb"] + 4 * TST_MB["scan"]
+        p.ld(0, scan)
+        p.iop(8, 8, "-", 0)
+        p.iconst(0, 0)
+        p.st(scan, 0)
+        p.ifz(8, "LT", lambda: p.iconst(8, 0))
+        p.sti(0, 5, 8)
         p.ld(0, L.C["add"])
         p.ifz(0, "NE", lambda: (p.lsh(8, 8, -1), p.sti(0, 5, 8)))
     G.around(p, L.C["t"], G.COST_SMP, PP.BUFFERS, lambda: stereo_voice(p, L),   # FR-02: both sides inside the existing voice guard

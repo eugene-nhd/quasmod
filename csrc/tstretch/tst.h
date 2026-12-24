@@ -14,6 +14,7 @@
 #endif
 
 /* op */
+#define TST_SCAN_MIN_ROOM 4000          /* ep/stretch (2026-12-24): the hit scan waits a block with less slack (cycles) */
 #define TST_TRIG   1                    /* a note: the engine takes it (kf_trig) before this pass */
 #define TST_REUSE  2                    /* a stereo voice's R run: the L run's buffers, nothing rendered */
 #define TST_KILL   4                    /* the old note's pass of a note's first block */
@@ -55,7 +56,10 @@ typedef struct {
     int32_t   sprd;     /* 21 0..127 */
     int32_t   srch;     /* 22 (unused since 2026-12-21: MLDY's search always WIDE) */
     int32_t   bars;     /* 23 BARS: 1 << bars bars */
-    int32_t   spare[8];
+    int32_t   room;     /* 24 the guard's plan's slack this block, cycles (-PLAN_OVER): the hit scan's time at most */
+    int32_t   scan;     /* 25 <- += the DSP's cycles the hit scan spent (smp.asm's guard settle takes it off the voice's
+                           cost word, then zeroes it; ep/stretch 2026-12-24) */
+    int32_t   spare[6];
 } tst_mbox;
 
 /* a slot's cuts (DDR) */
