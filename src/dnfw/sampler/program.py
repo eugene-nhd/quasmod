@@ -3504,12 +3504,12 @@ def tdm_tx(p: Prog, L: Layout) -> None:
         p.st(SM.LINK_BUF + 4 * 24, 7)
         # stereo lane (De-Pattern's v0.97 readout): units 25..57, a window of guard words, read only
         # (machines.GUARD_WIN_*): unit 25 the window w, then its 16 words, each low half then high half. Windows 0..4:
-        # GUARD + 64 w; 5: the owed notes' ages; 6: the stereo budget's words (live.guard_win_base). w is LINK's dwin
-        # masked and held under GUARD_WINS, so a word never set
+        # GUARD + 64 w; 5: the owed notes' ages; 6: the stereo budget's words; 7, 8 (2026-12-24): the plan's words, the
+        # owed notes' machines (stereo.guard_win_base). w is LINK's dwin masked and held under GUARD_WINS, so a word never set
         # (the link's scratch is zeros at load) can only pick window 0
         assert SM.GUARD_WIN_UNIT == 25 and SM.GUARD_WIN_UNIT + 1 + 2 * SM.GUARD_WIN_WORDS < SM.TX_UNITS - 1
         p.ld(4, K["dwin"])
-        p.iconst(12, 7)
+        p.iconst(12, 15)
         p.iop(4, 4, "AND", 12)
         p.iconst(12, SM.GUARD_WINS)
         p.if_(4, "GE", 12, lambda: p.iconst(4, 0), kind="i")
@@ -3517,11 +3517,11 @@ def tdm_tx(p: Prog, L: Layout) -> None:
         p.lsh(5, 4, 6)                         # 16 words x 4 bytes a window
         p.iconst(12, G.GUARD)
         p.iop(5, 12, "+", 5)
-        assert SM.GUARD_WINS == 7
-        p.iconst(12, 5)
-        p.if_(4, "EQ", 12, lambda: p.iconst(5, G.OWED_AGES), kind="i")   # 5: the owed notes' ages
-        p.iconst(12, 6)
-        p.if_(4, "EQ", 12, lambda: p.iconst(5, ST.STATUS_WIN), kind="i")   # 6: the stereo budget's words
+        assert SM.GUARD_WINS == 9 and SM.GUARD_WINS <= 16      # dwin AND 15, then held under GUARD_WINS
+        # 5: the owed notes' ages; 6: the stereo budget's words; 7: the plan's words; 8: the owed notes' machines
+        for w_, at_ in sorted(ST.guard_win_special().items()):
+            p.iconst(12, w_)
+            p.if_(4, "EQ", 12, lambda at_=at_: p.iconst(5, at_), kind="i")
         p.seti(2, 5)
         p.iconst(12, SM.LINK_BUF + 4 * (SM.GUARD_WIN_UNIT + 1))
         p.seti(1, 12)

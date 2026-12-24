@@ -1,8 +1,9 @@
 /* VA4's panel (notes/VA4.md BATCH 1; the table: dnfw.va4.layout ui_rows, wr_gen.h's VA4_UI lines).
  *
- * On a VA4 track (the VA's type, this firmware) 13 stock records show VA4's settings: the FLTR page's Multimode TYPE
- * (filter 2's type), FLTR DEL BASE WDTH, AMP DEL HOLD, FX BR SRR OVER and four of LFO3's. Eight of them hold a second,
- * hidden value in their word's low byte:
+ * On a VA4 track (the VA's type, this firmware) stock records show VA4's settings: the FLTR page's Multimode TYPE
+ * (filter 2's type), FLTR DEL BASE WDTH, AMP DEL HOLD and LFO3's (2026-12-24, layout 2: FX BR SRR OVER are stock's
+ * again; their six went to LFO3's low bytes, under its MULT WAVE and MODE too, the marker under MODE). Most hold a
+ * second, hidden value in their word's low byte:
  *  - a turn moves the knob's value and keeps the hidden one (stock's write would clear it);
  *  - the hidden ones have knobs of their own on VA4's pages (pages.c: FLTR, AMP, LFO), which turn and p-lock them.
  *    (Until 2026-12-20 FUNC + turn moved the hidden one, and the value shown with FUNC held was it: both gone, the
@@ -145,7 +146,7 @@ int va4_quant(u8 *s, int slot, int old0, int value)
         return (h << 8) | ol;
     }
     if (lk == VA4_K_NONE)
-        return -1;                              /* LFO3's SPD and DEP: stock's (their low byte is their fine) */
+        return -1;                              /* (none now: every row with a knob byte of VA4's has a hidden one) */
     return (value & 0xFF00) | ol;               /* the knob's value; the hidden one kept */
 }
 

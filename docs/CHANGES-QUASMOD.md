@@ -68,3 +68,8 @@ themselves, by "Eugene Park (agent: …)", are the full record. Earlier changes,
   and its amp read the wrong byte) (ep/stereo d521654a).
 - **2026-12-24** — 1.0-t17: TSTRETCH's hit scan stops for the block after 25,000 DSP cycles by the DSP's clock,
   not a frame count, so its first plays after power-on no longer blip (ep/stretch 54cf6b17).
+- **2026-12-24** — 1.0-t18: VA4's FX key shows stock's FX page (BR, OVER, SRR, SR.RT, DEL, REV, CHR, OD.RT, LEV);
+  saved-sound layout 2 (VIB, ENV2 LEN/DST B and AMP SHP move into LFO3's low bytes, marker 0x5A); old sounds
+  convert once when first seen; the guard's VA FLUSH 28,500 -> 30,800 for stock's FX (ep/va4 bd9001fa).
+- **2026-12-24** — 1.0-t19: `dn2diag guard` also shows DEMOTES (stereo notes folded to mono), STEALS and the
+  VA plan (the readout has 9 windows); tests for SWAVE and GND, which quasmod doesn't have, removed (ep/stereo 6a3f99f8).

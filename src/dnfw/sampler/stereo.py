@@ -1,32 +1,23 @@
-"""Stereo, stage 3 (docs/stereo-assessment.md): the R pass through stock's voice chain.
+"""Stereo samples: the R pass through stock's voice chain (docs/stereo-lanes.md; history in docs/stereo-assessment.md).
 
-Stock's chain (sw 0x1c8ef1) runs all sixteen voices stage by stage: for each of seven stages it
-calls the stage once per voice, `CJUMP stage (DB)` with R4 the voice's state, R8 = R12 its block,
-two words pushed. The build points each of those seven call sites at a wrapper here. For a voice
-with no stereo slot the wrapper jumps straight on to the stage (stock, frame and all). For a
-stereo voice it:
+Stock's body (sw 0x1c8ef1) runs all sixteen voices through each stage of the chain, every block. A stereo voice holds
+one of SLOTS slots; its R side gets a lane of its own through the same stages, with the same routines:
 
-  1. keeps the frame the body's call made (the body's pushed words above it);
-  2. copies the voice's L state for this stage (its stride) to PRE, and calls the stage for L
-     with a CJUMP of its own, returning here;
-  3. brings R's copy of the state up to date: a word that something else changed since the
-     stage's last call on L (PRE differs from LPOST, what L's call left) follows L; a word only
-     the stage itself changed (its filter history, its ramps) stays R's own. LPOST becomes what
-     L's call left now. (Both copies are equal from the voice's first stereo block: LPOST starts
-     at zero, so every non-zero word comes from L.)
-  4. before L's call of the first stage after the body's +4 dB step (0xb80c39 or 0x1cdb56,
-     whichever the body calls first; GPEND): if that step changed L's block since the first stage, R's block is multiplied by the same constant (the step is per voice and
-     keeps nothing; whether it ran is read from L's block: equal before and after, it did not;
-     equal to before x the constant, it did; a silent L keeps the last block's answer);
-  5. puts R's state in the voice's own place (L's kept in LPOST) and calls the stage again with
-     R8 = R12 = R's block, the same pushed words; then R's state back to its copy, L's back;
-  6. puts every register back as L's call left them and returns to the body as the stage would.
+- State: each of the 13 per-voice tables (TABLES) has an R column per slot (RST + ROFF[t]), a copy of L's made when
+  the voice claims its slot. Every call the body makes on L's column is made again on R's (R4 R's column, R8/R12 R's
+  block), so R's state evolves as L's with no copy in or out and no comparison of state.
+- Words the body writes into a table itself, not through a call (BODY_WORDS: the envelope's words, the note-on and
+  note-off flags), are copied L to R before R's calls. Where R's call would only repeat L's result (COPY_R), L's
+  words are copied instead of calling again.
+- Lanes (LANE_STAGES, LANE_HOOKS): six stages run R inside Elektron's own loops, at the loop's end; the amp's
+  per-voice bytes are read for R from the same places as L's (_lane_flag). The other stages (SITES) go through a
+  wrapper per call site: no stereo slot for the voice, straight on to the stage; else L's call, then R's.
+- The body's +4 dB step between stages is applied to R's block by the hooks that follow it (_scale_hook); a change
+  of L's block the wrappers do not recognise (ODD) sets MONO for the block: R is L from there on.
+- After the chain, R's block goes to the voice's stereo buffer at the pan stage and into the track sum (sum hooks).
 
-Each extra call pushes the ARGS words above our frame again (the body's arguments, where the stage
-reads them) and makes its own frame, so every call and return pairs as stock's do. Each wrapper
-keeps the stock argument registers, both processing elements’ flags and the incoming core mode. Test mode (DUP): the first
-stage's wrapper copies L's block, as the machine rendered it, into R's before L's call, so R's
-pass must come out bit for bit L's (the runner's check of the whole pass).
+Test mode (DUP): the first stage copies L's block, as the machine rendered it, into R's, so R's pass must come out
+bit for bit L's (the runner's checks).
 """
 
 from __future__ import annotations
@@ -272,7 +263,6 @@ FADEN = FADEMASK + 4            # slots fading (the plan counts their R work as 
 FADE = FADEN + 4                # [slot]: 0, not fading; FADE_BLOCKS + 1 .. 2, fading (the weight k - 1 / FADE_BLOCKS
                                 # after this block's step); 1: the mix played, the slot freed at the voice's next turn
 assert FADE + 4 * SLOTS <= HOT_L1 + 0x480     # SUM_STATUS
-PRE = DATA_L2 + 0x480            # L's state for this stage before its call (0x200 bytes at most)
 RBLK = DATA_L2 + _O_RBLK         # [slot]: R's block, 32 float32
 LAMP = DATA_L2 + _O_LAMP         # [slot]: L's block as the amp left it (the post-amp ramps, below)
 LLAST = DATA_L2 + _O_LLAST       # [slot]: L's block as the last wrapper left it
@@ -403,11 +393,17 @@ STATUS_WIN = BUDGET              # the readout's window 6: BUDGET .. 16 words (m
 
 def guard_win_base(w: int) -> int:
     """the DSP address of the readout's window W's first word (machines.GUARD_WIN_*): 0..4 the guard's, 5 the owed
-    notes' ages, 6 STATUS_WIN. (Here, not in live.py: tools/dn2diag.py imports it on a computer without the OS files.)"""
+    notes' ages, 6 STATUS_WIN, 7 the plan's words (guard.OWED_L1), 8 the owed notes' machines (guard.OWED_KEYS). (Here, not in live.py: tools/dn2diag.py imports it on a computer without the OS files.)"""
     from ..perc import guard as G
     from . import machines as SM
-    assert 0 <= w < SM.GUARD_WINS == 7
-    return {5: G.OWED_AGES, 6: STATUS_WIN}.get(w, G.GUARD + 64 * w)
+    assert 0 <= w < SM.GUARD_WINS == 9
+    return guard_win_special().get(w, G.GUARD + 64 * w)
+
+
+def guard_win_special() -> dict[int, int]:
+    """the readout's windows that are not GUARD + 64 w: window -> its first word's DSP address"""
+    from ..perc import guard as G
+    return {5: G.OWED_AGES, 6: STATUS_WIN, 7: G.OWED_L1, 8: G.OWED_KEYS}
 assert SAVE_SUM + 4 * len(SAVED) <= RING_CUR and INJ_SLOT + 4 <= BUDGET and ROOM + 4 <= HOT_L1 + 0x380
 
 

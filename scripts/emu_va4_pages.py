@@ -12,7 +12,7 @@ Track 0 is put on VA4 (MACHINE SEL's commit, smp_machine_commit). Then, through 
   - its value is drawn as its name (a shape LIN.., a destination NONE DET1 ..) in its cell's box;
   - with RECORD on, a trig on step 1 and [TRIG 1] held: a hidden byte's knob p-locks step 1's word (the high byte the
     sound's), the sound itself unchanged;
-  - an FM Tone track: stock's lists back on the four views, stock's FLTR page drawn;
+  - an FM Tone track: stock's lists back on the three views, stock's FLTR page drawn; FX stock's page on both (2026-12-24);
   - LFO1/LFO2's B routes (csrc/va4/lfob.c, through the frame hook's stub): on a VA4 voice, DEP B x the LFO's output
     (its state) added to the B destination's OUT word, as stock's DEP arithmetic (DEP B 127 as DEP 127), clamped
     0..0x7f00; nothing on an FM Tone voice, nothing for a routing number with no slot; LFO3's DEST put back to none;
@@ -39,7 +39,7 @@ LABEL_TEXT = 0x40115668                       # the 4 x 5 label font's text rout
 SAMP_LOCK_GET = 0x40037C52
 KEY = {"SYN": (0, 1), "FLTR": (0, 2), "AMP": (0, 3), "FX": (0, 4), "LFO": (0, 5), "RECORD": (2, 2), "TRIG1": (3, 0)}
 VIEW_AT = {"FLTR": 0x114, "AMP": 0x11C, "LFO": 0x12C, "SYN": 0x10C, "FX": 0x124}
-KEYS = ("FLTR", "AMP", "LFO", "FX")
+KEYS = ("FLTR", "AMP", "LFO")                  # (2026-12-24: FX's page is stock's on VA4 too)
 SRC, OUT, VTYPE = 0x80003AF0, 0x800068E4, 0x8000487C
 LFO_STATE = 0x4463FC18                        # stock's LFO state: 120 bytes a voice, 40 an LFO; +4 the output
 NOW = 0x4058E8D4
@@ -175,6 +175,8 @@ def main() -> int:
     check("va4_poll: VA4's lists on", lng(sym["va4_pg_on"]) == 1)
     for k in KEYS:
         check(f"{k}: VA4's page list", ids(k) == L.KEY_PAGES[k], ids(k))
+    check("FX on a VA4 track: stock's page list (16: BR OVER SRR SR.RT DEL REV CHR OD.RT LEV)", ids("FX") == (16,),
+          ids("FX"))
     pics = {}
     by_id = {p[0]: p for p in L.PAGES}
     for k in KEYS:
@@ -269,9 +271,14 @@ def main() -> int:
          L.DEST[D[1]], delta=LIST_D)
     knob("FLTR", pg["ENVF ROUTE"], 2, 80, 0x0800 | D[1], 0x0800 | D[2], "ENVF DST B (hidden): the next", L.DEST[D[2]], delta=LIST_D)
     knob("AMP", pg["ENV 2"], 4, 82, 0x4002, 0x4003, "ENV2 SHP (hidden)", L.SHAPES[3], delta=SHP_D)
-    knob("AMP", pg["ENV 2"], 5, 95, 0x2000, 0x2001, "ENV2 LEN (hidden)")
-    knob("AMP", pg["ENV2 ROUTE"], 2, 96, 0x0000 | L.NONE, 0x0000 | D[1], "ENV2 DST B (hidden)", L.DEST[D[1]], delta=LIST_D)
-    knob("AMP", pg["AMP"], 4, 98, 0x4002, 0x4003, "AMP SHP (hidden, VIB FAD's word)", L.SHAPES[3], delta=SHP_D)
+    # 2026-12-24 (layout 2): ENV2 LEN, ENV2 DST B, AMP SHP and the vibrato in LFO3's low bytes
+    knob("AMP", pg["ENV 2"], 5, 22, 0x2000, 0x2001, "ENV2 LEN (hidden, LFO2 DST B's word)")
+    knob("AMP", pg["ENV2 ROUTE"], 2, 24, 0x4000 | L.NONE, 0x4000 | D[1], "ENV2 DST B (hidden, LFO2 DEP B's word)",
+         L.DEST[D[1]], delta=LIST_D)
+    knob("AMP", pg["AMP"], 4, 21, 0x0002, 0x0003, "AMP SHP (hidden, LFO3 WAVE's word)", L.SHAPES[3], delta=SHP_D)
+    knob("LFO", pg["LFO ROUTE"], 4, 17, 0x4020, 0x4021, "VIB SPD (hidden, LFO1 DEP B's word)")
+    knob("LFO", pg["LFO ROUTE"], 5, 18, 0x0000, 0x0001, "VIB DEP (hidden, LFO3 MULT's word)")
+    knob("LFO", pg["LFO ROUTE"], 6, 19, 0x6040, 0x6041, "VIB FAD (hidden, LFO1 DST B's word)")
     knob("FLTR", pg["ENVF ROUTE"], 0, 77, 0x7F00 | L.NONE, 0x7F00 | D[1], "ENVF DST A under SUS 127 (the record's top)", delta=LIST_D)
     # t44: FORK (LFO1's MULT's low byte): OFF, LFO1 x1..x2k, LFO2 x1..x2k, one a click; LFO1's MULT kept
     knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0300, 0x0301, "FORK (hidden, LFO1 MULT's word): OFF -> 1x1",
@@ -280,9 +287,9 @@ def main() -> int:
     check("t46: FORK's turn: stock's title overlay", ov[0] == f"LFO Tuning Fork={L.FORK_NAMES[1]}" and ov[1] > 0, ov)
     panel.screen("overlay_fork")
     knob("LFO", pg["LFO ROUTE"], 7, L.FORK_SLOT, 0x0318, 0x0318, "FORK at 2x2K: stays", delta=LIST_D)
-    check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 10, lng(sym["va4_pg_turns"]) - t0)
+    check("hidden bytes turned by va4_knob", lng(sym["va4_pg_turns"]) - t0 == 13, lng(sym["va4_pg_turns"]) - t0)
     # t46: each hidden knob's turn shows its name and value in stock's own title overlay (t45's box under it is gone)
-    check("hidden knobs: stock's title overlay set at each turn", lng(sym["va4_titles"]) - tips0 >= 11,
+    check("hidden knobs: stock's title overlay set at each turn", lng(sym["va4_titles"]) - tips0 >= 14,
           lng(sym["va4_titles"]) - tips0)
     # high bytes and whole records: stock's knob. In this emulator a turn does not reach stock's value step (its
     # encoder path stops short on every page, the SYN pages' too), so as emu_va4_panel: (1) each view's column method
@@ -320,7 +327,8 @@ def main() -> int:
 
     put(44, 70, 0x4005, 0x4100, 0x4105, "ENVF DEP A (high byte): the setter keeps SHP")
     put(53, 77, 0x4000 | D[3], 0x4100, 0x4100 | D[3], "ENV2 SUS (high byte): DST A kept")
-    put(301, 95, 0x2003, 0x2100, 0x2103, "VIB SPD (high byte): ENV2 LEN kept")
+    put(95, 17, 0x4020, 0x4100, 0x4120, "LFO1 DEP B (high byte): VIB SPD kept")
+    put(301, 95, 0x0000, 0x2100, 0x2100, "FX BR on VA4: stock's write (2026-12-24)")
     put(97, 19, L.NONE << 8, (L.NONE + 1) << 8, D[1] << 8, "LFO1 DST B: one step", clicks=LIST_D)
     put(38, 66, 0x0300, 0x0400, 0x0400, "F2 TYPE one value", clicks=SHP_D)
     # --- p-locks: RECORD on, a trig on step 1, [TRIG 1] held ---------------------------------------------------------
@@ -364,8 +372,7 @@ def main() -> int:
     check("stock's FLTR page drawn again (none of VA4's)", all(last != pics[(k, i)] for k, i in pics))
     check("... its labels not VA4's", not any(t in ("F1FRQ", "F2FRQ", "F2TYP") for x, y, t in labels),
           sorted({t for x, y, t in labels})[:12])
-    tap("FX")
-    check("FX on an FM Tone track: not VA4's page", pathlib.Path(panel.screen("stock_fx")).read_bytes() != pics[("FX", 0)])
+    check("FX on an FM Tone track: stock's page list", ids("FX") == (16,), ids("FX"))
 
     # --- LFO1 / LFO2's B routes (lfob.c, from the frame hook's stub) ----------------------------------------------
     def cell(base, v, s):
@@ -417,6 +424,8 @@ def main() -> int:
         skip = set(L.BORROWED) | {VM.SLOTS[c][1] for c in L.CARRIERS}     # (the frame hook's own writes; and AMP's,
         skip |= set(L.AMP_OPEN) | set(L.AMP_FIXED) if ty == VM.TYPE else set()   # emu_va4_panel checks them)
         skip |= {s for s, _ in L.FORK_BYTES} if ty == VM.TYPE else set()       # (t44: the fork's bytes, the same)
+        skip |= set(L.OLD_BORROWED) if ty == VM.TYPE else set()     # (2026-12-24: no marker here, a layout-1 voice: BR
+        #                                                             SRR OVER neutral, emu_va4_panel checks them)
         diff = [(s, hex(got[s]), hex(want[s])) for s in range(101) if s not in skip and got[s] != want[s]]
         name = {0: "VA4: LFO1 B -> FRQ +full, LFO2 B -> PAN at DEP B 0 (-64)", 1: "FM Tone voice: untouched",
                 2: "VA4: LFO1 B -> LFO1 SPD (no slot), LFO2 B NONE: nothing", 3: "VA4: clamped at 0 and 0x7f00",

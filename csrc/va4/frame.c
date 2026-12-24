@@ -5,8 +5,10 @@
  *  1. each of VA4's 16 frame-side settings is copied into the LOW byte of one of the VA's own OUT words (its carrier;
  *     the DSP masks that byte off the control): a knob's value from OUT's high byte (smoothed, an LFO's move in it), a
  *     hidden value from SRC's low byte (exact, a p-lock's in it);
- *  2. the 8 borrowed OUT words get their neutral value, so stock's DSP (FLTR delay, base-width, AMP delay and hold,
- *     bit and sample-rate reduction, overdrive) never sees VA4's settings;
+ *  2. the 5 borrowed OUT words get their neutral value, so stock's DSP (FLTR delay, base-width, AMP delay and hold)
+ *     never sees VA4's settings. 2026-12-24 (layout 2): FX BR, SRR and OVER are stock's on a VA4 voice, as on FM's;
+ *     a voice whose sound has no layout-2 marker (LFO3 MODE's low byte, SRC: no lock holds it) is layout 1's, saved
+ *     by t15 or before: its six from BR, SRR and OVER's words (va4_host1), and those three neutral (0) as then;
  *  3. (2026-12-21) stock's AMP envelope is left open: VA4's AMP is the DSP program's own (the A4's). ATK DEC SUS REL keep
  *     their value in half steps (OUT >> 7, 0..254 = 0..127: p-locks, slides and LFOs in it; t44) in their LOW byte, for our DSP, under a high
  *     byte stock reads as open (ATK 8, DEC SUS REL 127: layout.AMP_OPEN); MODE is ADSR and RSET off (AMP_FIXED).
@@ -80,14 +82,18 @@ void va4_frame(void)
         if (VTYPE(v) != VA4_TYPE)
             continue;
         any = 1;
+        int l1 = (SRC[IDX(v, VA4_MARK_SLOT)] & 0xFFu) != VA4_MARK;    /* layout 1 (2026-12-24) */
+        const unsigned char *host = l1 ? va4_host1 : va4_host, *hi = l1 ? va4_hi1 : va4_hi;
         for (int k = 0; k < VA4_CARRIED; k++) {
-            u32 h = IDX(v, va4_host[k]);
-            int b = va4_hi[k] ? (OUT[h] >> 8) & 0xFF : SRC[h] & 0xFF;
+            u32 h = IDX(v, host[k]);
+            int b = hi[k] ? (OUT[h] >> 8) & 0xFF : SRC[h] & 0xFF;
             u32 c = IDX(v, va4_carrier[k]);
             OUT[c] = (u16)((OUT[c] & 0xFF00u) | (u32)b);
         }
         for (int k = 0; k < VA4_BORROWED; k++)
             OUT[IDX(v, va4_borrowed[k])] = va4_neutral[k];
+        for (int k = 0; l1 && k < VA4_OLD_N; k++)
+            OUT[IDX(v, va4_old_slot[k])] = 0;
         for (int k = 0; k < VA4_AMP_N; k++) {
             u32 h = IDX(v, va4_amp_slot[k]);
             u32 b = (OUT[h] >> 7) & 0x1FFu;     /* half steps (2026-12-21): 0..254 = 0..127 */
